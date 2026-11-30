@@ -237,27 +237,99 @@ volume, leaves and petals by area:
 
 `Plant::mass` holds the totals; `verdant export` prints them.
 
-Trees and bushes also use the weights while they grow. The plant is grown three times
-from the same random numbers: the first pass finds how it forks, which sets how thick
-every branch is (see [Branch thickness](#branch-thickness)); the second weighs every
-branch together with the branches, leaves, blossoms and fruits it carries; and the third
-shapes the branches for that load, using the three properties of the wood (`Wood` in the
-parameters):
+Trees and bushes also use the weights while they grow. The plant is grown several times
+from the same random numbers. Two passes find where its leaves are and how much light
+each twig gets (see [Competition for light](#competition-for-light)); the next finds how
+it forks, which sets how thick every branch is (see [Branch thickness](#branch-thickness));
+the next weighs every branch together with the branches, leaves, blossoms and fruits it
+carries, and measures how far the wind moves it (see [Wind](#wind)); and the last shapes
+the branches for that load, using the properties of the wood (`Wood` in the parameters):
 
 | Property | Effect |
 |---|---|
 | density (kg/m³) | weight of the wood, and so the load on every branch below it |
-| flexibility | how far a branch sags under its load. The stiffness is 9 GPa ÷ flexibility; each stretch of a branch curves down by M / (E·I), with I = π r⁴ / 4. The plant also moves further in wind, by √flexibility. |
+| flexibility | how far a branch sags under its load. The stiffness is 9 GPa ÷ flexibility; each stretch of a branch curves down by M / (E·I), with I = π r⁴ / 4. Trees and bushes bend in wind by the same stiffness; the other kinds move further by √flexibility. |
 | strength (MPa) | how thick a branch must be at least. The bending stress at its foot, 4M / (π r³), stays below a quarter of the strength; a branch that its share of the cross-section leaves too thin grows thicker, up to nine tenths of the limb it grows from. |
+| reaction (MPa) | how hard a branch holds itself up against its load (see [Posture control](#posture-control)). |
 
 Conifers and palms follow the same rules with a simpler load. A conifer branch carries
 its sprigs of needles, its cones and its own wood; it is as thick as its share of the
-trunk's cross-section, or thicker if that load needs it, and sags under it. A palm frond hangs
-from a midrib sized for the frond's weight and curves down under it, on top of the droop
-set in the parameters. Needle sprays weigh 0.5 kg and palm fronds 0.6 kg per m² of card.
+trunk's cross-section, or thicker if that load needs it, and sags under it. Needle sprays
+weigh 0.5 kg and palm fronds 0.6 kg per m² of card. Palms are described
+[below](#palms).
 
 With ordinary values thick limbs hardly move and twigs with fruit hang a little; a
 flexibility of 5 to 10 gives hanging crowns, and a low strength gives stout branches.
+
+### Posture control
+
+A living branch does not simply hang from its foot like a beam. As it thickens it lays
+down reaction wood, which pulls (in broadleaved trees) or pushes (in conifers) and
+cancels part of the bending its weight causes. `Wood::reaction` is the stress that wood
+can hold, in MPa. A branch of radius r takes a moment of π r³ σ / 4 off its load before
+it sags, so thick limbs stay where they grew and only thin, heavily loaded twigs hang.
+The default is 2 MPa; the willow has 0, which is why it weeps. Files written before this
+property existed load with 0 and keep their shape.
+
+| Reaction 0 | Reaction 30 MPa |
+|---|---|
+| ![Apple tree that hangs under its load](docs/posture-off.png) | ![Apple tree that holds its branches up](docs/posture-on.png) |
+
+Both are the apple tree with a flexibility of 4.
+
+### Palms
+
+A palm is not built like a tree. It has one growing point, makes one leaf at a time, and
+its trunk never thickens: it is as wide near the top as near the ground, and gets
+stiffer with age from the ground up (Rich). The generator follows that:
+
+- **Fronds by age.** The crown holds every age at once. The youngest frond is a spear,
+  folded shut and standing straight up; it opens while the next two appear. Older
+  fronds are pushed outwards and down by the younger ones. The oldest tenth are
+  yellowing. A coconut palm, for scale, makes 12 to 14 leaves a year, holds 25 or so,
+  and drops each after two to two and a half years.
+- **Dead fronds.** A coconut palm sheds them cleanly, which leaves the ring scars on its
+  trunk. Other palms keep them hanging as a skirt for years: `dead_fronds` sets how
+  many stay (0 by default, 7 on the date palm).
+- **Frond sag.** A frond hangs from a midrib sized for its weight and curves down under
+  it, on top of the droop set in the parameters. Palms make no reaction wood, so
+  `reaction` is 0 for them.
+- **Trunk.** `trunk_curve` is how the palm grew. Its own weight and the crown's then
+  bend a leaning trunk further over, stretch by stretch, by M / (E·I); the top of the
+  trunk is taken to be 0.4 times as stiff as its base. For the coconut preset that
+  adds about 7 cm at the top; a straight trunk does not bend at all.
+- **Wind.** As for trees: the crown's drag at the top and the trunk's along its length
+  bend the trunk as a beam, which gives the lean (4 cm for the coconut preset at wind
+  strength 1), and each frond bends on its midrib under the wind on its own area, up
+  to a quarter of its length.
+
+### Competition for light
+
+Trees and bushes are grown twice before anything else is decided, to find out where the
+light is. The crown is cut into cells, each holding the leaf area inside it. Light comes
+from the whole sky, so what shades a place is the foliage in a cone above it, and what
+is left after passing a leaf area index L is exp(−0.5 L) (Monsi and Saeki's form of the
+Beer–Lambert law). A crown never counts as denser than a leaf area index of 5, the
+density of a closed broadleaved stand.
+
+Three things follow from the light each twig gets, all scaled by the `light` parameter
+(0 switches them off, 0.7 is the default):
+
+- **Vigour.** A twig in full light grows up to 1.2 times its length, one in deep shade
+  down to 0.6 (after Borchert and Honda, and the self-organising trees of Palubicki et
+  al.).
+- **Shedding.** A twig that gets less than `shed` of the open sky's light is dropped
+  with everything it carries, the darkest first and never more than 40% of the twigs.
+  The light is then worked out again without them.
+- **Turning.** Branches bend towards the brighter side as they grow.
+
+| Light 0 | Light 0.7 (default) |
+|---|---|
+| ![Birch grown without regard to light](docs/light-off.png) | ![Birch whose shaded twigs were shed](docs/light-on.png) |
+
+The plant only competes with itself: it does not know about its neighbours. Conifers
+and palms don't use this: a conifer's shape comes from its parameters, and a palm sheds
+its leaves by age, not by shade.
 
 ### Branch thickness
 
@@ -317,6 +389,9 @@ The command line can override a preset's wood:
 cargo run --release -- --kind tree --preset apple --flexibility 8 --bark 6
 ```
 
+`--reaction`, `--light` and `--shed` do the same for posture control and the competition
+for light.
+
 ## Wind
 
 Every vertex has four weights:
@@ -328,9 +403,37 @@ Every vertex has four weights:
 | z | flutter | trembling of leaf and petal edges |
 | w | phase | random per limb, and shared by everything that grows from it, so limbs don't move in step and nothing comes off its twig |
 
-Each plant also has a wind response (`extras.verdant.wind`): how far it bends and sways,
-as fractions of its height at wind strength 1, and how far its leaves flutter, in metres.
-Grass bends far, trees barely.
+Each plant also has a wind response (`extras.verdant.wind`):
+
+| Field | Meaning |
+|---|---|
+| `bend` | how far the top leans at wind strength 1, as a fraction of the plant's height |
+| `sway` | how far the part that swings widest moves, as a fraction of the height; a vertex moves by its sway weight times this |
+| `flutter` | how far leaf edges tremble, in metres |
+| `rate` | how fast the plant swings, 1 being the shader's own pace |
+| `limbs` | true for plants whose branches swing about a lean of the whole plant (trees and bushes) |
+
+### Sway from size
+
+For trees, bushes and palms none of this is set by hand. Wind strength 1 is a fresh breeze of
+about 10 m/s, a pressure of ½ρv² ≈ 60 N/m². While a plant is weighed, every branch also
+adds up the area it holds into the wind: 0.7 of the side of its wood, 0.5 of its fruits,
+and 0.1 of its leaf area, since leaves turn out of the wind and shelter one another.
+That force acts where the area sits, and the branch bends under it as a beam fixed at
+its foot: each stretch curves by M / (E·I), the same rule as for sagging. A branch
+carries the swing of the limb it grows from, and no branch swings further than a
+quarter of its length.
+
+So a stout oak hardly leans and only its twigs and leaves move, a birch leans a few
+centimetres, a willow's whips swing by half a metre, and thin bush stems rock as a
+whole. The trunk's deflection becomes `bend`; the widest swing becomes `sway`, and the
+sway weights are each vertex's own swing as a share of it. `rate` comes from the
+stem's natural frequency, √(k/m) / 2π with k the force per metre of deflection: at
+0.3 Hz or more the plant keeps the shader's pace, a slower stem swings slower, down to
+0.3 of it.
+
+For [palms](#palms) the trunk gives the lean and each frond its own swing. Conifers,
+grass, flowers and ferns still have a response set per kind.
 
 Parts stay joined in the wind because of two rules in the generators: a leaf, flower or
 fruit shares the phase of the stem it sits on, and it is attached at a joint of that stem,
@@ -338,8 +441,10 @@ not between two joints.
 
 [`assets/shaders/wind.wesl`](assets/shaders/wind.wesl) turns these into a world-space
 offset: the plant leans with the wind, branches swing, leaves tremble, and gusts travel
-over the ground so neighbouring plants bow one after another. The function is about forty
-lines and ports directly to other shading languages.
+over the ground so neighbouring plants bow one after another. A stem that leans also
+gets lower, so that it turns and does not stretch; for plants with `limbs` only the lean
+of the whole plant counts for that, not the swing of a branch. The function is about
+fifty lines and ports directly to other shading languages.
 
 ### Using the plants in a Bevy game
 
@@ -382,7 +487,7 @@ they also run in build scripts and asset pipelines.
 
 | Path | Contents |
 |---|---|
-| `src/plant/` | parameters, presets and the generators for each kind |
+| `src/plant/` | parameters, presets and the generators for each kind; `light.rs` is the light inside a crown |
 | `src/meshdata.rs` | mesh building blocks: tubes, leaves, cards, ellipsoids; the simplifier and mesh optimizer passes |
 | `src/texture.rs` | procedural bark, leaf, petal, blossom and fruit textures |
 | `src/export.rs` | the `.glb` writer |
@@ -409,24 +514,46 @@ The rules above come from these works:
   (1995); Runions et al., [Modeling trees with a space colonization algorithm](https://www.algorithmicbotany.org/papers/colonization.egwnp2007.pdf)
   (2007); Palubicki et al., [Self-organizing tree models for image synthesis](https://www.algorithmicbotany.org/papers/selforg.sig2009.small.pdf)
   (2009).
+- Light inside a crown: Monsi and Saeki (1953), in English as [On the factor light in
+  plant communities](https://doi.org/10.1093/aob/mci052) (2005). Growth and shedding
+  by light: Borchert and Honda, Control of development in the bifurcating branch
+  system of Tabebuia rosea (1984), and Palubicki et al. above.
+- Reaction wood and posture: Alméras and Fournier, [Biomechanical design and long-term
+  stability of trees](https://doi.org/10.1016/j.jtbi.2008.10.011) (2009).
+- Palms: Rich, [Mechanical structure of the stem of arborescent palms](https://www.journals.uchicago.edu/doi/10.1086/337626)
+  (1987); leaf counts of coconut from [the Japanese Journal of Tropical Agriculture](https://www.jstage.jst.go.jp/article/jsta1957/38/1/38_1_41/_article/-char/en);
+  dead leaves kept as a skirt from the University of Florida's notes on
+  [Washingtonia robusta](https://edis.ifas.ufl.edu/publication/ST670/pdf).
+- Wind on trees: Mayhead, Some drag coefficients for British forest trees derived from
+  wind tunnel studies (1973); Vogel, [Drag and reconfiguration of broad leaves in high
+  winds](https://doi.org/10.1093/jxb/40.8.941) (1989); Moore and Maguire, [Natural sway
+  frequencies and damping ratios of trees](https://doi.org/10.1007/s00468-003-0295-6)
+  (2004).
 
 ## Limitations
 
 - Weights are estimates from the generated shapes and typical densities, not
   measurements, and sagging is worked out once, in still air. Bark is drawn on the trunks
-  of conifers and palms only, and palm trunks don't bend under the crown.
-- The branching itself is still drawn from parameters (how many branches, at what angle,
-  how long), not grown: branches don't compete for light, shaded twigs don't die back,
-  and no branch avoids another. The models that do this (space colonisation,
-  self-organising trees) are the next step towards trees that fit their surroundings.
+  of conifers and palms only.
+- A palm frond here is lighter than a real one of its length (it is one card, weighed
+  by area), so its notional midrib is thin: in wind every frond reaches the
+  limit of a quarter of its length, and the trunk's bend under the crown is on the low
+  side. Fronds do not fold downwind in a storm, leaflets do not move on their own, and
+  the leaf bases a date palm keeps on its trunk are not drawn.
+- Where branches start is still drawn from parameters (how many, at what angle). Light
+  then decides how long each grows, which are shed and where they turn, but only the
+  plant's own shade counts: it knows nothing of its neighbours, and no branch avoids
+  another. Conifers and palms don't compete for light at all.
 - A tree has three or four orders of branches where a real one has six or more, so a
   twig here stands for a small branch with its side shoots, and is as thick as one.
-- Sagging is the bending of a finished branch under its whole weight. Real branches
-  correct their posture with reaction wood as they grow, so the sag of thick limbs is an
-  approximation; the `upward` parameter stands in for that correction.
-- How far and how fast a plant moves in wind is set per kind of plant and scaled by the
-  wood's flexibility, not derived from its size. Real sway frequency rises with trunk
-  diameter and falls with the square of the height.
+- Sagging is the bending of a finished branch under its whole weight, less what its
+  reaction wood holds. A real branch corrects its posture year by year as it grows;
+  here that is one stress for the whole plant.
+- Sway from size covers trees, bushes and palms; the other kinds keep a response set
+  per kind. The drag shares (0.1 of leaf area, 0.7 of wood) are single numbers for what in
+  nature changes with wind speed and species, a branch swings about its rest shape
+  without a steady push downwind, and the whole plant swings at one rate: every preset
+  is stout enough to keep the shader's pace, so `rate` only slows very thin, tall stems.
 - The wind is a vertex shader effect; plants don't collide with anything or react to
   characters walking through them.
 - `update_wind` writes the wind into every plant material each frame. That is fine for

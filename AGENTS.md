@@ -40,6 +40,32 @@ opened from an agent session is often never shown by macOS.
 - For a before and after pair, build and render the old code first (`git stash`), since
   both runs share one binary.
 
+## The pictures in `docs/`
+
+Render them again after a change that alters how plants look. All use seed 1 and the
+default camera unless flags say otherwise.
+
+| Picture | Flags |
+|---|---|
+| `apple`, `willow` | `--kind tree --preset apple` / `willow` |
+| `palm`, `spruce` | `--kind palm --preset coconut`, `--kind conifer --preset spruce` |
+| `berry-bush`, `tulips`, `fern` | `--kind bush --preset berry`, `--kind flower --preset tulip`, `--kind fern --preset forest` |
+| `grass-patch` | `--kind grass --preset meadow --patch` |
+| `wood-stiff`, `wood-flexible` | `--kind tree --preset apple --flexibility 0.3` / `10` |
+| `bark-none` | `--kind tree --preset oak --bark 0 --bark-top 0 --zoom 3 --look 0.12` |
+| `bark-thick` | `--kind tree --preset oak --bark 10 --zoom 3 --look 0.12` |
+| `grass-wheat`, `-cattail`, `-plume`, `-bluebells` | `--kind grass --preset 4` / `3` / `6` / `9`, each with `--zoom 2.6 --look 0.78 --wind 0.3` |
+| `light-off`, `light-on` | `--kind tree --preset birch --light 0 --shed 0` / no extra flags |
+| `posture-off`, `posture-on` | `--kind tree --preset apple --flexibility 4 --reaction 0` / `30` |
+| `tree-lods` | `--kind tree --preset 0 --seed 7 --zoom 1.25` with `--lod 0` to `3` |
+
+- The first eight stay at 1600×900. The wood, bark, grass, light and posture pictures
+  are shrunk to 800×450.
+- `tree-lods` is the middle 520 pixels of each of its four renders side by side, shrunk
+  to 1040×450.
+- Stitching needs an image library. `/usr/bin/python3` has Pillow on this machine; the
+  Homebrew Python does not.
+
 ## Rules that must not break
 
 1. **Nothing floats.** No part of a plant may come off it, in still air or wind, at any
@@ -64,20 +90,45 @@ changes how many are drawn, or in what order, changes every plant.
   its siblings.
 - A part left out of a level of detail is still grown, with the builder muted
   (`Builder::mute`), so the numbers stay in step.
-- `woody.rs` grows a plant three times from clones of the same generator. The passes
-  stay in step only because each draws the same numbers in the same order.
+- `woody.rs` grows a plant up to five times from clones of the same generator. The
+  passes stay in step only because each draws the same numbers in the same order.
+- Light changes how long a twig grows, and length used to decide how many children a
+  branch has. Whether a child exists is therefore decided on `Branch.nominal`, the
+  length before light, and a shed twig is still grown, muted. Never let a value that
+  differs between passes decide how many numbers are drawn.
 - When a new option needs a random number, draw it for every option and ignore it where
   it is not used. `Phyllotaxis` does this so that `Spiral` plants did not change.
 
 ## How woody plants are built
 
-`src/plant/woody.rs`, three passes over the same plant:
+`src/plant/woody.rs`. Each pass grows the whole plant; `Known` carries what the earlier
+passes found into the later ones.
 
-1. **Forks.** How the plant branches: for each branch, where its children leave and how
+1. **Light, twice** (skipped when `light` and `shed` are 0). The first pass records
+   where the foliage is; `light.rs` turns that into the light on every twig, which
+   sets its vigour and which twigs are shed. The second pass grows the plant with
+   those and gives the canopy the final passes bend towards.
+2. **Forks.** How the plant branches: for each branch, where its children leave and how
    much leafy twig each feeds (`Load::forks`, `Load::pipes`).
-2. **Weights.** With the final thickness known, the mass each branch carries and where
-   it pulls (`Load::mass`, `arm`, `reach`).
-3. **Final.** Branches sag under that weight and the mesh is built.
+3. **Weights.** With the final thickness known, the mass each branch carries and
+   where it pulls (`Load::mass`, `arm`, `reach`), and the area it holds into the wind
+   (`Load::drag`, `lever`). This pass also measures the widest swing of any part
+   (`Grown::swing`), which the final pass scales the sway weights by.
+4. **Final.** Branches sag under that weight, less what reaction wood holds, and the
+   mesh is built.
+
+Wind, inside those passes:
+
+- Swing is worked out in metres per joint (`Branch.sway`, `Branch.tilt`) and turned
+  into a 0 to 1 weight only when written to a vertex (`Grower::sway`), by dividing by
+  the reference swing: 1.25 × the widest found. It is clamped to the reference at
+  joints, so a leaf and its joint clamp together.
+- `build()` returns bend and sway in metres; `grow()` in `mod.rs` divides by the
+  plant's height.
+- A single trunk does not swing: its deflection is the plant's `bend`. Bush stems
+  swing themselves.
+- Muting nests (a shed twig inside a branch a level of detail leaves out); `Grower`
+  counts it in `muted`. Do not call `out.mute(false)` directly in `woody.rs`.
 
 Thickness comes from `Taper` in `src/plant/mod.rs`. Only the trunk radius at the ground
 is a parameter:
@@ -89,6 +140,12 @@ is a parameter:
 - The wood's strength is only a lower limit and rarely decides anything.
 
 Conifers (`conifer.rs`) use the same `Taper` with one fork per ring of branches.
+
+Palms (`frond.rs`) plan the crown before the trunk, because the trunk bends under it:
+fronds and coconuts are drawn into `Frond` and `Nut` lists first, in the order the
+random numbers were always drawn, then the trunk is bent and everything is built. Dead
+fronds draw their numbers last, so `dead_fronds` changes nothing else. Palms return
+bend and sway in metres, like `woody.rs`.
 
 What the measurements showed:
 
@@ -130,20 +187,34 @@ simplifier, and on wood-heavy plants it is modest (about 5% over levels 1 to 3).
   require `VERTEX_NORMALS` for the wind, or shadows stop following the plants.
 - The wind in `tests/generate.rs` (`wind_offset`) mirrors `assets/shaders/wind.wesl`.
   Change both together.
+- The shader lowers a leaning stem so that it turns and does not stretch. With sway
+  offsets of tens of centimetres that term pulled willow whips off their branches, so
+  for plants with `WindResponse::limbs` it uses the lean alone. Grass and flowers need
+  the whole offset there (seed heads came off without it), hence the per-plant switch
+  (`wind.shape.x`).
 
 ## Known gaps
 
-- **Wind response is artistic.** `WindResponse` is set per kind of plant. Deriving sway
-  frequency from trunk size (f ∝ r / H²) was tried on paper: every preset is stocky
-  enough to hit the same upper limit, so it would not tell plants apart. A real fix
-  needs amplitude derived as well, and a way to watch the animation.
-- **Branching is not grown.** No competition for light, no die-back, no avoidance. Space
-  colonisation and self-organising trees are the prior art; see Sources in the README.
-- **Sag is elastic bending under the full weight.** Real branches correct their posture
-  as they grow. `upward` stands in for that.
+- **Wind from size covers trees, bushes and palms.** Conifers, grass, flowers and ferns
+  keep a `WindResponse` set per kind (`limbs: false`, `rate: 1.0`).
+- **Palm fronds are too light.** One card at 0.6 kg/m² weighs a few kilograms, well under a real
+  frond (not measured against a source), so the notional midrib is thin and every frond's swing sits at the `FURTHEST` cap.
+  `Wood::reaction` never applied to palm fronds (they use `curvature`, not `sag`); the
+  palm default is 0 only to say so.
+- **Wind constants are judgement.** `LEAF_DRAG 0.1` was 0.5 at first and gave sways of
+  metres; `FURTHEST` caps a swing at a quarter of the branch's length. Trees with stout
+  trunks now lean by millimetres, far less than the old hand-set values. Every preset
+  comes out at `rate` 1.0; only a whip (a sixth of the radius, 1.5 × the height,
+  flexibility 10) is slower. The animation has only been checked on stills.
+- **Light is the plant's own shade.** No neighbours, no avoidance between branches, and
+  `DENSEST` caps the crown at a leaf area index of 5 because bushes otherwise came out
+  with a median light of 0.01 and shed nearly everything. Conifers and palms have no
+  light competition.
+- **Posture is one stress.** `Wood::reaction` is subtracted from the bending moment
+  once; there is no growth over years. 2 MPa removes nearly all sag from conifer
+  branches, so their sag test sets it to 0.
 - **Never checked:** the viewer panel by clicking, seeds other than 1, 7 and 23, six
   levels of detail, and `MSFT_lod` import in an engine.
-- The pictures in `docs/` predate the simplifier and the branch thickness rules.
 
 ## Commits
 

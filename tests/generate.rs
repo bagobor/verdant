@@ -238,16 +238,21 @@ fn wind_offset(
     let wave = 0.6 * (-time * 1.2).sin() + 0.4 * (-time * 1.2 * 0.67 + 1.7).sin();
     let gusty = strength * (1.0 + 0.5 * wave).max(0.0);
     let bend = weights[0] * weights[0];
-    let rock = 1.0 + 0.18 * (time * 1.3).sin();
+    let rate = plant.wind.rate;
+    let rock = 1.0 + 0.18 * (time * 1.3 * rate).sin();
     let mut offset = mul(dir, gusty * rock * plant.wind.bend * height * bend);
+    let lean = offset;
     let phase = weights[3] * TAU;
     let sway = weights[1] * plant.wind.sway * height * gusty;
-    offset = add(offset, mul(dir, sway * 0.7 * (time * 1.9 + phase).sin()));
     offset = add(
         offset,
-        mul(side, sway * 0.5 * (time * 1.4 + phase * 1.7).sin()),
+        mul(dir, sway * 0.7 * (time * 1.9 * rate + phase).sin()),
     );
-    offset[1] += sway * 0.3 * (time * 2.3 + phase * 0.6).sin();
+    offset = add(
+        offset,
+        mul(side, sway * 0.5 * (time * 1.4 * rate + phase * 1.7).sin()),
+    );
+    offset[1] += sway * 0.3 * (time * 2.3 * rate + phase * 0.6).sin();
     let flutter = weights[2] * plant.wind.flutter * gusty.min(3.0);
     let jitter = dot(position, [9.0, 13.0, 7.0]);
     offset = add(
@@ -262,7 +267,8 @@ fn wind_offset(
         ),
     );
     let h = (weights[0] * height).max(0.0001);
-    let d = offset[0].hypot(offset[2]).min(h * 0.95);
+    let over = if plant.wind.limbs { lean } else { offset };
+    let d = over[0].hypot(over[2]).min(h * 0.95);
     offset[1] -= h - (h * h - d * d).sqrt();
     offset
 }
@@ -582,6 +588,12 @@ fn conifer_branches_and_palm_fronds_sag_too() {
         match &mut spec.params {
             PlantParams::Conifer(p) => p.wood.flexibility = flexibility,
             PlantParams::Palm(p) => p.wood.flexibility = flexibility,
+            _ => unreachable!(),
+        }
+        // Without posture control, which keeps most of these from sagging at all.
+        match &mut spec.params {
+            PlantParams::Conifer(p) => p.wood.reaction = 0.0,
+            PlantParams::Palm(p) => p.wood.reaction = 0.0,
             _ => unreachable!(),
         }
         mean_height(part(&generate(&spec), part_name))
@@ -1040,4 +1052,224 @@ fn trunks_stand_well_below_their_buckling_height() {
             );
         }
     }
+}
+
+/// A tree preset with its parameters changed.
+fn grown(preset: usize, change: impl FnOnce(&mut verdant::plant::WoodyParams)) -> Plant {
+    let mut spec = PlantSpec::preset(PlantKind::Tree, preset, 7);
+    let PlantParams::Tree(params) = &mut spec.params else {
+        panic!("tree presets hold tree parameters");
+    };
+    change(params);
+    generate(&spec)
+}
+
+#[test]
+fn twigs_left_in_the_dark_are_shed() {
+    // The birch is the densest crown of the presets.
+    let leaves = |plant: &Plant| part(plant, "leaves").triangle_count();
+    let kept = grown(1, |p| p.shed = 0.0);
+    let usual = grown(1, |_| {});
+    let greedy = grown(1, |p| p.shed = 0.4);
+    assert!(
+        leaves(&greedy) < leaves(&usual) && leaves(&usual) < leaves(&kept),
+        "{} / {} / {} leaf triangles",
+        leaves(&kept),
+        leaves(&usual),
+        leaves(&greedy)
+    );
+    // However much light it asks for, a plant keeps most of its twigs.
+    assert!(leaves(&greedy) * 2 > leaves(&kept));
+    // What is shed leaves nothing behind in the air.
+    assert!(floating_parts(&greedy, 2.5, 1.7).is_empty());
+
+    // Competition moves the branches without shedding any.
+    let even = grown(0, |p| (p.light, p.shed) = (0.0, 0.0));
+    let lit = grown(0, |p| p.shed = 0.0);
+    assert!(!same(&even, &lit));
+    assert!(leaves(&lit) * 10 > leaves(&even) * 9);
+}
+
+#[test]
+fn files_from_before_light_and_posture_grow_what_they_did() {
+    // A parameter file written before these were added holds none of them.
+    let spec = PlantSpec::preset(PlantKind::Tree, 0, 7);
+    let mut json: serde_json::Value = serde_json::from_str(&spec.to_json()).unwrap();
+    let params = json["params"]["Tree"].as_object_mut().unwrap();
+    assert!(params.remove("light").is_some() && params.remove("shed").is_some());
+    assert!(
+        params["wood"]
+            .as_object_mut()
+            .unwrap()
+            .remove("reaction")
+            .is_some()
+    );
+    let old = PlantSpec::from_json(&json.to_string()).unwrap();
+    let PlantParams::Tree(p) = &old.params else {
+        panic!("a tree")
+    };
+    assert_eq!((p.light, p.shed, p.wood.reaction), (0.0, 0.0, 0.0));
+}
+
+#[test]
+fn branches_hold_themselves_up_against_their_load() {
+    // The apple tree carries fruit on thin twigs; limp wood shows what that does.
+    let apple = |reaction: f32| {
+        let plant = tree(2, |w| (w.flexibility, w.reaction) = (4.0, reaction));
+        mean_height(part(&plant, "leaves"))
+    };
+    let (dead, usual, strong) = (apple(0.0), apple(2.0), apple(30.0));
+    assert!(
+        dead < usual - 0.03 && usual < strong - 0.01,
+        "leaves at {dead} m, {usual} m and {strong} m"
+    );
+}
+
+#[test]
+fn wind_moves_a_plant_by_its_size() {
+    // How far the twigs swing and the top leans, metres, in wind of strength 1.
+    let moves = |plant: &Plant| {
+        (
+            plant.wind.sway * plant.height,
+            plant.wind.bend * plant.height,
+        )
+    };
+    let oak = grown(0, |_| {});
+    assert!(oak.wind.limbs);
+    let (sway, lean) = moves(&oak);
+    assert!((0.02..1.0).contains(&sway), "twigs swing {sway} m");
+    assert!((0.0002..0.05).contains(&lean), "the top leans {lean} m");
+    // A stout trunk does not swing on its own; its twigs do.
+    let bark = part(&oak, "bark");
+    let top = bark.wind.iter().map(|w| w[1]).fold(0.0f32, f32::max);
+    assert!(top > 0.1, "{top}");
+    for (p, w) in bark.positions.iter().zip(&bark.wind) {
+        assert!(p[1] > 1.0 || w[1] == 0.0, "the trunk swings at {p:?}");
+    }
+    // It follows the wind: its own frequency is far above the wind's.
+    assert_eq!(oak.wind.rate, 1.0);
+
+    // The same tree on a trunk a third as thick leans much further.
+    let slender = grown(0, |p| p.trunk_radius /= 3.0);
+    assert!(
+        moves(&slender).1 > lean * 10.0,
+        "{} m and {lean} m",
+        moves(&slender).1
+    );
+    // A tall whip of limp wood is too slow to follow the wind.
+    let whip = grown(0, |p| {
+        p.trunk_radius /= 6.0;
+        p.height *= 1.5;
+        p.wood.flexibility = 10.0;
+    });
+    assert!(whip.wind.rate < 0.9, "{}", whip.wind.rate);
+    // Stiffer wood moves less.
+    let stiff = moves(&grown(0, |p| p.wood.flexibility = 0.2));
+    let limp = moves(&grown(0, |p| p.wood.flexibility = 3.0));
+    assert!(stiff.0 < limp.0 && stiff.1 < limp.1, "{stiff:?} {limp:?}");
+    // A bare plant gives the wind little to hold: it moves less than one in leaf.
+    let bare = moves(&grown(0, |p| p.leaves = false));
+    assert!(bare.1 < lean, "{} m and {lean} m", bare.1);
+}
+
+/// A palm preset with its parameters changed.
+fn palm(preset: usize, change: impl FnOnce(&mut verdant::plant::PalmParams)) -> Plant {
+    let mut spec = PlantSpec::preset(PlantKind::Palm, preset, 7);
+    let PlantParams::Palm(params) = &mut spec.params else {
+        panic!("palm presets hold palm parameters");
+    };
+    change(params);
+    generate(&spec)
+}
+
+#[test]
+fn palms_bend_and_swing_by_their_size() {
+    let lean = |plant: &Plant| plant.wind.bend * plant.height;
+    // How far the top of the trunk stands out from its foot, m.
+    let out = |plant: &Plant| {
+        let top = part(plant, "bark")
+            .positions
+            .iter()
+            .fold([0.0f32; 3], |a, p| if p[1] > a[1] { *p } else { a });
+        top[0].hypot(top[2])
+    };
+    let coconut = palm(0, |_| {});
+    assert!(coconut.wind.limbs);
+    assert!(
+        (0.005..0.5).contains(&lean(&coconut)),
+        "the top leans {} m",
+        lean(&coconut)
+    );
+    // The trunk does not swing; the fronds do, from nothing where they join it.
+    assert!(part(&coconut, "bark").wind.iter().all(|w| w[1] == 0.0));
+    let fronds = part(&coconut, "fronds");
+    let (least, most) = fronds
+        .wind
+        .iter()
+        .fold((1.0f32, 0.0f32), |(a, b), w| (a.min(w[1]), b.max(w[1])));
+    assert!(
+        least == 0.0 && (0.2..=1.0).contains(&most),
+        "{least} {most}"
+    );
+
+    // In wind: a thinner trunk leans further, stiffer wood and a smaller crown less.
+    let slender = palm(0, |p| p.trunk_radius *= 0.6);
+    let stiff = palm(0, |p| p.wood.flexibility = 0.5);
+    let sparse = palm(0, |p| {
+        p.fronds = 6;
+        p.coconuts = 0;
+    });
+    assert!(lean(&slender) > lean(&coconut) * 2.0);
+    assert!(lean(&stiff) < lean(&coconut) * 0.5);
+    assert!(lean(&sparse) < lean(&coconut));
+
+    // In still air: a leaning trunk bends further over under its crown, a straight one
+    // carries it without bending.
+    let limp = palm(0, |p| p.wood.flexibility = 10.0);
+    assert!(
+        out(&limp) > out(&coconut) + 0.05 && out(&coconut) > out(&stiff),
+        "{} {} {}",
+        out(&stiff),
+        out(&coconut),
+        out(&limp)
+    );
+    let heavy = palm(0, |p| p.coconuts = 40);
+    assert!(out(&heavy) > out(&coconut));
+    let straight = palm(0, |p| {
+        p.trunk_curve = 0.0;
+        p.wood.flexibility = 10.0;
+    });
+    assert!(out(&straight) < 1e-4, "{}", out(&straight));
+}
+
+#[test]
+fn palm_fronds_show_every_age() {
+    let has = |plant: &Plant, name: &str| plant.parts.iter().any(|p| p.name == name);
+    let highest = |plant: &Plant, name: &str| {
+        part(plant, name)
+            .positions
+            .iter()
+            .map(|p| p[1])
+            .fold(f32::MIN, f32::max)
+    };
+    // A coconut palm drops its dead leaves: it has green and yellowing fronds only.
+    let coconut = palm(0, |_| {});
+    assert!(has(&coconut, "fronds") && has(&coconut, "old fronds"));
+    assert!(!has(&coconut, "dead fronds"));
+    // The youngest frond is a spear standing straight up out of the crown, and the
+    // yellowing ones hang lowest.
+    let trunk_top = highest(&coconut, "bark");
+    assert!(highest(&coconut, "fronds") > trunk_top + 1.5);
+    assert!(mean_height(part(&coconut, "old fronds")) < mean_height(part(&coconut, "fronds")));
+    // A date palm keeps a skirt of dead ones below the crown.
+    let date = palm(1, |_| {});
+    assert!(has(&date, "dead fronds"));
+    assert!(mean_height(part(&date, "dead fronds")) < mean_height(part(&date, "old fronds")));
+    // Asking for them adds them to the same palm.
+    let skirted = palm(0, |p| p.dead_fronds = 8);
+    assert!(has(&skirted, "dead fronds"));
+    assert_eq!(
+        part(&skirted, "fronds").triangle_count(),
+        part(&coconut, "fronds").triangle_count()
+    );
 }

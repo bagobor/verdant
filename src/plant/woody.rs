@@ -8,6 +8,7 @@ use bevy::math::{Quat, Vec2, Vec3};
 use super::{
     Builder, FLOWER_KG_PER_M2, FRUIT_KG_PER_M3, GRAVITY, LEAF_KG_PER_M2, MaterialSpec, Taper,
     WindResponse, WoodyParams, add_bark, bark_material, detailed, leaf_material,
+    light::{Canopy, Foliage},
 };
 use crate::{
     meshdata::{Leaf, TubePoint, Wind, perpendicular},
@@ -34,10 +35,82 @@ struct Load {
     /// Where along the branch (0 at the foot, 1 at the tip) its child branches leave it,
     /// and the `pipes` of each.
     forks: Vec<(f32, f32)>,
+    /// What the wind gets hold of: the area of everything carried, each part times its
+    /// drag coefficient, m².
+    drag: f32,
+    /// Distance from the foot of the branch to where the wind pushes on all that.
+    lever: f32,
 }
 
 /// The part of a twig, from its foot, that carries no leaves.
 const TWIG_BARE: f32 = 0.25;
+/// Share of a leaf card that is leaf: the rest of it is see-through.
+const LEAF_COVER: f32 = 0.6;
+/// How far a branch in half shade turns towards the light with every joint.
+const PHOTOTROPISM: f32 = 1.0;
+/// The shortest and the longest a branch grows for the light it gets, next to one that
+/// gets as much as its siblings.
+const VIGOUR: (f32, f32) = (0.6, 1.2);
+/// The largest share of its twigs a plant sheds for want of light.
+const MOST_SHED: f32 = 0.4;
+
+/// The push of a fresh breeze (wind of strength 1, about 10 m/s) on what stands square
+/// to it: ½ ρ v² with air at 1.2 kg/m³, N/m².
+pub(crate) const WIND_PRESSURE: f32 = 60.0;
+/// Drag coefficient of leaves and petals, on their area. A flat plate alone has more
+/// than 1. Leaves turn, fold and stream out of the wind (Vogel), and stand behind one
+/// another: a whole crown has about 0.3 on its outline at this speed (Mayhead), with
+/// several layers of leaf behind every part of that outline.
+pub(crate) const LEAF_DRAG: f32 = 0.1;
+/// Drag coefficient of wood, on length × thickness: a cylinder, at all angles to the wind.
+pub(crate) const WOOD_DRAG: f32 = 0.7;
+/// Drag coefficient of a fruit, on its outline: a sphere.
+pub(crate) const FRUIT_DRAG: f32 = 0.5;
+/// The furthest the wind turns a branch out of its place, radians.
+pub(crate) const FURTHEST: f32 = 0.25;
+/// How far the tip of a leaf swings on its stalk, as a share of its length.
+const LEAF_SWING: f32 = 0.15;
+/// How fast the wind itself rises and falls where plants stand, Hz. A plant whose own
+/// frequency is higher follows the wind; one that is slower swings at its own pace.
+pub(crate) const WIND_HZ: f32 = 0.3;
+
+/// What is known about the plant from earlier passes over it.
+struct Known<'a> {
+    /// The loads of all branches, in the order they are grown. With them, branches sag
+    /// and thicken under what they carry and give way to the wind.
+    plan: Option<Vec<Load>>,
+    /// The shade in the crown: branches turn towards the light.
+    canopy: Option<&'a Canopy>,
+    /// What becomes of each branch, in the order they are grown.
+    fates: Option<&'a [Fate]>,
+    /// The furthest any part of the plant swings in wind of strength 1, metres. The
+    /// sway weights of the mesh are shares of it. Infinite while it is being found out.
+    swing: f32,
+}
+
+/// What the light a branch gets makes of it.
+#[derive(Clone, Copy)]
+struct Fate {
+    /// Its length, next to what it would be without competition for light.
+    vigour: f32,
+    /// The branch died for want of light and fell off.
+    shed: bool,
+}
+
+/// What one pass over the plant found out.
+struct Grown {
+    loads: Vec<Load>,
+    /// The foliage of every twig, shed or not.
+    foliage: Vec<Foliage>,
+    /// For every branch, the branch it grows from; the stems have none.
+    parents: Vec<Option<usize>>,
+    /// The furthest any part swings in wind of strength 1, metres.
+    swing: f32,
+    /// How far the wind pushes the tops of the stems over, metres, on average.
+    lean: f32,
+    /// The lowest frequency at which a stem swings by itself, Hz.
+    hz: f32,
+}
 
 /// A weight and the sum of weight × position, from which the centre of mass follows.
 #[derive(Clone, Copy, Default)]
@@ -63,11 +136,17 @@ struct Grower<'a> {
     crown_centre: Vec3,
     /// Bark texture repeats per metre along a branch.
     bark_v: f32,
-    /// The loads of all branches, in the order they are grown, from an earlier pass
-    /// over the same plant. With them, branches sag and thicken under what they carry.
-    plan: Option<Vec<Load>>,
+    known: Known<'a>,
     /// The loads measured in this pass.
     loads: Vec<Load>,
+    foliage: Vec<Foliage>,
+    /// The furthest any part swings, metres.
+    swing: f32,
+    /// How far the top of each stem is pushed over, metres, and how fast it swings, Hz.
+    stems: Vec<(f32, f32)>,
+    parents: Vec<Option<usize>>,
+    /// How many of the branches being grown right now are left out of the plant.
+    muted: u32,
 }
 
 struct Branch {
@@ -80,10 +159,18 @@ struct Branch {
     /// it grows from.
     max_radius: f32,
     level: u32,
+    /// How far the place it grows from swings in wind of strength 1, metres.
     sway: f32,
+    /// How far that place turns, radians.
+    tilt: f32,
     /// Wind phase, shared by everything that grows from the same limb.
     phase: f32,
     v_start: f32,
+    /// The branch this one grows from.
+    parent: Option<usize>,
+    /// The length it would have if no branch answered to light. Which branches there
+    /// are is decided by it, so that every pass grows the same ones.
+    nominal: f32,
 }
 
 pub(crate) fn build(
@@ -93,35 +180,69 @@ pub(crate) fn build(
     rng: &mut Rng,
     out: &mut Builder,
 ) -> WindResponse {
-    // Grow the plant three times from the same random numbers: once to see how it
-    // forks, which decides how thick every branch is; once more to weigh every branch
-    // with what it carries; and a last time with the branches answering to that weight.
-    let mut plan = None;
-    for _ in 0..2 {
-        plan = Some(pass(
-            p,
-            detail,
-            seed,
-            &mut rng.clone(),
-            &mut Builder::default(),
-            plan,
-        ));
+    // Light first. Grow the plant once to see where its foliage would be and how it
+    // shades itself; branches then grow by the light they get and turn towards it.
+    // Grow it again that way to see which twigs are still left in the dark: those are
+    // shed. Every pass draws the same random numbers, so it is the same plant each time.
+    let throwaway = |known: Known| {
+        let mut scrap = Builder::default();
+        scrap.mute(true);
+        pass(p, detail, seed, &mut rng.clone(), &mut scrap, known, 1)
+    };
+    let mut canopy = None;
+    let mut fates = None;
+    if p.light > 0.0 || p.shed > 0.0 {
+        let first = throwaway(Known {
+            plan: None,
+            canopy: None,
+            fates: None,
+            swing: f32::INFINITY,
+        });
+        let shade = Canopy::new(&first.foliage, |_| false);
+        let mut decided = vigour(p, &first, &shade);
+        let second = throwaway(Known {
+            plan: None,
+            canopy: Some(&shade),
+            fates: Some(&decided),
+            swing: f32::INFINITY,
+        });
+        shed(p, &second, &mut decided);
+        canopy = Some(shade);
+        fates = Some(decided);
     }
-    pass(p, detail, seed, rng, out, plan);
+    let known = |plan: Option<Vec<Load>>, swing: f32| Known {
+        plan,
+        canopy: canopy.as_ref(),
+        fates: fates.as_deref(),
+        swing,
+    };
 
-    let give = p.wood.wind_scale();
-    if p.stems > 1 {
-        WindResponse {
-            bend: 0.1 * give,
-            sway: 0.07 * give,
-            flutter: 0.008,
-        }
-    } else {
-        WindResponse {
-            bend: 0.035 * give,
-            sway: 0.03 * give,
-            flutter: 0.012,
-        }
+    // Then weight. Grow the plant three more times: once to see how it forks, which
+    // decides how thick every branch is; once more to weigh every branch with what it
+    // carries, and to see how far the wind moves it; and a last time with the branches
+    // answering to that weight.
+    let forks = throwaway(known(None, f32::INFINITY));
+    let weighed = throwaway(known(Some(forks.loads), f32::INFINITY));
+    // Sway weights are shares of the widest swing; a little room is left, since the
+    // branches of the last pass hang a little differently.
+    let swing = (weighed.swing * 1.25).max(1e-4);
+    let grown = pass(
+        p,
+        detail,
+        seed,
+        rng,
+        out,
+        known(Some(weighed.loads), swing),
+        0,
+    );
+
+    // In metres here; `grow` turns both into shares of the plant's height.
+    WindResponse {
+        bend: grown.lean,
+        sway: swing,
+        flutter: if p.stems > 1 { 0.008 } else { 0.012 },
+        rate: (grown.hz / WIND_HZ).clamp(0.3, 1.0),
+        limbs: true,
     }
 }
 
@@ -131,8 +252,9 @@ fn pass(
     seed: u32,
     rng: &mut Rng,
     out: &mut Builder,
-    plan: Option<Vec<Load>>,
-) -> Vec<Load> {
+    known: Known,
+    muted: u32,
+) -> Grown {
     let stems = p.stems.max(1);
     let bushy = stems > 1;
     let crown_centre = Vec3::Y
@@ -150,8 +272,13 @@ fn pass(
         crown_centre,
         // One tile of bark is about as tall as the trunk is around.
         bark_v: 1.0 / (TAU * p.trunk_radius).max(0.05),
-        plan,
+        known,
         loads: Vec::new(),
+        foliage: Vec::new(),
+        swing: 0.0,
+        stems: Vec::new(),
+        parents: Vec::new(),
+        muted,
     };
     for s in 0..stems {
         let mut r = rng.fork();
@@ -182,21 +309,47 @@ fn pass(
             max_radius: f32::INFINITY,
             level: 0,
             sway: 0.0,
+            tilt: 0.0,
             phase: r.f32(),
             v_start: 0.0,
+            parent: None,
+            nominal: length,
         };
         grower.grow(&branch, &mut r);
     }
-    grower.loads
+    let count = grower.stems.len().max(1) as f32;
+    Grown {
+        loads: grower.loads,
+        foliage: grower.foliage,
+        parents: grower.parents,
+        swing: grower.swing,
+        lean: grower.stems.iter().map(|s| s.0).sum::<f32>() / count,
+        hz: grower
+            .stems
+            .iter()
+            .map(|s| s.1)
+            .fold(f32::INFINITY, f32::min),
+    }
 }
 
 impl Grower<'_> {
-    /// Grows a branch and everything on it, and returns what it all weighs.
-    fn grow(&mut self, b: &Branch, r: &mut Rng) -> Weight {
+    /// The sway weight of a part that swings `metres` far in wind of strength 1.
+    fn sway(&self, metres: f32) -> f32 {
+        (metres / self.known.swing.max(1e-6)).clamp(0.0, 1.0)
+    }
+
+    /// Grows a branch and everything on it, and returns what it all weighs and what
+    /// the wind gets hold of: drag area in place of weight.
+    fn grow(&mut self, b: &Branch, r: &mut Rng) -> (Weight, Weight) {
         let p = self.p;
         let index = self.loads.len();
         self.loads.push(Load::default());
-        let load = self.plan.as_ref().and_then(|plan| plan.get(index).cloned());
+        self.parents.push(b.parent);
+        let load = self
+            .known
+            .plan
+            .as_ref()
+            .and_then(|plan| plan.get(index).cloned());
         // Strength: the bending stress at the foot of a round branch is 4M / (π r³).
         // The branch is at least thick enough to keep that below what the wood
         // withstands.
@@ -250,15 +403,10 @@ impl Grower<'_> {
                 // Root flare.
                 radius *= 1.0 + 0.7 * (-t * 14.0).exp();
             }
-            let sway = if b.level == 0 {
-                if bushy { 0.2 * t * t } else { 0.0 }
-            } else {
-                b.sway + (0.5 - 0.1 * b.level as f32).max(0.15) * t
-            };
             path.push(TubePoint {
                 pos,
                 radius,
-                sway: sway.min(1.0),
+                sway: 0.0,
             });
             dirs.push(dir);
             wood.push(radius);
@@ -274,7 +422,12 @@ impl Grower<'_> {
                 };
                 Vec3::Y * p.upward * (0.22 + 0.1 * b.level as f32) * weep
             };
-            dir = (dir + wander + tropism).normalize_or(dir);
+            // Towards the light: away from the shade of the rest of the crown.
+            let light = match self.known.canopy {
+                Some(canopy) if b.level > 0 => canopy.brighter(pos) * p.light * PHOTOTROPISM,
+                _ => Vec3::ZERO,
+            };
+            dir = (dir + wander + tropism + light).normalize_or(dir);
             // Sag: the weight further out bends the branch down. The curvature of a
             // beam is M / (E I), with I = π r⁴ / 4 for a round one; a branch that
             // already hangs straight down is not bent any further.
@@ -293,15 +446,70 @@ impl Grower<'_> {
         let around = (b.radius / p.trunk_radius.max(1e-4) * 3.0)
             .round()
             .clamp(1.0, 3.0);
+        // Wind: what the branch carries is pushed sideways with a force that bends the
+        // branch as a beam fixed at its foot. The bending moment falls off towards
+        // where the force acts; the curvature it causes, M / (E I), adds up to a turn,
+        // and the turn to a deflection. That deflection, on top of what the place the
+        // branch grows from does, is how far each joint swings.
+        let mut swing = vec![b.sway; segments as usize + 1];
+        let mut tilts = vec![b.tilt; segments as usize + 1];
+        if let Some(load) = &load {
+            let force = WIND_PRESSURE * load.drag;
+            let (mut turn, mut moved) = (0.0f32, 0.0f32);
+            // What the force does to the place it acts on, and so how stiff the branch is.
+            let mut given = 0.0f32;
+            for i in 0..segments as usize {
+                let s = (i as f32 + 0.5) * step;
+                let moment = force * (load.lever - s).max(0.0);
+                let bent = p.wood.curvature(moment, (wood[i] + wood[i + 1]) * 0.5) * step;
+                moved += (turn + bent * 0.5) * step;
+                turn += bent;
+                let along = (i + 1) as f32 * step;
+                // Beam theory holds for small turns. A branch that is turned far lies
+                // along the wind and is not pushed much further: no more than `FURTHEST`.
+                let far = FURTHEST * along;
+                swing[i + 1] = b.sway + far * ((b.tilt * along + moved) / far).tanh();
+                tilts[i + 1] = FURTHEST * ((b.tilt + turn) / FURTHEST).tanh();
+                if along <= load.lever + step * 0.5 {
+                    given = moved;
+                }
+            }
+            if b.level == 0 {
+                // Its own frequency: that of the load on a spring as stiff as the stem.
+                let stiffness = force / given.max(1e-9);
+                let hz = (stiffness / load.mass.max(1e-6)).sqrt() / TAU;
+                self.stems.push((swing[segments as usize], hz));
+                if !bushy {
+                    // A single trunk does not swing against itself: the whole tree
+                    // leans with it, which is the bend of the plant.
+                    swing.fill(0.0);
+                    tilts.fill(0.0);
+                }
+            }
+        }
+        for (point, metres) in path.iter_mut().zip(&mut swing) {
+            self.swing = self.swing.max(*metres);
+            // Nothing swings further than the scale of the sway weights reaches. Cut
+            // off here, at the joints, so that whatever grows between two joints gets
+            // the same share as the wood it sits on.
+            *metres = metres.min(self.known.swing);
+            point.sway = self.sway(*metres);
+        }
         // Bark goes on top of the wood: thick near the ground, thin towards the top.
         let rough = add_bark(&p.wood, &mut path, p.height);
         let mut weight = Weight::default();
+        let mut drag = Weight::default();
         for pair in path.windows(2) {
             let (a, c) = (pair[0], pair[1]);
+            let length = (c.pos - a.pos).length();
             let volume = std::f32::consts::FRAC_PI_3
-                * (c.pos - a.pos).length()
+                * length
                 * (a.radius * a.radius + a.radius * c.radius + c.radius * c.radius);
             weight.add(volume * p.wood.density, (a.pos + c.pos) * 0.5);
+            drag.add(
+                length * (a.radius + c.radius) * WOOD_DRAG,
+                (a.pos + c.pos) * 0.5,
+            );
         }
         self.out
             .part("bark", || bark_material(p.bark, p.bark_color, self.seed))
@@ -314,6 +522,8 @@ impl Grower<'_> {
                 b.v_start,
             );
 
+        // Where the branch is at `t`, where it points, how thick its wood is, and how
+        // far it swings there, metres.
         let at = |t: f32| -> (Vec3, Vec3, f32, f32) {
             let f = t.clamp(0.0, 1.0) * segments as f32;
             let f = if last_level { f.round() } else { f };
@@ -323,17 +533,32 @@ impl Grower<'_> {
                 path[i].pos.lerp(path[i + 1].pos, k),
                 dirs[i].lerp(dirs[i + 1], k).normalize_or(b.dir),
                 wood[i] + (wood[i + 1] - wood[i]) * k,
-                path[i].sway + (path[i + 1].sway - path[i].sway) * k,
+                swing[i] + (swing[i + 1] - swing[i]) * k,
             )
         };
 
         if last_level {
-            weight.merge(self.foliage(b, &at, r));
+            // What the twig holds up to the light, whether or not the plant is in leaf.
+            let area = self.leaf_nodes(b) as f32
+                * p.leaf_size
+                * p.leaf_size
+                * leaf_card_aspect(p.leaf_shape, p.leaf_spray)
+                * LEAF_COVER;
+            for t in [0.4, 0.7, 1.0] {
+                self.foliage.push(Foliage {
+                    pos: at(t).0,
+                    area: area / 3.0,
+                    twig: index,
+                });
+            }
+            let (leaves, catch) = self.foliage(b, &at, r);
+            weight.merge(leaves);
+            drag.merge(catch);
             self.loads[index] = Load {
                 pipes: b.length,
-                ..load_of(weight, b.start)
+                ..load_of(weight, drag, b.start)
             };
-            return weight;
+            return (weight, drag);
         }
 
         // Child branches.
@@ -370,15 +595,26 @@ impl Grower<'_> {
             let round = 0.5 + 0.5 * (std::f32::consts::PI * tn.powf(0.8)).sin();
             let cone = 1.0 - 0.72 * tn;
             let profile = round + (cone - round) * p.crown_taper.clamp(0.0, 1.0);
-            let length = b.length * p.branch_length * profile * cr.range(0.8, 1.15);
-            if length < 0.02 {
+            let grown = p.branch_length * profile * cr.range(0.8, 1.15);
+            let nominal = b.nominal * grown;
+            if nominal < 0.02 {
                 continue;
             }
+            let length = b.length * grown;
+            let child_index = self.loads.len();
+            let fate = self
+                .known
+                .fates
+                .and_then(|fates| fates.get(child_index).copied());
+            let shed = fate.is_some_and(|fate| fate.shed);
+            // A branch in good light grows longer than its siblings in the shade.
+            let length = length * fate.map_or(1.0, |fate| fate.vigour);
             let child = Branch {
                 start: pos,
                 dir,
                 length,
                 radius: match &taper {
+                    _ if shed => 0.0,
                     Some(taper) => foot * taper.child(forks.len()),
                     None => (radius * 0.62).min(foot * 0.55),
                 }
@@ -386,30 +622,52 @@ impl Grower<'_> {
                 max_radius: radius * 0.9,
                 level: b.level + 1,
                 sway,
+                tilt: {
+                    let f = (t.clamp(0.0, 1.0) * segments as f32).min(segments as f32 - 0.001);
+                    let i = f as usize;
+                    tilts[i] + (tilts[i + 1] - tilts[i]) * (f - i as f32)
+                },
                 // A limb gets its own rhythm only where it leaves a part that doesn't sway;
                 // anything else would tear it off its parent.
-                phase: if sway > 0.0 { b.phase } else { cr.f32() },
+                phase: if b.level > 0 || bushy {
+                    b.phase
+                } else {
+                    cr.f32()
+                },
                 v_start: cr.f32(),
+                parent: Some(index),
+                nominal,
             };
             // A lower level of detail leaves out some twigs with all they carry.
             let bare = !p.leaves && !p.flowers;
-            let muted = child.level >= p.levels && !self.out.keeps_twig(bare);
+            let left_out = child.level >= p.levels && !self.out.keeps_twig(bare);
+            // A branch that is left out or was shed is still grown, so that the random
+            // numbers stay the same, but nothing of it is built.
+            let muted = left_out || shed;
             if muted {
+                self.muted += 1;
                 self.out.mute(true);
             }
-            let child_index = self.loads.len();
-            weight.merge(self.grow(&child, &mut cr));
-            forks.push((t, self.loads[child_index].pipes));
+            let carried = self.grow(&child, &mut cr);
             if muted {
-                self.out.mute(false);
+                self.muted -= 1;
+                if self.muted == 0 {
+                    self.out.mute(false);
+                }
+            }
+            // What was shed weighs nothing and takes no share of the wood.
+            if !shed {
+                weight.merge(carried.0);
+                drag.merge(carried.1);
+                forks.push((t, self.loads[child_index].pipes));
             }
         }
         self.loads[index] = Load {
             pipes: forks.iter().map(|f| f.1).sum(),
             forks,
-            ..load_of(weight, b.start)
+            ..load_of(weight, drag, b.start)
         };
-        weight
+        (weight, drag)
     }
 
     /// How many places along a twig carry leaves, blossoms and fruits.
@@ -423,9 +681,10 @@ impl Grower<'_> {
         b: &Branch,
         at: &dyn Fn(f32) -> (Vec3, Vec3, f32, f32),
         r: &mut Rng,
-    ) -> Weight {
+    ) -> (Weight, Weight) {
         let p = self.p;
         let mut weight = Weight::default();
+        let mut drag = Weight::default();
         let leaf_aspect = leaf_card_aspect(p.leaf_shape, p.leaf_spray);
         let nodes = self.leaf_nodes(b);
         let segments = detailed(2.0, self.detail, 1);
@@ -443,7 +702,8 @@ impl Grower<'_> {
                 }
                 TWIG_BARE + (1.0 - TWIG_BARE) * (slot as f32 + shift) / nodes as f32
             };
-            let (pos, twig, _, sway) = at(t);
+            let (pos, twig, _, swing) = at(t);
+            let sway = self.sway(swing);
             let phase = b.phase;
             let (spin, base) = turn_base(twig, 0.0, level);
             let azimuth = spin + turn + r.signed() * if level { 0.25 } else { 0.5 };
@@ -464,6 +724,12 @@ impl Grower<'_> {
                     length * length * leaf_aspect * LEAF_KG_PER_M2,
                     pos + dir * length * 0.5,
                 );
+                drag.add(
+                    length * length * leaf_aspect * LEAF_COVER * LEAF_DRAG,
+                    pos + dir * length * 0.5,
+                );
+                self.swing = self.swing.max(swing + LEAF_SWING * length);
+                let tip = self.sway(swing + LEAF_SWING * length);
                 let facing = (Vec3::Y * 0.8 + outward * 0.6 + r.unit_vec3() * 0.35).normalize();
                 self.out
                     .part("leaves", || {
@@ -479,7 +745,7 @@ impl Grower<'_> {
                         fold: 0.0,
                         segments,
                         wind: Wind::new(sway, 0.8, phase),
-                        sway_gain: 0.08,
+                        sway_gain: tip - sway,
                         puff: Some((self.crown_centre, 0.65)),
                         floor: Some(0.02),
                         ..Leaf::default()
@@ -498,6 +764,7 @@ impl Grower<'_> {
                     (slide - facing * slide.dot(facing)).normalize_or(perpendicular(facing));
                 let centre = pos + slide * size * r.range(0.0, 0.3);
                 weight.add(size * size * FLOWER_KG_PER_M2, centre);
+                drag.add(size * size * LEAF_COVER * LEAF_DRAG, centre);
                 self.out
                     .part("flowers", || MaterialSpec {
                         texture: TextureSpec::Blossom {
@@ -544,6 +811,10 @@ impl Grower<'_> {
                             * FRUIT_KG_PER_M3,
                         hang + jitter,
                     );
+                    drag.add(
+                        std::f32::consts::FRAC_PI_4 * size * size * FRUIT_DRAG,
+                        hang + jitter,
+                    );
                     if !self.out.keeps_whole() {
                         continue;
                     }
@@ -588,7 +859,7 @@ impl Grower<'_> {
                 }
             }
         }
-        weight
+        (weight, drag)
     }
 }
 
@@ -604,8 +875,9 @@ fn turn_base(parent: Vec3, spin: f32, level: bool) -> (f32, Vec3) {
     }
 }
 
-/// The load a branch that starts at `foot` carries, from the weight on it.
-fn load_of(weight: Weight, foot: Vec3) -> Load {
+/// The load a branch that starts at `foot` carries, from the weight on it and from what
+/// the wind gets hold of.
+fn load_of(weight: Weight, drag: Weight, foot: Vec3) -> Load {
     if weight.0 <= 0.0 {
         return Load::default();
     }
@@ -614,6 +886,109 @@ fn load_of(weight: Weight, foot: Vec3) -> Load {
         mass: weight.0,
         arm: offset.length(),
         reach: Vec2::new(offset.x, offset.z).length(),
+        drag: drag.0,
+        lever: if drag.0 > 0.0 {
+            (drag.1 / drag.0 - foot).length()
+        } else {
+            0.0
+        },
         ..Load::default()
+    }
+}
+
+/// The light each branch gets, as a share of the open sky: the mean over the foliage of
+/// all its twigs. Branches that carry none get `None`.
+fn light_of(grown: &Grown, canopy: &Canopy, skip: impl Fn(usize) -> bool) -> Vec<Option<f32>> {
+    let mut sums = vec![(0.0f32, 0.0f32); grown.loads.len()];
+    for f in &grown.foliage {
+        if !skip(f.twig) {
+            sums[f.twig].0 += f.area;
+            sums[f.twig].1 += f.area * canopy.light_on(f);
+        }
+    }
+    // Branches are numbered in the order they are grown, so every branch comes after
+    // the one it grows from.
+    for i in (0..sums.len()).rev() {
+        if let Some(parent) = grown.parents[i] {
+            sums[parent].0 += sums[i].0;
+            sums[parent].1 += sums[i].1;
+        }
+    }
+    sums.iter()
+        .map(|&(area, light)| (area > 0.0).then(|| light / area))
+        .collect()
+}
+
+/// How long each branch grows: in proportion to the light it gets next to the light the
+/// branch it grows from gets on the whole, as in Borchert and Honda's model, where a
+/// fork shares what it has to give by what each side earns.
+fn vigour(p: &WoodyParams, grown: &Grown, canopy: &Canopy) -> Vec<Fate> {
+    let light = light_of(grown, canopy, |_| false);
+    (0..grown.loads.len())
+        .map(|i| {
+            let own = light[i];
+            let parents = grown.parents[i].and_then(|parent| light[parent]);
+            let vigour = match (own, parents) {
+                (Some(own), Some(parents)) if parents > 0.0 => (own / parents)
+                    .powf(p.light.max(0.0))
+                    .clamp(VIGOUR.0, VIGOUR.1),
+                _ => 1.0,
+            };
+            Fate {
+                vigour,
+                shed: false,
+            }
+        })
+        .collect()
+}
+
+/// Marks the branches that are shed: twigs that get less than `p.shed` of the light,
+/// and branches that have lost everything they carried. The darkest go first, and the
+/// light is worked out again without them, since what is gone no longer shades the rest.
+fn shed(p: &WoodyParams, grown: &Grown, fates: &mut [Fate]) {
+    if p.shed <= 0.0 {
+        return;
+    }
+    let twigs = grown.foliage.len() / 3;
+    let mut gone = 0;
+    for round in 0..4 {
+        let canopy = Canopy::new(&grown.foliage, |f| fates[f.twig].shed);
+        let light = light_of(grown, &canopy, |twig| fates[twig].shed);
+        let mut dark: Vec<(f32, usize)> = grown
+            .foliage
+            .iter()
+            .step_by(3)
+            .filter(|f| !fates[f.twig].shed)
+            .filter_map(|f| light[f.twig].map(|light| (light, f.twig)))
+            .filter(|&(light, _)| light < p.shed)
+            .collect();
+        dark.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        // Half of them each round, and all that are left in the last.
+        let take = if round == 3 {
+            dark.len()
+        } else {
+            dark.len().div_ceil(2)
+        };
+        for &(_, twig) in dark.iter().take(take) {
+            if (gone + 1) as f32 > twigs as f32 * MOST_SHED {
+                break;
+            }
+            fates[twig].shed = true;
+            gone += 1;
+        }
+    }
+    // A branch all of whose branches were shed is shed with them; the stems stay.
+    let mut alive = vec![false; fates.len()];
+    for f in grown.foliage.iter().step_by(3) {
+        alive[f.twig] = !fates[f.twig].shed;
+    }
+    for i in (0..fates.len()).rev() {
+        match grown.parents[i] {
+            Some(parent) => {
+                fates[i].shed = !alive[i];
+                alive[parent] |= alive[i];
+            }
+            None => fates[i].shed = false,
+        }
     }
 }

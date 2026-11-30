@@ -249,5 +249,7 @@ pub(crate) fn build(
         bend: 0.03 * give,
         sway: 0.03 * give,
         flutter: 0.008,
+        rate: 1.0,
+        limbs: false,
     }
 }

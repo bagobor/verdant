@@ -18,8 +18,10 @@ pub struct WindUniform {
     pub dir_strength: Vec4,
     /// x: bend; y: sway; z: flutter; w: plant height in metres.
     pub params: Vec4,
-    /// x: gust amount; y: gust size; z: gust speed.
+    /// x: gust amount; y: gust size; z: gust speed; w: how fast the plant sways.
     pub gust: Vec4,
+    /// x: 1 for a plant whose branches swing about the limbs they grow from.
+    pub shape: Vec4,
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
@@ -34,6 +36,8 @@ impl WindExtension {
         Self {
             wind: WindUniform {
                 params: Vec4::new(response.bend, response.sway, response.flutter, height),
+                gust: Vec4::new(0.0, 0.0, 0.0, response.rate),
+                shape: Vec4::new(if response.limbs { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0),
                 ..default()
             },
         }
@@ -95,9 +99,11 @@ fn update_wind(time: Res<Time>, wind: Res<Wind>, mut materials: ResMut<Assets<Pl
         wind.strength.max(0.0),
         time.elapsed_secs(),
     );
-    let gust = Vec4::new(wind.gust, wind.gust_scale, wind.gust_speed, 0.0);
+    let gust = Vec3::new(wind.gust, wind.gust_scale, wind.gust_speed);
     for (_, material) in materials.iter_mut() {
         material.extension.wind.dir_strength = dir_strength;
-        material.extension.wind.gust = gust;
+        // The fourth value is the plant's own and stays.
+        let rate = material.extension.wind.gust.w;
+        material.extension.wind.gust = gust.extend(rate);
     }
 }

@@ -16,6 +16,7 @@ mod conifer;
 mod flower;
 mod frond;
 mod grass;
+mod light;
 mod woody;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -761,6 +762,15 @@ pub struct WoodyParams {
     pub gnarl: f32,
     /// Positive: branches turn up towards the light. Negative: they weep.
     pub upward: f32,
+    /// How strongly the branches compete for light: those in the shade of the rest of
+    /// the crown stay shorter than their siblings and turn towards where it is
+    /// brighter. 0 grows every branch alike.
+    #[serde(default)]
+    pub light: f32,
+    /// Twigs that get less than this share of the open sky's light are shed, and with
+    /// them the branches that have nothing else left. 0 keeps every twig.
+    #[serde(default)]
+    pub shed: f32,
     /// 0: a round crown; 1: a conical one, widest at the bottom.
     pub crown_taper: f32,
     pub bark: BarkStyle,
@@ -818,6 +828,8 @@ impl Default for WoodyParams {
             branch_length: 0.62,
             gnarl: 0.55,
             upward: 0.45,
+            light: 0.7,
+            shed: 0.12,
             crown_taper: 0.15,
             bark: BarkStyle::Furrowed,
             bark_color: [0.36, 0.27, 0.2],
@@ -858,6 +870,7 @@ impl WoodyParams {
                     bark_base: 0.012,
                     bark_top: 0.001,
                     bark_falloff: 2.5,
+                    ..Wood::default()
                 },
                 height: 8.0,
                 trunk_radius: 0.13,
@@ -888,6 +901,7 @@ impl WoodyParams {
                     bark_base: 0.012,
                     bark_top: 0.001,
                     bark_falloff: 1.0,
+                    ..Wood::default()
                 },
                 height: 4.2,
                 trunk_radius: 0.16,
@@ -922,6 +936,7 @@ impl WoodyParams {
                     bark_base: 0.01,
                     bark_top: 0.001,
                     bark_falloff: 1.0,
+                    ..Wood::default()
                 },
                 height: 5.0,
                 trunk_radius: 0.17,
@@ -955,6 +970,7 @@ impl WoodyParams {
                     bark_base: 0.02,
                     bark_top: 0.002,
                     bark_falloff: 1.5,
+                    ..Wood::default()
                 },
                 height: 7.0,
                 trunk_radius: 0.22,
@@ -978,6 +994,7 @@ impl WoodyParams {
                     bark_base: 0.035,
                     bark_top: 0.001,
                     bark_falloff: 2.0,
+                    reaction: 0.0,
                 },
                 height: 6.0,
                 trunk_radius: 0.26,
@@ -1012,6 +1029,7 @@ impl WoodyParams {
                 bark_base: 0.003,
                 bark_top: 0.0005,
                 bark_falloff: 1.0,
+                ..Wood::default()
             },
             height: 1.3,
             trunk_radius: 0.022,
@@ -1140,6 +1158,7 @@ impl Default for ConiferParams {
                 bark_base: 0.022,
                 bark_top: 0.003,
                 bark_falloff: 1.0,
+                ..Wood::default()
             },
             height: 9.0,
             trunk_radius: 0.2,
@@ -1222,6 +1241,9 @@ pub struct PalmParams {
     pub coconuts: u32,
     pub coconut_size: f32,
     pub coconut_color: Rgb,
+    /// Dead fronds that stay hanging below the crown. Palms that shed their old leaves
+    /// cleanly (coconut) have none; others keep a skirt of them.
+    pub dead_fronds: u32,
     pub wood: Wood,
 }
 
@@ -1236,6 +1258,8 @@ impl Default for PalmParams {
                 bark_base: 0.012,
                 bark_top: 0.008,
                 bark_falloff: 1.0,
+                // Palms make no reaction wood: a frond is held up by its stalk alone.
+                reaction: 0.0,
             },
             height: 7.5,
             trunk_radius: 0.17,
@@ -1249,6 +1273,7 @@ impl Default for PalmParams {
             coconuts: 5,
             coconut_size: 0.13,
             coconut_color: [0.36, 0.25, 0.12],
+            dead_fronds: 0,
         }
     }
 }
@@ -1268,6 +1293,8 @@ impl PalmParams {
                 coconuts: 14,
                 coconut_size: 0.035,
                 coconut_color: [0.75, 0.45, 0.1],
+                // An unpruned date palm keeps its dead leaves for years.
+                dead_fronds: 7,
                 ..Self::default()
             },
             2 => Self {
@@ -1378,6 +1405,11 @@ pub struct Wood {
     /// Shape of the gradient between the two: 1 thins evenly with height, more keeps
     /// the thick bark near the ground, less carries it far up.
     pub bark_falloff: f32,
+    /// Posture control: the bending stress, MPa, that a branch offsets by the wood it
+    /// lays down as it grows (reaction wood). A branch sags only under what its load
+    /// bends it with beyond that. 0 leaves every branch to hang as a dead beam would.
+    #[serde(default)]
+    pub reaction: f32,
 }
 
 impl Default for Wood {
@@ -1389,6 +1421,7 @@ impl Default for Wood {
             bark_base: 0.03,
             bark_top: 0.002,
             bark_falloff: 1.5,
+            reaction: 2.0,
         }
     }
 }
@@ -1419,10 +1452,17 @@ impl Wood {
             / (self.stiffness() * std::f32::consts::FRAC_PI_4 * radius.powi(4)).max(1e-9)
     }
 
+    /// The bending moment, N·m, that a round branch of `radius` offsets by its reaction
+    /// wood: the moment that stresses its surface by `reaction`, π r³ σ / 4.
+    pub(crate) fn righting_moment(&self, radius: f32) -> f32 {
+        std::f32::consts::FRAC_PI_4 * radius.powi(3) * self.reaction.max(0.0) * 1.0e6
+    }
+
     /// Turns `dir`, the direction a branch grows in, down by what the bending `moment`
-    /// does to a stretch of it `step` metres long. A branch that already hangs straight
-    /// down is not bent any further.
+    /// does to a stretch of it `step` metres long, as far as the branch does not hold
+    /// against it. A branch that already hangs straight down is not bent any further.
     pub(crate) fn sag(&self, dir: Vec3, moment: f32, radius: f32, step: f32) -> Vec3 {
+        let moment = moment - self.righting_moment(radius);
         let turn = (self.curvature(moment, radius) * step)
             .min(0.35)
             .min(dir.angle_between(Vec3::NEG_Y) * 0.8);
@@ -1590,6 +1630,21 @@ pub struct WindResponse {
     pub sway: f32,
     /// Amplitude of leaf flutter, metres.
     pub flutter: f32,
+    /// How fast it sways, next to a plant that follows every rise and fall of the wind:
+    /// 1 for most, less for one so slender or top-heavy that it swings at its own,
+    /// slower pace.
+    #[serde(default = "WindResponse::follows")]
+    pub rate: f32,
+    /// Whether its branches swing about the limbs they grow from (trees and bushes)
+    /// instead of every part about the ground (grass, flowers, fronds).
+    #[serde(default)]
+    pub limbs: bool,
+}
+
+impl WindResponse {
+    fn follows() -> f32 {
+        1.0
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -1881,6 +1936,15 @@ fn grow(spec: &PlantSpec, lod: &Lod, full_height: Option<f32>) -> Plant {
         }
     }
     let height = full_height.unwrap_or(height).max(0.01);
+    let mut wind = wind;
+    if matches!(
+        spec.params,
+        PlantParams::Bush(_) | PlantParams::Tree(_) | PlantParams::Palm(_)
+    ) {
+        // Trees, bushes and palms work out in metres how far the wind moves them.
+        wind.bend /= height;
+        wind.sway /= height;
+    }
     let anchors: Vec<Anchor> = if lod.simplify > 0.0 {
         parts
             .iter()
