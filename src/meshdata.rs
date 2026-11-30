@@ -122,6 +122,37 @@ pub struct MeshData {
     /// Vertices that bend with the plant as if they were at another height, see
     /// [`MeshData::bake_bend`]: `(vertex, height)`.
     pub(crate) pinned: Vec<(u32, f32)>,
+    /// Points where something is fixed to the plant: the foot of a leaf, the ends of a
+    /// branch, the poles of a fruit. [`MeshData::simplify`] leaves the mesh around
+    /// them as it is.
+    pub(crate) anchors: Vec<Anchor>,
+    /// The tubes in the mesh, in the order they were built.
+    pub(crate) tubes: Vec<Tube>,
+    /// Vertices of small solid shapes (fruits, seeds, flower centres), which are not
+    /// simplified.
+    pub(crate) fixed: Vec<u32>,
+}
+
+/// A point where something is fixed to the plant.
+#[derive(Clone, Copy, Debug)]
+pub struct Anchor {
+    pub pos: Vec3,
+    /// What is fixed here is a branch or a fruit, which is as thick as what it is fixed
+    /// to and can pass through its surface some way from this point; a leaf doesn't.
+    pub thick: bool,
+}
+
+/// Where a tube is in its mesh.
+#[derive(Clone, Debug)]
+pub(crate) struct Tube {
+    /// Its first vertex; every ring is `ring` vertices, one ring after the other.
+    first: u32,
+    ring: u32,
+    /// Where its triangles start in the index list: two per side between each pair of
+    /// rings, then one per side that closes the end.
+    index: usize,
+    /// Centre and radius of every ring.
+    path: Vec<(Vec3, f32)>,
 }
 
 /// One vertex with all it carries, laid out for the mesh optimizer.
@@ -199,6 +230,8 @@ impl MeshData {
     pub fn optimize(&mut self) {
         // Vertex numbers change, so what was pinned can no longer be found.
         self.pinned.clear();
+        self.fixed.clear();
+        self.tubes.clear();
         if self.indices.is_empty() {
             return;
         }
@@ -234,6 +267,151 @@ impl MeshData {
             .iter()
             .map(|v| [v.0[8], v.0[9], v.0[10], v.0[11]])
             .collect();
+    }
+
+    /// Takes triangles out of the mesh where that moves its surface by no more than
+    /// `error` metres: what is flat, or finer than can be seen from where this level of
+    /// detail is shown. Open edges (the ends of branches, the outlines of leaves) stay
+    /// where they are, and so does the mesh around every one of `anchors`, the points
+    /// where something is fixed to the plant (see [`MeshData::anchors`]): a branch
+    /// keeps its ring of vertices where a twig, leaf or fruit sits on it, so nothing
+    /// comes off. Vertices are only removed, never moved, so those left keep their wind
+    /// weights. Call it after
+    /// [`MeshData::bake_bend`] and before [`MeshData::optimize`], which drops the
+    /// vertices that are no longer used. This is meshoptimizer's simplifier.
+    pub fn simplify(&mut self, error: f32, anchors: &[Anchor]) {
+        if self.indices.is_empty() || error <= 0.0 {
+            return;
+        }
+        // Triangles on either side of a removed vertex should agree on which way they
+        // face, on how they move in wind and on where they are in the texture, or the
+        // mesh would shade, sway and be painted differently from the full one.
+        const NORMAL: f32 = 0.5;
+        const WIND: f32 = 1.5;
+        const TEXTURE: f32 = 1.0;
+        let attributes: Vec<f32> = (0..self.positions.len())
+            .flat_map(|i| {
+                let (n, w, uv) = (self.normals[i], self.wind[i], self.uvs[i]);
+                [n[0], n[1], n[2], w[0], w[1], w[2], w[3], uv[0], uv[1]]
+            })
+            .collect();
+        let weights = [
+            NORMAL, NORMAL, NORMAL, WIND, WIND, WIND, WIND, TEXTURE, TEXTURE,
+        ];
+        let mut locks = vec![false; self.positions.len()];
+        for &v in &self.fixed {
+            locks[v as usize] = true;
+        }
+        self.thin_tubes(error, anchors, &mut locks);
+        let simplified = meshopt::simplify_with_attributes_and_locks_decoder(
+            &self.indices,
+            &self.positions,
+            &attributes,
+            &weights,
+            weights.len() * std::mem::size_of::<f32>(),
+            &locks,
+            0,
+            error,
+            meshopt::SimplifyOptions::LockBorder | meshopt::SimplifyOptions::ErrorAbsolute,
+            None,
+        );
+        if !simplified.is_empty() {
+            self.indices = simplified;
+        }
+    }
+
+    /// The points where something is fixed to this mesh or this mesh to something.
+    pub fn anchors(&self) -> &[Anchor] {
+        &self.anchors
+    }
+
+    /// Simplifies the tubes ring by ring, which keeps a thin twig a tube where taking
+    /// single vertices out would pinch it apart.
+    ///
+    /// The rings at both ends of every stretch of tube that an anchor is in or on are
+    /// held. For a branch or fruit fixed at a joint that is the stretch before it and
+    /// the one after: a twig that leaves its branch at a shallow angle comes out of it
+    /// well past the joint it starts at. A leaf at a joint holds that ring only. Of the other rings, those go that the tube passes within
+    /// `error` of without them. What is left of a tube is locked for the simplifier
+    /// that follows, unless the tube is thick enough there to lose single vertices.
+    fn thin_tubes(&mut self, error: f32, anchors: &[Anchor], locks: &mut [bool]) {
+        let mut indices = Vec::with_capacity(self.indices.len());
+        let mut copied = 0;
+        for tube in &self.tubes {
+            let (first, ring, path) = (tube.first, tube.ring, &tube.path);
+            let (mut lo, mut hi) = (Vec3::MAX, Vec3::MIN);
+            for (pos, radius) in path {
+                lo = lo.min(*pos - radius * 1.5 - 1e-3);
+                hi = hi.max(*pos + radius * 1.5 + 1e-3);
+            }
+            let mut held = vec![false; path.len()];
+            for anchor in anchors {
+                let a = anchor.pos;
+                if a.cmplt(lo).any() || a.cmpgt(hi).any() {
+                    continue;
+                }
+                for (k, pair) in path.windows(2).enumerate() {
+                    let ((p, rp), (q, rq)) = (pair[0], pair[1]);
+                    let along = q - p;
+                    let t =
+                        ((a - p).dot(along) / along.length_squared().max(1e-12)).clamp(0.0, 1.0);
+                    if a.distance(p + along * t) <= rp.max(rq) * 1.5 + 1e-3 {
+                        held[k] |= anchor.thick || t < 0.95;
+                        held[k + 1] |= anchor.thick || t > 0.05;
+                    }
+                }
+            }
+
+            // From each ring that stays, skip as many as the tube can do without.
+            let last = path.len() - 1;
+            let mut kept = vec![0usize];
+            while kept[kept.len() - 1] < last {
+                let from = kept[kept.len() - 1];
+                let mut to = from + 1;
+                while to < last && !held[to] {
+                    let next = to + 1;
+                    let ((p, rp), (q, rq)) = (path[from], path[next]);
+                    let straight = (from + 1..next).all(|m| {
+                        let (c, r) = path[m];
+                        let along = q - p;
+                        let t = ((c - p).dot(along) / along.length_squared().max(1e-12))
+                            .clamp(0.0, 1.0);
+                        c.distance(p + along * t) + (r - (rp + (rq - rp) * t)).abs() <= error
+                    });
+                    if !straight {
+                        break;
+                    }
+                    to = next;
+                }
+                kept.push(to);
+            }
+
+            let sides = ring - 1;
+            let walls = tube.index + last * sides as usize * 6;
+            indices.extend_from_slice(&self.indices[copied..tube.index]);
+            for pair in kept.windows(2) {
+                for s in 0..sides {
+                    let a = first + pair[0] as u32 * ring + s;
+                    let d = first + pair[1] as u32 * ring + s;
+                    indices.extend_from_slice(&[a, a + 1, d + 1, a, d + 1, d]);
+                }
+            }
+            copied = walls;
+
+            for &k in &kept {
+                // Twice the error across is the least that still has an inside once a
+                // vertex has gone from a ring.
+                if held[k] || path[k].1 < error * 2.0 {
+                    let from = (first + ring * k as u32) as usize;
+                    locks[from..from + ring as usize].fill(true);
+                }
+            }
+            if path[last].1 < error * 2.0 {
+                locks[(first + ring * path.len() as u32) as usize] = true;
+            }
+        }
+        indices.extend_from_slice(&self.indices[copied..]);
+        self.indices = indices;
     }
 
     /// How many vertices the graphics card has to work out per triangle, with a cache
@@ -328,6 +506,19 @@ impl MeshData {
         let sides = self.thinning.scaled(sides.max(3), 4);
         let first = self.positions.len() as u32;
         let ring = sides + 1;
+        for pos in [path[0].pos, path[path.len() - 1].pos] {
+            self.anchors.push(Anchor { pos, thick: true });
+        }
+        self.tubes.push(Tube {
+            first,
+            ring,
+            index: self.indices.len(),
+            path: path
+                .iter()
+                .enumerate()
+                .map(|(i, p)| (p.pos, p.radius + rough.get(i).copied().unwrap_or(0.0)))
+                .collect(),
+        });
 
         // Parallel transport of the frame keeps the tube from twisting.
         let tangent_at = |i: usize| -> Vec3 {
@@ -429,6 +620,10 @@ impl MeshData {
         let segments = leaf.segments.max(1);
         let step = leaf.length / segments as f32;
         let turn = Quat::from_axis_angle(across, leaf.bend / segments as f32);
+        self.anchors.push(Anchor {
+            pos: leaf.base,
+            thick: false,
+        });
         let mut d = dir;
         let mut pos = leaf.base;
         let mut points = Vec::with_capacity(segments as usize + 1);
@@ -535,6 +730,10 @@ impl MeshData {
         let x = Quat::from_axis_angle(n, spin) * perpendicular(n);
         let y = n.cross(x);
         let h = size * 0.5;
+        self.anchors.push(Anchor {
+            pos: anchor,
+            thick: false,
+        });
         let corners = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
         let first = self.positions.len() as u32;
         for (cx, cy) in corners {
@@ -576,6 +775,14 @@ impl MeshData {
         self.volume += 4.0 / 3.0 * std::f32::consts::PI * radii.x * radii.y * radii.z;
         let rot = Quat::from_rotation_arc(Vec3::Y, axis.normalize_or(Vec3::Y));
         let first = self.positions.len() as u32;
+        for pole in [-1.0, 0.0, 1.0] {
+            self.anchors.push(Anchor {
+                pos: centre + rot * Vec3::Y * radii.y * pole,
+                thick: true,
+            });
+        }
+        self.fixed
+            .extend(first..first + (rings + 1) * (sectors + 1));
         for r in 0..=rings {
             let phi = r as f32 / rings as f32 * std::f32::consts::PI;
             for s in 0..=sectors {
@@ -614,6 +821,12 @@ impl MeshData {
         self.volume += 2.0 / 3.0 * std::f32::consts::PI * radius * radius * height;
         let rot = Quat::from_rotation_arc(Vec3::Y, axis.normalize_or(Vec3::Y));
         let first = self.positions.len() as u32;
+        self.anchors.push(Anchor {
+            pos: centre,
+            thick: true,
+        });
+        self.fixed
+            .extend(first..first + (rings + 1) * (sectors + 1));
         for r in 0..=rings {
             let phi = r as f32 / rings as f32 * std::f32::consts::FRAC_PI_2;
             for s in 0..=sectors {

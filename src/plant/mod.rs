@@ -7,7 +7,7 @@ use bevy::math::Vec3;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    meshdata::{MeshData, Thinning, TubePoint},
+    meshdata::{Anchor, MeshData, Thinning, TubePoint},
     rng::Rng,
     texture::{BarkStyle, LeafShape, Rgb, TextureSpec},
 };
@@ -1605,6 +1605,10 @@ pub struct Lod {
     /// as a share of the screen's height; below it the next level takes over (or, for
     /// the last level, the plant is no longer drawn).
     pub screen_height: f32,
+    /// How far the mesh simplifier may move the surface while it takes triangles out,
+    /// as a share of the plant's height; 0 leaves the mesh as it was built.
+    #[serde(default)]
+    pub simplify: f32,
 }
 
 impl Default for Lod {
@@ -1613,12 +1617,16 @@ impl Default for Lod {
     }
 }
 
+/// Share of the screen's height the simplifier may move a surface by.
+const SIMPLIFY_SCREEN_SHARE: f32 = 0.5 / 1080.0;
+
 impl Lod {
     /// The plant as [`generate`] builds it.
     pub const FULL: Lod = Lod {
         mesh: 1.0,
         keep: 1.0,
         screen_height: 0.0,
+        simplify: 0.0,
     };
 
     /// `count` levels (1 to 6) from the full plant down to one with about an eighth of
@@ -1640,13 +1648,20 @@ impl Lod {
                     } else {
                         0.5 * 0.4f32.powi(i as i32)
                     },
+                    // Half a pixel of a 1080 pixel screen at the largest the level is
+                    // shown, which is where the level before it stops.
+                    simplify: if i == 0 {
+                        0.0
+                    } else {
+                        SIMPLIFY_SCREEN_SHARE / (0.5 * 0.4f32.powi(i as i32 - 1))
+                    },
                 }
             })
             .collect()
     }
 
     pub fn is_full(&self) -> bool {
-        self.mesh >= 1.0 && self.keep >= 1.0
+        self.mesh >= 1.0 && self.keep >= 1.0 && self.simplify <= 0.0
     }
 
     /// Share of the twigs that is kept: thinning a crown takes twigs and leaves alike.
@@ -1726,8 +1741,22 @@ fn grow(spec: &PlantSpec, lod: &Lod, full_height: Option<f32>) -> Plant {
         }
     }
     let height = full_height.unwrap_or(height).max(0.01);
+    let anchors: Vec<Anchor> = if lod.simplify > 0.0 {
+        parts
+            .iter()
+            .flat_map(|p| p.mesh.anchors().iter().copied())
+            .collect()
+    } else {
+        Vec::new()
+    };
     for part in &mut parts {
         part.mesh.bake_bend(height);
+        // A lower level loses the triangles that can't be told apart at its distance.
+        // Leaves and petals are a few triangles under a picture each; taking any out
+        // would change their outline.
+        if !part.material.thin {
+            part.mesh.simplify(lod.simplify * height, &anchors);
+        }
         // Every level is reordered for the graphics card once its vertices are final.
         part.mesh.optimize();
     }

@@ -978,3 +978,40 @@ fn every_level_is_optimized_for_the_graphics_card() {
         }
     }
 }
+
+#[test]
+fn the_simplifier_takes_triangles_out_of_the_lower_levels() {
+    let (mut with, mut without) = (0, 0);
+    for kind in PlantKind::ALL {
+        for preset in 0..kind.presets().len() {
+            let full = generate(&PlantSpec::preset(kind, preset, 3));
+            for lod in Lod::levels(4) {
+                let plain = full.at_lod(&Lod {
+                    simplify: 0.0,
+                    ..lod
+                });
+                let simplified = full.at_lod(&lod);
+                let name = format!("{} {preset}", kind.label());
+                assert!(
+                    simplified.triangle_count() <= plain.triangle_count(),
+                    "{name}"
+                );
+                // Leaves, needles, blades and petals are left as they are.
+                for (a, b) in simplified.parts.iter().zip(&plain.parts) {
+                    if a.material.thin {
+                        assert_eq!(a.mesh.positions, b.mesh.positions, "{name} {}", a.name);
+                        assert_eq!(a.mesh.indices, b.mesh.indices, "{name} {}", a.name);
+                    }
+                }
+                if lod.simplify == 0.0 {
+                    assert!(same(&simplified, &plain), "{name}");
+                } else if matches!(kind, PlantKind::Tree | PlantKind::Bush | PlantKind::Conifer) {
+                    with += simplified.triangle_count();
+                    without += plain.triangle_count();
+                }
+            }
+        }
+    }
+    println!("woody plants, levels 1 to 3: {with} triangles, {without} without the simplifier");
+    assert!(with * 100 <= without * 97, "{with} of {without}");
+}

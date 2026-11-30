@@ -130,7 +130,9 @@ the same plant with the same trunk and limbs, and a lower one has
 - fewer leaves, needles, blades and blossoms, each of them bigger, so the crown covers
   as much as before,
 - fewer twigs (with everything on them), fruits and stalks of grass,
-- fewer faces around trunks, branches and fruits and fewer segments along leaves.
+- fewer faces around trunks, branches and fruits and fewer segments along leaves,
+- a simplified mesh: triangles are taken out of the wood where that moves its surface
+  by less than half a pixel at the size the level is first shown.
 
 ![An oak at its four levels of detail](docs/tree-lods.png)
 
@@ -138,9 +140,9 @@ the same plant with the same trunk and limbs, and a lower one has
 |---|---|---|---|---|
 | leaves kept | 100% | 49% | 24% | 12% |
 | shown while the plant is taller than (share of the screen height) | 50% | 20% | 8% | 1% |
-| oak, triangles | 8470 | 5955 | 4534 | 3774 |
-| spruce | 7621 | 4885 | 2895 | 2052 |
-| berry bush | 27523 | 14621 | 9544 | 6379 |
+| oak, triangles | 8470 | 5885 | 4306 | 3376 |
+| spruce | 7621 | 4573 | 2591 | 1716 |
+| berry bush | 27523 | 14541 | 9176 | 5619 |
 | wheat | 5398 | 3762 | 2651 | 1864 |
 | meadow grass | 480 | 180 | 60 | 16 |
 
@@ -160,6 +162,17 @@ cargo run --release -- export --kind tree --preset oak --lods 4 --lod-files
 ```
 
 The viewer shows any level (`--lod <n>`, or "level on show" in the panel).
+
+The simplifier (`MeshData::simplify`, `Lod::simplify`) works on trunks, branches and
+stems only; leaves and petals are a few triangles under a picture each, and fruits are
+small. It knows every point where something is fixed to the plant (the foot of a leaf,
+both ends of a branch, the poles of a fruit) and keeps the rings of the branch around
+each of them, so nothing comes off. Between those points a thin branch loses whole
+rings, and a limb thick enough for it also loses single vertices to meshoptimizer's
+simplifier, which is held to the wind weights, normals and texture coordinates of the
+full mesh. That takes about a tenth of the triangles out of the last level of a tree
+or bush (oak 3774 to 3376, spruce 2052 to 1716) and nothing out of grass and flowers,
+where every joint carries something.
 
 Every level, the full plant included, then goes through
 [meshoptimizer](https://github.com/zeux/meshoptimizer) (the
@@ -326,13 +339,13 @@ they also run in build scripts and asset pipelines.
 | Path | Contents |
 |---|---|
 | `src/plant/` | parameters, presets and the generators for each kind |
-| `src/meshdata.rs` | mesh building blocks: tubes, leaves, cards, ellipsoids; the mesh optimizer pass |
+| `src/meshdata.rs` | mesh building blocks: tubes, leaves, cards, ellipsoids; the simplifier and mesh optimizer passes |
 | `src/texture.rs` | procedural bark, leaf, petal, blossom and fruit textures |
 | `src/export.rs` | the `.glb` writer |
 | `src/wind.rs`, `assets/shaders/` | the wind material and its shaders |
 | `src/render.rs` | conversion to Bevy meshes, images and materials |
 | `src/main.rs` | the viewer and the command line |
-| `tests/generate.rs` | checks every preset: sound meshes, bounds, determinism, glTF round trip, parameter files, levels of detail, the optimizer pass, and that no part comes off the plant, in still air or in wind |
+| `tests/generate.rs` | checks every preset: sound meshes, bounds, determinism, glTF round trip, parameter files, levels of detail, the simplifier and optimizer passes, and that no part comes off the plant, in still air or in wind |
 
 ## Limitations
 
@@ -344,10 +357,9 @@ they also run in build scripts and asset pipelines.
 - `update_wind` writes the wind into every plant material each frame. That is fine for
   tens of materials; a game with many should move the wind into a global uniform.
 - The levels of detail are meshes; the billboard (impostor) that SpeedTree puts behind
-  its last mesh level is not generated. Limbs keep all their joints at every level,
-  because twigs and leaves are fixed to them, so wood-heavy plants thin out less than
-  leafy ones. The optimizer pass only reorders and merges; it does not simplify
-  (remove triangles from) the meshes.
+  its last mesh level is not generated. Limbs keep every joint that a twig, leaf or
+  fruit is fixed to, at every level, so wood-heavy plants thin out less than leafy
+  ones: the simplifier removes only the joints nothing is fixed to.
 - Textures are stylised and generated per plant, not shared in an atlas.
 - The viewer loads parameter files, not `.glb` files; the parameters in a `.glb`
   (`extras.verdant.spec`) are the same data.

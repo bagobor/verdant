@@ -246,6 +246,7 @@ pub fn glb_levels(levels: &[(Lod, Plant)], options: &ExportOptions) -> io::Resul
             "mesh": lod.mesh,
             "keep": lod.keep,
             "screen_height": lod.screen_height,
+            "simplify": lod.simplify,
         }));
     }
 
