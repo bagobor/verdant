@@ -1,0 +1,574 @@
+//! Every preset of every kind must give a sound mesh and a glTF file that parses.
+
+use verdant::{
+    export::{ExportOptions, glb},
+    plant::{Plant, PlantKind, PlantParams, PlantSpec, Wood, generate},
+};
+
+fn all_plants(detail: f32) -> Vec<(String, Plant)> {
+    let mut out = Vec::new();
+    for kind in PlantKind::ALL {
+        for (i, name) in kind.presets().iter().enumerate() {
+            for seed in [1, 7, 23] {
+                let mut spec = PlantSpec::preset(kind, i, seed);
+                spec.detail = detail;
+                out.push((
+                    format!("{} / {name} / seed {seed}", kind.label()),
+                    generate(&spec),
+                ));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn meshes_are_sound() {
+    for detail in [0.3, 1.0, 2.0] {
+        for (name, plant) in all_plants(detail) {
+            assert!(!plant.parts.is_empty(), "{name}: no parts");
+            assert!(
+                plant.height > 0.02 && plant.height < 40.0,
+                "{name}: height {}",
+                plant.height
+            );
+            for part in &plant.parts {
+                let m = &part.mesh;
+                let n = m.positions.len();
+                assert!(n > 0, "{name}/{}: empty", part.name);
+                assert_eq!(m.normals.len(), n, "{name}/{}", part.name);
+                assert_eq!(m.uvs.len(), n, "{name}/{}", part.name);
+                assert_eq!(m.wind.len(), n, "{name}/{}", part.name);
+                assert_eq!(m.indices.len() % 3, 0, "{name}/{}", part.name);
+                assert!(
+                    m.indices.iter().all(|&i| (i as usize) < n),
+                    "{name}/{}: index out of range",
+                    part.name
+                );
+                assert!(
+                    m.positions.iter().flatten().all(|v| v.is_finite()),
+                    "{name}/{}: bad position",
+                    part.name
+                );
+                for normal in &m.normals {
+                    let len = normal.iter().map(|v| v * v).sum::<f32>().sqrt();
+                    assert!(
+                        (len - 1.0).abs() < 1e-3,
+                        "{name}/{}: normal length {len}",
+                        part.name
+                    );
+                }
+                for w in &m.wind {
+                    assert!(
+                        w.iter().all(|v| (0.0..=1.0).contains(v)),
+                        "{name}/{}: wind weight {w:?}",
+                        part.name
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Solid parts are drawn with back faces culled, so their triangles must face outwards.
+#[test]
+fn solid_parts_face_outwards() {
+    for (name, plant) in all_plants(1.0) {
+        for part in plant.parts.iter().filter(|p| !p.material.thin) {
+            let m = &part.mesh;
+            let mut outward = 0usize;
+            let mut total = 0usize;
+            for t in m.indices.chunks_exact(3) {
+                let [a, b, c] =
+                    [0, 1, 2].map(|i| bevy::math::Vec3::from_array(m.positions[t[i] as usize]));
+                let face = (b - a).cross(c - a);
+                if face.length_squared() < 1e-14 {
+                    continue;
+                }
+                let normal = bevy::math::Vec3::from_array(m.normals[t[0] as usize]);
+                total += 1;
+                outward += (face.dot(normal) > 0.0) as usize;
+            }
+            assert!(
+                outward as f32 >= total as f32 * 0.97,
+                "{name}/{}: only {outward} of {total} triangles face outwards",
+                part.name
+            );
+        }
+    }
+}
+
+#[test]
+fn the_ground_does_not_move() {
+    for (name, plant) in all_plants(1.0) {
+        for part in &plant.parts {
+            for (p, w) in part.mesh.positions.iter().zip(&part.mesh.wind) {
+                if p[1] <= 0.0 {
+                    assert_eq!(w[0], 0.0, "{name}/{}: bend at the ground", part.name);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn same_seed_same_plant() {
+    let spec = PlantSpec::preset(PlantKind::Tree, 0, 42);
+    let (a, b) = (generate(&spec), generate(&spec));
+    assert_eq!(a.parts[0].mesh.positions, b.parts[0].mesh.positions);
+    let other = generate(&PlantSpec::preset(PlantKind::Tree, 0, 43));
+    assert_ne!(a.parts[0].mesh.positions, other.parts[0].mesh.positions);
+}
+
+#[test]
+fn glb_parses() {
+    for (name, plant) in all_plants(0.5) {
+        for wind_as_color in [false, true] {
+            let bytes = glb(
+                &plant,
+                &ExportOptions {
+                    texture_size: 64,
+                    wind_as_color,
+                },
+            )
+            .unwrap();
+            let (doc, buffers, images) =
+                gltf::import_slice(&bytes).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(buffers.len(), 1);
+            let mesh = doc.meshes().next().unwrap();
+            assert_eq!(mesh.primitives().count(), plant.parts.len(), "{name}");
+            assert!(!images.is_empty(), "{name}");
+            let triangles: usize = mesh
+                .primitives()
+                .map(|p| p.indices().unwrap().count() / 3)
+                .sum();
+            assert_eq!(triangles, plant.triangle_count(), "{name}");
+            for primitive in mesh.primitives() {
+                let wind = primitive.attributes().any(|(semantic, _)| match semantic {
+                    gltf::Semantic::Colors(0) => wind_as_color,
+                    gltf::Semantic::Extras(n) => !wind_as_color && n == "WIND",
+                    _ => false,
+                });
+                assert!(wind, "{name}: no wind attribute");
+            }
+            let extras = doc
+                .nodes()
+                .next()
+                .unwrap()
+                .extras()
+                .as_ref()
+                .expect("node extras")
+                .get()
+                .to_string();
+            let extras: serde_json::Value = serde_json::from_str(&extras).unwrap();
+            let spec: PlantSpec =
+                serde_json::from_value(extras["verdant"]["spec"].clone()).unwrap();
+            assert_eq!(
+                spec, plant.spec,
+                "{name}: the spec does not survive a round trip"
+            );
+        }
+    }
+}
+
+#[test]
+fn plants_stay_compact() {
+    for (name, plant) in all_plants(1.0) {
+        let lowest = plant
+            .parts
+            .iter()
+            .flat_map(|p| &p.mesh.positions)
+            .map(|p| p[1])
+            .fold(f32::MAX, f32::min);
+        assert!(
+            plant.radius < plant.height * 1.5 + 0.5,
+            "{name}: radius {} for height {}",
+            plant.radius,
+            plant.height
+        );
+        assert!(
+            lowest > -0.05 - plant.height * 0.03,
+            "{name}: reaches {lowest} m below the ground"
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Nothing may float: every piece of a plant has to touch the rest of it, standing still
+// and while the wind moves it.
+// ---------------------------------------------------------------------------------------
+
+type V3 = [f32; 3];
+
+fn sub(a: V3, b: V3) -> V3 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+fn add(a: V3, b: V3) -> V3 {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+fn mul(a: V3, k: f32) -> V3 {
+    [a[0] * k, a[1] * k, a[2] * k]
+}
+fn dot(a: V3, b: V3) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+fn cross(a: V3, b: V3) -> V3 {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+/// The same motion as `assets/shaders/wind.wesl`, for a plant at the origin.
+fn wind_offset(
+    plant: &Plant,
+    position: V3,
+    normal: V3,
+    weights: [f32; 4],
+    strength: f32,
+    time: f32,
+) -> V3 {
+    const TAU: f32 = std::f32::consts::TAU;
+    let dir = [1.0, 0.0, 0.0];
+    let side = [0.0, 0.0, 1.0];
+    let height = plant.height;
+    let wave = 0.6 * (-time * 1.2).sin() + 0.4 * (-time * 1.2 * 0.67 + 1.7).sin();
+    let gusty = strength * (1.0 + 0.5 * wave).max(0.0);
+    let bend = weights[0] * weights[0];
+    let rock = 1.0 + 0.18 * (time * 1.3).sin();
+    let mut offset = mul(dir, gusty * rock * plant.wind.bend * height * bend);
+    let phase = weights[3] * TAU;
+    let sway = weights[1] * plant.wind.sway * height * gusty;
+    offset = add(offset, mul(dir, sway * 0.7 * (time * 1.9 + phase).sin()));
+    offset = add(
+        offset,
+        mul(side, sway * 0.5 * (time * 1.4 + phase * 1.7).sin()),
+    );
+    offset[1] += sway * 0.3 * (time * 2.3 + phase * 0.6).sin();
+    let flutter = weights[2] * plant.wind.flutter * gusty.min(3.0);
+    let jitter = dot(position, [9.0, 13.0, 7.0]);
+    offset = add(
+        offset,
+        mul(normal, flutter * (time * 11.0 + phase * 3.0 + jitter).sin()),
+    );
+    offset = add(
+        offset,
+        mul(
+            dir,
+            flutter * 0.5 * (time * 8.3 + phase * 5.0 + jitter * 0.7).sin(),
+        ),
+    );
+    let h = (weights[0] * height).max(0.0001);
+    let d = offset[0].hypot(offset[2]).min(h * 0.95);
+    offset[1] -= h - (h * h - d * d).sqrt();
+    offset
+}
+
+fn closest_on_triangle(p: V3, [a, b, c]: [V3; 3]) -> V3 {
+    let (ab, ac, ap) = (sub(b, a), sub(c, a), sub(p, a));
+    let (d1, d2) = (dot(ab, ap), dot(ac, ap));
+    if d1 <= 0.0 && d2 <= 0.0 {
+        return a;
+    }
+    let bp = sub(p, b);
+    let (d3, d4) = (dot(ab, bp), dot(ac, bp));
+    if d3 >= 0.0 && d4 <= d3 {
+        return b;
+    }
+    let vc = d1 * d4 - d3 * d2;
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
+        return add(a, mul(ab, d1 / (d1 - d3)));
+    }
+    let cp = sub(p, c);
+    let (d5, d6) = (dot(ab, cp), dot(ac, cp));
+    if d6 >= 0.0 && d5 <= d6 {
+        return c;
+    }
+    let vb = d5 * d2 - d1 * d6;
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
+        return add(a, mul(ac, d2 / (d2 - d6)));
+    }
+    let va = d3 * d6 - d5 * d4;
+    if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 {
+        return add(b, mul(sub(c, b), (d4 - d3) / ((d4 - d3) + (d5 - d6))));
+    }
+    let denom = 1.0 / (va + vb + vc);
+    add(a, add(mul(ab, vb * denom), mul(ac, vc * denom)))
+}
+
+/// Does the segment `p`–`q` pass through the triangle?
+fn segment_hits(p: V3, q: V3, [a, b, c]: [V3; 3]) -> bool {
+    let (e1, e2, d) = (sub(b, a), sub(c, a), sub(q, p));
+    let h = cross(d, e2);
+    let det = dot(e1, h);
+    if det.abs() < 1e-12 {
+        return false;
+    }
+    let s = sub(p, a);
+    let u = dot(s, h) / det;
+    let qv = cross(s, e1);
+    let v = dot(d, qv) / det;
+    let t = dot(e2, qv) / det;
+    u >= 0.0 && v >= 0.0 && u + v <= 1.0 && (0.0..=1.0).contains(&t)
+}
+
+fn triangles_touch(s: [V3; 3], t: [V3; 3], tolerance: f32) -> bool {
+    let near = |p: V3, tri: [V3; 3]| {
+        let d = sub(p, closest_on_triangle(p, tri));
+        dot(d, d) <= tolerance * tolerance
+    };
+    (0..3).any(|i| near(s[i], t) || near(t[i], s))
+        || (0..3)
+            .any(|i| segment_hits(s[i], s[(i + 1) % 3], t) || segment_hits(t[i], t[(i + 1) % 3], s))
+}
+
+fn find(parent: &mut [u32], mut i: u32) -> u32 {
+    while parent[i as usize] != i {
+        parent[i as usize] = parent[parent[i as usize] as usize];
+        i = parent[i as usize];
+    }
+    i
+}
+
+/// Names of the parts with triangles that aren't joined to the ground through the rest
+/// of the plant, with how many triangles of each float.
+fn floating_parts(plant: &Plant, strength: f32, time: f32) -> Vec<(String, usize)> {
+    use std::collections::HashMap;
+    let tolerance = 0.0005 + plant.height * 0.0005;
+    let mut triangles: Vec<[V3; 3]> = Vec::new();
+    let mut owner: Vec<usize> = Vec::new();
+    for (index, part) in plant.parts.iter().enumerate() {
+        let m = &part.mesh;
+        let moved: Vec<V3> = (0..m.positions.len())
+            .map(|i| {
+                add(
+                    m.positions[i],
+                    wind_offset(
+                        plant,
+                        m.positions[i],
+                        m.normals[i],
+                        m.wind[i],
+                        strength,
+                        time,
+                    ),
+                )
+            })
+            .collect();
+        for t in m.indices.chunks(3) {
+            triangles.push([
+                moved[t[0] as usize],
+                moved[t[1] as usize],
+                moved[t[2] as usize],
+            ]);
+            owner.push(index);
+        }
+    }
+    let n = triangles.len() as u32;
+    // The last node is the ground.
+    let mut parent: Vec<u32> = (0..=n).collect();
+    let union = |parent: &mut Vec<u32>, a: u32, b: u32| {
+        let (a, b) = (find(parent, a), find(parent, b));
+        if a != b {
+            parent[a as usize] = b;
+        }
+    };
+
+    // Triangles that share a corner belong together.
+    let mut corners: HashMap<[i64; 3], u32> = HashMap::new();
+    for (i, t) in triangles.iter().enumerate() {
+        for p in t {
+            let key = p.map(|v| (v as f64 * 2e5).round() as i64);
+            let first = *corners.entry(key).or_insert(i as u32);
+            union(&mut parent, i as u32, first);
+        }
+        if t.iter().any(|p| p[1] < 0.01 + plant.height * 0.01) {
+            union(&mut parent, i as u32, n);
+        }
+    }
+
+    // The rest have to touch or pass through one another.
+    let cell = (plant.height / 60.0).clamp(0.004, 0.25);
+    let mut grid: HashMap<[i32; 3], Vec<u32>> = HashMap::new();
+    for (i, t) in triangles.iter().enumerate() {
+        let mut lo = [i32::MAX; 3];
+        let mut hi = [i32::MIN; 3];
+        for p in t {
+            for k in 0..3 {
+                lo[k] = lo[k].min(((p[k] - tolerance) / cell).floor() as i32);
+                hi[k] = hi[k].max(((p[k] + tolerance) / cell).floor() as i32);
+            }
+        }
+        for x in lo[0]..=hi[0] {
+            for y in lo[1]..=hi[1] {
+                for z in lo[2]..=hi[2] {
+                    grid.entry([x, y, z]).or_default().push(i as u32);
+                }
+            }
+        }
+    }
+    for members in grid.values() {
+        for (k, &a) in members.iter().enumerate() {
+            for &b in &members[k + 1..] {
+                if find(&mut parent, a) != find(&mut parent, b)
+                    && triangles_touch(triangles[a as usize], triangles[b as usize], tolerance)
+                {
+                    union(&mut parent, a, b);
+                }
+            }
+        }
+    }
+
+    let ground = find(&mut parent, n);
+    let mut floating: HashMap<usize, usize> = HashMap::new();
+    for i in 0..n {
+        if find(&mut parent, i) != ground {
+            *floating.entry(owner[i as usize]).or_default() += 1;
+        }
+    }
+    let mut out: Vec<(String, usize)> = floating
+        .into_iter()
+        .map(|(part, count)| (plant.parts[part].name.to_string(), count))
+        .collect();
+    out.sort();
+    out
+}
+
+#[test]
+fn nothing_floats() {
+    let mut failures = Vec::new();
+    for detail in [1.0, 0.4] {
+        for (name, plant) in all_plants(detail) {
+            // Still air, then a strong wind at two moments.
+            for (strength, time) in [(0.0, 0.0), (2.5, 1.7), (2.5, 4.3)] {
+                let floating = floating_parts(&plant, strength, time);
+                if !floating.is_empty() {
+                    failures.push(format!(
+                        "{name}, detail {detail}, wind {strength} at {time} s: {floating:?}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "parts not joined to the plant:\n{}",
+        failures.join("\n")
+    );
+}
+
+fn tree(preset: usize, change: impl FnOnce(&mut Wood)) -> Plant {
+    let mut spec = PlantSpec::preset(PlantKind::Tree, preset, 7);
+    let PlantParams::Tree(params) = &mut spec.params else {
+        panic!("tree presets hold tree parameters");
+    };
+    change(&mut params.wood);
+    generate(&spec)
+}
+
+fn part<'a>(plant: &'a Plant, name: &str) -> &'a verdant::meshdata::MeshData {
+    &plant
+        .parts
+        .iter()
+        .find(|p| p.name == name)
+        .expect(name)
+        .mesh
+}
+
+fn mean_height(mesh: &verdant::meshdata::MeshData) -> f32 {
+    mesh.positions.iter().map(|p| p[1]).sum::<f32>() / mesh.positions.len() as f32
+}
+
+#[test]
+fn weights_are_plausible() {
+    for (name, plant) in all_plants(1.0) {
+        let mass = plant.mass;
+        assert!(
+            mass.total() > 0.0 && mass.total().is_finite(),
+            "{name}: weight {mass:?}"
+        );
+        for part in &plant.parts {
+            let kg = match part.name {
+                "bark" => mass.wood,
+                "leaves" => mass.leaves,
+                "fruits" | "cones" => mass.fruits,
+                _ => continue,
+            };
+            assert!(kg > 0.0, "{name}: {} weigh nothing", part.name);
+        }
+    }
+    // An oak of six and a half metres: hundreds of kilograms, most of it wood.
+    let oak = generate(&PlantSpec::preset(PlantKind::Tree, 0, 7)).mass;
+    assert!((150.0..3000.0).contains(&oak.total()), "oak weighs {oak:?}");
+    assert!(oak.wood > oak.leaves * 3.0, "oak: {oak:?}");
+    // A tuft of grass: grams.
+    let grass = generate(&PlantSpec::preset(PlantKind::Grass, 0, 7)).mass;
+    assert!(grass.total() < 0.5, "grass weighs {grass:?}");
+    // Denser wood is heavier.
+    let light = tree(0, |w| w.density = 400.0).mass.wood;
+    let heavy = tree(0, |w| w.density = 1200.0).mass.wood;
+    assert!(heavy > light * 2.5, "{light} kg and {heavy} kg");
+}
+
+#[test]
+fn flexible_wood_sags_under_its_load() {
+    // The apple tree carries fruit.
+    let stiff = tree(2, |w| w.flexibility = 0.2);
+    let limp = tree(2, |w| w.flexibility = 10.0);
+    let (stiff, limp) = (
+        mean_height(part(&stiff, "leaves")),
+        mean_height(part(&limp, "leaves")),
+    );
+    assert!(
+        limp < stiff - 0.02,
+        "leaves at {stiff} m (stiff) and {limp} m (flexible)"
+    );
+}
+
+#[test]
+fn weak_wood_grows_thicker_branches() {
+    let strong = tree(2, |w| w.strength = 150.0).mass.wood;
+    let weak = tree(2, |w| w.strength = 1.0).mass.wood;
+    assert!(
+        weak > strong * 1.05,
+        "{strong} kg (strong) and {weak} kg (weak)"
+    );
+}
+
+#[test]
+fn bark_thickens_the_trunk_from_the_ground_up() {
+    let wood = Wood {
+        bark_base: 0.08,
+        bark_top: 0.01,
+        bark_falloff: 1.0,
+        ..Wood::default()
+    };
+    assert!((wood.bark_thickness(0.0) - 0.08).abs() < 1e-6);
+    assert!((wood.bark_thickness(1.0) - 0.01).abs() < 1e-6);
+    assert!((wood.bark_thickness(0.5) - 0.045).abs() < 1e-6);
+    let steep = Wood {
+        bark_falloff: 3.0,
+        ..wood
+    };
+    assert!(steep.bark_thickness(0.5) < wood.bark_thickness(0.5));
+
+    // Width of the plant at the ground.
+    let foot = |plant: &Plant| {
+        part(plant, "bark")
+            .positions
+            .iter()
+            .filter(|p| p[1] < 0.02)
+            .map(|p| p[0].hypot(p[2]))
+            .fold(0.0f32, f32::max)
+    };
+    let bare = tree(0, |w| (w.bark_base, w.bark_top) = (0.0, 0.0));
+    let thick = tree(0, |w| (w.bark_base, w.bark_top) = (0.08, 0.0));
+    assert!(
+        foot(&thick) > foot(&bare) + 0.05,
+        "{} m and {} m",
+        foot(&bare),
+        foot(&thick)
+    );
+    // The gradient: the same bark leaves the top of the tree as it was.
+    assert!((thick.height - bare.height).abs() < 0.02);
+}

@@ -1,0 +1,1196 @@
+//! Verdant: a viewer and exporter for procedurally generated plants.
+//!
+//! `verdant`          opens the viewer.
+//! `verdant export`   writes `.glb` files without opening a window.
+//! `verdant list`     prints the plant kinds and their presets.
+
+use std::{f32::consts::FRAC_PI_4, path::PathBuf, process::ExitCode};
+
+use bevy::{
+    core_pipeline::tonemapping::Tonemapping,
+    input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit},
+    light::CascadeShadowConfigBuilder,
+    prelude::*,
+    render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
+    window::PrimaryWindow,
+};
+use bevy_egui::{
+    EguiContexts, EguiPlugin, EguiPrimaryContextPass, egui, input::egui_wants_any_pointer_input,
+};
+use verdant::{
+    export::{ExportOptions, write_glb},
+    plant::{
+        ConiferParams, FernParams, FlowerParams, GrassParams, Mass, PalmParams, Plant, PlantKind,
+        PlantParams, PlantSpec, Wood, WoodyParams, generate,
+    },
+    render,
+    rng::Rng,
+    texture::{self, BarkStyle, LeafShape, Rgb, TextureSpec},
+    wind::{PlantMaterial, Wind, WindExtension, WindPlugin},
+};
+
+const HELP: &str = "\
+verdant: procedural plants for games
+
+USAGE
+  verdant [OPTIONS]            open the viewer
+  verdant export [OPTIONS]     write .glb files without a window
+  verdant list                 print the plant kinds and presets
+
+OPTIONS
+  --kind <name>          grass, flower, bush, tree, conifer, palm or fern
+  --preset <n|name>      preset number (from 0) or part of its name
+  --seed <n>             random seed
+  --detail <f>           mesh detail, 1 by default; lower for LODs
+  --texture-size <n>     texture width and height in pixels (512)
+
+  wood of trees, bushes, conifers and palms (the preset's values by default)
+  --density <kg/m3>      density of the wood
+  --flexibility <f>      how easily it bends; 1 is ordinary green timber
+  --strength <MPa>       bending stress it withstands
+  --bark <cm>            bark thickness at the ground
+  --bark-top <cm>        bark thickness at the top
+  --bark-gradient <f>    1 thins evenly with height; more keeps thick bark low
+
+  viewer only
+  --wind <f>             wind strength (1)
+  --yaw <deg>            camera angle around the plant (34)
+  --pitch <deg>          camera angle above the horizon (11)
+  --zoom <f>             1 frames the whole plant; larger is closer
+  --look <f>             height the camera looks at, 0 (ground) to 1 (top) (0.5)
+  --patch                show a patch of plants instead of one
+  --weights              show the wind weights instead of the textures
+  --no-ui                hide the control panel
+  --screenshot <file>    save a 1600x900 PNG of the view after --frames frames and quit
+  --frames <n>           frames to wait before the screenshot (120)
+
+  export only
+  --out <path>           output file, or folder with --all (exports/)
+  --all                  export every preset of every kind (or of --kind)
+  --wind-as-color        store wind weights in COLOR_0 instead of _WIND
+";
+
+#[derive(Clone, Debug)]
+struct Args {
+    command: String,
+    kind: Option<PlantKind>,
+    preset: usize,
+    seed: u32,
+    detail: f32,
+    texture_size: u32,
+    wind: f32,
+    yaw: f32,
+    pitch: f32,
+    zoom: f32,
+    look: f32,
+    patch: bool,
+    weights: bool,
+    no_ui: bool,
+    screenshot: Option<PathBuf>,
+    frames: u32,
+    out: Option<PathBuf>,
+    all: bool,
+    wind_as_color: bool,
+    /// Changes to the preset's wood: density, flexibility, strength, bark at the
+    /// ground and at the top (cm), bark gradient.
+    wood: [Option<f32>; 6],
+}
+
+impl Args {
+    /// The preset with the options of the command line applied.
+    fn spec(&self, kind: PlantKind, preset: usize) -> PlantSpec {
+        let mut spec = PlantSpec::preset(kind, preset, self.seed);
+        spec.detail = self.detail;
+        let wood = match &mut spec.params {
+            PlantParams::Bush(p) | PlantParams::Tree(p) => &mut p.wood,
+            PlantParams::Conifer(p) => &mut p.wood,
+            PlantParams::Palm(p) => &mut p.wood,
+            _ => return spec,
+        };
+        let [
+            density,
+            flexibility,
+            strength,
+            bark_base,
+            bark_top,
+            bark_falloff,
+        ] = self.wood;
+        wood.density = density.unwrap_or(wood.density);
+        wood.flexibility = flexibility.unwrap_or(wood.flexibility);
+        wood.strength = strength.unwrap_or(wood.strength);
+        wood.bark_base = bark_base.map_or(wood.bark_base, |cm| cm / 100.0);
+        wood.bark_top = bark_top.map_or(wood.bark_top, |cm| cm / 100.0);
+        wood.bark_falloff = bark_falloff.unwrap_or(wood.bark_falloff);
+        spec
+    }
+}
+
+fn parse_args() -> Result<Args, String> {
+    let mut args = Args {
+        wood: [None; 6],
+        command: "view".into(),
+        kind: None,
+        preset: 0,
+        seed: 1,
+        detail: 1.0,
+        texture_size: 512,
+        wind: 1.0,
+        yaw: 34.0,
+        pitch: 11.0,
+        zoom: 1.0,
+        look: 0.5,
+        patch: false,
+        weights: false,
+        no_ui: false,
+        screenshot: None,
+        frames: 120,
+        out: None,
+        all: false,
+        wind_as_color: false,
+    };
+    let mut preset: Option<String> = None;
+    let mut it = std::env::args().skip(1);
+    while let Some(arg) = it.next() {
+        let mut value = |name: &str| it.next().ok_or(format!("{name} needs a value"));
+        fn number<T: std::str::FromStr>(name: &str, text: String) -> Result<T, String> {
+            text.parse()
+                .map_err(|_| format!("{name}: '{text}' is not a valid number"))
+        }
+        match arg.as_str() {
+            "export" | "list" | "view" => args.command = arg,
+            "-h" | "--help" | "help" => args.command = "help".into(),
+            "--kind" => {
+                let v = value("--kind")?;
+                args.kind = Some(PlantKind::from_slug(&v).ok_or(format!("unknown kind '{v}'"))?);
+            }
+            "--preset" => preset = Some(value("--preset")?),
+            "--seed" => args.seed = number("--seed", value("--seed")?)?,
+            "--detail" => args.detail = number("--detail", value("--detail")?)?,
+            "--texture-size" => {
+                args.texture_size = number("--texture-size", value("--texture-size")?)?
+            }
+            "--density" => args.wood[0] = Some(number(&arg, value(&arg)?)?),
+            "--flexibility" => args.wood[1] = Some(number(&arg, value(&arg)?)?),
+            "--strength" => args.wood[2] = Some(number(&arg, value(&arg)?)?),
+            "--bark" => args.wood[3] = Some(number(&arg, value(&arg)?)?),
+            "--bark-top" => args.wood[4] = Some(number(&arg, value(&arg)?)?),
+            "--bark-gradient" => args.wood[5] = Some(number(&arg, value(&arg)?)?),
+            "--wind" => args.wind = number("--wind", value("--wind")?)?,
+            "--yaw" => args.yaw = number("--yaw", value("--yaw")?)?,
+            "--pitch" => args.pitch = number("--pitch", value("--pitch")?)?,
+            "--zoom" => args.zoom = number("--zoom", value("--zoom")?)?,
+            "--look" => args.look = number("--look", value("--look")?)?,
+            "--frames" => args.frames = number("--frames", value("--frames")?)?,
+            "--screenshot" => args.screenshot = Some(value("--screenshot")?.into()),
+            "--out" => args.out = Some(value("--out")?.into()),
+            "--patch" => args.patch = true,
+            "--weights" => args.weights = true,
+            "--no-ui" => args.no_ui = true,
+            "--all" => args.all = true,
+            "--wind-as-color" => args.wind_as_color = true,
+            other => return Err(format!("unknown argument '{other}' (try --help)")),
+        }
+    }
+    if let Some(text) = preset {
+        let names = args.kind.unwrap_or(PlantKind::Tree).presets();
+        args.preset = match text.parse::<usize>() {
+            Ok(n) if n < names.len() => n,
+            Ok(n) => {
+                return Err(format!(
+                    "preset {n} does not exist (there are {})",
+                    names.len()
+                ));
+            }
+            Err(_) => names
+                .iter()
+                .position(|n| n.to_lowercase().contains(&text.to_lowercase()))
+                .ok_or(format!("no preset matches '{text}': {}", names.join(", ")))?,
+        };
+    }
+    Ok(args)
+}
+
+fn main() -> ExitCode {
+    let args = match parse_args() {
+        Ok(args) => args,
+        Err(error) => {
+            eprintln!("verdant: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    match args.command.as_str() {
+        "help" => print!("{HELP}"),
+        "list" => {
+            for kind in PlantKind::ALL {
+                println!("{}", kind.slug());
+                for (i, name) in kind.presets().iter().enumerate() {
+                    println!("  {i}  {name}");
+                }
+            }
+        }
+        "export" => {
+            if let Err(error) = export(&args) {
+                eprintln!("verdant: {error}");
+                return ExitCode::FAILURE;
+            }
+        }
+        _ => view(args),
+    }
+    ExitCode::SUCCESS
+}
+
+fn slug(name: &str) -> String {
+    let text: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    text.split('_')
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("_")
+}
+
+fn export_name(spec: &PlantSpec, preset: usize) -> String {
+    let kind = spec.kind();
+    format!(
+        "{}_{}_{}.glb",
+        kind.slug(),
+        slug(kind.presets()[preset % kind.presets().len()]),
+        spec.seed
+    )
+}
+
+fn export(args: &Args) -> std::io::Result<()> {
+    let options = ExportOptions {
+        texture_size: args.texture_size,
+        wind_as_color: args.wind_as_color,
+    };
+    let mut jobs: Vec<(PlantKind, usize)> = Vec::new();
+    if args.all {
+        for kind in PlantKind::ALL {
+            if args.kind.is_none_or(|k| k == kind) {
+                jobs.extend((0..kind.presets().len()).map(|i| (kind, i)));
+            }
+        }
+    } else {
+        jobs.push((args.kind.unwrap_or(PlantKind::Tree), args.preset));
+    }
+    for (kind, preset) in jobs {
+        let spec = args.spec(kind, preset);
+        let plant = generate(&spec);
+        let path = match &args.out {
+            Some(path) if !args.all => path.clone(),
+            Some(dir) => dir.join(export_name(&spec, preset)),
+            None => PathBuf::from("exports").join(export_name(&spec, preset)),
+        };
+        write_glb(&plant, &path, &options)?;
+        println!(
+            "{}  {} triangles, {} parts, {:.2} m tall, {}",
+            path.display(),
+            plant.triangle_count(),
+            plant.parts.len(),
+            plant.height,
+            weight_summary(&plant.mass, ", ")
+        );
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------
+// Viewer
+// ---------------------------------------------------------------------------------------
+
+#[derive(Resource)]
+struct Viewer {
+    preset: usize,
+    spec: PlantSpec,
+    /// The plant must be rebuilt.
+    dirty: bool,
+    /// The camera should move to show the whole plant.
+    reframe: bool,
+    texture_size: u32,
+    ground: bool,
+    patch: bool,
+    weights: bool,
+    wind_as_color: bool,
+    hide_ui: bool,
+    /// Width of the control panel, logical pixels.
+    panel_width: f32,
+    stats: String,
+    message: String,
+    plant: Option<Plant>,
+    screenshot: Option<PathBuf>,
+    frames: u32,
+    zoom: f32,
+    look: f32,
+}
+
+impl Viewer {
+    fn set(&mut self, kind: PlantKind, preset: usize) {
+        self.preset = preset;
+        self.spec.params = kind.preset(preset);
+        self.dirty = true;
+        self.reframe = true;
+    }
+}
+
+#[derive(Resource)]
+struct Orbit {
+    target: Vec3,
+    yaw: f32,
+    pitch: f32,
+    distance: f32,
+}
+
+/// Images already rendered, so that moving a shape slider doesn't redraw the textures.
+#[derive(Resource, Default)]
+struct TextureCache(Vec<(TextureSpec, u32, Handle<Image>, Handle<Image>)>);
+
+impl TextureCache {
+    fn get(
+        &mut self,
+        spec: &TextureSpec,
+        size: u32,
+        images: &mut Assets<Image>,
+    ) -> (Handle<Image>, Handle<Image>) {
+        if let Some((_, _, color, normal)) =
+            self.0.iter().find(|(s, z, ..)| s == spec && *z == size)
+        {
+            return (color.clone(), normal.clone());
+        }
+        let (color, normal) = render::images(&texture::render(spec, size));
+        let handles = (images.add(color), images.add(normal));
+        if self.0.len() >= 48 {
+            self.0.remove(0);
+        }
+        self.0
+            .push((spec.clone(), size, handles.0.clone(), handles.1.clone()));
+        handles
+    }
+}
+
+#[derive(Component)]
+struct MainCamera;
+
+#[derive(Component)]
+struct Ground;
+
+#[derive(Component)]
+struct PlantPart;
+
+fn view(args: Args) {
+    let kind = args.kind.unwrap_or(PlantKind::Tree);
+    let spec = args.spec(kind, args.preset);
+    let viewer = Viewer {
+        preset: args.preset,
+        spec,
+        dirty: true,
+        reframe: true,
+        texture_size: args.texture_size.clamp(64, 2048),
+        ground: true,
+        patch: args.patch,
+        weights: args.weights,
+        wind_as_color: args.wind_as_color,
+        hide_ui: args.no_ui || args.screenshot.is_some(),
+        panel_width: 0.0,
+        stats: String::new(),
+        message: String::new(),
+        plant: None,
+        screenshot: args.screenshot,
+        frames: args.frames,
+        zoom: args.zoom.max(0.05),
+        look: args.look,
+    };
+    App::new()
+        .insert_resource(ClearColor(Color::srgb(0.6, 0.74, 0.9)))
+        .add_plugins(DefaultPlugins.set(WindowPlugin {
+            primary_window: Some(Window {
+                title: "Verdant".into(),
+                ..default()
+            }),
+            ..default()
+        }))
+        .add_plugins(EguiPlugin::default())
+        .add_plugins(WindPlugin)
+        .insert_resource(viewer)
+        .insert_resource(Wind {
+            strength: args.wind,
+            ..default()
+        })
+        .insert_resource(Orbit {
+            target: Vec3::ZERO,
+            yaw: args.yaw.to_radians(),
+            pitch: args.pitch.to_radians().clamp(-1.5, 1.5),
+            distance: 10.0,
+        })
+        .init_resource::<TextureCache>()
+        .init_resource::<Shot>()
+        .add_systems(Startup, setup)
+        .add_systems(EguiPrimaryContextPass, ui)
+        .add_systems(
+            Update,
+            (
+                regenerate,
+                orbit_input.run_if(not(egui_wants_any_pointer_input)),
+                place_camera,
+                screenshot,
+            )
+                .chain(),
+        )
+        .run();
+}
+
+fn setup(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    viewer: Res<Viewer>,
+    mut shot: ResMut<Shot>,
+) {
+    let mut camera = commands.spawn((Camera3d::default(), Tonemapping::AcesFitted, MainCamera));
+    if viewer.screenshot.is_some() {
+        // Screenshots are rendered off screen, so they don't depend on the window being visible.
+        let target = images.add(Image::new_target_texture(
+            1600,
+            900,
+            bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+            None,
+        ));
+        camera.insert(bevy::camera::RenderTarget::Image(target.clone().into()));
+        shot.target = Some(target);
+    }
+    commands.spawn((
+        DirectionalLight {
+            illuminance: 11_000.0,
+            shadow_maps_enabled: true,
+            ..default()
+        },
+        Transform::from_rotation(Quat::from_euler(EulerRot::YXZ, 2.3, -0.85, 0.0)),
+        CascadeShadowConfigBuilder {
+            maximum_distance: 80.0,
+            first_cascade_far_bound: 8.0,
+            ..default()
+        }
+        .build(),
+    ));
+    commands.insert_resource(GlobalAmbientLight {
+        color: Color::srgb(0.78, 0.86, 1.0),
+        brightness: 700.0,
+        ..default()
+    });
+    commands.spawn((
+        Mesh3d(meshes.add(Plane3d::default().mesh().size(400.0, 400.0))),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color: Color::srgb(0.3, 0.36, 0.2),
+            perceptual_roughness: 1.0,
+            reflectance: 0.1,
+            ..default()
+        })),
+        Ground,
+    ));
+}
+
+/// Where the plants stand: one at the origin, or a jittered grid of them.
+fn instances(viewer: &Viewer, plant: &Plant) -> Vec<Transform> {
+    if !viewer.patch {
+        return vec![Transform::IDENTITY];
+    }
+    let mut rng = Rng::new(77);
+    let n = 5;
+    let spacing = (plant.radius * 1.5).max(0.12);
+    let mut out = Vec::new();
+    for x in 0..n {
+        for z in 0..n {
+            let offset = Vec3::new(
+                (x as f32 - (n - 1) as f32 * 0.5 + rng.signed() * 0.35) * spacing,
+                0.0,
+                (z as f32 - (n - 1) as f32 * 0.5 + rng.signed() * 0.35) * spacing,
+            );
+            out.push(
+                Transform::from_translation(offset)
+                    .with_rotation(Quat::from_rotation_y(rng.f32() * std::f32::consts::TAU))
+                    .with_scale(Vec3::splat(rng.range(0.75, 1.2))),
+            );
+        }
+    }
+    out
+}
+
+fn regenerate(
+    mut commands: Commands,
+    mut viewer: ResMut<Viewer>,
+    mut orbit: ResMut<Orbit>,
+    mut cache: ResMut<TextureCache>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut images: ResMut<Assets<Image>>,
+    mut plant_materials: ResMut<Assets<PlantMaterial>>,
+    mut plain_materials: ResMut<Assets<StandardMaterial>>,
+    old: Query<Entity, With<PlantPart>>,
+    mut ground: Query<&mut Visibility, With<Ground>>,
+) {
+    for mut visibility in &mut ground {
+        *visibility = if viewer.ground {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+    }
+    if !viewer.dirty {
+        return;
+    }
+    viewer.dirty = false;
+    for entity in &old {
+        commands.entity(entity).despawn();
+    }
+
+    let plant = generate(&viewer.spec);
+    let transforms = instances(&viewer, &plant);
+    // Wind weights are stored as vertex colours, which an unlit plain material shows as they are.
+    let weights = viewer.weights.then(|| {
+        plain_materials.add(StandardMaterial {
+            unlit: true,
+            cull_mode: None,
+            ..default()
+        })
+    });
+    for part in &plant.parts {
+        let mesh = meshes.add(render::mesh(&part.mesh));
+        if let Some(material) = &weights {
+            for transform in &transforms {
+                commands.spawn((
+                    Mesh3d(mesh.clone()),
+                    MeshMaterial3d(material.clone()),
+                    *transform,
+                    PlantPart,
+                ));
+            }
+        } else {
+            let (color, normal) =
+                cache.get(&part.material.texture, viewer.texture_size, &mut images);
+            let material = plant_materials.add(PlantMaterial {
+                base: render::standard_material(&part.material, color, normal),
+                extension: WindExtension::new(plant.wind, plant.height),
+            });
+            for transform in &transforms {
+                commands.spawn((
+                    Mesh3d(mesh.clone()),
+                    MeshMaterial3d(material.clone()),
+                    *transform,
+                    PlantPart,
+                ));
+            }
+        }
+    }
+
+    viewer.stats = format!(
+        "{} triangles, {} vertices, {} materials\n{:.2} m tall, {:.2} m across\n{}",
+        plant.triangle_count(),
+        plant.vertex_count(),
+        plant.parts.len(),
+        plant.height,
+        plant.radius * 2.0,
+        weight_summary(&plant.mass, "\n")
+    );
+    if viewer.reframe {
+        viewer.reframe = false;
+        let spread = if viewer.patch {
+            (plant.radius * 1.5).max(0.12) * 2.5
+        } else {
+            0.0
+        };
+        let size = plant.height.max(plant.radius * 2.0).max(spread * 1.6);
+        orbit.target = Vec3::Y * plant.height * viewer.look;
+        orbit.distance = (size * 1.5 + 0.1) / viewer.zoom;
+    }
+    viewer.plant = Some(plant);
+}
+
+fn orbit_input(
+    buttons: Res<ButtonInput<MouseButton>>,
+    motion: Res<AccumulatedMouseMotion>,
+    scroll: Res<AccumulatedMouseScroll>,
+    window: Single<&Window, With<PrimaryWindow>>,
+    viewer: Res<Viewer>,
+    mut orbit: ResMut<Orbit>,
+) {
+    // The panel covers the left of the window.
+    if window
+        .cursor_position()
+        .is_none_or(|p| p.x < viewer.panel_width)
+    {
+        return;
+    }
+    if buttons.pressed(MouseButton::Left) {
+        orbit.yaw -= motion.delta.x * 0.006;
+        orbit.pitch = (orbit.pitch + motion.delta.y * 0.006).clamp(-0.2, 1.5);
+    }
+    if buttons.pressed(MouseButton::Right) || buttons.pressed(MouseButton::Middle) {
+        let rotation = Quat::from_euler(EulerRot::YXZ, orbit.yaw, -orbit.pitch, 0.0);
+        let pan = rotation * Vec3::new(-motion.delta.x, motion.delta.y, 0.0);
+        let step = orbit.distance * 0.0015;
+        orbit.target += pan * step;
+    }
+    let lines = match scroll.unit {
+        MouseScrollUnit::Line => scroll.delta.y,
+        MouseScrollUnit::Pixel => scroll.delta.y * 0.02,
+    };
+    orbit.distance = (orbit.distance * (-lines * 0.12).exp()).clamp(0.05, 300.0);
+}
+
+fn place_camera(
+    orbit: Res<Orbit>,
+    viewer: Res<Viewer>,
+    window: Single<&Window, With<PrimaryWindow>>,
+    mut camera: Single<&mut Transform, With<MainCamera>>,
+) {
+    let rotation = Quat::from_euler(EulerRot::YXZ, orbit.yaw, -orbit.pitch, 0.0);
+    // Shift the view so the plant sits in the middle of what the panel leaves free.
+    let covered = (viewer.panel_width / window.width().max(1.0)).clamp(0.0, 0.9);
+    let half_width =
+        orbit.distance * (FRAC_PI_4 * 0.5).tan() * window.width() / window.height().max(1.0);
+    let shift = rotation * Vec3::X * half_width * covered;
+    camera.translation = orbit.target + rotation * Vec3::Z * orbit.distance - shift;
+    camera.rotation = rotation;
+}
+
+/// Progress of the `--screenshot` capture.
+#[derive(Resource, Default)]
+struct Shot {
+    frame: u32,
+    /// Frame at which the next capture is requested.
+    next: u32,
+    retries: u32,
+    saved_at: Option<u32>,
+    target: Option<Handle<Image>>,
+}
+
+fn screenshot(
+    mut commands: Commands,
+    viewer: Res<Viewer>,
+    mut shot: ResMut<Shot>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    let Some(path) = viewer.screenshot.clone() else {
+        return;
+    };
+    shot.frame += 1;
+    if let Some(saved_at) = shot.saved_at {
+        if shot.frame >= saved_at + 30 {
+            exit.write(AppExit::Success);
+        }
+    } else if shot.frame >= shot.next.max(viewer.frames) {
+        shot.next = u32::MAX;
+        let Some(target) = shot.target.clone() else {
+            return;
+        };
+        commands.spawn(Screenshot::image(target)).observe(
+            move |captured: On<ScreenshotCaptured>, mut shot: ResMut<Shot>| {
+                // Nothing drawn yet: try again.
+                let blank = captured
+                    .image
+                    .data
+                    .as_ref()
+                    .is_none_or(|d| d.chunks(4).all(|p| p[..3] == [0, 0, 0]));
+                if blank && shot.retries < 8 {
+                    shot.retries += 1;
+                    shot.next = shot.frame + 20;
+                    return;
+                }
+                if blank {
+                    warn!("the screenshot is black");
+                }
+                save_to_disk(path.clone())(captured);
+                shot.saved_at = Some(shot.frame);
+            },
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Controls
+// ---------------------------------------------------------------------------------------
+
+/// Draws labelled controls and remembers whether any value changed.
+struct Editor<'a> {
+    ui: &'a mut egui::Ui,
+    changed: bool,
+}
+
+impl Editor<'_> {
+    fn f(&mut self, label: &str, value: &mut f32, range: std::ops::RangeInclusive<f32>) {
+        self.changed |= self
+            .ui
+            .add(egui::Slider::new(value, range).text(label))
+            .changed();
+    }
+
+    fn u(&mut self, label: &str, value: &mut u32, range: std::ops::RangeInclusive<u32>) {
+        self.changed |= self
+            .ui
+            .add(egui::Slider::new(value, range).text(label))
+            .changed();
+    }
+
+    fn check(&mut self, label: &str, value: &mut bool) {
+        self.changed |= self.ui.checkbox(value, label).changed();
+    }
+
+    fn color(&mut self, label: &str, value: &mut Rgb) {
+        let mut srgb = value.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
+        self.ui.horizontal(|ui| {
+            if ui.color_edit_button_srgb(&mut srgb).changed() {
+                *value = srgb.map(|v| v as f32 / 255.0);
+                self.changed = true;
+            }
+            ui.label(label);
+        });
+    }
+
+    fn pick<T: Copy + PartialEq>(
+        &mut self,
+        label: &str,
+        value: &mut T,
+        options: &[T],
+        name: fn(T) -> &'static str,
+    ) {
+        egui::ComboBox::from_label(label)
+            .selected_text(name(*value))
+            .show_ui(self.ui, |ui| {
+                for option in options {
+                    self.changed |= ui.selectable_value(value, *option, name(*option)).changed();
+                }
+            });
+    }
+
+    /// A slider in centimetres for a value kept in metres.
+    fn cm(&mut self, label: &str, metres: &mut f32, range: std::ops::RangeInclusive<f32>) {
+        let mut cm = *metres * 100.0;
+        if self
+            .ui
+            .add(egui::Slider::new(&mut cm, range).text(label))
+            .changed()
+        {
+            *metres = cm / 100.0;
+            self.changed = true;
+        }
+    }
+
+    fn section(&mut self, title: &str, body: impl FnOnce(&mut Editor)) {
+        let changed = egui::CollapsingHeader::new(title)
+            .default_open(true)
+            .show(self.ui, |ui| {
+                let mut inner = Editor { ui, changed: false };
+                body(&mut inner);
+                inner.changed
+            })
+            .body_returned
+            .unwrap_or(false);
+        self.changed |= changed;
+    }
+}
+
+fn grass_controls(e: &mut Editor, p: &mut GrassParams) {
+    e.section("Blades", |e| {
+        e.u("blades", &mut p.blades, 3..=200);
+        e.f("height (m)", &mut p.height, 0.05..=2.5);
+        e.f("height variation", &mut p.height_variation, 0.0..=0.9);
+        e.f("width (m)", &mut p.width, 0.004..=0.08);
+        e.f("curl", &mut p.curl, 0.0..=2.5);
+        e.f("spread (m)", &mut p.spread, 0.02..=0.6);
+        e.f("lean", &mut p.lean, 0.0..=1.3);
+    });
+    e.section("Colours", |e| {
+        e.color("base", &mut p.base_color);
+        e.color("tip", &mut p.tip_color);
+        e.f("dry blades", &mut p.dry, 0.0..=1.0);
+        e.color("dry", &mut p.dry_color);
+    });
+    e.section("Seed heads", |e| {
+        e.f("share of stalks", &mut p.seed_heads, 0.0..=0.8);
+        e.color("seeds", &mut p.seed_color);
+    });
+}
+
+fn flower_controls(e: &mut Editor, p: &mut FlowerParams) {
+    e.section("Stems", |e| {
+        e.u("stems", &mut p.stems, 1..=20);
+        e.f("height (m)", &mut p.height, 0.08..=2.5);
+        e.f("height variation", &mut p.height_variation, 0.0..=0.8);
+        e.f("stem radius (m)", &mut p.stem_radius, 0.001..=0.03);
+        e.f("stem curve", &mut p.stem_curve, 0.0..=1.5);
+        e.f("spread (m)", &mut p.spread, 0.0..=0.4);
+        e.color("stem", &mut p.stem_color);
+    });
+    e.section("Leaves", |e| {
+        e.u("leaves per stem", &mut p.leaves, 0..=16);
+        e.u("leaves at the ground", &mut p.basal_leaves, 0..=24);
+        e.f("leaf size (m)", &mut p.leaf_size, 0.02..=0.5);
+        e.pick(
+            "leaf shape",
+            &mut p.leaf_shape,
+            &LeafShape::BROAD,
+            LeafShape::label,
+        );
+        e.color("leaf", &mut p.leaf_color);
+    });
+    e.section("Flower heads", |e| {
+        e.u("heads per stem", &mut p.heads, 1..=12);
+        e.u("petals", &mut p.petals, 3..=40);
+        e.u("petal layers", &mut p.petal_layers, 1..=4);
+        e.f("petal length (m)", &mut p.petal_length, 0.005..=0.2);
+        e.f("petal width (m)", &mut p.petal_width, 0.003..=0.12);
+        e.f("cup", &mut p.cup, -0.5..=1.0);
+        e.f("curl", &mut p.curl, -1.5..=1.5);
+        e.f("pointed", &mut p.pointed, 0.0..=1.0);
+        e.color("petal", &mut p.petal_color);
+        e.color("petal base", &mut p.petal_inner);
+        e.f("centre size (m)", &mut p.centre_size, 0.002..=0.15);
+        e.color("centre", &mut p.centre_color);
+        e.f("nod", &mut p.nod, 0.0..=2.2);
+    });
+}
+
+/// A weight in the unit that suits its size.
+fn weight(kg: f32) -> String {
+    if kg >= 1000.0 {
+        format!("{:.2} t", kg / 1000.0)
+    } else if kg >= 10.0 {
+        format!("{kg:.0} kg")
+    } else if kg >= 1.0 {
+        format!("{kg:.1} kg")
+    } else {
+        format!("{:.0} g", kg * 1000.0)
+    }
+}
+
+/// The estimated weight of a plant and of its kinds of parts.
+fn weight_summary(mass: &Mass, separator: &str) -> String {
+    let mut text = format!("weighs about {}", weight(mass.total()));
+    let parts = [
+        ("wood and stems", mass.wood),
+        ("leaves", mass.leaves),
+        ("flowers", mass.flowers),
+        ("fruits", mass.fruits),
+    ];
+    let parts: Vec<String> = parts
+        .iter()
+        .filter(|(_, kg)| *kg > 0.0)
+        .map(|(name, kg)| format!("{name} {}", weight(*kg)))
+        .collect();
+    if parts.len() > 1 {
+        text += separator;
+        text += &parts.join(", ");
+    }
+    text
+}
+
+/// The wood itself: what branches weigh and how they carry it, and the bark.
+fn wood_controls(e: &mut Editor, wood: &mut Wood) {
+    e.section("Wood properties", |e| {
+        e.f("density (kg/m³)", &mut wood.density, 200.0..=1300.0);
+        e.f("flexibility", &mut wood.flexibility, 0.2..=10.0);
+        e.f("strength (MPa)", &mut wood.strength, 5.0..=150.0);
+        e.cm("bark at the ground (cm)", &mut wood.bark_base, 0.0..=12.0);
+        e.cm("bark at the top (cm)", &mut wood.bark_top, 0.0..=3.0);
+        e.f("bark gradient", &mut wood.bark_falloff, 0.3..=4.0);
+    });
+}
+
+fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
+    e.section("Wood", |e| {
+        e.f(
+            "height (m)",
+            &mut p.height,
+            0.3..=if bush { 4.0 } else { 20.0 },
+        );
+        e.f("trunk radius (m)", &mut p.trunk_radius, 0.005..=0.8);
+        e.u("stems", &mut p.stems, 1..=14);
+        e.f("stem spread (°)", &mut p.stem_spread, 0.0..=70.0);
+        e.u("branching levels", &mut p.levels, 1..=4);
+        e.u("branches", &mut p.branches, 2..=14);
+        e.f("bare trunk", &mut p.branch_start, 0.02..=0.8);
+        e.f("branch angle (°)", &mut p.branch_angle, 10.0..=90.0);
+        e.f("branch length", &mut p.branch_length, 0.2..=1.0);
+        e.f("gnarl", &mut p.gnarl, 0.0..=1.5);
+        e.f("upward / weeping", &mut p.upward, -1.5..=1.5);
+        e.f("crown taper", &mut p.crown_taper, 0.0..=1.0);
+        e.pick("bark", &mut p.bark, &BarkStyle::ALL, BarkStyle::label);
+        e.color("bark colour", &mut p.bark_color);
+    });
+    wood_controls(e, &mut p.wood);
+    e.section("Leaves", |e| {
+        e.check("leaves", &mut p.leaves);
+        e.pick(
+            "leaf shape",
+            &mut p.leaf_shape,
+            &LeafShape::BROAD,
+            LeafShape::label,
+        );
+        e.u("leaves per card", &mut p.leaf_spray, 1..=9);
+        e.f("card size (m)", &mut p.leaf_size, 0.04..=1.2);
+        e.f("density (per m)", &mut p.leaf_density, 1.0..=24.0);
+        e.f("droop", &mut p.leaf_droop, 0.0..=2.0);
+        e.color("leaf", &mut p.leaf_color);
+        e.color("leaf edge", &mut p.leaf_accent);
+    });
+    e.section("Flowers", |e| {
+        e.check("flowers", &mut p.flowers);
+        e.f("density", &mut p.flower_density, 0.0..=4.0);
+        e.f("size (m)", &mut p.flower_size, 0.01..=0.4);
+        e.u("petals", &mut p.flower_petals, 3..=12);
+        e.color("petal", &mut p.flower_color);
+        e.color("centre", &mut p.flower_centre);
+    });
+    e.section(if bush { "Berries" } else { "Fruits" }, |e| {
+        e.check(if bush { "berries" } else { "fruits" }, &mut p.fruits);
+        e.f("density", &mut p.fruit_density, 0.0..=1.0);
+        e.f("size (m)", &mut p.fruit_size, 0.004..=0.25);
+        e.u("per cluster", &mut p.fruit_cluster, 1..=12);
+        e.f("hang (m)", &mut p.fruit_hang, 0.0..=0.4);
+        e.color("colour", &mut p.fruit_color);
+        e.color("blush", &mut p.fruit_blush);
+    });
+}
+
+fn conifer_controls(e: &mut Editor, p: &mut ConiferParams) {
+    e.section("Wood", |e| {
+        e.f("height (m)", &mut p.height, 1.0..=30.0);
+        e.f("trunk radius (m)", &mut p.trunk_radius, 0.03..=0.8);
+        e.f("bare trunk", &mut p.crown_start, 0.0..=0.8);
+        e.u("rings of branches", &mut p.whorls, 3..=36);
+        e.u("branches per ring", &mut p.branches_per_whorl, 3..=10);
+        e.f("branch length", &mut p.branch_length, 0.04..=0.5);
+        e.f("droop (°)", &mut p.droop, -75.0..=45.0);
+        e.f("crown shape", &mut p.crown_shape, 0.2..=2.0);
+        e.pick("bark", &mut p.bark, &BarkStyle::ALL, BarkStyle::label);
+        e.color("bark colour", &mut p.bark_color);
+    });
+    wood_controls(e, &mut p.wood);
+    e.section("Needles", |e| {
+        e.f("sprig size (m)", &mut p.sprig_size, 0.1..=1.5);
+        e.f("density (per m)", &mut p.sprig_density, 0.5..=8.0);
+        e.color("needles", &mut p.needle_color);
+        e.color("new growth", &mut p.needle_accent);
+    });
+    e.section("Cones", |e| {
+        e.check("cones", &mut p.cones);
+        e.f("density", &mut p.cone_density, 0.0..=1.0);
+        e.f("size (m)", &mut p.cone_size, 0.02..=0.3);
+        e.color("colour", &mut p.cone_color);
+    });
+}
+
+fn palm_controls(e: &mut Editor, p: &mut PalmParams) {
+    e.section("Trunk", |e| {
+        e.f("height (m)", &mut p.height, 0.2..=20.0);
+        e.f("radius (m)", &mut p.trunk_radius, 0.04..=0.6);
+        e.f("curve", &mut p.trunk_curve, 0.0..=0.6);
+        e.color("bark colour", &mut p.bark_color);
+    });
+    wood_controls(e, &mut p.wood);
+    e.section("Fronds", |e| {
+        e.u("fronds", &mut p.fronds, 3..=50);
+        e.f("length (m)", &mut p.frond_length, 0.4..=6.0);
+        e.f("droop", &mut p.frond_droop, 0.0..=2.6);
+        e.color("frond", &mut p.frond_color);
+        e.color("frond tips", &mut p.frond_accent);
+    });
+    e.section("Fruits", |e| {
+        e.u("coconuts / dates", &mut p.coconuts, 0..=40);
+        e.f("size (m)", &mut p.coconut_size, 0.02..=0.3);
+        e.color("colour", &mut p.coconut_color);
+    });
+}
+
+fn fern_controls(e: &mut Editor, p: &mut FernParams) {
+    e.section("Fronds", |e| {
+        e.u("fronds", &mut p.fronds, 3..=40);
+        e.f("length (m)", &mut p.frond_length, 0.15..=3.0);
+        e.f("length variation", &mut p.length_variation, 0.0..=0.8);
+        e.f("rise (°)", &mut p.rise, 10.0..=88.0);
+        e.f("droop", &mut p.droop, 0.0..=2.6);
+        e.color("frond", &mut p.frond_color);
+        e.color("frond tips", &mut p.frond_accent);
+    });
+}
+
+fn ui(mut contexts: EguiContexts, mut viewer: ResMut<Viewer>, mut wind: ResMut<Wind>) -> Result {
+    let ctx = contexts.ctx_mut()?;
+    if viewer.hide_ui {
+        return Ok(());
+    }
+    let mut root = egui::Ui::new(
+        ctx.clone(),
+        "viewport".into(),
+        egui::UiBuilder::new()
+            .layer_id(egui::LayerId::background())
+            .max_rect(ctx.viewport_rect()),
+    );
+    let viewer = &mut *viewer;
+    let width = egui::Panel::left("controls")
+        .resizable(false)
+        .exact_size(340.0)
+        .show(&mut root, |ui| {
+            egui::ScrollArea::vertical().show(ui, |ui| controls(ui, viewer, &mut wind));
+        })
+        .response
+        .rect
+        .width();
+    viewer.panel_width = width;
+    Ok(())
+}
+
+fn controls(ui: &mut egui::Ui, viewer: &mut Viewer, wind: &mut Wind) {
+    ui.heading("Verdant");
+    ui.label("Drag to orbit, right-drag to pan, scroll to zoom.");
+    ui.separator();
+
+    let kind = viewer.spec.kind();
+    let mut new_kind = kind;
+    egui::ComboBox::from_label("kind")
+        .selected_text(kind.label())
+        .show_ui(ui, |ui| {
+            for k in PlantKind::ALL {
+                ui.selectable_value(&mut new_kind, k, k.label());
+            }
+        });
+    if new_kind != kind {
+        viewer.set(new_kind, 0);
+    }
+    let kind = new_kind;
+    let presets = kind.presets();
+    let mut preset = viewer.preset % presets.len();
+    egui::ComboBox::from_label("preset")
+        .selected_text(presets[preset])
+        .show_ui(ui, |ui| {
+            for (i, name) in presets.iter().enumerate() {
+                ui.selectable_value(&mut preset, i, *name);
+            }
+        });
+    if preset != viewer.preset {
+        viewer.set(kind, preset);
+    }
+    ui.horizontal(|ui| {
+        if ui
+            .add(egui::DragValue::new(&mut viewer.spec.seed).prefix("seed "))
+            .changed()
+        {
+            viewer.dirty = true;
+        }
+        if ui.button("Random").clicked() {
+            viewer.spec.seed = viewer
+                .spec
+                .seed
+                .wrapping_mul(1_664_525)
+                .wrapping_add(1_013_904_223)
+                % 100_000;
+            viewer.dirty = true;
+        }
+        if ui.button("Reset").clicked() {
+            viewer.set(kind, preset);
+        }
+    });
+    if ui
+        .add(egui::Slider::new(&mut viewer.spec.detail, 0.3..=2.0).text("mesh detail"))
+        .changed()
+    {
+        viewer.dirty = true;
+    }
+    ui.label(&viewer.stats);
+    ui.separator();
+
+    let mut editor = Editor { ui, changed: false };
+    match &mut viewer.spec.params {
+        PlantParams::Grass(p) => grass_controls(&mut editor, p),
+        PlantParams::Flower(p) => flower_controls(&mut editor, p),
+        PlantParams::Bush(p) => woody_controls(&mut editor, p, true),
+        PlantParams::Tree(p) => woody_controls(&mut editor, p, false),
+        PlantParams::Conifer(p) => conifer_controls(&mut editor, p),
+        PlantParams::Palm(p) => palm_controls(&mut editor, p),
+        PlantParams::Fern(p) => fern_controls(&mut editor, p),
+    }
+    viewer.dirty |= editor.changed;
+
+    egui::CollapsingHeader::new("Wind")
+        .default_open(true)
+        .show(ui, |ui| {
+            ui.add(egui::Slider::new(&mut wind.strength, 0.0..=4.0).text("strength"));
+            let mut degrees = wind.direction.to_degrees();
+            if ui
+                .add(egui::Slider::new(&mut degrees, 0.0..=360.0).text("direction (°)"))
+                .changed()
+            {
+                wind.direction = degrees.to_radians();
+            }
+            ui.add(egui::Slider::new(&mut wind.gust, 0.0..=1.0).text("gusts"));
+            ui.add(egui::Slider::new(&mut wind.gust_scale, 0.05..=2.0).text("gust size"));
+            ui.add(egui::Slider::new(&mut wind.gust_speed, 0.0..=5.0).text("gust speed"));
+        });
+
+    egui::CollapsingHeader::new("View")
+        .default_open(true)
+        .show(ui, |ui| {
+            ui.checkbox(&mut viewer.ground, "ground");
+            if ui.checkbox(&mut viewer.patch, "patch of plants").changed() {
+                viewer.dirty = true;
+                viewer.reframe = true;
+            }
+            if ui
+                .checkbox(
+                    &mut viewer.weights,
+                    "show wind weights (bend, sway, flutter as RGB)",
+                )
+                .changed()
+            {
+                viewer.dirty = true;
+            }
+            let mut size = viewer.texture_size;
+            egui::ComboBox::from_label("texture size")
+                .selected_text(size.to_string())
+                .show_ui(ui, |ui| {
+                    for option in [128, 256, 512, 1024] {
+                        ui.selectable_value(&mut size, option, option.to_string());
+                    }
+                });
+            if size != viewer.texture_size {
+                viewer.texture_size = size;
+                viewer.dirty = true;
+            }
+            if ui.button("Frame plant").clicked() {
+                viewer.reframe = true;
+                viewer.dirty = true;
+            }
+        });
+
+    egui::CollapsingHeader::new("Export")
+        .default_open(true)
+        .show(ui, |ui| {
+            ui.checkbox(
+                &mut viewer.wind_as_color,
+                "wind weights in COLOR_0 (default: _WIND)",
+            );
+            if ui.button("Export .glb").clicked()
+                && let Some(plant) = &viewer.plant
+            {
+                let path = PathBuf::from("exports").join(export_name(&plant.spec, viewer.preset));
+                let options = ExportOptions {
+                    texture_size: viewer.texture_size,
+                    wind_as_color: viewer.wind_as_color,
+                };
+                viewer.message = match write_glb(plant, &path, &options) {
+                    Ok(()) => format!("Saved {}", path.display()),
+                    Err(error) => format!("Export failed: {error}"),
+                };
+            }
+            if !viewer.message.is_empty() {
+                ui.label(&viewer.message);
+            }
+        });
+}

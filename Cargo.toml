@@ -1,0 +1,28 @@
+[package]
+name = "verdant"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Procedural plant generator for games (Bevy): grass, flowers, bushes, trees, conifers, palms, ferns with textures, materials and wind"
+
+[dependencies]
+bevy = { version = "0.20.1", default-features = false, features = ["3d", "ui"] }
+bevy_egui = "0.43.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[dev-dependencies]
+gltf = "1.4"
+
+# Dependencies get full optimisation even in dev builds; our own crate stays quick to compile
+# but fast enough to regenerate plants while dragging a slider.
+[profile.dev]
+opt-level = 2
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[lints.clippy]
+too_many_arguments = "allow"
+type_complexity = "allow"

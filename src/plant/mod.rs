@@ -1,0 +1,1310 @@
+//! Plant descriptions and the generators that turn them into meshes.
+//!
+//! A [`PlantSpec`] (kind, parameters, seed) is all it takes to rebuild a plant, so it is
+//! what presets store and what the exporter writes next to each asset.
+
+use bevy::math::Vec3;
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    meshdata::{MeshData, TubePoint},
+    rng::Rng,
+    texture::{BarkStyle, LeafShape, Rgb, TextureSpec},
+};
+
+mod conifer;
+mod flower;
+mod frond;
+mod grass;
+mod woody;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PlantKind {
+    Grass,
+    Flower,
+    Bush,
+    Tree,
+    Conifer,
+    Palm,
+    Fern,
+}
+
+impl PlantKind {
+    pub const ALL: [PlantKind; 7] = [
+        PlantKind::Grass,
+        PlantKind::Flower,
+        PlantKind::Bush,
+        PlantKind::Tree,
+        PlantKind::Conifer,
+        PlantKind::Palm,
+        PlantKind::Fern,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            PlantKind::Grass => "Grass",
+            PlantKind::Flower => "Flower",
+            PlantKind::Bush => "Bush",
+            PlantKind::Tree => "Tree",
+            PlantKind::Conifer => "Conifer",
+            PlantKind::Palm => "Palm",
+            PlantKind::Fern => "Fern",
+        }
+    }
+
+    pub fn slug(self) -> &'static str {
+        match self {
+            PlantKind::Grass => "grass",
+            PlantKind::Flower => "flower",
+            PlantKind::Bush => "bush",
+            PlantKind::Tree => "tree",
+            PlantKind::Conifer => "conifer",
+            PlantKind::Palm => "palm",
+            PlantKind::Fern => "fern",
+        }
+    }
+
+    pub fn from_slug(s: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|k| k.slug().eq_ignore_ascii_case(s))
+    }
+
+    /// Names of the built-in presets of this kind.
+    pub fn presets(self) -> &'static [&'static str] {
+        match self {
+            PlantKind::Grass => &["Meadow grass", "Tall dry grass", "Lawn tuft", "Reeds"],
+            PlantKind::Flower => &["Daisy", "Tulip", "Poppy", "Sunflower", "Bluebell cluster"],
+            PlantKind::Bush => &[
+                "Round shrub",
+                "Berry bush",
+                "Flowering bush",
+                "Rose bush",
+                "Bare thicket",
+            ],
+            PlantKind::Tree => &[
+                "Oak",
+                "Birch",
+                "Apple tree",
+                "Cherry blossom",
+                "Maple (autumn)",
+                "Willow",
+            ],
+            PlantKind::Conifer => &["Spruce", "Pine", "Cypress"],
+            PlantKind::Palm => &["Coconut palm", "Date palm", "Young palm"],
+            PlantKind::Fern => &["Forest fern", "Bracken"],
+        }
+    }
+
+    /// The parameters of preset `index` (wraps around).
+    pub fn preset(self, index: usize) -> PlantParams {
+        let i = index % self.presets().len();
+        match self {
+            PlantKind::Grass => PlantParams::Grass(GrassParams::preset(i)),
+            PlantKind::Flower => PlantParams::Flower(FlowerParams::preset(i)),
+            PlantKind::Bush => PlantParams::Bush(WoodyParams::bush_preset(i)),
+            PlantKind::Tree => PlantParams::Tree(WoodyParams::tree_preset(i)),
+            PlantKind::Conifer => PlantParams::Conifer(ConiferParams::preset(i)),
+            PlantKind::Palm => PlantParams::Palm(PalmParams::preset(i)),
+            PlantKind::Fern => PlantParams::Fern(FernParams::preset(i)),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum PlantParams {
+    Grass(GrassParams),
+    Flower(FlowerParams),
+    Bush(WoodyParams),
+    Tree(WoodyParams),
+    Conifer(ConiferParams),
+    Palm(PalmParams),
+    Fern(FernParams),
+}
+
+impl PlantParams {
+    pub fn kind(&self) -> PlantKind {
+        match self {
+            PlantParams::Grass(_) => PlantKind::Grass,
+            PlantParams::Flower(_) => PlantKind::Flower,
+            PlantParams::Bush(_) => PlantKind::Bush,
+            PlantParams::Tree(_) => PlantKind::Tree,
+            PlantParams::Conifer(_) => PlantKind::Conifer,
+            PlantParams::Palm(_) => PlantKind::Palm,
+            PlantParams::Fern(_) => PlantKind::Fern,
+        }
+    }
+}
+
+/// A complete, reproducible description of one plant.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PlantSpec {
+    pub seed: u32,
+    /// Mesh detail: 1 is the default; lower values give fewer triangles (LODs).
+    pub detail: f32,
+    pub params: PlantParams,
+}
+
+impl PlantSpec {
+    pub fn preset(kind: PlantKind, preset: usize, seed: u32) -> Self {
+        Self {
+            seed,
+            detail: 1.0,
+            params: kind.preset(preset),
+        }
+    }
+
+    pub fn kind(&self) -> PlantKind {
+        self.params.kind()
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Parameters
+// ---------------------------------------------------------------------------------------
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GrassParams {
+    pub blades: u32,
+    /// Metres.
+    pub height: f32,
+    pub height_variation: f32,
+    /// Blade width at the base, metres.
+    pub width: f32,
+    /// How much blades curl over, radians over their length.
+    pub curl: f32,
+    /// Radius of the tuft, metres.
+    pub spread: f32,
+    /// How far the outer blades lean outwards, radians.
+    pub lean: f32,
+    pub base_color: Rgb,
+    pub tip_color: Rgb,
+    /// Fraction of dry blades.
+    pub dry: f32,
+    pub dry_color: Rgb,
+    /// Fraction of blades that carry a seed head.
+    pub seed_heads: f32,
+    pub seed_color: Rgb,
+}
+
+impl Default for GrassParams {
+    fn default() -> Self {
+        Self {
+            blades: 60,
+            height: 0.45,
+            height_variation: 0.45,
+            width: 0.022,
+            curl: 0.9,
+            spread: 0.16,
+            lean: 0.55,
+            base_color: [0.10, 0.26, 0.05],
+            tip_color: [0.42, 0.62, 0.16],
+            dry: 0.1,
+            dry_color: [0.72, 0.62, 0.32],
+            seed_heads: 0.0,
+            seed_color: [0.78, 0.66, 0.38],
+        }
+    }
+}
+
+impl GrassParams {
+    fn preset(i: usize) -> Self {
+        match i {
+            1 => Self {
+                blades: 70,
+                height: 0.9,
+                height_variation: 0.35,
+                width: 0.016,
+                curl: 0.7,
+                spread: 0.2,
+                lean: 0.4,
+                base_color: [0.36, 0.36, 0.14],
+                tip_color: [0.78, 0.68, 0.36],
+                dry: 0.6,
+                seed_heads: 0.3,
+                ..Self::default()
+            },
+            2 => Self {
+                blades: 90,
+                height: 0.14,
+                height_variation: 0.3,
+                width: 0.012,
+                curl: 0.5,
+                spread: 0.12,
+                lean: 0.5,
+                dry: 0.03,
+                ..Self::default()
+            },
+            3 => Self {
+                blades: 36,
+                height: 1.7,
+                height_variation: 0.2,
+                width: 0.035,
+                curl: 0.35,
+                spread: 0.22,
+                lean: 0.18,
+                base_color: [0.13, 0.27, 0.07],
+                tip_color: [0.36, 0.52, 0.18],
+                dry: 0.2,
+                seed_heads: 0.35,
+                seed_color: [0.34, 0.2, 0.1],
+                ..Self::default()
+            },
+            _ => Self::default(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FlowerParams {
+    pub stems: u32,
+    pub height: f32,
+    pub height_variation: f32,
+    pub stem_radius: f32,
+    /// How much stems wander from straight.
+    pub stem_curve: f32,
+    /// Radius the stems grow from, metres.
+    pub spread: f32,
+    pub stem_color: Rgb,
+    /// Leaves along each stem.
+    pub leaves: u32,
+    /// Leaves in the rosette at the ground.
+    pub basal_leaves: u32,
+    pub leaf_size: f32,
+    pub leaf_shape: LeafShape,
+    pub leaf_color: Rgb,
+    /// Flower heads per stem (more than one makes a spike of flowers).
+    pub heads: u32,
+    pub petals: u32,
+    pub petal_layers: u32,
+    pub petal_length: f32,
+    pub petal_width: f32,
+    /// 0: petals lie flat (daisy); 1: petals stand up into a cup (tulip); negative hangs.
+    pub cup: f32,
+    /// Curl of each petal, radians; positive curls inwards.
+    pub curl: f32,
+    /// 0: round petal tips; 1: pointed.
+    pub pointed: f32,
+    pub petal_color: Rgb,
+    pub petal_inner: Rgb,
+    pub centre_size: f32,
+    pub centre_color: Rgb,
+    /// How far the heads nod over, radians.
+    pub nod: f32,
+}
+
+impl Default for FlowerParams {
+    fn default() -> Self {
+        Self {
+            stems: 5,
+            height: 0.42,
+            height_variation: 0.3,
+            stem_radius: 0.004,
+            stem_curve: 0.35,
+            spread: 0.08,
+            stem_color: [0.22, 0.42, 0.12],
+            leaves: 3,
+            basal_leaves: 7,
+            leaf_size: 0.09,
+            leaf_shape: LeafShape::Lanceolate,
+            leaf_color: [0.16, 0.36, 0.09],
+            heads: 1,
+            petals: 18,
+            petal_layers: 1,
+            petal_length: 0.045,
+            petal_width: 0.013,
+            cup: 0.08,
+            curl: -0.25,
+            pointed: 0.15,
+            petal_color: [0.96, 0.96, 0.93],
+            petal_inner: [0.98, 0.95, 0.7],
+            centre_size: 0.016,
+            centre_color: [0.95, 0.72, 0.08],
+            nod: 0.25,
+        }
+    }
+}
+
+impl FlowerParams {
+    fn preset(i: usize) -> Self {
+        match i {
+            1 => Self {
+                stems: 3,
+                height: 0.4,
+                height_variation: 0.15,
+                stem_radius: 0.006,
+                stem_curve: 0.12,
+                spread: 0.06,
+                leaves: 0,
+                basal_leaves: 9,
+                leaf_size: 0.26,
+                petals: 6,
+                petal_layers: 1,
+                petal_length: 0.075,
+                petal_width: 0.05,
+                cup: 0.86,
+                curl: 0.5,
+                pointed: 0.45,
+                petal_color: [0.9, 0.12, 0.16],
+                petal_inner: [0.98, 0.78, 0.2],
+                centre_size: 0.008,
+                centre_color: [0.2, 0.16, 0.05],
+                nod: 0.05,
+                ..Self::default()
+            },
+            2 => Self {
+                stems: 4,
+                height: 0.55,
+                stem_radius: 0.003,
+                stem_curve: 0.6,
+                leaves: 2,
+                basal_leaves: 6,
+                leaf_size: 0.12,
+                leaf_shape: LeafShape::Oak,
+                petals: 5,
+                petal_layers: 1,
+                petal_length: 0.055,
+                petal_width: 0.062,
+                cup: 0.38,
+                curl: 0.25,
+                pointed: 0.0,
+                petal_color: [0.92, 0.1, 0.06],
+                petal_inner: [0.1, 0.04, 0.05],
+                centre_size: 0.011,
+                centre_color: [0.22, 0.3, 0.12],
+                nod: 0.35,
+                ..Self::default()
+            },
+            3 => Self {
+                stems: 1,
+                height: 1.8,
+                height_variation: 0.1,
+                stem_radius: 0.018,
+                stem_curve: 0.15,
+                spread: 0.0,
+                leaves: 10,
+                basal_leaves: 0,
+                leaf_size: 0.3,
+                leaf_shape: LeafShape::Ovate,
+                petals: 26,
+                petal_layers: 2,
+                petal_length: 0.12,
+                petal_width: 0.04,
+                cup: 0.05,
+                curl: -0.3,
+                pointed: 0.7,
+                petal_color: [0.98, 0.78, 0.06],
+                petal_inner: [0.95, 0.55, 0.05],
+                centre_size: 0.1,
+                centre_color: [0.3, 0.17, 0.06],
+                nod: 0.9,
+                ..Self::default()
+            },
+            4 => Self {
+                stems: 6,
+                height: 0.34,
+                stem_radius: 0.003,
+                stem_curve: 0.7,
+                spread: 0.07,
+                leaves: 0,
+                basal_leaves: 10,
+                leaf_size: 0.22,
+                heads: 6,
+                petals: 6,
+                petal_length: 0.022,
+                petal_width: 0.012,
+                cup: 0.75,
+                curl: -0.9,
+                pointed: 0.5,
+                petal_color: [0.33, 0.36, 0.86],
+                petal_inner: [0.5, 0.52, 0.95],
+                centre_size: 0.003,
+                centre_color: [0.9, 0.9, 0.7],
+                nod: 1.9,
+                ..Self::default()
+            },
+            _ => Self::default(),
+        }
+    }
+}
+
+/// Trees and bushes: one or more stems that branch recursively and carry leaves, and
+/// optionally blossoms and fruits or berries, on their last twigs.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WoodyParams {
+    pub height: f32,
+    pub trunk_radius: f32,
+    /// Stems rising from the ground: 1 for a tree, several for a bush.
+    pub stems: u32,
+    /// How far the stems of a bush lean apart, degrees.
+    pub stem_spread: f32,
+    /// Levels of branching above the trunk.
+    pub levels: u32,
+    /// Branches leaving the trunk; each further level has fewer.
+    pub branches: u32,
+    /// Fraction of the trunk that stays bare.
+    pub branch_start: f32,
+    /// Angle between a branch and its parent, degrees.
+    pub branch_angle: f32,
+    /// Length of a branch relative to its parent.
+    pub branch_length: f32,
+    /// How crooked the wood grows.
+    pub gnarl: f32,
+    /// Positive: branches turn up towards the light. Negative: they weep.
+    pub upward: f32,
+    /// 0: a round crown; 1: a conical one, widest at the bottom.
+    pub crown_taper: f32,
+    pub bark: BarkStyle,
+    pub bark_color: Rgb,
+
+    pub leaves: bool,
+    pub leaf_shape: LeafShape,
+    /// Leaves drawn on each leaf card: 1 for single leaves, more for sprays on a twig.
+    pub leaf_spray: u32,
+    /// Length of a leaf card, metres.
+    pub leaf_size: f32,
+    /// Leaf cards per metre of twig.
+    pub leaf_density: f32,
+    pub leaf_color: Rgb,
+    /// Colour the leaves turn towards at their edges.
+    pub leaf_accent: Rgb,
+    /// How much leaves hang, radians.
+    pub leaf_droop: f32,
+
+    pub flowers: bool,
+    /// Chance of a blossom at each leaf.
+    pub flower_density: f32,
+    pub flower_size: f32,
+    pub flower_petals: u32,
+    pub flower_color: Rgb,
+    pub flower_centre: Rgb,
+
+    pub fruits: bool,
+    /// Chance of a fruit (or a cluster of berries) at each leaf.
+    pub fruit_density: f32,
+    pub fruit_size: f32,
+    /// Fruits per cluster.
+    pub fruit_cluster: u32,
+    /// How far fruits hang below the twig, metres.
+    pub fruit_hang: f32,
+    pub fruit_color: Rgb,
+    pub fruit_blush: Rgb,
+
+    pub wood: Wood,
+}
+
+impl Default for WoodyParams {
+    fn default() -> Self {
+        Self {
+            wood: Wood::default(),
+            height: 6.5,
+            trunk_radius: 0.24,
+            stems: 1,
+            stem_spread: 0.0,
+            levels: 3,
+            branches: 8,
+            branch_start: 0.3,
+            branch_angle: 52.0,
+            branch_length: 0.62,
+            gnarl: 0.55,
+            upward: 0.45,
+            crown_taper: 0.15,
+            bark: BarkStyle::Furrowed,
+            bark_color: [0.36, 0.27, 0.2],
+            leaves: true,
+            leaf_shape: LeafShape::Oak,
+            leaf_spray: 5,
+            leaf_size: 0.5,
+            leaf_density: 6.0,
+            leaf_color: [0.15, 0.36, 0.08],
+            leaf_accent: [0.3, 0.46, 0.1],
+            leaf_droop: 0.3,
+            flowers: false,
+            flower_density: 0.3,
+            flower_size: 0.12,
+            flower_petals: 5,
+            flower_color: [0.98, 0.9, 0.92],
+            flower_centre: [0.95, 0.8, 0.2],
+            fruits: false,
+            fruit_density: 0.12,
+            fruit_size: 0.04,
+            fruit_cluster: 1,
+            fruit_hang: 0.06,
+            fruit_color: [0.8, 0.1, 0.08],
+            fruit_blush: [0.75, 0.75, 0.2],
+        }
+    }
+}
+
+impl WoodyParams {
+    fn tree_preset(i: usize) -> Self {
+        match i {
+            // Birch
+            1 => Self {
+                wood: Wood {
+                    density: 900.0,
+                    flexibility: 1.2,
+                    strength: 50.0,
+                    bark_base: 0.012,
+                    bark_top: 0.001,
+                    bark_falloff: 2.5,
+                },
+                height: 8.0,
+                trunk_radius: 0.13,
+                levels: 3,
+                branches: 10,
+                branch_start: 0.35,
+                branch_angle: 38.0,
+                branch_length: 0.42,
+                gnarl: 0.35,
+                upward: 0.1,
+                crown_taper: 0.35,
+                bark: BarkStyle::Birch,
+                bark_color: [0.9, 0.89, 0.84],
+                leaf_shape: LeafShape::Ovate,
+                leaf_size: 0.36,
+                leaf_density: 7.0,
+                leaf_color: [0.3, 0.5, 0.1],
+                leaf_accent: [0.55, 0.62, 0.14],
+                leaf_droop: 0.7,
+                ..Self::default()
+            },
+            // Apple
+            2 => Self {
+                wood: Wood {
+                    density: 950.0,
+                    flexibility: 0.9,
+                    strength: 55.0,
+                    bark_base: 0.012,
+                    bark_top: 0.001,
+                    bark_falloff: 1.0,
+                },
+                height: 4.2,
+                trunk_radius: 0.16,
+                levels: 3,
+                branches: 7,
+                branch_start: 0.3,
+                branch_angle: 58.0,
+                branch_length: 0.7,
+                gnarl: 0.8,
+                upward: 0.3,
+                crown_taper: 0.0,
+                bark: BarkStyle::Scaly,
+                bark_color: [0.34, 0.28, 0.24],
+                leaf_shape: LeafShape::Ovate,
+                leaf_size: 0.34,
+                leaf_density: 7.0,
+                leaf_color: [0.17, 0.38, 0.09],
+                fruits: true,
+                fruit_density: 0.16,
+                fruit_size: 0.085,
+                fruit_hang: 0.07,
+                fruit_color: [0.82, 0.1, 0.08],
+                fruit_blush: [0.7, 0.78, 0.22],
+                ..Self::default()
+            },
+            // Cherry blossom
+            3 => Self {
+                wood: Wood {
+                    density: 900.0,
+                    flexibility: 1.0,
+                    strength: 55.0,
+                    bark_base: 0.01,
+                    bark_top: 0.001,
+                    bark_falloff: 1.0,
+                },
+                height: 5.0,
+                trunk_radius: 0.17,
+                levels: 3,
+                branches: 7,
+                branch_start: 0.28,
+                branch_angle: 55.0,
+                branch_length: 0.72,
+                gnarl: 0.7,
+                upward: 0.25,
+                bark: BarkStyle::Smooth,
+                bark_color: [0.27, 0.19, 0.17],
+                leaf_shape: LeafShape::Lanceolate,
+                leaf_size: 0.26,
+                leaf_density: 3.0,
+                leaf_color: [0.3, 0.42, 0.14],
+                flowers: true,
+                flower_density: 2.6,
+                flower_size: 0.16,
+                flower_color: [0.99, 0.74, 0.82],
+                flower_centre: [0.85, 0.3, 0.42],
+                ..Self::default()
+            },
+            // Maple in autumn
+            4 => Self {
+                wood: Wood {
+                    density: 950.0,
+                    flexibility: 0.8,
+                    strength: 60.0,
+                    bark_base: 0.02,
+                    bark_top: 0.002,
+                    bark_falloff: 1.5,
+                },
+                height: 7.0,
+                trunk_radius: 0.22,
+                branches: 8,
+                branch_angle: 48.0,
+                branch_length: 0.64,
+                leaf_shape: LeafShape::Maple,
+                leaf_spray: 4,
+                leaf_size: 0.5,
+                leaf_color: [0.86, 0.34, 0.06],
+                leaf_accent: [0.72, 0.1, 0.05],
+                bark_color: [0.3, 0.25, 0.21],
+                ..Self::default()
+            },
+            // Willow
+            5 => Self {
+                wood: Wood {
+                    density: 800.0,
+                    flexibility: 2.5,
+                    strength: 35.0,
+                    bark_base: 0.035,
+                    bark_top: 0.001,
+                    bark_falloff: 2.0,
+                },
+                height: 6.0,
+                trunk_radius: 0.26,
+                levels: 3,
+                branches: 8,
+                branch_start: 0.3,
+                branch_angle: 60.0,
+                branch_length: 0.8,
+                gnarl: 0.45,
+                upward: -1.0,
+                crown_taper: 0.0,
+                bark_color: [0.33, 0.29, 0.22],
+                leaf_shape: LeafShape::Lanceolate,
+                leaf_spray: 7,
+                leaf_size: 0.6,
+                leaf_density: 7.0,
+                leaf_color: [0.34, 0.5, 0.14],
+                leaf_accent: [0.52, 0.6, 0.2],
+                leaf_droop: 1.5,
+                ..Self::default()
+            },
+            _ => Self::default(),
+        }
+    }
+
+    fn bush_preset(i: usize) -> Self {
+        let base = Self {
+            wood: Wood {
+                density: 800.0,
+                flexibility: 1.5,
+                strength: 45.0,
+                bark_base: 0.003,
+                bark_top: 0.0005,
+                bark_falloff: 1.0,
+            },
+            height: 1.3,
+            trunk_radius: 0.022,
+            stems: 7,
+            stem_spread: 34.0,
+            levels: 2,
+            branches: 5,
+            branch_start: 0.22,
+            branch_angle: 42.0,
+            branch_length: 0.6,
+            gnarl: 0.6,
+            upward: 0.35,
+            crown_taper: 0.0,
+            bark: BarkStyle::Smooth,
+            bark_color: [0.3, 0.24, 0.17],
+            leaf_shape: LeafShape::Ovate,
+            leaf_spray: 5,
+            leaf_size: 0.2,
+            leaf_density: 14.0,
+            leaf_color: [0.14, 0.34, 0.09],
+            leaf_accent: [0.26, 0.44, 0.12],
+            leaf_droop: 0.2,
+            fruit_size: 0.011,
+            fruit_cluster: 5,
+            fruit_hang: 0.015,
+            flower_size: 0.05,
+            ..Self::default()
+        };
+        match i {
+            // Berry bush
+            1 => Self {
+                leaf_shape: LeafShape::Round,
+                fruits: true,
+                fruit_density: 0.3,
+                fruit_color: [0.12, 0.1, 0.42],
+                fruit_blush: [0.45, 0.1, 0.4],
+                ..base
+            },
+            // Flowering bush
+            2 => Self {
+                height: 1.5,
+                flowers: true,
+                flower_density: 0.8,
+                flower_size: 0.07,
+                flower_petals: 4,
+                flower_color: [0.72, 0.5, 0.95],
+                flower_centre: [0.98, 0.9, 0.5],
+                ..base
+            },
+            // Rose bush: blossoms and hips
+            3 => Self {
+                height: 1.1,
+                stems: 5,
+                gnarl: 0.85,
+                leaf_shape: LeafShape::Ovate,
+                leaf_color: [0.11, 0.3, 0.1],
+                flowers: true,
+                flower_density: 0.35,
+                flower_size: 0.09,
+                flower_petals: 5,
+                flower_color: [0.95, 0.3, 0.45],
+                flower_centre: [0.98, 0.85, 0.2],
+                fruits: true,
+                fruit_density: 0.12,
+                fruit_size: 0.016,
+                fruit_cluster: 1,
+                fruit_color: [0.85, 0.2, 0.05],
+                fruit_blush: [0.9, 0.5, 0.1],
+                ..base
+            },
+            // Bare thicket
+            4 => Self {
+                height: 1.0,
+                stems: 9,
+                levels: 3,
+                branches: 5,
+                gnarl: 1.0,
+                leaves: false,
+                bark_color: [0.34, 0.3, 0.26],
+                ..base
+            },
+            _ => base,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ConiferParams {
+    pub height: f32,
+    pub trunk_radius: f32,
+    /// Fraction of the trunk below the lowest branches.
+    pub crown_start: f32,
+    /// Rings of branches up the trunk.
+    pub whorls: u32,
+    pub branches_per_whorl: u32,
+    /// Length of the lowest branches as a fraction of the height.
+    pub branch_length: f32,
+    /// Positive: branches hang (spruce). Negative: they reach up (cypress).
+    pub droop: f32,
+    /// How quickly branches shorten towards the top: 1 is a straight cone.
+    pub crown_shape: f32,
+    pub bark: BarkStyle,
+    pub bark_color: Rgb,
+    /// Length of a needle sprig, metres.
+    pub sprig_size: f32,
+    /// Sprigs per metre of branch.
+    pub sprig_density: f32,
+    pub needle_color: Rgb,
+    pub needle_accent: Rgb,
+    pub cones: bool,
+    pub cone_density: f32,
+    pub cone_size: f32,
+    pub cone_color: Rgb,
+    pub wood: Wood,
+}
+
+impl Default for ConiferParams {
+    fn default() -> Self {
+        Self {
+            // Softwood: light, with scaly bark that stays fairly thick up the trunk.
+            wood: Wood {
+                density: 850.0,
+                flexibility: 1.1,
+                strength: 42.0,
+                bark_base: 0.022,
+                bark_top: 0.003,
+                bark_falloff: 1.0,
+            },
+            height: 9.0,
+            trunk_radius: 0.2,
+            crown_start: 0.14,
+            whorls: 16,
+            branches_per_whorl: 6,
+            branch_length: 0.26,
+            droop: 18.0,
+            crown_shape: 1.0,
+            bark: BarkStyle::Scaly,
+            bark_color: [0.3, 0.22, 0.17],
+            sprig_size: 0.55,
+            sprig_density: 3.2,
+            needle_color: [0.07, 0.24, 0.12],
+            needle_accent: [0.16, 0.36, 0.16],
+            cones: false,
+            cone_density: 0.25,
+            cone_size: 0.09,
+            cone_color: [0.42, 0.27, 0.14],
+        }
+    }
+}
+
+impl ConiferParams {
+    fn preset(i: usize) -> Self {
+        match i {
+            1 => Self {
+                height: 11.0,
+                trunk_radius: 0.22,
+                crown_start: 0.52,
+                whorls: 8,
+                branches_per_whorl: 5,
+                branch_length: 0.24,
+                droop: -22.0,
+                crown_shape: 0.45,
+                bark_color: [0.52, 0.3, 0.18],
+                sprig_size: 0.75,
+                sprig_density: 2.6,
+                needle_color: [0.12, 0.3, 0.12],
+                needle_accent: [0.26, 0.42, 0.16],
+                cones: true,
+                ..Self::default()
+            },
+            2 => Self {
+                height: 8.0,
+                trunk_radius: 0.16,
+                crown_start: 0.06,
+                whorls: 22,
+                branches_per_whorl: 7,
+                branch_length: 0.11,
+                droop: -62.0,
+                crown_shape: 0.6,
+                bark: BarkStyle::Furrowed,
+                bark_color: [0.36, 0.28, 0.22],
+                sprig_size: 0.5,
+                sprig_density: 4.0,
+                needle_color: [0.06, 0.2, 0.11],
+                needle_accent: [0.1, 0.28, 0.14],
+                ..Self::default()
+            },
+            _ => Self::default(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PalmParams {
+    pub height: f32,
+    pub trunk_radius: f32,
+    /// How far the trunk leans and curves, as a fraction of its height.
+    pub trunk_curve: f32,
+    pub bark_color: Rgb,
+    pub fronds: u32,
+    pub frond_length: f32,
+    /// How much the fronds arch over, radians.
+    pub frond_droop: f32,
+    pub frond_color: Rgb,
+    pub frond_accent: Rgb,
+    pub coconuts: u32,
+    pub coconut_size: f32,
+    pub coconut_color: Rgb,
+    pub wood: Wood,
+}
+
+impl Default for PalmParams {
+    fn default() -> Self {
+        Self {
+            // Palm trunks are fibrous: they bend a long way, and have a thin, even rind.
+            wood: Wood {
+                density: 700.0,
+                flexibility: 2.5,
+                strength: 40.0,
+                bark_base: 0.012,
+                bark_top: 0.008,
+                bark_falloff: 1.0,
+            },
+            height: 7.5,
+            trunk_radius: 0.17,
+            trunk_curve: 0.22,
+            bark_color: [0.5, 0.42, 0.32],
+            fronds: 18,
+            frond_length: 3.0,
+            frond_droop: 1.5,
+            frond_color: [0.16, 0.4, 0.1],
+            frond_accent: [0.4, 0.5, 0.14],
+            coconuts: 5,
+            coconut_size: 0.13,
+            coconut_color: [0.36, 0.25, 0.12],
+        }
+    }
+}
+
+impl PalmParams {
+    fn preset(i: usize) -> Self {
+        match i {
+            1 => Self {
+                height: 4.5,
+                trunk_radius: 0.3,
+                trunk_curve: 0.04,
+                bark_color: [0.4, 0.33, 0.25],
+                fronds: 30,
+                frond_length: 2.6,
+                frond_droop: 1.2,
+                frond_color: [0.2, 0.38, 0.16],
+                coconuts: 14,
+                coconut_size: 0.035,
+                coconut_color: [0.75, 0.45, 0.1],
+                ..Self::default()
+            },
+            2 => Self {
+                height: 0.5,
+                trunk_radius: 0.12,
+                trunk_curve: 0.0,
+                fronds: 11,
+                frond_length: 1.7,
+                frond_droop: 1.1,
+                coconuts: 0,
+                ..Self::default()
+            },
+            _ => Self::default(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FernParams {
+    pub fronds: u32,
+    pub frond_length: f32,
+    pub length_variation: f32,
+    /// How upright the inner fronds stand, degrees from the ground.
+    pub rise: f32,
+    /// How much the fronds arch over, radians.
+    pub droop: f32,
+    pub frond_color: Rgb,
+    pub frond_accent: Rgb,
+}
+
+impl Default for FernParams {
+    fn default() -> Self {
+        Self {
+            fronds: 14,
+            frond_length: 0.75,
+            length_variation: 0.3,
+            rise: 72.0,
+            droop: 1.15,
+            frond_color: [0.13, 0.4, 0.1],
+            frond_accent: [0.32, 0.52, 0.14],
+        }
+    }
+}
+
+impl FernParams {
+    fn preset(i: usize) -> Self {
+        match i {
+            1 => Self {
+                fronds: 9,
+                frond_length: 1.2,
+                rise: 66.0,
+                droop: 0.85,
+                frond_color: [0.26, 0.4, 0.1],
+                frond_accent: [0.6, 0.48, 0.16],
+                ..Self::default()
+            },
+            _ => Self::default(),
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Wood and weight
+// ---------------------------------------------------------------------------------------
+
+/// Weight of leaf cards, kg per m² of card (the cut-out leaves cover about half of it).
+pub const LEAF_KG_PER_M2: f32 = 0.12;
+/// Weight of petals and blossom cards, kg per m² of card.
+pub const FLOWER_KG_PER_M2: f32 = 0.06;
+/// Density of fruits and berries, kg/m³.
+pub const FRUIT_KG_PER_M3: f32 = 950.0;
+/// Density of green stems that aren't wood, kg/m³.
+pub const GREEN_KG_PER_M3: f32 = 850.0;
+/// Density of the fluffy seed heads of grasses and reeds, kg/m³.
+pub const SEED_HEAD_KG_PER_M3: f32 = 120.0;
+/// Density of cones, kg/m³.
+pub const CONE_KG_PER_M3: f32 = 450.0;
+
+/// The material a woody plant is built from. The generator uses it to work out how far
+/// branches sag under their own weight and that of their leaves and fruits, how thick
+/// they have to be to carry it, and how much the plant gives in to wind.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Wood {
+    /// Density of the living wood, kg/m³.
+    pub density: f32,
+    /// How easily the wood bends: 1 is ordinary green timber (a stiffness of 9 GPa),
+    /// 2 bends twice as far under the same load.
+    pub flexibility: f32,
+    /// Bending stress the wood withstands, MPa. Branches grow thick enough to carry
+    /// their load with a safety margin.
+    pub strength: f32,
+    /// Bark thickness at ground level, metres.
+    pub bark_base: f32,
+    /// Bark thickness at the top of the plant, metres.
+    pub bark_top: f32,
+    /// Shape of the gradient between the two: 1 thins evenly with height, more keeps
+    /// the thick bark near the ground, less carries it far up.
+    pub bark_falloff: f32,
+}
+
+impl Default for Wood {
+    fn default() -> Self {
+        Self {
+            density: 950.0,
+            flexibility: 0.8,
+            strength: 55.0,
+            bark_base: 0.03,
+            bark_top: 0.002,
+            bark_falloff: 1.5,
+        }
+    }
+}
+
+impl Wood {
+    /// Bark thickness, metres, at `height` (0 at the ground, 1 at the top of the plant).
+    pub fn bark_thickness(&self, height: f32) -> f32 {
+        let fade = (1.0 - height.clamp(0.0, 1.0)).powf(self.bark_falloff.max(0.05));
+        (self.bark_top + (self.bark_base - self.bark_top) * fade).max(0.0)
+    }
+
+    /// Modulus of elasticity, Pa.
+    pub fn stiffness(&self) -> f32 {
+        9.0e9 / self.flexibility.max(0.01)
+    }
+
+    /// How much further than ordinary wood the whole plant moves in wind.
+    pub(crate) fn wind_scale(&self) -> f32 {
+        self.flexibility.clamp(0.1, 10.0).sqrt()
+    }
+}
+
+/// Wraps a trunk or branch in its bark: every radius of `path` grows by the bark
+/// thickness at its height (`height` is that of the whole plant), and the result says
+/// how far the bark's ridges stand out at each point, for
+/// [`MeshData::tube_rough`](crate::meshdata::MeshData::tube_rough).
+pub(crate) fn add_bark(wood: &Wood, path: &mut [TubePoint], height: f32) -> Vec<f32> {
+    path.iter_mut()
+        .map(|point| {
+            // Bark never makes up more than a part of a thin twig.
+            let bark = wood
+                .bark_thickness(point.pos.y / height.max(1e-3))
+                .min(point.radius * 0.4);
+            point.radius += bark;
+            bark * 0.35
+        })
+        .collect()
+}
+
+/// Estimated weight of a plant, kg.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Mass {
+    /// Trunk, branches and twigs with their bark (or the green stems of a soft plant).
+    pub wood: f32,
+    /// Leaves, needles, fronds and grass blades.
+    pub leaves: f32,
+    pub flowers: f32,
+    /// Fruits, berries, cones and seed heads.
+    pub fruits: f32,
+}
+
+impl Mass {
+    pub fn total(&self) -> f32 {
+        self.wood + self.leaves + self.flowers + self.fruits
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Generated plants
+// ---------------------------------------------------------------------------------------
+
+/// How a part's surface is shaded.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MaterialSpec {
+    pub texture: TextureSpec,
+    pub roughness: f32,
+    /// Thin parts (leaves, petals, blades) are drawn on both sides and let light through.
+    pub thin: bool,
+}
+
+/// One mesh with one material: the bark, the leaves, the petals…
+#[derive(Clone, Debug)]
+pub struct Part {
+    pub name: &'static str,
+    pub mesh: MeshData,
+    pub material: MaterialSpec,
+}
+
+/// How strongly a plant gives in to wind of strength 1.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WindResponse {
+    /// How far the top is pushed over, as a fraction of the plant's height.
+    pub bend: f32,
+    /// Amplitude of the swaying of branches, as a fraction of the plant's height.
+    pub sway: f32,
+    /// Amplitude of leaf flutter, metres.
+    pub flutter: f32,
+}
+
+#[derive(Clone, Debug)]
+pub struct Plant {
+    pub spec: PlantSpec,
+    pub parts: Vec<Part>,
+    /// Metres from the ground to the top.
+    pub height: f32,
+    /// Largest horizontal distance from the root.
+    pub radius: f32,
+    pub wind: WindResponse,
+    /// Estimated weight of the plant, by kind of part.
+    pub mass: Mass,
+}
+
+impl Plant {
+    pub fn triangle_count(&self) -> usize {
+        self.parts.iter().map(|p| p.mesh.triangle_count()).sum()
+    }
+
+    pub fn vertex_count(&self) -> usize {
+        self.parts.iter().map(|p| p.mesh.positions.len()).sum()
+    }
+}
+
+/// Collects the parts of a plant while it is generated.
+#[derive(Default)]
+pub(crate) struct Builder {
+    parts: Vec<Part>,
+}
+
+impl Builder {
+    /// The mesh of the part called `name`, created with `material` on first use.
+    pub fn part(
+        &mut self,
+        name: &'static str,
+        material: impl FnOnce() -> MaterialSpec,
+    ) -> &mut MeshData {
+        let index = match self.parts.iter().position(|p| p.name == name) {
+            Some(i) => i,
+            None => {
+                self.parts.push(Part {
+                    name,
+                    mesh: MeshData::default(),
+                    material: material(),
+                });
+                self.parts.len() - 1
+            }
+        };
+        &mut self.parts[index].mesh
+    }
+}
+
+pub(crate) fn bark_material(style: BarkStyle, color: Rgb, seed: u32) -> MaterialSpec {
+    MaterialSpec {
+        texture: TextureSpec::Bark { style, color, seed },
+        roughness: 0.92,
+        thin: false,
+    }
+}
+
+pub(crate) fn leaf_material(shape: LeafShape, color: Rgb, accent: Rgb, spray: u32) -> MaterialSpec {
+    MaterialSpec {
+        texture: TextureSpec::Leaf {
+            shape,
+            color,
+            accent,
+            spray,
+        },
+        roughness: 0.62,
+        thin: true,
+    }
+}
+
+/// Scales a count by the detail setting, never below `min`.
+pub(crate) fn detailed(count: f32, detail: f32, min: u32) -> u32 {
+    ((count * detail).round() as u32).max(min)
+}
+
+/// Builds the plant described by `spec`.
+pub fn generate(spec: &PlantSpec) -> Plant {
+    let mut rng = Rng::new(spec.seed as u64 ^ ((spec.kind() as u64) << 40));
+    let detail = spec.detail.clamp(0.2, 3.0);
+    let mut builder = Builder::default();
+    let wind = match &spec.params {
+        PlantParams::Grass(p) => grass::build(p, detail, &mut rng, &mut builder),
+        PlantParams::Flower(p) => flower::build(p, detail, &mut rng, &mut builder),
+        PlantParams::Bush(p) | PlantParams::Tree(p) => {
+            woody::build(p, detail, spec.seed, &mut rng, &mut builder)
+        }
+        PlantParams::Conifer(p) => conifer::build(p, detail, spec.seed, &mut rng, &mut builder),
+        PlantParams::Palm(p) => frond::build_palm(p, detail, spec.seed, &mut rng, &mut builder),
+        PlantParams::Fern(p) => frond::build_fern(p, detail, &mut rng, &mut builder),
+    };
+    let mut parts: Vec<Part> = builder
+        .parts
+        .into_iter()
+        .filter(|p| !p.mesh.is_empty())
+        .collect();
+    let mut height = 0.0f32;
+    let mut radius = 0.0f32;
+    for part in &parts {
+        for p in &part.mesh.positions {
+            let p = Vec3::from_array(*p);
+            height = height.max(p.y);
+            radius = radius.max(p.x.hypot(p.z));
+        }
+    }
+    let height = height.max(0.01);
+    for part in &mut parts {
+        part.mesh.bake_bend(height);
+    }
+    let wood_density = match &spec.params {
+        PlantParams::Bush(p) | PlantParams::Tree(p) => p.wood.density,
+        PlantParams::Conifer(p) => p.wood.density,
+        PlantParams::Palm(p) => p.wood.density,
+        _ => GREEN_KG_PER_M3,
+    };
+    let mut mass = Mass::default();
+    for part in &parts {
+        let volume = part.mesh.volume;
+        let area = if part.material.thin {
+            part.mesh.area()
+        } else {
+            0.0
+        };
+        match part.material.texture {
+            _ if part.name == "cones" => mass.fruits += volume * CONE_KG_PER_M3,
+            _ if part.name == "seeds" => mass.fruits += volume * SEED_HEAD_KG_PER_M3,
+            TextureSpec::Bark { .. } => mass.wood += volume * wood_density,
+            TextureSpec::Leaf { .. } | TextureSpec::Blade { .. } => {
+                mass.leaves += area * LEAF_KG_PER_M2 + volume * GREEN_KG_PER_M3
+            }
+            TextureSpec::Petal { .. }
+            | TextureSpec::Blossom { .. }
+            | TextureSpec::Centre { .. } => {
+                mass.flowers += area * FLOWER_KG_PER_M2 + volume * GREEN_KG_PER_M3 * 0.5
+            }
+            TextureSpec::Fruit { .. } => mass.fruits += volume * FRUIT_KG_PER_M3,
+        }
+    }
+    Plant {
+        spec: spec.clone(),
+        parts,
+        height,
+        radius,
+        wind,
+        mass,
+    }
+}

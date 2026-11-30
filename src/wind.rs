@@ -1,0 +1,103 @@
+//! The wind-animated plant material: Bevy's `StandardMaterial` with a vertex shader that
+//! moves each vertex by its wind weights (see `assets/shaders/wind.wesl`).
+
+use bevy::{
+    pbr::{ExtendedMaterial, MaterialExtension},
+    prelude::*,
+    render::render_resource::{AsBindGroup, ShaderType},
+    shader::ShaderRef,
+};
+
+use crate::plant::WindResponse;
+
+pub type PlantMaterial = ExtendedMaterial<StandardMaterial, WindExtension>;
+
+#[derive(Clone, Copy, Debug, Default, ShaderType, Reflect)]
+pub struct WindUniform {
+    /// xy: direction on the ground plane (x, z); z: strength; w: time in seconds.
+    pub dir_strength: Vec4,
+    /// x: bend; y: sway; z: flutter; w: plant height in metres.
+    pub params: Vec4,
+    /// x: gust amount; y: gust size; z: gust speed.
+    pub gust: Vec4,
+}
+
+#[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
+pub struct WindExtension {
+    #[uniform(100)]
+    pub wind: WindUniform,
+}
+
+impl WindExtension {
+    /// The extension for a plant of the given height and wind response.
+    pub fn new(response: WindResponse, height: f32) -> Self {
+        Self {
+            wind: WindUniform {
+                params: Vec4::new(response.bend, response.sway, response.flutter, height),
+                ..default()
+            },
+        }
+    }
+}
+
+impl MaterialExtension for WindExtension {
+    fn vertex_shader() -> ShaderRef {
+        "shaders/plant_vertex.wesl".into()
+    }
+
+    fn prepass_vertex_shader() -> ShaderRef {
+        "shaders/plant_prepass.wesl".into()
+    }
+}
+
+/// The wind blowing over every plant.
+#[derive(Resource, Clone, Debug)]
+pub struct Wind {
+    /// Direction the wind blows towards, radians around the Y axis (0 is +X).
+    pub direction: f32,
+    /// 0 is calm, 1 a fresh breeze, 3 a storm.
+    pub strength: f32,
+    /// How much the strength rises and falls in gusts, 0 to 1.
+    pub gust: f32,
+    /// Size of the gusts: waves per metre along the wind.
+    pub gust_scale: f32,
+    /// How fast gusts travel.
+    pub gust_speed: f32,
+}
+
+impl Default for Wind {
+    fn default() -> Self {
+        Self {
+            direction: 0.4,
+            strength: 1.0,
+            gust: 0.6,
+            gust_scale: 0.35,
+            gust_speed: 1.6,
+        }
+    }
+}
+
+/// Adds the plant material and keeps its wind uniforms up to date.
+pub struct WindPlugin;
+
+impl Plugin for WindPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_plugins(MaterialPlugin::<PlantMaterial>::default())
+            .init_resource::<Wind>()
+            .add_systems(Update, update_wind);
+    }
+}
+
+fn update_wind(time: Res<Time>, wind: Res<Wind>, mut materials: ResMut<Assets<PlantMaterial>>) {
+    let dir_strength = Vec4::new(
+        wind.direction.cos(),
+        wind.direction.sin(),
+        wind.strength.max(0.0),
+        time.elapsed_secs(),
+    );
+    let gust = Vec4::new(wind.gust, wind.gust_scale, wind.gust_speed, 0.0);
+    for (_, material) in materials.iter_mut() {
+        material.extension.wind.dir_strength = dir_strength;
+        material.extension.wind.gust = gust;
+    }
+}

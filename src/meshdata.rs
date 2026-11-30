@@ -1,0 +1,514 @@
+//! Engine-independent mesh buffers and the few primitives every plant is assembled from:
+//! tubes (trunks, branches, stems), strips (blades, leaves, petals, fronds), flat cards
+//! (blossoms) and ellipsoids (fruits, berries, flower centres).
+//!
+//! Every vertex carries a wind weight, see [`Wind`].
+
+use bevy::math::{Quat, Vec2, Vec3};
+
+/// Per-vertex wind weights, exported as one RGBA vertex attribute.
+///
+/// * `bend` (R): how far the vertex follows the bending of the whole plant; 0 at the
+///   ground, 1 at the top. Filled in by [`MeshData::bake_bend`].
+/// * `sway` (G): how far it follows the slower, independent swaying of its branch;
+///   grows along each branch from where the branch leaves the trunk.
+/// * `flutter` (B): the small, fast trembling of leaf and petal edges.
+/// * `phase` (A): a random number per branch or leaf so that neighbours don't move in step.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Wind {
+    pub sway: f32,
+    pub flutter: f32,
+    pub phase: f32,
+}
+
+impl Wind {
+    pub const fn new(sway: f32, flutter: f32, phase: f32) -> Self {
+        Self {
+            sway,
+            flutter,
+            phase,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct MeshData {
+    pub positions: Vec<[f32; 3]>,
+    pub normals: Vec<[f32; 3]>,
+    pub uvs: Vec<[f32; 2]>,
+    /// `[bend, sway, flutter, phase]`, each in `[0, 1]`.
+    pub wind: Vec<[f32; 4]>,
+    pub indices: Vec<u32>,
+    /// Volume of the solid shapes in the mesh (tubes, ellipsoids, domes), m³. Weights
+    /// are estimated from it.
+    pub volume: f32,
+}
+
+/// A repeatable value in `[-1, 1]` for a pair of numbers.
+fn hash_signed(a: u32, b: u32) -> f32 {
+    let h = a.wrapping_mul(0x9E37_79B1) ^ b.wrapping_mul(0x85EB_CA6B).rotate_left(13);
+    let h = (h ^ (h >> 15)).wrapping_mul(0x2C1B_3C6D);
+    ((h >> 8) & 0xFFFF) as f32 / 32767.5 - 1.0
+}
+
+/// One cross-section of a tube.
+#[derive(Clone, Copy, Debug)]
+pub struct TubePoint {
+    pub pos: Vec3,
+    pub radius: f32,
+    pub sway: f32,
+}
+
+/// One cross-section of a strip: its centre, half-width vector and facing.
+#[derive(Clone, Copy, Debug)]
+pub struct StripPoint {
+    pub pos: Vec3,
+    pub side: Vec3,
+    pub normal: Vec3,
+    /// Texture coordinate along the strip (0 at the tip, 1 at the base, like a leaf image).
+    pub v: f32,
+    pub wind: Wind,
+}
+
+/// Any vector at right angles to `v`.
+pub fn perpendicular(v: Vec3) -> Vec3 {
+    let other = if v.y.abs() < 0.9 { Vec3::Y } else { Vec3::X };
+    v.cross(other).normalize_or(Vec3::X)
+}
+
+impl MeshData {
+    /// Surface area of the mesh (one side), m².
+    pub fn area(&self) -> f32 {
+        self.indices
+            .chunks_exact(3)
+            .map(|t| {
+                let [a, b, c] =
+                    [t[0], t[1], t[2]].map(|i| Vec3::from_array(self.positions[i as usize]));
+                (b - a).cross(c - a).length() * 0.5
+            })
+            .sum()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.indices.is_empty()
+    }
+
+    pub fn triangle_count(&self) -> usize {
+        self.indices.len() / 3
+    }
+
+    pub fn vertex(&mut self, pos: Vec3, normal: Vec3, uv: Vec2, wind: Wind) -> u32 {
+        let index = self.positions.len() as u32;
+        self.positions.push(pos.to_array());
+        self.normals.push(normal.normalize_or(Vec3::Y).to_array());
+        self.uvs.push(uv.to_array());
+        self.wind.push([
+            0.0,
+            wind.sway.clamp(0.0, 1.0),
+            wind.flutter.clamp(0.0, 1.0),
+            wind.phase.rem_euclid(1.0),
+        ]);
+        index
+    }
+
+    pub fn triangle(&mut self, a: u32, b: u32, c: u32) {
+        self.indices.extend_from_slice(&[a, b, c]);
+    }
+
+    /// Two triangles for the quad `a b c d` (counter-clockwise).
+    pub fn quad(&mut self, a: u32, b: u32, c: u32, d: u32) {
+        self.indices.extend_from_slice(&[a, b, c, a, c, d]);
+    }
+
+    /// Sets the whole-plant bend weight of every vertex from its height.
+    pub fn bake_bend(&mut self, plant_height: f32) {
+        let h = plant_height.max(1e-4);
+        for (p, w) in self.positions.iter().zip(self.wind.iter_mut()) {
+            w[0] = (p[1] / h).clamp(0.0, 1.0);
+        }
+    }
+
+    /// Smallest and largest corner of the bounding box.
+    pub fn bounds(&self) -> Option<(Vec3, Vec3)> {
+        let mut it = self.positions.iter().map(|p| Vec3::from_array(*p));
+        let first = it.next()?;
+        Some(it.fold((first, first), |(lo, hi), p| (lo.min(p), hi.max(p))))
+    }
+
+    /// A tube along `path`, `sides` faces around. `uv_repeat.x` is how many times the
+    /// texture wraps around, `uv_repeat.y` how many times per metre of length. A tube
+    /// that ends thin is closed with a point.
+    pub fn tube(
+        &mut self,
+        path: &[TubePoint],
+        sides: u32,
+        uv_repeat: Vec2,
+        phase: f32,
+        v_start: f32,
+    ) {
+        self.tube_rough(path, &[], sides, uv_repeat, phase, v_start);
+    }
+
+    /// A tube with an uneven surface: `rough[i]` is how far, in metres, the ridges and
+    /// furrows of thick bark stand out at `path[i]`.
+    pub fn tube_rough(
+        &mut self,
+        path: &[TubePoint],
+        rough: &[f32],
+        sides: u32,
+        uv_repeat: Vec2,
+        phase: f32,
+        v_start: f32,
+    ) {
+        if path.len() < 2 {
+            return;
+        }
+        for pair in path.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            self.volume += std::f32::consts::FRAC_PI_3
+                * (b.pos - a.pos).length()
+                * (a.radius * a.radius + a.radius * b.radius + b.radius * b.radius);
+        }
+        let sides = sides.max(3);
+        let first = self.positions.len() as u32;
+        let ring = sides + 1;
+
+        // Parallel transport of the frame keeps the tube from twisting.
+        let tangent_at = |i: usize| -> Vec3 {
+            let a = path[i.saturating_sub(1)].pos;
+            let b = path[(i + 1).min(path.len() - 1)].pos;
+            (b - a).normalize_or(Vec3::Y)
+        };
+        let mut tangent = tangent_at(0);
+        let mut side = perpendicular(tangent);
+        let mut v = v_start;
+        for (i, point) in path.iter().enumerate() {
+            let t = tangent_at(i);
+            side = (Quat::from_rotation_arc(tangent, t) * side).normalize_or(perpendicular(t));
+            tangent = t;
+            let up = tangent.cross(side);
+            if i > 0 {
+                v += (point.pos - path[i - 1].pos).length() * uv_repeat.y;
+            }
+            for s in 0..ring {
+                let a = s as f32 / sides as f32 * std::f32::consts::TAU;
+                let normal = side * a.cos() + up * a.sin();
+                // Ridges run up the tube, wandering a little from ring to ring.
+                let ridge = match rough.get(i) {
+                    Some(&depth) if depth > 0.0 => {
+                        depth
+                            * (0.7 * hash_signed(0, s % sides)
+                                + 0.3 * hash_signed(i as u32 + 1, s % sides))
+                    }
+                    _ => 0.0,
+                };
+                self.vertex(
+                    point.pos + normal * (point.radius + ridge),
+                    normal,
+                    Vec2::new(s as f32 / sides as f32 * uv_repeat.x, v),
+                    Wind::new(point.sway, 0.0, phase),
+                );
+            }
+        }
+        for i in 0..path.len() as u32 - 1 {
+            for s in 0..sides {
+                let a = first + i * ring + s;
+                let b = a + 1;
+                let c = a + ring + 1;
+                let d = a + ring;
+                self.quad(a, b, c, d);
+            }
+        }
+        // Close the end.
+        let last = path[path.len() - 1];
+        let tip = self.vertex(
+            last.pos + tangent * last.radius * 0.5,
+            tangent,
+            Vec2::new(uv_repeat.x * 0.5, v + last.radius * uv_repeat.y),
+            Wind::new(last.sway, 0.0, phase),
+        );
+        let base = first + (path.len() as u32 - 1) * ring;
+        for s in 0..sides {
+            self.triangle(base + s, base + s + 1, tip);
+        }
+    }
+
+    /// A ribbon through `points`; `u` runs from `u_range.0` on the left edge to
+    /// `u_range.1` on the right.
+    pub fn strip(&mut self, points: &[StripPoint], u_range: (f32, f32)) {
+        if points.len() < 2 {
+            return;
+        }
+        let first = self.positions.len() as u32;
+        for p in points {
+            self.vertex(p.pos - p.side, p.normal, Vec2::new(u_range.0, p.v), p.wind);
+            self.vertex(p.pos + p.side, p.normal, Vec2::new(u_range.1, p.v), p.wind);
+        }
+        for i in 0..points.len() as u32 - 1 {
+            let a = first + i * 2;
+            self.quad(a, a + 1, a + 3, a + 2);
+        }
+    }
+
+    /// A leaf, petal or frond: a textured strip that starts at `base`, grows along `dir`
+    /// facing `normal`, and curls by `bend` radians over its length (positive curls towards
+    /// `normal`; a leaf that faces up droops with a negative bend). `fold` lifts the edges into a
+    /// V. The image's bottom centre is the leaf's base.
+    pub fn leaf(&mut self, leaf: &Leaf) {
+        let dir = leaf.dir.normalize_or(Vec3::Y);
+        let mut normal =
+            (leaf.normal - dir * leaf.normal.dot(dir)).normalize_or(perpendicular(dir));
+        let across = dir.cross(normal).normalize();
+        let segments = leaf.segments.max(1);
+        let step = leaf.length / segments as f32;
+        let turn = Quat::from_axis_angle(across, leaf.bend / segments as f32);
+        let mut d = dir;
+        let mut pos = leaf.base;
+        let mut points = Vec::with_capacity(segments as usize + 1);
+        for i in 0..=segments {
+            let t = i as f32 / segments as f32;
+            let width = leaf.width * 0.5 * leaf.taper.map_or(1.0, |f| f(t));
+            let shaded = match leaf.puff {
+                Some((centre, amount)) => {
+                    let out = (pos - centre).normalize_or(normal);
+                    normal.lerp(out, amount).normalize_or(normal)
+                }
+                None => normal,
+            };
+            points.push(StripPoint {
+                pos,
+                side: across * width,
+                normal: shaded,
+                v: 1.0 - t,
+                wind: Wind::new(
+                    leaf.wind.sway + leaf.sway_gain * t,
+                    leaf.wind.flutter * t,
+                    leaf.wind.phase,
+                ),
+            });
+            d = turn * d;
+            normal = turn * normal;
+            if let Some(floor) = leaf.floor
+                && d.y < 0.0
+                && pos.y + d.y * step < floor
+            {
+                let flat =
+                    Vec3::new(d.x, ((floor - pos.y) / step).clamp(d.y, 0.0), d.z).normalize_or(d);
+                normal = Quat::from_rotation_arc(d, flat) * normal;
+                d = flat;
+            }
+            pos += d * step;
+        }
+        if leaf.fold > 0.0 && points.len() >= 2 {
+            // A folded leaf is two strips sharing the midrib.
+            let lift = leaf.fold;
+            let left: Vec<StripPoint> = points
+                .iter()
+                .map(|p| {
+                    let n = p.normal;
+                    StripPoint {
+                        pos: p.pos - p.side * 0.5 + n * p.side.length() * lift * 0.5,
+                        side: p.side * 0.5 - n * p.side.length() * lift * 0.5,
+                        normal: (n - p.side.normalize_or_zero() * lift).normalize_or(n),
+                        ..*p
+                    }
+                })
+                .collect();
+            let right: Vec<StripPoint> = points
+                .iter()
+                .map(|p| {
+                    let n = p.normal;
+                    StripPoint {
+                        pos: p.pos + p.side * 0.5 + n * p.side.length() * lift * 0.5,
+                        side: p.side * 0.5 + n * p.side.length() * lift * 0.5,
+                        normal: (n + p.side.normalize_or_zero() * lift).normalize_or(n),
+                        ..*p
+                    }
+                })
+                .collect();
+            let mid = (leaf.u_range.0 + leaf.u_range.1) * 0.5;
+            self.strip(&left, (leaf.u_range.0, mid));
+            self.strip(&right, (mid, leaf.u_range.1));
+        } else {
+            self.strip(&points, leaf.u_range);
+        }
+    }
+
+    /// A flat square card centred on `centre`, facing `normal`.
+    ///
+    /// `anchor` is the point of the card that is fixed to the plant (it has to lie on
+    /// the card): the corners flutter, the anchor only moves with what it sits on.
+    pub fn card(
+        &mut self,
+        anchor: Vec3,
+        centre: Vec3,
+        normal: Vec3,
+        size: f32,
+        spin: f32,
+        wind: Wind,
+    ) {
+        let n = normal.normalize_or(Vec3::Y);
+        let x = Quat::from_axis_angle(n, spin) * perpendicular(n);
+        let y = n.cross(x);
+        let h = size * 0.5;
+        let corners = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
+        let first = self.positions.len() as u32;
+        for (cx, cy) in corners {
+            self.vertex(
+                centre + x * cx * h + y * cy * h,
+                n,
+                Vec2::new(cx * 0.5 + 0.5, 0.5 - cy * 0.5),
+                wind,
+            );
+        }
+        let offset = anchor - centre;
+        let (ax, ay) = (
+            (offset.dot(x) / h).clamp(-0.9, 0.9),
+            (offset.dot(y) / h).clamp(-0.9, 0.9),
+        );
+        self.vertex(
+            anchor,
+            n,
+            Vec2::new(ax * 0.5 + 0.5, 0.5 - ay * 0.5),
+            Wind::new(wind.sway, 0.0, wind.phase),
+        );
+        for i in 0..4 {
+            self.triangle(first + 4, first + i, first + (i + 1) % 4);
+        }
+    }
+
+    /// An ellipsoid with radii `radii`, its long axis along `axis`.
+    pub fn ellipsoid(
+        &mut self,
+        centre: Vec3,
+        radii: Vec3,
+        axis: Vec3,
+        rings: u32,
+        sectors: u32,
+        wind: Wind,
+    ) {
+        let rings = rings.max(2);
+        let sectors = sectors.max(3);
+        self.volume += 4.0 / 3.0 * std::f32::consts::PI * radii.x * radii.y * radii.z;
+        let rot = Quat::from_rotation_arc(Vec3::Y, axis.normalize_or(Vec3::Y));
+        let first = self.positions.len() as u32;
+        for r in 0..=rings {
+            let phi = r as f32 / rings as f32 * std::f32::consts::PI;
+            for s in 0..=sectors {
+                let theta = s as f32 / sectors as f32 * std::f32::consts::TAU;
+                let unit = Vec3::new(phi.sin() * theta.cos(), phi.cos(), phi.sin() * theta.sin());
+                let normal = rot * (unit / radii.max(Vec3::splat(1e-5))).normalize_or(Vec3::Y);
+                self.vertex(
+                    centre + rot * (unit * radii),
+                    normal,
+                    Vec2::new(s as f32 / sectors as f32, r as f32 / rings as f32),
+                    wind,
+                );
+            }
+        }
+        let ring = sectors + 1;
+        for r in 0..rings {
+            for s in 0..sectors {
+                let a = first + r * ring + s;
+                self.quad(a, a + 1, a + ring + 1, a + ring);
+            }
+        }
+    }
+
+    /// The upper half of an ellipsoid (a dome), closed by a flat underside facing `-axis`.
+    pub fn dome(
+        &mut self,
+        centre: Vec3,
+        radius: f32,
+        height: f32,
+        axis: Vec3,
+        sectors: u32,
+        wind: Wind,
+    ) {
+        let rings = 3;
+        let sectors = sectors.max(5);
+        self.volume += 2.0 / 3.0 * std::f32::consts::PI * radius * radius * height;
+        let rot = Quat::from_rotation_arc(Vec3::Y, axis.normalize_or(Vec3::Y));
+        let first = self.positions.len() as u32;
+        for r in 0..=rings {
+            let phi = r as f32 / rings as f32 * std::f32::consts::FRAC_PI_2;
+            for s in 0..=sectors {
+                let theta = s as f32 / sectors as f32 * std::f32::consts::TAU;
+                let unit = Vec3::new(phi.sin() * theta.cos(), phi.cos(), phi.sin() * theta.sin());
+                let pos = Vec3::new(unit.x * radius, unit.y * height, unit.z * radius);
+                // Planar UVs: the texture is seen from above.
+                let uv = Vec2::new(unit.x * 0.5 + 0.5, unit.z * 0.5 + 0.5);
+                self.vertex(centre + rot * pos, rot * unit, uv, wind);
+            }
+        }
+        let ring = sectors + 1;
+        for r in 0..rings {
+            for s in 0..sectors {
+                let a = first + r * ring + s;
+                self.quad(a, a + 1, a + ring + 1, a + ring);
+            }
+        }
+        // The underside, so that stems and petals pass through a surface on the way in.
+        let down = rot * Vec3::NEG_Y;
+        let under = self.positions.len() as u32;
+        self.vertex(centre, down, Vec2::splat(0.5), wind);
+        for s in 0..=sectors {
+            let theta = s as f32 / sectors as f32 * std::f32::consts::TAU;
+            let unit = Vec3::new(theta.cos(), 0.0, theta.sin());
+            self.vertex(
+                centre + rot * (unit * radius),
+                down,
+                Vec2::new(unit.x * 0.5 + 0.5, unit.z * 0.5 + 0.5),
+                wind,
+            );
+        }
+        for s in 0..sectors {
+            self.triangle(under, under + 1 + s, under + 2 + s);
+        }
+    }
+}
+
+/// Parameters of [`MeshData::leaf`].
+#[derive(Clone, Copy)]
+pub struct Leaf {
+    pub base: Vec3,
+    pub dir: Vec3,
+    pub normal: Vec3,
+    pub length: f32,
+    pub width: f32,
+    pub bend: f32,
+    pub fold: f32,
+    pub segments: u32,
+    /// Wind at the tip; `flutter` fades to zero at the base.
+    pub wind: Wind,
+    /// Extra sway gained along the leaf (long fronds and blades swing at the tip).
+    pub sway_gain: f32,
+    pub u_range: (f32, f32),
+    /// Blend shading normals towards "away from this point" for a soft, full crown.
+    pub puff: Option<(Vec3, f32)>,
+    /// Width multiplier along the leaf for shapes cut in geometry instead of alpha.
+    pub taper: Option<fn(f32) -> f32>,
+    /// The leaf flattens out instead of dropping below this height.
+    pub floor: Option<f32>,
+}
+
+impl Default for Leaf {
+    fn default() -> Self {
+        Self {
+            base: Vec3::ZERO,
+            dir: Vec3::Y,
+            normal: Vec3::Z,
+            length: 0.1,
+            width: 0.05,
+            bend: 0.0,
+            fold: 0.0,
+            segments: 2,
+            wind: Wind::default(),
+            sway_gain: 0.0,
+            u_range: (0.0, 1.0),
+            puff: None,
+            floor: None,
+            taper: None,
+        }
+    }
+}
