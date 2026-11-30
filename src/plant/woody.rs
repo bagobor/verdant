@@ -349,7 +349,16 @@ impl Grower<'_> {
                 phase: if sway > 0.0 { b.phase } else { cr.f32() },
                 v_start: cr.f32(),
             };
+            // A lower level of detail leaves out some twigs with all they carry.
+            let bare = !p.leaves && !p.flowers;
+            let muted = child.level >= p.levels && !self.out.keeps_twig(bare);
+            if muted {
+                self.out.mute(true);
+            }
             weight.merge(self.grow(&child, &mut cr));
+            if muted {
+                self.out.mute(false);
+            }
         }
         self.loads[index] = load_of(weight, b.start);
         weight
@@ -479,6 +488,9 @@ impl Grower<'_> {
                             * FRUIT_KG_PER_M3,
                         hang + jitter,
                     );
+                    if !self.out.keeps_whole() {
+                        continue;
+                    }
                     self.out
                         .part("bark", || bark_material(p.bark, p.bark_color, self.seed))
                         .tube(

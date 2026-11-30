@@ -1,8 +1,8 @@
 //! Every preset of every kind must give a sound mesh and a glTF file that parses.
 
 use verdant::{
-    export::{ExportOptions, glb},
-    plant::{Plant, PlantKind, PlantParams, PlantSpec, Wood, generate},
+    export::{ExportOptions, glb, write_glb},
+    plant::{Lod, Plant, PlantKind, PlantParams, PlantSpec, Wood, generate, generate_lods},
 };
 
 fn all_plants(detail: f32) -> Vec<(String, Plant)> {
@@ -129,6 +129,8 @@ fn glb_parses() {
                 &ExportOptions {
                     texture_size: 64,
                     wind_as_color,
+                    lods: 1,
+                    ..ExportOptions::default()
                 },
             )
             .unwrap();
@@ -680,4 +682,241 @@ fn grass_grows_every_seed_head_and_flower() {
     }
     assert!(plain.parts.iter().all(|p| p.name == "blades"));
     assert_eq!(plain.mass.flowers, 0.0);
+}
+
+/// Whether two plants are the same meshes.
+fn same(a: &Plant, b: &Plant) -> bool {
+    a.parts.len() == b.parts.len()
+        && a.parts.iter().zip(&b.parts).all(|(x, y)| {
+            x.name == y.name
+                && x.mesh.positions == y.mesh.positions
+                && x.mesh.indices == y.mesh.indices
+                && x.mesh.wind == y.mesh.wind
+        })
+}
+
+/// A folder of its own for the files of one test.
+fn scratch(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("verdant-test-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn parameter_files_load_what_was_saved() {
+    let dir = scratch("params");
+    for kind in PlantKind::ALL {
+        for preset in 0..kind.presets().len() {
+            let mut spec = PlantSpec::preset(kind, preset, 77);
+            spec.detail = 0.8;
+            let file = dir.join(format!("{}_{preset}.json", kind.slug()));
+            spec.save(&file).unwrap();
+            assert_eq!(PlantSpec::load(&file).unwrap(), spec, "{}", file.display());
+            assert_eq!(PlantSpec::from_json(&spec.to_json()).unwrap(), spec);
+        }
+    }
+    // What a file leaves out keeps its default value.
+    let sparse = PlantSpec::from_json(r#"{ "params": { "Fern": { "fronds": 5 } } }"#).unwrap();
+    assert_eq!((sparse.seed, sparse.detail), (0, 1.0));
+    let PlantParams::Fern(fern) = &sparse.params else {
+        panic!("a fern was asked for");
+    };
+    assert_eq!(fern.fronds, 5);
+    assert!(fern.frond_length > 0.0);
+    // A broken file is an error, not a panic or a default plant.
+    assert!(PlantSpec::from_json("{ \"params\": { \"Shrub\": {} } }").is_err());
+    std::fs::write(dir.join("broken.json"), "not json").unwrap();
+    assert!(PlantSpec::load(&dir.join("broken.json")).is_err());
+    assert!(PlantSpec::load(&dir.join("missing.json")).is_err());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn levels_of_detail_are_the_same_plant_with_less() {
+    let levels = Lod::levels(4);
+    assert!(levels[0].is_full());
+    assert!(
+        levels
+            .windows(2)
+            .all(|w| w[1].keep < w[0].keep && w[1].mesh < w[0].mesh)
+    );
+    assert_eq!(Lod::levels(0).len(), 1);
+    assert_eq!(Lod::levels(99).len(), 6);
+
+    let mut failures = Vec::new();
+    for (name, full) in all_plants(1.0) {
+        let lods = generate_lods(&full.spec, 4);
+        assert_eq!(lods[0].1.triangle_count(), full.triangle_count(), "{name}");
+        let counts: Vec<usize> = lods.iter().map(|(_, p)| p.triangle_count()).collect();
+        assert!(
+            counts.windows(2).all(|w| w[1] < w[0]),
+            "{name}: every level has to be lighter than the one before: {counts:?}"
+        );
+        // Crowns of twigs and leaves thin out a lot; a single flower has little to lose.
+        let share = match full.spec.kind() {
+            PlantKind::Tree | PlantKind::Bush | PlantKind::Conifer => 0.5,
+            _ => 0.75,
+        };
+        assert!(
+            counts[3] as f32 <= counts[0] as f32 * share,
+            "{name}: the last level saves too little: {counts:?}"
+        );
+        for (index, (lod, plant)) in lods.iter().enumerate().skip(1) {
+            assert!(same(plant, &full.at_lod(lod)), "{name}");
+            // Same size, weight and wind, so levels swap unnoticed.
+            assert_eq!(
+                (plant.height, plant.radius, plant.mass),
+                (full.height, full.radius, full.mass),
+                "{name}, level {index}"
+            );
+            // The wood is the same wood: nothing of a level reaches far outside the
+            // full plant.
+            for part in &plant.parts {
+                let (_, hi) = part.mesh.bounds().unwrap();
+                assert!(
+                    hi.y <= full.height * 1.25 + 0.05,
+                    "{name}, level {index}: {} reaches {} m on a {} m plant",
+                    part.name,
+                    hi.y,
+                    full.height
+                );
+                assert!(
+                    part.mesh
+                        .wind
+                        .iter()
+                        .flatten()
+                        .all(|w| (0.0..=1.0).contains(w)),
+                    "{name}, level {index}: wind weights out of range"
+                );
+            }
+            for (strength, time) in [(0.0, 0.0), (2.5, 1.7), (2.5, 4.3)] {
+                let floating = floating_parts(plant, strength, time);
+                if !floating.is_empty() {
+                    failures.push(format!(
+                        "{name}, level {index}, wind {strength} at {time} s: {floating:?}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "parts not joined to the plant:\n{}",
+        failures.join("\n")
+    );
+}
+
+#[test]
+fn glb_holds_the_levels_of_detail() {
+    for (kind, preset) in [
+        (PlantKind::Tree, 0),
+        (PlantKind::Conifer, 0),
+        (PlantKind::Grass, 4),
+    ] {
+        let plant = generate(&PlantSpec::preset(kind, preset, 3));
+        let options = ExportOptions {
+            texture_size: 64,
+            lods: 4,
+            ..ExportOptions::default()
+        };
+        let bytes = glb(&plant, &options).unwrap();
+        let (doc, _, images) = gltf::import_slice(&bytes).unwrap();
+        // Only the full plant is in the scene; it lists the lower levels.
+        let scene: Vec<_> = doc.default_scene().unwrap().nodes().collect();
+        assert_eq!(scene.len(), 1);
+        assert_eq!(doc.nodes().count(), 4);
+        let mut counts = Vec::new();
+        for (index, node) in doc.nodes().enumerate() {
+            assert!(node.name().unwrap().ends_with(&format!("_LOD{index}")));
+            let mesh = node.mesh().unwrap();
+            counts.push(
+                mesh.primitives()
+                    .map(|p| p.indices().unwrap().count() / 3)
+                    .sum::<usize>(),
+            );
+        }
+        assert_eq!(counts[0], plant.triangle_count());
+        assert!(counts.windows(2).all(|w| w[1] < w[0]), "{counts:?}");
+        // The levels share materials and textures.
+        assert_eq!(doc.materials().count(), plant.parts.len());
+        let single = glb(
+            &plant,
+            &ExportOptions {
+                lods: 1,
+                ..options.clone()
+            },
+        )
+        .unwrap();
+        let (single_doc, _, single_images) = gltf::import_slice(&single).unwrap();
+        assert_eq!(images.len(), single_images.len());
+        assert_eq!(single_doc.nodes().count(), 1);
+
+        let json: serde_json::Value = {
+            let length = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+            serde_json::from_slice(&bytes[20..20 + length]).unwrap()
+        };
+        assert_eq!(json["extensionsUsed"][0], "MSFT_lod");
+        let node = &json["nodes"][0];
+        assert_eq!(
+            node["extensions"]["MSFT_lod"]["ids"],
+            serde_json::json!([1, 2, 3])
+        );
+        assert_eq!(
+            node["extras"]["MSFT_screencoverage"]
+                .as_array()
+                .unwrap()
+                .len(),
+            4
+        );
+        let listed = node["extras"]["verdant"]["lods"].as_array().unwrap();
+        for (level, count) in listed.iter().zip(&counts) {
+            assert_eq!(level["triangles"], *count);
+        }
+    }
+}
+
+#[test]
+fn export_writes_level_and_parameter_files() {
+    let dir = scratch("export");
+    let spec = PlantSpec::preset(PlantKind::Bush, 1, 5);
+    let plant = generate(&spec);
+    let path = dir.join("bush.glb");
+    let written = write_glb(
+        &plant,
+        &path,
+        &ExportOptions {
+            texture_size: 64,
+            lods: 3,
+            lod_files: true,
+            params_file: true,
+            ..ExportOptions::default()
+        },
+    )
+    .unwrap();
+    let names: Vec<String> = written
+        .iter()
+        .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        names,
+        ["bush.glb", "bush_lod1.glb", "bush_lod2.glb", "bush.json"]
+    );
+    let mut last = usize::MAX;
+    for file in &written[..3] {
+        let (doc, _, _) = gltf::import(file).unwrap();
+        assert_eq!(doc.nodes().count(), 1);
+        let triangles: usize = doc
+            .meshes()
+            .flat_map(|m| m.primitives())
+            .map(|p| p.indices().unwrap().count() / 3)
+            .sum();
+        assert!(triangles < last, "{}", file.display());
+        last = triangles;
+    }
+    // The parameter file gives the same plant back.
+    let loaded = PlantSpec::load(&written[3]).unwrap();
+    assert_eq!(loaded, spec);
+    assert!(same(&generate(&loaded), &plant));
+    std::fs::remove_dir_all(&dir).unwrap();
 }

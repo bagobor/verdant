@@ -71,6 +71,9 @@ pub(crate) fn build(
         spin += 0.7 + rng.f32();
         for b in 0..per_whorl {
             let mut r = rng.fork();
+            // A lower level of detail leaves out some branches with all they carry.
+            let muted = !out.keeps_twig(false);
+            out.mute(muted);
             let a = spin + (b as f32 + r.signed() * 0.25) / per_whorl as f32 * TAU;
             let outward = Vec3::new(a.cos(), 0.0, a.sin());
             let length = reach * r.range(0.8, 1.1);
@@ -203,6 +206,8 @@ pub(crate) fn build(
             }
         }
     }
+
+    out.mute(false);
 
     // The leader: a few sprigs standing on the very top.
     let (top, _) = trunk_at(1.0);

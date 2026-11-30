@@ -20,8 +20,8 @@ use bevy_egui::{
 use verdant::{
     export::{ExportOptions, write_glb},
     plant::{
-        ConiferParams, FernParams, FlowerParams, GrassFlower, GrassParams, Mass, PalmParams, Plant,
-        PlantKind, PlantParams, PlantSpec, SeedHead, Wood, WoodyParams, generate,
+        ConiferParams, FernParams, FlowerParams, GrassFlower, GrassParams, Lod, Mass, PalmParams,
+        Plant, PlantKind, PlantParams, PlantSpec, SeedHead, Wood, WoodyParams, generate,
     },
     render,
     rng::Rng,
@@ -41,7 +41,10 @@ OPTIONS
   --kind <name>          grass, flower, bush, tree, conifer, palm or fern
   --preset <n|name>      preset number (from 0) or part of its name
   --seed <n>             random seed
-  --detail <f>           mesh detail, 1 by default; lower for LODs
+  --detail <f>           mesh detail, 1 by default
+  --params <file>        build the plant of a parameter file (.json) instead of a
+                         preset; --kind, --preset, --seed and --detail are ignored
+  --lods <n>             levels of detail, 1 to 6 (4); 1 is the full plant only
   --texture-size <n>     texture width and height in pixels (512)
 
   wood of trees, bushes, conifers and palms (the preset's values by default)
@@ -69,11 +72,15 @@ OPTIONS
   --no-ui                hide the control panel
   --screenshot <file>    save a 1600x900 PNG of the view after --frames frames and quit
   --frames <n>           frames to wait before the screenshot (120)
+  --lod <n>              show level of detail n of --lods (0, the full plant)
 
   export only
   --out <path>           output file, or folder with --all (exports/)
   --all                  export every preset of every kind (or of --kind)
   --wind-as-color        store wind weights in COLOR_0 instead of _WIND
+  --lod-files            write each level to its own file (name_lod1.glb, ...)
+                         instead of all levels into one
+  --save-params          also write the parameters next to the model (name.json)
 ";
 
 #[derive(Clone, Debug)]
@@ -104,11 +111,21 @@ struct Args {
     seed_heads: Option<f32>,
     grass_flower: Option<GrassFlower>,
     flowers: Option<f32>,
+    params: Option<PathBuf>,
+    /// The plant of `params`.
+    loaded: Option<PlantSpec>,
+    lods: usize,
+    lod: usize,
+    lod_files: bool,
+    save_params: bool,
 }
 
 impl Args {
     /// The preset with the options of the command line applied.
     fn spec(&self, kind: PlantKind, preset: usize) -> PlantSpec {
+        if let Some(spec) = &self.loaded {
+            return spec.clone();
+        }
         let mut spec = PlantSpec::preset(kind, preset, self.seed);
         spec.detail = self.detail;
         if let PlantParams::Grass(p) = &mut spec.params {
@@ -174,6 +191,12 @@ fn parse_args() -> Result<Args, String> {
         out: None,
         all: false,
         wind_as_color: false,
+        params: None,
+        loaded: None,
+        lods: 4,
+        lod: 0,
+        lod_files: false,
+        save_params: false,
     };
     let mut preset: Option<String> = None;
     let mut it = std::env::args().skip(1);
@@ -227,10 +250,19 @@ fn parse_args() -> Result<Args, String> {
             "--no-ui" => args.no_ui = true,
             "--all" => args.all = true,
             "--wind-as-color" => args.wind_as_color = true,
+            "--params" => args.params = Some(value("--params")?.into()),
+            "--lods" => args.lods = number::<usize>("--lods", value("--lods")?)?.clamp(1, 6),
+            "--lod" => args.lod = number("--lod", value("--lod")?)?,
+            "--lod-files" => args.lod_files = true,
+            "--save-params" => args.save_params = true,
             other => return Err(format!("unknown argument '{other}' (try --help)")),
         }
     }
-    if let Some(text) = preset {
+    if let Some(path) = &args.params {
+        let spec = PlantSpec::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        args.kind = Some(spec.kind());
+        args.loaded = Some(spec);
+    } else if let Some(text) = preset {
         let names = args.kind.unwrap_or(PlantKind::Tree).presets();
         args.preset = match text.parse::<usize>() {
             Ok(n) if n < names.len() => n,
@@ -309,9 +341,12 @@ fn export(args: &Args) -> std::io::Result<()> {
     let options = ExportOptions {
         texture_size: args.texture_size,
         wind_as_color: args.wind_as_color,
+        lods: args.lods,
+        lod_files: args.lod_files,
+        params_file: args.save_params,
     };
     let mut jobs: Vec<(PlantKind, usize)> = Vec::new();
-    if args.all {
+    if args.all && args.loaded.is_none() {
         for kind in PlantKind::ALL {
             if args.kind.is_none_or(|k| k == kind) {
                 jobs.extend((0..kind.presets().len()).map(|i| (kind, i)));
@@ -320,23 +355,42 @@ fn export(args: &Args) -> std::io::Result<()> {
     } else {
         jobs.push((args.kind.unwrap_or(PlantKind::Tree), args.preset));
     }
+    let many = jobs.len() > 1 || (args.all && args.loaded.is_none());
     for (kind, preset) in jobs {
         let spec = args.spec(kind, preset);
         let plant = generate(&spec);
-        let path = match &args.out {
-            Some(path) if !args.all => path.clone(),
-            Some(dir) => dir.join(export_name(&spec, preset)),
-            None => PathBuf::from("exports").join(export_name(&spec, preset)),
+        // A parameter file gives its name to the model.
+        let name = match &args.params {
+            Some(file) => format!(
+                "{}.glb",
+                file.file_stem().unwrap_or_default().to_string_lossy()
+            ),
+            None => export_name(&spec, preset),
         };
-        write_glb(&plant, &path, &options)?;
+        let path = match &args.out {
+            Some(path) if !many => path.clone(),
+            Some(dir) => dir.join(name),
+            None => PathBuf::from("exports").join(name),
+        };
+        let written = write_glb(&plant, &path, &options)?;
         println!(
-            "{}  {} triangles, {} parts, {:.2} m tall, {}",
+            "{}  {} parts, {:.2} m tall, {}",
             path.display(),
-            plant.triangle_count(),
             plant.parts.len(),
             plant.height,
             weight_summary(&plant.mass, ", ")
         );
+        for (i, lod) in Lod::levels(options.lods).iter().enumerate() {
+            println!(
+                "  LOD{i}  {:>6} triangles  {:>3.0}% of the leaves  shown down to {:.0}% of the screen height",
+                plant.at_lod(lod).triangle_count(),
+                lod.keep * 100.0,
+                lod.screen_height * 100.0
+            );
+        }
+        for file in written.iter().skip(1) {
+            println!("  + {}", file.display());
+        }
     }
     Ok(())
 }
@@ -368,6 +422,13 @@ struct Viewer {
     frames: u32,
     zoom: f32,
     look: f32,
+    /// Levels of detail to export, and the one on show.
+    lods: usize,
+    lod: usize,
+    lod_files: bool,
+    save_params: bool,
+    /// Parameter file to save to and load from.
+    params_path: String,
 }
 
 impl Viewer {
@@ -445,6 +506,14 @@ fn view(args: Args) {
         frames: args.frames,
         zoom: args.zoom.max(0.05),
         look: args.look,
+        lods: args.lods,
+        lod: args.lod.min(args.lods - 1),
+        lod_files: args.lod_files,
+        save_params: args.save_params,
+        params_path: match &args.params {
+            Some(path) => path.display().to_string(),
+            None => "exports/plant.json".into(),
+        },
     };
     App::new()
         .insert_resource(ClearColor(Color::srgb(0.6, 0.74, 0.9)))
@@ -589,7 +658,9 @@ fn regenerate(
         commands.entity(entity).despawn();
     }
 
-    let plant = generate(&viewer.spec);
+    let full = generate(&viewer.spec);
+    let level = Lod::levels(viewer.lods)[viewer.lod.min(viewer.lods.clamp(1, 6) - 1)];
+    let plant = full.at_lod(&level);
     let transforms = instances(&viewer, &plant);
     // Wind weights are stored as vertex colours, which an unlit plain material shows as they are.
     let weights = viewer.weights.then(|| {
@@ -648,7 +719,7 @@ fn regenerate(
         orbit.target = Vec3::Y * plant.height * viewer.look;
         orbit.distance = (size * 1.5 + 0.1) / viewer.zoom;
     }
-    viewer.plant = Some(plant);
+    viewer.plant = Some(full);
 }
 
 fn orbit_input(
@@ -1229,6 +1300,24 @@ fn controls(ui: &mut egui::Ui, viewer: &mut Viewer, wind: &mut Wind) {
                 &mut viewer.wind_as_color,
                 "wind weights in COLOR_0 (default: _WIND)",
             );
+            let (mut lods, mut lod) = (viewer.lods, viewer.lod);
+            ui.add(egui::Slider::new(&mut lods, 1..=6).text("levels of detail"));
+            lod = lod.min(lods - 1);
+            if lods > 1 {
+                ui.add(egui::Slider::new(&mut lod, 0..=lods - 1).text("level on show"));
+            }
+            if (lods, lod) != (viewer.lods, viewer.lod) {
+                (viewer.lods, viewer.lod) = (lods, lod);
+                viewer.dirty = true;
+            }
+            ui.checkbox(
+                &mut viewer.lod_files,
+                "a file per level (name_lod1.glb, ...)",
+            );
+            ui.checkbox(
+                &mut viewer.save_params,
+                "save the parameters too (name.json)",
+            );
             if ui.button("Export .glb").clicked()
                 && let Some(plant) = &viewer.plant
             {
@@ -1236,12 +1325,41 @@ fn controls(ui: &mut egui::Ui, viewer: &mut Viewer, wind: &mut Wind) {
                 let options = ExportOptions {
                     texture_size: viewer.texture_size,
                     wind_as_color: viewer.wind_as_color,
+                    lods: viewer.lods,
+                    lod_files: viewer.lod_files,
+                    params_file: viewer.save_params,
                 };
                 viewer.message = match write_glb(plant, &path, &options) {
-                    Ok(()) => format!("Saved {}", path.display()),
+                    Ok(files) if files.len() > 1 => {
+                        format!("Saved {} and {} more", path.display(), files.len() - 1)
+                    }
+                    Ok(_) => format!("Saved {}", path.display()),
                     Err(error) => format!("Export failed: {error}"),
                 };
             }
+            ui.separator();
+            ui.label("Parameter file");
+            ui.text_edit_singleline(&mut viewer.params_path);
+            ui.horizontal(|ui| {
+                let path = PathBuf::from(viewer.params_path.trim());
+                if ui.button("Save parameters").clicked() {
+                    viewer.message = match viewer.spec.save(&path) {
+                        Ok(()) => format!("Saved {}", path.display()),
+                        Err(error) => format!("Saving failed: {error}"),
+                    };
+                }
+                if ui.button("Load parameters").clicked() {
+                    match PlantSpec::load(&path) {
+                        Ok(spec) => {
+                            viewer.spec = spec;
+                            viewer.dirty = true;
+                            viewer.reframe = true;
+                            viewer.message = format!("Loaded {}", path.display());
+                        }
+                        Err(error) => viewer.message = format!("Loading failed: {error}"),
+                    }
+                }
+            });
             if !viewer.message.is_empty() {
                 ui.label(&viewer.message);
             }

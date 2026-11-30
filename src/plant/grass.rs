@@ -151,6 +151,8 @@ pub(crate) fn build(
                 radius: p.width * 0.12,
                 phase,
             };
+            let muted = !out.keeps_whole();
+            out.mute(muted);
             let stalk = if seeded {
                 seed_head(p, detail, &mut r, out, &grown)
             } else {
@@ -163,6 +165,7 @@ pub(crate) fn build(
                 phase,
                 0.55,
             );
+            out.mute(false);
             continue;
         }
 

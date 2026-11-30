@@ -39,15 +39,18 @@ minutes.
 
 Drag to orbit, right-drag to pan, scroll to zoom. The panel on the left has:
 
-- **Kind, preset, seed, mesh detail.** Detail below 1 gives lower-polygon versions of the
-  same plant for LODs.
+- **Kind, preset, seed, mesh detail.** Detail changes how finely the plant is built (and
+  with it some of its shape); for lighter versions of the same plant see
+  [Levels of detail](#levels-of-detail).
 - **Parameters of the kind**: sizes, counts, angles, colours, leaf and bark types, and the
   optional parts (flowers, fruits, berries, cones, coconuts).
 - **Wood properties** (trees, bushes, conifers, palms): density, flexibility, strength,
   and the bark thickness at the ground and at the top with the gradient between them.
 - **Wind**: direction, strength and gusts.
 - **View**: ground, a patch of 25 plants, the wind weights as colours, texture size.
-- **Export**: writes the current plant to `exports/`.
+- **Export**: writes the current plant to `exports/` with the chosen number of levels of
+  detail (and shows any one of them), and saves or loads the plant's parameters as a
+  file.
 
 The panel also shows the plant's triangle count, size and estimated weight.
 
@@ -117,6 +120,83 @@ Units are metres, Y is up, and the plant stands on the origin.
 
 Tangents are not exported; engines derive them from the UVs (Bevy:
 `Mesh::generate_tangents`).
+
+### Levels of detail
+
+An export holds four levels of detail by default (`--lods <n>`, 1 to 6; 1 writes the
+full plant only). They are made the way SpeedTree makes its mesh levels: every level is
+the same plant with the same trunk and limbs, and a lower one has
+
+- fewer leaves, needles, blades and blossoms, each of them bigger, so the crown covers
+  as much as before,
+- fewer twigs (with everything on them), fruits and stalks of grass,
+- fewer faces around trunks, branches and fruits and fewer segments along leaves.
+
+![An oak at its four levels of detail](docs/tree-lods.png)
+
+| | LOD0 | LOD1 | LOD2 | LOD3 |
+|---|---|---|---|---|
+| leaves kept | 100% | 49% | 24% | 12% |
+| shown while the plant is taller than (share of the screen height) | 50% | 20% | 8% | 1% |
+| oak, triangles | 8470 | 5955 | 4534 | 3774 |
+| spruce | 7621 | 4885 | 2895 | 2052 |
+| berry bush | 27523 | 14621 | 9544 | 6379 |
+| wheat | 5398 | 3762 | 2651 | 1864 |
+| meadow grass | 480 | 180 | 60 | 16 |
+
+Nothing comes off the plant at any level, in still air or in wind, and every level has
+the wind weights, size and weight of the full plant, so levels can be swapped while the
+plant moves.
+
+In the file, the levels are the nodes and meshes `name_LOD0`, `name_LOD1`, ... and share
+their materials and textures. Only `name_LOD0` is in the scene; it lists the others in
+the [`MSFT_lod`](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Vendor/MSFT_lod)
+extension, with `MSFT_screencoverage` in its `extras`, and `extras.verdant.lods` gives
+each level's node, triangle count and `screen_height`. For engines that don't read the
+extension, `--lod-files` writes a file per level instead: `name.glb`, `name_lod1.glb`, ...
+
+```bash
+cargo run --release -- export --kind tree --preset oak --lods 4 --lod-files
+```
+
+The viewer shows any level (`--lod <n>`, or "level on show" in the panel).
+
+### Parameter files
+
+A plant's parameters (kind, seed, detail and every slider) can be kept as a JSON file
+and loaded again:
+
+```bash
+cargo run --release -- export --kind tree --preset oak --seed 7 --save-params
+```
+
+```bash
+cargo run --release -- export --params exports/tree_oak_7.json
+```
+
+```bash
+cargo run --release -- --params exports/tree_oak_7.json
+```
+
+`--save-params` writes `name.json` next to `name.glb`; `--params <file>` builds that plant
+instead of a preset, in the viewer as well. The viewer's Export section has "Save
+parameters" and "Load parameters" for the file named there. Files are plain JSON, made
+to be edited by hand: a parameter that is left out keeps its default value.
+
+```json
+{ "seed": 7, "detail": 1.0, "params": { "Fern": { "fronds": 14, "frond_length": 0.9 } } }
+```
+
+In code:
+
+```rust
+use verdant::plant::{Lod, PlantSpec, generate};
+
+let spec = PlantSpec::load("exports/tree_oak_7.json".as_ref())?;
+let plant = generate(&spec);
+let far = plant.at_lod(&Lod::levels(4)[3]);
+spec.save("exports/copy.json".as_ref())?;
+```
 
 ## Weight and wood
 
@@ -243,7 +323,7 @@ they also run in build scripts and asset pipelines.
 | `src/wind.rs`, `assets/shaders/` | the wind material and its shaders |
 | `src/render.rs` | conversion to Bevy meshes, images and materials |
 | `src/main.rs` | the viewer and the command line |
-| `tests/generate.rs` | checks every preset: sound meshes, bounds, determinism, glTF round trip, and that no part comes off the plant, in still air or in wind |
+| `tests/generate.rs` | checks every preset: sound meshes, bounds, determinism, glTF round trip, parameter files, levels of detail, and that no part comes off the plant, in still air or in wind |
 
 ## Limitations
 
@@ -254,11 +334,13 @@ they also run in build scripts and asset pipelines.
   characters walking through them.
 - `update_wind` writes the wind into every plant material each frame. That is fine for
   tens of materials; a game with many should move the wind into a global uniform.
-- There is one mesh per plant. LODs are separate exports at lower `--detail`; billboards
-  (impostors) are not generated.
+- The levels of detail are meshes; the billboard (impostor) that SpeedTree puts behind
+  its last mesh level is not generated. Limbs keep all their joints at every level,
+  because twigs and leaves are fixed to them, so wood-heavy plants thin out less than
+  leafy ones.
 - Textures are stylised and generated per plant, not shared in an atlas.
-- Exported files are not loaded back by the viewer yet; the parameters in
-  `extras.verdant.spec` make that possible.
+- The viewer loads parameter files, not `.glb` files; the parameters in a `.glb`
+  (`extras.verdant.spec`) are the same data.
 
 ## Licence
 

@@ -31,6 +31,81 @@ impl Wind {
     }
 }
 
+/// How a mesh is thinned out for a lower level of detail, see [`crate::plant::Lod`].
+///
+/// None of it draws random numbers, so every level of a plant has the same shape.
+#[derive(Clone, Copy, Debug)]
+pub struct Thinning {
+    /// Multiplies the faces around tubes and balls and the segments along leaves.
+    pub mesh: f32,
+    /// Share of the leaves and cards that are built at all.
+    pub keep: f32,
+    /// The built ones are this much longer and wider, to cover for the missing ones.
+    pub grow_length: f32,
+    pub grow_width: f32,
+    /// Leaves and cards asked for so far.
+    count: u32,
+}
+
+impl Default for Thinning {
+    fn default() -> Self {
+        Self {
+            mesh: 1.0,
+            keep: 1.0,
+            grow_length: 1.0,
+            grow_width: 1.0,
+            count: 0,
+        }
+    }
+}
+
+impl Thinning {
+    /// Fewer faces, every leaf kept.
+    pub fn coarse(mesh: f32) -> Self {
+        Self {
+            mesh: mesh.clamp(0.05, 1.0),
+            ..Self::default()
+        }
+    }
+
+    /// `keep` of the leaves, each grown to cover for the ones that are gone: all of it
+    /// in width for blades (`widen`), or evenly in length and width. `left` is the
+    /// share of the leaves that is left on the whole plant, which is less than `keep`
+    /// where twigs go as well.
+    pub fn fewer(mesh: f32, keep: f32, left: f32, widen: bool) -> Self {
+        let keep = keep.clamp(0.02, 1.0);
+        let left = left.clamp(0.02, 1.0);
+        let (grow_length, grow_width) = if widen {
+            (1.0, (1.0 / left).min(4.0))
+        } else {
+            let grow = left.powf(-0.5).min(3.0);
+            (grow, grow)
+        };
+        Self {
+            keep,
+            grow_length,
+            grow_width,
+            ..Self::coarse(mesh)
+        }
+    }
+
+    fn scaled(&self, count: u32, min: u32) -> u32 {
+        if self.mesh >= 1.0 {
+            count
+        } else {
+            ((count as f32 * self.mesh).round() as u32).clamp(min.min(count), count)
+        }
+    }
+
+    /// Whether the next leaf is built. The kept ones are spread evenly over the plant,
+    /// and a level that keeps fewer keeps a subset of what the level above it kept.
+    fn next(&mut self) -> bool {
+        let i = self.count;
+        self.count += 1;
+        self.keep >= 1.0 || (i as f32 * 0.618_034 + 0.5).fract() < self.keep
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct MeshData {
     pub positions: Vec<[f32; 3]>,
@@ -42,6 +117,11 @@ pub struct MeshData {
     /// Volume of the solid shapes in the mesh (tubes, ellipsoids, domes), m³. Weights
     /// are estimated from it.
     pub volume: f32,
+    /// Level of detail the primitives below are built at.
+    pub thinning: Thinning,
+    /// Vertices that bend with the plant as if they were at another height, see
+    /// [`MeshData::bake_bend`]: `(vertex, height)`.
+    pub(crate) pinned: Vec<(u32, f32)>,
 }
 
 /// A repeatable value in `[-1, 1]` for a pair of numbers.
@@ -120,11 +200,17 @@ impl MeshData {
         self.indices.extend_from_slice(&[a, b, c, a, c, d]);
     }
 
-    /// Sets the whole-plant bend weight of every vertex from its height.
+    /// Sets the whole-plant bend weight of every vertex from its height. The base of a
+    /// leaf that was grown for a lower level of detail takes the height of the point it
+    /// is fixed at: it is wide, and its corners would otherwise lean ahead of or behind
+    /// the twig that holds it.
     pub fn bake_bend(&mut self, plant_height: f32) {
         let h = plant_height.max(1e-4);
         for (p, w) in self.positions.iter().zip(self.wind.iter_mut()) {
             w[0] = (p[1] / h).clamp(0.0, 1.0);
+        }
+        for &(vertex, y) in &self.pinned {
+            self.wind[vertex as usize][0] = (y / h).clamp(0.0, 1.0);
         }
     }
 
@@ -169,7 +255,9 @@ impl MeshData {
                 * (b.pos - a.pos).length()
                 * (a.radius * a.radius + a.radius * b.radius + b.radius * b.radius);
         }
-        let sides = sides.max(3);
+        // Twigs and fruits start inside the tube they sit on, and a tube with few
+        // sides is a good deal thinner between its edges: thick ones keep four.
+        let sides = self.thinning.scaled(sides.max(3), 4);
         let first = self.positions.len() as u32;
         let ring = sides + 1;
 
@@ -255,6 +343,17 @@ impl MeshData {
     /// `normal`; a leaf that faces up droops with a negative bend). `fold` lifts the edges into a
     /// V. The image's bottom centre is the leaf's base.
     pub fn leaf(&mut self, leaf: &Leaf) {
+        if !self.thinning.next() {
+            return;
+        }
+        let thinning = self.thinning;
+        let grown = thinning.grow_length > 1.0 || thinning.grow_width > 1.0;
+        let leaf = &Leaf {
+            length: leaf.length * thinning.grow_length,
+            width: leaf.width * thinning.grow_width,
+            segments: thinning.scaled(leaf.segments.max(1), 1),
+            ..*leaf
+        };
         let dir = leaf.dir.normalize_or(Vec3::Y);
         let mut normal =
             (leaf.normal - dir * leaf.normal.dot(dir)).normalize_or(perpendicular(dir));
@@ -327,10 +426,21 @@ impl MeshData {
                 })
                 .collect();
             let mid = (leaf.u_range.0 + leaf.u_range.1) * 0.5;
+            let first = self.positions.len() as u32;
             self.strip(&left, (leaf.u_range.0, mid));
+            let second = self.positions.len() as u32;
             self.strip(&right, (mid, leaf.u_range.1));
+            if grown {
+                self.pinned
+                    .extend([first, first + 1, second, second + 1].map(|v| (v, leaf.base.y)));
+            }
         } else {
+            let first = self.positions.len() as u32;
             self.strip(&points, leaf.u_range);
+            if grown {
+                self.pinned
+                    .extend([first, first + 1].map(|v| (v, leaf.base.y)));
+            }
         }
     }
 
@@ -347,6 +457,12 @@ impl MeshData {
         spin: f32,
         wind: Wind,
     ) {
+        if !self.thinning.next() {
+            return;
+        }
+        // A bigger card grows away from the point it is fixed at.
+        let grow = self.thinning.grow_length;
+        let (centre, size) = (anchor + (centre - anchor) * grow, size * grow);
         let n = normal.normalize_or(Vec3::Y);
         let x = Quat::from_axis_angle(n, spin) * perpendicular(n);
         let y = n.cross(x);
@@ -387,8 +503,8 @@ impl MeshData {
         sectors: u32,
         wind: Wind,
     ) {
-        let rings = rings.max(2);
-        let sectors = sectors.max(3);
+        let rings = self.thinning.scaled(rings.max(2), 3);
+        let sectors = self.thinning.scaled(sectors.max(3), 4);
         self.volume += 4.0 / 3.0 * std::f32::consts::PI * radii.x * radii.y * radii.z;
         let rot = Quat::from_rotation_arc(Vec3::Y, axis.normalize_or(Vec3::Y));
         let first = self.positions.len() as u32;
@@ -426,7 +542,7 @@ impl MeshData {
         wind: Wind,
     ) {
         let rings = 3;
-        let sectors = sectors.max(5);
+        let sectors = self.thinning.scaled(sectors.max(5), 5);
         self.volume += 2.0 / 3.0 * std::f32::consts::PI * radius * radius * height;
         let rot = Quat::from_rotation_arc(Vec3::Y, axis.normalize_or(Vec3::Y));
         let first = self.positions.len() as u32;

@@ -7,7 +7,7 @@ use bevy::math::Vec3;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    meshdata::{MeshData, TubePoint},
+    meshdata::{MeshData, Thinning, TubePoint},
     rng::Rng,
     texture::{BarkStyle, LeafShape, Rgb, TextureSpec},
 };
@@ -147,16 +147,48 @@ impl PlantParams {
     }
 }
 
+fn one() -> f32 {
+    1.0
+}
+
 /// A complete, reproducible description of one plant.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PlantSpec {
+    #[serde(default)]
     pub seed: u32,
-    /// Mesh detail: 1 is the default; lower values give fewer triangles (LODs).
+    /// Mesh detail: 1 is the default; lower values give a coarser plant of a somewhat
+    /// different shape. For levels of detail of the same plant see [`Lod`].
+    #[serde(default = "one")]
     pub detail: f32,
     pub params: PlantParams,
 }
 
 impl PlantSpec {
+    /// The spec as the text of a parameter file (JSON).
+    pub fn to_json(&self) -> String {
+        serde_json::to_string_pretty(self).expect("a plant spec is plain data")
+    }
+
+    /// Reads the text of a parameter file. Parameters the file leaves out keep their
+    /// default values, so files written by older versions still load.
+    pub fn from_json(text: &str) -> Result<Self, serde_json::Error> {
+        serde_json::from_str(text)
+    }
+
+    /// Writes the spec to a parameter file, creating the folder if needed.
+    pub fn save(&self, path: &std::path::Path) -> std::io::Result<()> {
+        if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(path, self.to_json() + "\n")
+    }
+
+    /// Reads a parameter file written by [`PlantSpec::save`].
+    pub fn load(path: &std::path::Path) -> std::io::Result<Self> {
+        Self::from_json(&std::fs::read_to_string(path)?)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+    }
+
     pub fn preset(kind: PlantKind, preset: usize, seed: u32) -> Self {
         Self {
             seed,
@@ -1434,6 +1466,21 @@ pub struct Plant {
 }
 
 impl Plant {
+    /// This plant (which has to be the full one) at a lower level of detail. Its size,
+    /// weight and bending in the wind stay those of the full plant, so levels can be
+    /// swapped unnoticed.
+    pub fn at_lod(&self, lod: &Lod) -> Plant {
+        if lod.is_full() {
+            return self.clone();
+        }
+        Plant {
+            height: self.height,
+            radius: self.radius,
+            mass: self.mass,
+            ..grow(&self.spec, lod, Some(self.height))
+        }
+    }
+
     pub fn triangle_count(&self) -> usize {
         self.parts.iter().map(|p| p.mesh.triangle_count()).sum()
     }
@@ -1447,6 +1494,14 @@ impl Plant {
 #[derive(Default)]
 pub(crate) struct Builder {
     parts: Vec<Part>,
+    lod: Lod,
+    /// Fruits and stalks asked for so far, see [`Builder::keeps_whole`].
+    wholes: u32,
+    /// Twigs asked for so far, see [`Builder::keeps_twig`]; 0 for plants without any.
+    twigs: u32,
+    /// While set, what is built is thrown away, see [`Builder::mute`].
+    muted: bool,
+    scrap: MeshData,
 }
 
 impl Builder {
@@ -1456,18 +1511,57 @@ impl Builder {
         name: &'static str,
         material: impl FnOnce() -> MaterialSpec,
     ) -> &mut MeshData {
+        if self.muted {
+            return &mut self.scrap;
+        }
         let index = match self.parts.iter().position(|p| p.name == name) {
             Some(i) => i,
             None => {
                 self.parts.push(Part {
                     name,
-                    mesh: MeshData::default(),
+                    mesh: MeshData {
+                        thinning: self.lod.thinning(name, self.twigs > 0),
+                        ..MeshData::default()
+                    },
                     material: material(),
                 });
                 self.parts.len() - 1
             }
         };
         &mut self.parts[index].mesh
+    }
+
+    /// Whether the next fruit or stalk of grass is built at this level of detail.
+    /// These can't grow to make up for the missing ones, so fewer of them go than of
+    /// the leaves.
+    pub fn keeps_whole(&mut self) -> bool {
+        let i = self.wholes;
+        self.wholes += 1;
+        self.lod.keep >= 1.0 || (i as f32 * 0.618_034 + 0.5).fract() < self.lod.keep.sqrt()
+    }
+
+    /// Whether the next twig (a branch of the last order, with the leaves on it) is
+    /// built at this level of detail. A plant has to ask before it builds its first
+    /// leaf. `bare` twigs carry nothing that could thin out in their place, so more of
+    /// them go.
+    pub fn keeps_twig(&mut self, bare: bool) -> bool {
+        let i = self.twigs;
+        self.twigs += 1;
+        let share = if bare {
+            self.lod.keep
+        } else {
+            self.lod.twig_share()
+        };
+        self.lod.keep >= 1.0 || (i as f32 * 0.618_034 + 0.25).fract() < share
+    }
+
+    /// Throws away what is built until it is called again with `false`. This is how a
+    /// whole stalk with all that sits on it is left out of a level of detail: it is
+    /// still grown, so the random numbers (and with them the rest of the plant) stay
+    /// the same.
+    pub fn mute(&mut self, muted: bool) {
+        self.muted = muted;
+        self.scrap = MeshData::default();
     }
 }
 
@@ -1497,11 +1591,116 @@ pub(crate) fn detailed(count: f32, detail: f32, min: u32) -> u32 {
     ((count * detail).round() as u32).max(min)
 }
 
+/// One level of detail of a plant, in the manner of SpeedTree: every level is the same
+/// plant with the same branches, but a lower one has fewer faces around its branches and
+/// only some of its leaves, each of them bigger so the crown stays as full.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Lod {
+    /// Multiplies the faces around branches, stems and fruits and the segments along
+    /// leaves; 1 is the full mesh.
+    pub mesh: f32,
+    /// Share of the leaves, needles, blades and blossoms that are kept; 1 keeps all.
+    pub keep: f32,
+    /// The level is meant to be shown while the plant is at least this tall on screen,
+    /// as a share of the screen's height; below it the next level takes over (or, for
+    /// the last level, the plant is no longer drawn).
+    pub screen_height: f32,
+}
+
+impl Default for Lod {
+    fn default() -> Self {
+        Self::FULL
+    }
+}
+
+impl Lod {
+    /// The plant as [`generate`] builds it.
+    pub const FULL: Lod = Lod {
+        mesh: 1.0,
+        keep: 1.0,
+        screen_height: 0.0,
+    };
+
+    /// `count` levels (1 to 6) from the full plant down to one with about an eighth of
+    /// its leaves, evenly spaced in between.
+    pub fn levels(count: usize) -> Vec<Lod> {
+        let count = count.clamp(1, 6);
+        (0..count)
+            .map(|i| {
+                let t = if count > 1 {
+                    i as f32 / (count - 1) as f32
+                } else {
+                    0.0
+                };
+                Lod {
+                    mesh: 1.0 - 0.65 * t,
+                    keep: 0.12f32.powf(t),
+                    screen_height: if i + 1 == count {
+                        0.01
+                    } else {
+                        0.5 * 0.4f32.powi(i as i32)
+                    },
+                }
+            })
+            .collect()
+    }
+
+    pub fn is_full(&self) -> bool {
+        self.mesh >= 1.0 && self.keep >= 1.0
+    }
+
+    /// Share of the twigs that is kept: thinning a crown takes twigs and leaves alike.
+    fn twig_share(&self) -> f32 {
+        self.keep.clamp(0.0, 1.0).powf(0.4)
+    }
+
+    /// How the part called `name` is thinned out at this level. Where whole twigs are
+    /// left out as well (`twigs`), more of the leaves stay on the others.
+    fn thinning(&self, name: &str, twigs: bool) -> Thinning {
+        if self.is_full() {
+            return Thinning::default();
+        }
+        let keep = if twigs {
+            self.keep / self.twig_share()
+        } else {
+            self.keep
+        };
+        match name {
+            "leaves" | "needles" | "flowers" => Thinning::fewer(self.mesh, keep, self.keep, false),
+            "blades" => Thinning::fewer(self.mesh, keep, self.keep, true),
+            // Petals, fronds and seed heads are few and each one shows: they only get
+            // coarser.
+            _ => Thinning::coarse(self.mesh),
+        }
+    }
+}
+
 /// Builds the plant described by `spec`.
 pub fn generate(spec: &PlantSpec) -> Plant {
+    grow(spec, &Lod::FULL, None)
+}
+
+/// Builds one level of detail of the plant described by `spec`, see [`Plant::at_lod`].
+pub fn generate_lod(spec: &PlantSpec, lod: &Lod) -> Plant {
+    generate(spec).at_lod(lod)
+}
+
+/// Every level of [`Lod::levels`], the full plant first.
+pub fn generate_lods(spec: &PlantSpec, count: usize) -> Vec<(Lod, Plant)> {
+    let full = generate(spec);
+    Lod::levels(count)
+        .into_iter()
+        .map(|lod| (lod, full.at_lod(&lod)))
+        .collect()
+}
+
+fn grow(spec: &PlantSpec, lod: &Lod, full_height: Option<f32>) -> Plant {
     let mut rng = Rng::new(spec.seed as u64 ^ ((spec.kind() as u64) << 40));
     let detail = spec.detail.clamp(0.2, 3.0);
-    let mut builder = Builder::default();
+    let mut builder = Builder {
+        lod: *lod,
+        ..Builder::default()
+    };
     let wind = match &spec.params {
         PlantParams::Grass(p) => grass::build(p, detail, &mut rng, &mut builder),
         PlantParams::Flower(p) => flower::build(p, detail, &mut rng, &mut builder),
@@ -1526,7 +1725,7 @@ pub fn generate(spec: &PlantSpec) -> Plant {
             radius = radius.max(p.x.hypot(p.z));
         }
     }
-    let height = height.max(0.01);
+    let height = full_height.unwrap_or(height).max(0.01);
     for part in &mut parts {
         part.mesh.bake_bend(height);
     }
