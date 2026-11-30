@@ -6,8 +6,8 @@ use std::f32::consts::TAU;
 use bevy::math::{Quat, Vec2, Vec3};
 
 use super::{
-    Builder, FLOWER_KG_PER_M2, FRUIT_KG_PER_M3, LEAF_KG_PER_M2, MaterialSpec, WindResponse,
-    WoodyParams, add_bark, bark_material, detailed, leaf_material,
+    Builder, FLOWER_KG_PER_M2, FRUIT_KG_PER_M3, GRAVITY, LEAF_KG_PER_M2, MaterialSpec,
+    WindResponse, WoodyParams, add_bark, bark_material, detailed, leaf_material,
 };
 use crate::{
     meshdata::{Leaf, TubePoint, Wind, perpendicular},
@@ -16,9 +16,6 @@ use crate::{
 };
 
 const GOLDEN_ANGLE: f32 = 2.399_963;
-const GRAVITY: f32 = 9.81;
-/// How many times its load a branch can carry before it breaks.
-const SAFETY: f32 = 4.0;
 
 /// What a branch carries: itself, the branches that grow from it, and their leaves,
 /// blossoms and fruits.
@@ -191,15 +188,11 @@ impl Grower<'_> {
         // withstands.
         let foot = match load {
             Some(load) => {
-                let moment = GRAVITY * load.mass * load.reach;
-                let needed = (4.0 * moment * SAFETY
-                    / (std::f32::consts::PI * p.wood.strength.max(1.0) * 1.0e6))
-                    .cbrt();
+                let needed = p.wood.radius_for(GRAVITY * load.mass * load.reach);
                 b.radius.max(needed.min(b.max_radius))
             }
             None => b.radius,
         };
-        let stiffness = p.wood.stiffness();
         let last_level = b.level >= p.levels;
         let mut segments = detailed((8.0 - 1.5 * b.level as f32).max(3.0), self.detail, 2);
         if last_level {
@@ -262,13 +255,7 @@ impl Grower<'_> {
             if let Some(load) = load {
                 let level_part = Vec2::new(dir.x, dir.z).length();
                 let moment = GRAVITY * load.mass * load.arm * level_part * (1.0 - t).powi(3);
-                let inertia = std::f32::consts::FRAC_PI_4 * radius.powi(4);
-                let turn = (moment / (stiffness * inertia).max(1e-9) * step)
-                    .min(0.35)
-                    .min(dir.angle_between(Vec3::NEG_Y) * 0.8);
-                if let Some(axis) = dir.cross(Vec3::NEG_Y).try_normalize() {
-                    dir = Quat::from_axis_angle(axis, turn) * dir;
-                }
+                dir = p.wood.sag(dir, moment, radius, step);
             }
             // Hanging branches trail above the ground instead of diving into it.
             if b.level > 0 && dir.y < 0.0 && pos.y + dir.y * step < floor {

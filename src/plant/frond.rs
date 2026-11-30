@@ -6,8 +6,8 @@ use std::f32::consts::TAU;
 use bevy::math::{Vec2, Vec3};
 
 use super::{
-    Builder, FernParams, MaterialSpec, PalmParams, WindResponse, add_bark, bark_material, detailed,
-    leaf_material,
+    Builder, FROND_KG_PER_M2, FernParams, GRAVITY, MaterialSpec, PalmParams, WindResponse,
+    add_bark, bark_material, detailed, leaf_material,
 };
 use crate::{
     meshdata::{Leaf, TubePoint, Wind},
@@ -68,6 +68,21 @@ pub(crate) fn build_palm(
         let dir = outward * elevation.cos() + Vec3::Y * elevation.sin();
         let normal = Vec3::Y * elevation.cos() - outward * elevation.sin();
         let length = p.frond_length * (0.7 + 0.3 * (age * 3.0).min(1.0)) * r.range(0.88, 1.08);
+        let droop = p.frond_droop * (0.55 + 0.6 * age) * r.range(0.85, 1.15);
+        // Sag: a frond hangs from its midrib, a tapering beam as thick as its load
+        // needs. Its weight, half its length out, curves it down over its whole length;
+        // a frond that already hangs is not bent any further.
+        let moment = GRAVITY
+            * length
+            * length
+            * aspect
+            * FROND_KG_PER_M2
+            * 0.5
+            * length
+            * elevation.cos().abs();
+        let midrib = p.wood.radius_for(moment).max(length * 0.004);
+        let room = (dir.angle_between(Vec3::NEG_Y) - droop.max(0.0)).max(0.0) * 0.8;
+        let sag = (p.wood.curvature(moment, midrib) * length * 0.5).min(room);
         out.part("fronds", || {
             leaf_material(LeafShape::PalmFrond, p.frond_color, p.frond_accent, 1)
         })
@@ -78,7 +93,7 @@ pub(crate) fn build_palm(
             normal,
             length,
             width: length * aspect,
-            bend: -p.frond_droop * (0.55 + 0.6 * age) * r.range(0.85, 1.15),
+            bend: -(droop + sag),
             fold: 0.3,
             segments: detailed(8.0, detail, 3),
             wind: Wind::new(0.0, 0.7, r.f32()),

@@ -91,7 +91,9 @@ volume, leaves and petals by area:
 | Part | Weight |
 |---|---|
 | wood with its bark | volume × the wood's density |
-| leaves, needles, fronds, blades | 0.12 kg per m² of leaf card |
+| leaves, fern fronds, blades | 0.12 kg per m² of leaf card |
+| needle sprays of conifers | 0.5 kg per m² of card |
+| palm fronds | 0.6 kg per m² of card |
 | petals and blossoms | 0.06 kg per m² |
 | fruits and berries | 950 kg/m³ |
 | cones | 450 kg/m³ |
@@ -108,6 +110,12 @@ load, using the three properties of the wood (`Wood` in the parameters):
 | density (kg/m³) | weight of the wood, and so the load on every branch below it |
 | flexibility | how far a branch sags under its load. The stiffness is 9 GPa ÷ flexibility; each stretch of a branch curves down by M / (E·I), with I = π r⁴ / 4. The plant also moves further in wind, by √flexibility. |
 | strength (MPa) | how thick a branch must be. The bending stress at its foot, 4M / (π r³), stays below a quarter of the strength; a branch that would be too thin grows thicker, up to nine tenths of the limb it grows from. |
+
+Conifers and palms follow the same rules with a simpler load. A conifer branch carries
+its sprigs of needles, its cones and its own wood; it grows as thick as that load needs
+(at most about a quarter of the trunk's radius) and sags under it. A palm frond hangs
+from a midrib sized for the frond's weight and curves down under it, on top of the droop
+set in the parameters. Needle sprays weigh 0.5 kg and palm fronds 0.6 kg per m² of card.
 
 With ordinary values thick limbs hardly move and twigs with fruit hang a little; a
 flexibility of 5 to 10 gives hanging crowns, and a low strength gives stout branches.
@@ -205,9 +213,8 @@ they also run in build scripts and asset pipelines.
 ## Limitations
 
 - Weights are estimates from the generated shapes and typical densities, not
-  measurements, and sagging is worked out once, in still air. Conifer and palm branches
-  don't sag under their load; only their trunks get bark and their wind response follows
-  the flexibility.
+  measurements, and sagging is worked out once, in still air. Bark is drawn on the trunks
+  of conifers and palms only, and palm trunks don't bend under the crown.
 - The wind is a vertex shader effect; plants don't collide with anything or react to
   characters walking through them.
 - `update_wind` writes the wind into every plant material each frame. That is fine for

@@ -572,3 +572,23 @@ fn bark_thickens_the_trunk_from_the_ground_up() {
     // The gradient: the same bark leaves the top of the tree as it was.
     assert!((thick.height - bare.height).abs() < 0.02);
 }
+
+#[test]
+fn conifer_branches_and_palm_fronds_sag_too() {
+    let grow = |kind: PlantKind, part_name: &str, flexibility: f32| {
+        let mut spec = PlantSpec::preset(kind, 0, 7);
+        match &mut spec.params {
+            PlantParams::Conifer(p) => p.wood.flexibility = flexibility,
+            PlantParams::Palm(p) => p.wood.flexibility = flexibility,
+            _ => unreachable!(),
+        }
+        mean_height(part(&generate(&spec), part_name))
+    };
+    for (kind, part_name) in [(PlantKind::Conifer, "needles"), (PlantKind::Palm, "fronds")] {
+        let (stiff, limp) = (grow(kind, part_name, 0.2), grow(kind, part_name, 10.0));
+        assert!(
+            limp < stiff - 0.05,
+            "{kind:?}: {part_name} at {stiff} m (stiff) and {limp} m (flexible)"
+        );
+    }
+}

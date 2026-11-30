@@ -1028,6 +1028,11 @@ impl FernParams {
 
 /// Weight of leaf cards, kg per m² of card (the cut-out leaves cover about half of it).
 pub const LEAF_KG_PER_M2: f32 = 0.12;
+/// Weight of the needle sprays of conifers, kg per m² of card: a card stands for a whole
+/// twig dense with needles.
+pub const NEEDLE_KG_PER_M2: f32 = 0.5;
+/// Weight of palm fronds, kg per m² of card, with their thick midrib.
+pub const FROND_KG_PER_M2: f32 = 0.6;
 /// Weight of petals and blossom cards, kg per m² of card.
 pub const FLOWER_KG_PER_M2: f32 = 0.06;
 /// Density of fruits and berries, kg/m³.
@@ -1038,6 +1043,11 @@ pub const GREEN_KG_PER_M3: f32 = 850.0;
 pub const SEED_HEAD_KG_PER_M3: f32 = 120.0;
 /// Density of cones, kg/m³.
 pub const CONE_KG_PER_M3: f32 = 450.0;
+
+/// Acceleration of gravity, m/s².
+pub(crate) const GRAVITY: f32 = 9.81;
+/// How many times its load a branch can carry before it breaks.
+pub(crate) const SAFETY: f32 = 4.0;
 
 /// The material a woody plant is built from. The generator uses it to work out how far
 /// branches sag under their own weight and that of their leaves and fruits, how thick
@@ -1085,6 +1095,33 @@ impl Wood {
     /// Modulus of elasticity, Pa.
     pub fn stiffness(&self) -> f32 {
         9.0e9 / self.flexibility.max(0.01)
+    }
+
+    /// The radius, metres, a round branch needs to carry the bending `moment` (N·m) at
+    /// its foot: the stress there, 4M / (π r³), stays a safety margin below the strength.
+    pub(crate) fn radius_for(&self, moment: f32) -> f32 {
+        (4.0 * moment.max(0.0) * SAFETY / (std::f32::consts::PI * self.strength.max(1.0) * 1.0e6))
+            .cbrt()
+    }
+
+    /// How sharply, in radians per metre, a round branch of `radius` curves under the
+    /// bending `moment` (N·m): M / (E I), with I = π r⁴ / 4.
+    pub(crate) fn curvature(&self, moment: f32, radius: f32) -> f32 {
+        moment.max(0.0)
+            / (self.stiffness() * std::f32::consts::FRAC_PI_4 * radius.powi(4)).max(1e-9)
+    }
+
+    /// Turns `dir`, the direction a branch grows in, down by what the bending `moment`
+    /// does to a stretch of it `step` metres long. A branch that already hangs straight
+    /// down is not bent any further.
+    pub(crate) fn sag(&self, dir: Vec3, moment: f32, radius: f32, step: f32) -> Vec3 {
+        let turn = (self.curvature(moment, radius) * step)
+            .min(0.35)
+            .min(dir.angle_between(Vec3::NEG_Y) * 0.8);
+        match dir.cross(Vec3::NEG_Y).try_normalize() {
+            Some(axis) => bevy::math::Quat::from_axis_angle(axis, turn) * dir,
+            None => dir,
+        }
     }
 
     /// How much further than ordinary wood the whole plant moves in wind.
@@ -1276,6 +1313,11 @@ pub fn generate(spec: &PlantSpec) -> Plant {
         PlantParams::Palm(p) => p.wood.density,
         _ => GREEN_KG_PER_M3,
     };
+    let leaf_kg_per_m2 = match &spec.params {
+        PlantParams::Conifer(_) => NEEDLE_KG_PER_M2,
+        PlantParams::Palm(_) => FROND_KG_PER_M2,
+        _ => LEAF_KG_PER_M2,
+    };
     let mut mass = Mass::default();
     for part in &parts {
         let volume = part.mesh.volume;
@@ -1289,7 +1331,7 @@ pub fn generate(spec: &PlantSpec) -> Plant {
             _ if part.name == "seeds" => mass.fruits += volume * SEED_HEAD_KG_PER_M3,
             TextureSpec::Bark { .. } => mass.wood += volume * wood_density,
             TextureSpec::Leaf { .. } | TextureSpec::Blade { .. } => {
-                mass.leaves += area * LEAF_KG_PER_M2 + volume * GREEN_KG_PER_M3
+                mass.leaves += area * leaf_kg_per_m2 + volume * GREEN_KG_PER_M3
             }
             TextureSpec::Petal { .. }
             | TextureSpec::Blossom { .. }

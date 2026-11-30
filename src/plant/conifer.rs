@@ -6,7 +6,8 @@ use std::f32::consts::TAU;
 use bevy::math::{Vec2, Vec3};
 
 use super::{
-    Builder, ConiferParams, WindResponse, add_bark, bark_material, detailed, leaf_material,
+    Builder, CONE_KG_PER_M3, ConiferParams, GRAVITY, NEEDLE_KG_PER_M2, WindResponse, add_bark,
+    bark_material, detailed, leaf_material,
 };
 use crate::{
     meshdata::{Leaf, TubePoint, Wind},
@@ -76,7 +77,42 @@ pub(crate) fn build(
             let phase = r.f32();
             // Hanging branches lift again at the tip; upswept ones stay close to the trunk.
             let angle = -droop * r.range(0.8, 1.2);
-            let steps = detailed(4.0, detail, 2);
+            let pairs = ((length * p.sprig_density * detail.clamp(0.5, 1.5)).round() as u32).max(1);
+            // Sprigs and cones sit at the joints of their branch: wind bends a branch
+            // joint by joint, and anything fixed between two joints would come off it.
+            let steps = detailed(4.0, detail, 2).max(pairs);
+            let step = length / steps as f32;
+
+            // What the branch carries: its sprigs of needles, its cones (as many as it
+            // has on average) and its own wood.
+            let sprig = p.sprig_size * (0.6 + 0.4 * (1.0 - tn));
+            let mut foliage = (2 * pairs + 1) as f32 * sprig * sprig * aspect * NEEDLE_KG_PER_M2;
+            if p.cones {
+                foliage += pairs as f32
+                    * 0.6
+                    * p.cone_density.clamp(0.0, 1.0)
+                    * (4.0 / 3.0 * std::f32::consts::PI * 0.3 * 0.5 * 0.3 * p.cone_size.powi(3))
+                    * CONE_KG_PER_M3;
+            }
+            let level_part = angle.cos().abs();
+            let load = |radius: f32| {
+                // The branch tapers to 15% of its radius.
+                let wood = std::f32::consts::FRAC_PI_3 * length * radius * radius * 1.1725;
+                foliage + wood * p.wood.density
+            };
+            // Strength: the branch is as thick as its load needs, between a twig and a
+            // limb a quarter as thick as the trunk.
+            let thickest = (trunk_r * 0.28).clamp(0.006, 0.05);
+            let mut radius = thickest;
+            for _ in 0..3 {
+                let moment = GRAVITY * load(radius) * 0.5 * length * level_part;
+                radius = p
+                    .wood
+                    .radius_for(moment)
+                    .clamp(thickest.min(0.004), thickest);
+            }
+            let mass = load(radius);
+
             let mut dir = outward * angle.cos() + Vec3::Y * angle.sin();
             let mut pos = origin + outward * trunk_r * 0.6;
             let mut path = Vec::with_capacity(steps as usize + 1);
@@ -85,13 +121,27 @@ pub(crate) fn build(
                 let s = i as f32 / steps as f32;
                 path.push(TubePoint {
                     pos,
-                    radius: (trunk_r * 0.28).clamp(0.006, 0.05) * (1.0 - 0.85 * s),
+                    radius: radius * (1.0 - 0.85 * s),
                     sway: 0.55 * s,
                 });
                 dirs.push(dir);
                 dir = (dir + Vec3::Y * 0.5 * droop.max(0.0) / steps as f32 + r.unit_vec3() * 0.05)
                     .normalize();
-                pos += dir * length / steps as f32;
+                // Sag: the weight further out bends the branch down.
+                let moment = GRAVITY
+                    * mass
+                    * 0.5
+                    * length
+                    * Vec2::new(dir.x, dir.z).length()
+                    * (1.0 - s).powi(3);
+                dir = p.wood.sag(dir, moment, radius * (1.0 - 0.85 * s), step);
+                // A branch that reaches the ground lies on it.
+                let floor = p.sprig_size * 0.3;
+                if dir.y < 0.0 && pos.y + dir.y * step < floor {
+                    dir.y = ((floor - pos.y) / step).clamp(dir.y, 0.0);
+                    dir = dir.normalize_or(outward);
+                }
+                pos += dir * step;
             }
             out.part("bark", bark).tube(
                 &path,
@@ -102,7 +152,6 @@ pub(crate) fn build(
             );
 
             // Sprigs: pairs to either side of the branch, and one at the tip.
-            let pairs = ((length * p.sprig_density * detail.clamp(0.5, 1.5)).round() as u32).max(1);
             for k in 0..=pairs {
                 let tip = k == pairs;
                 let s = if tip {
@@ -110,11 +159,10 @@ pub(crate) fn build(
                 } else {
                     (k as f32 + 0.35 + 0.3 * r.f32()) / pairs as f32
                 };
-                let f = s * steps as f32;
-                let i = (f as usize).min(steps as usize - 1);
-                let base = path[i].pos.lerp(path[i + 1].pos, f - i as f32);
-                let along = dirs[i];
-                let sway = 0.55 * s;
+                let joint = ((s * steps as f32).round() as usize).clamp(1, steps as usize);
+                let base = path[joint].pos;
+                let along = dirs[joint];
+                let sway = path[joint].sway;
                 let across = along.cross(Vec3::Y).normalize_or(Vec3::X);
                 let sides: &[f32] = if tip { &[0.0] } else { &[-1.0, 1.0] };
                 for &side in sides {
