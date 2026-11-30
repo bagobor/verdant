@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 description = "Procedural plant generator for games (Bevy): grass, flowers, bushes, trees, conifers, palms, ferns with textures, materials and wind"
+repository = "https://github.com/bagobor/verdant"
+readme = "README.md"
+keywords = ["procedural", "plants", "vegetation", "bevy", "gamedev"]
+categories = ["game-development", "graphics", "rendering::data-formats"]
 
 [dependencies]
 bevy = { version = "0.20.1", default-features = false, features = ["3d", "ui"] }
