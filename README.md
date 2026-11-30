@@ -217,3 +217,13 @@ they also run in build scripts and asset pipelines.
 - Textures are stylised and generated per plant, not shared in an atlas.
 - Exported files are not loaded back by the viewer yet; the parameters in
   `extras.verdant.spec` make that possible.
+
+## Licence
+
+Verdant is licensed under either of
+
+- the Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE)), or
+- the MIT licence ([LICENSE-MIT](LICENSE-MIT)),
+
+at your option. Unless you state otherwise, any contribution you submit for inclusion in
+Verdant is dual licensed as above, without additional terms.
