@@ -124,6 +124,17 @@ pub struct MeshData {
     pub(crate) pinned: Vec<(u32, f32)>,
 }
 
+/// One vertex with all it carries, laid out for the mesh optimizer.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct Packed([f32; 12]);
+
+impl meshopt::DecodePosition for Packed {
+    fn decode_position(&self) -> [f32; 3] {
+        [self.0[0], self.0[1], self.0[2]]
+    }
+}
+
 /// A repeatable value in `[-1, 1]` for a pair of numbers.
 fn hash_signed(a: u32, b: u32) -> f32 {
     let h = a.wrapping_mul(0x9E37_79B1) ^ b.wrapping_mul(0x85EB_CA6B).rotate_left(13);
@@ -175,6 +186,63 @@ impl MeshData {
 
     pub fn triangle_count(&self) -> usize {
         self.indices.len() / 3
+    }
+
+    /// Reorders the mesh for the graphics card, without changing how it looks: vertices
+    /// that are the same in every way become one, triangles are put in the order that
+    /// reuses the most recent vertices and draws the outside of the plant first, and
+    /// vertices are stored in the order the triangles ask for them. The triangles stay
+    /// the same; only their order and the number of vertices change.
+    ///
+    /// This is [meshoptimizer](https://github.com/zeux/meshoptimizer)'s indexing, vertex
+    /// cache, overdraw and vertex fetch passes. Call it after [`MeshData::bake_bend`].
+    pub fn optimize(&mut self) {
+        // Vertex numbers change, so what was pinned can no longer be found.
+        self.pinned.clear();
+        if self.indices.is_empty() {
+            return;
+        }
+        let packed: Vec<Packed> = (0..self.positions.len())
+            .map(|i| {
+                let (p, n, uv, w) = (
+                    self.positions[i],
+                    self.normals[i],
+                    self.uvs[i],
+                    self.wind[i],
+                );
+                // Zero and minus zero are the same place.
+                Packed(
+                    [
+                        p[0], p[1], p[2], n[0], n[1], n[2], uv[0], uv[1], w[0], w[1], w[2], w[3],
+                    ]
+                    .map(|v| v + 0.0),
+                )
+            })
+            .collect();
+        let (count, remap) = meshopt::generate_vertex_remap(&packed, Some(&self.indices));
+        let mut indices = meshopt::remap_index_buffer(Some(&self.indices), count, &remap);
+        let packed = meshopt::remap_vertex_buffer(&packed, count, &remap);
+        meshopt::optimize_vertex_cache_in_place(&mut indices, count);
+        meshopt::optimize_overdraw_in_place_decoder(&mut indices, &packed, 1.05);
+        let packed = meshopt::optimize_vertex_fetch(&mut indices, &packed);
+
+        self.indices = indices;
+        self.positions = packed.iter().map(|v| [v.0[0], v.0[1], v.0[2]]).collect();
+        self.normals = packed.iter().map(|v| [v.0[3], v.0[4], v.0[5]]).collect();
+        self.uvs = packed.iter().map(|v| [v.0[6], v.0[7]]).collect();
+        self.wind = packed
+            .iter()
+            .map(|v| [v.0[8], v.0[9], v.0[10], v.0[11]])
+            .collect();
+    }
+
+    /// How many vertices the graphics card has to work out per triangle, with a cache
+    /// of 16 vertices: 3 is the worst, about 0.5 the best a closed mesh can reach.
+    pub fn cache_misses_per_triangle(&self) -> f32 {
+        if self.indices.is_empty() {
+            return 0.0;
+        }
+        meshopt::analyze_vertex_cache(&self.indices, self.positions.len(), 16, 0, 0).acmr
     }
 
     pub fn vertex(&mut self, pos: Vec3, normal: Vec3, uv: Vec2, wind: Wind) -> u32 {

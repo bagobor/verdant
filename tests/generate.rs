@@ -920,3 +920,61 @@ fn export_writes_level_and_parameter_files() {
     assert!(same(&generate(&loaded), &plant));
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn every_level_is_optimized_for_the_graphics_card() {
+    use std::collections::HashSet;
+    for kind in PlantKind::ALL {
+        for preset in 0..kind.presets().len() {
+            let spec = PlantSpec::preset(kind, preset, 5);
+            for (level, (_, plant)) in generate_lods(&spec, 4).iter().enumerate() {
+                for part in &plant.parts {
+                    let name = format!("{} {preset} LOD{level} {}", kind.label(), part.name);
+                    let mesh = &part.mesh;
+                    let n = mesh.positions.len();
+                    assert!(
+                        mesh.normals.len() == n && mesh.uvs.len() == n && mesh.wind.len() == n,
+                        "{name}"
+                    );
+                    // No two vertices are the same, and every one is used.
+                    let bits =
+                        |v: &[f32]| v.iter().map(|f| (f + 0.0).to_bits()).collect::<Vec<_>>();
+                    let distinct: HashSet<Vec<u32>> = (0..n)
+                        .map(|i| {
+                            [
+                                bits(&mesh.positions[i]),
+                                bits(&mesh.normals[i]),
+                                bits(&mesh.uvs[i]),
+                                bits(&mesh.wind[i]),
+                            ]
+                            .concat()
+                        })
+                        .collect();
+                    assert_eq!(distinct.len(), n, "{name}: repeated vertices");
+                    let used: HashSet<u32> = mesh.indices.iter().copied().collect();
+                    assert_eq!(used.len(), n, "{name}: unused vertices");
+                    // Vertices are stored in the order the triangles first ask for them.
+                    let mut next = 0;
+                    for &i in &mesh.indices {
+                        assert!(i <= next, "{name}: vertices out of order");
+                        next = next.max(i + 1);
+                    }
+                    // Optimizing again finds nothing to remove and loses no triangle.
+                    let mut again = mesh.clone();
+                    again.optimize();
+                    assert_eq!(again.positions.len(), n, "{name}");
+                    assert_eq!(again.triangle_count(), mesh.triangle_count(), "{name}");
+                    assert!(
+                        (again.area() - mesh.area()).abs() <= mesh.area() * 1e-4,
+                        "{name}"
+                    );
+                    assert!(
+                        mesh.cache_misses_per_triangle() <= 2.0,
+                        "{name}: {} vertices worked out per triangle",
+                        mesh.cache_misses_per_triangle()
+                    );
+                }
+            }
+        }
+    }
+}

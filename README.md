@@ -161,6 +161,15 @@ cargo run --release -- export --kind tree --preset oak --lods 4 --lod-files
 
 The viewer shows any level (`--lod <n>`, or "level on show" in the panel).
 
+Every level, the full plant included, then goes through
+[meshoptimizer](https://github.com/zeux/meshoptimizer) (the
+[`meshopt`](https://github.com/gwihlidal/meshopt-rs) crate, `MeshData::optimize`): equal
+vertices become one, and triangles and vertices are put in the order that suits the
+graphics card's vertex cache, overdraw and vertex fetch. This changes no triangle, so a
+level looks exactly as before. The generator already builds its meshes strip by strip,
+so the gain is small: over all presets about 0.3% fewer vertices and 2% fewer vertex
+cache misses (0.90 to 0.88 per triangle).
+
 ### Parameter files
 
 A plant's parameters (kind, seed, detail and every slider) can be kept as a JSON file
@@ -317,13 +326,13 @@ they also run in build scripts and asset pipelines.
 | Path | Contents |
 |---|---|
 | `src/plant/` | parameters, presets and the generators for each kind |
-| `src/meshdata.rs` | mesh building blocks: tubes, leaves, cards, ellipsoids |
+| `src/meshdata.rs` | mesh building blocks: tubes, leaves, cards, ellipsoids; the mesh optimizer pass |
 | `src/texture.rs` | procedural bark, leaf, petal, blossom and fruit textures |
 | `src/export.rs` | the `.glb` writer |
 | `src/wind.rs`, `assets/shaders/` | the wind material and its shaders |
 | `src/render.rs` | conversion to Bevy meshes, images and materials |
 | `src/main.rs` | the viewer and the command line |
-| `tests/generate.rs` | checks every preset: sound meshes, bounds, determinism, glTF round trip, parameter files, levels of detail, and that no part comes off the plant, in still air or in wind |
+| `tests/generate.rs` | checks every preset: sound meshes, bounds, determinism, glTF round trip, parameter files, levels of detail, the optimizer pass, and that no part comes off the plant, in still air or in wind |
 
 ## Limitations
 
@@ -337,7 +346,8 @@ they also run in build scripts and asset pipelines.
 - The levels of detail are meshes; the billboard (impostor) that SpeedTree puts behind
   its last mesh level is not generated. Limbs keep all their joints at every level,
   because twigs and leaves are fixed to them, so wood-heavy plants thin out less than
-  leafy ones.
+  leafy ones. The optimizer pass only reorders and merges; it does not simplify
+  (remove triangles from) the meshes.
 - Textures are stylised and generated per plant, not shared in an atlas.
 - The viewer loads parameter files, not `.glb` files; the parameters in a `.glb`
   (`extras.verdant.spec`) are the same data.

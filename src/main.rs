@@ -381,9 +381,11 @@ fn export(args: &Args) -> std::io::Result<()> {
             weight_summary(&plant.mass, ", ")
         );
         for (i, lod) in Lod::levels(options.lods).iter().enumerate() {
+            let level = plant.at_lod(lod);
             println!(
-                "  LOD{i}  {:>6} triangles  {:>3.0}% of the leaves  shown down to {:.0}% of the screen height",
-                plant.at_lod(lod).triangle_count(),
+                "  LOD{i}  {:>6} triangles  {:>6} vertices  {:>3.0}% of the leaves  shown down to {:.0}% of the screen height",
+                level.triangle_count(),
+                level.vertex_count(),
                 lod.keep * 100.0,
                 lod.screen_height * 100.0
             );

@@ -1728,6 +1728,8 @@ fn grow(spec: &PlantSpec, lod: &Lod, full_height: Option<f32>) -> Plant {
     let height = full_height.unwrap_or(height).max(0.01);
     for part in &mut parts {
         part.mesh.bake_bend(height);
+        // Every level is reordered for the graphics card once its vertices are final.
+        part.mesh.optimize();
     }
     let wood_density = match &spec.params {
         PlantParams::Bush(p) | PlantParams::Tree(p) => p.wood.density,
