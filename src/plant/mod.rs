@@ -685,6 +685,55 @@ impl FlowerParams {
     }
 }
 
+/// Phyllotaxis: how the branches and leaves of a plant are set around the shoot they
+/// grow from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Phyllotaxis {
+    /// One at a time, each turned by the golden angle (137.5°) from the one before:
+    /// oak, birch, apple, cherry, willow. The most common arrangement.
+    #[default]
+    Spiral,
+    /// In pairs facing each other, each pair turned by 90° from the one before
+    /// (decussate): maple, ash, lilac.
+    Opposite,
+    /// One at a time on alternating sides (distichous), which makes flat sprays: elm,
+    /// beech, lime.
+    TwoRanked,
+}
+
+impl Phyllotaxis {
+    pub const ALL: [Phyllotaxis; 3] = [
+        Phyllotaxis::Spiral,
+        Phyllotaxis::Opposite,
+        Phyllotaxis::TwoRanked,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Phyllotaxis::Spiral => "Spiral (oak, birch)",
+            Phyllotaxis::Opposite => "Opposite pairs (maple, ash)",
+            Phyllotaxis::TwoRanked => "Two rows (elm, beech)",
+        }
+    }
+
+    /// Where shoot number `k` of a row sits: its place in the row (shoots of a pair
+    /// share one), the angle it is turned around the parent, and whether that angle is
+    /// measured from the level plane rather than from anywhere. `upright` parents have
+    /// no level plane to make rows in.
+    pub(crate) fn place(self, k: u32, upright: bool) -> (u32, f32, bool) {
+        use std::f32::consts::{FRAC_PI_2, PI};
+        match self {
+            Phyllotaxis::Opposite => (
+                k / 2 * 2,
+                (k / 2) as f32 * FRAC_PI_2 + (k % 2) as f32 * PI,
+                false,
+            ),
+            Phyllotaxis::TwoRanked if !upright => (k, k as f32 * PI, true),
+            _ => (k, k as f32 * 2.399_963, false),
+        }
+    }
+}
+
 /// Trees and bushes: one or more stems that branch recursively and carry leaves, and
 /// optionally blossoms and fruits or berries, on their last twigs.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -704,6 +753,8 @@ pub struct WoodyParams {
     pub branch_start: f32,
     /// Angle between a branch and its parent, degrees.
     pub branch_angle: f32,
+    /// How branches and leaves are set around what they grow from.
+    pub arrangement: Phyllotaxis,
     /// Length of a branch relative to its parent.
     pub branch_length: f32,
     /// How crooked the wood grows.
@@ -763,6 +814,7 @@ impl Default for WoodyParams {
             branches: 8,
             branch_start: 0.3,
             branch_angle: 52.0,
+            arrangement: Phyllotaxis::Spiral,
             branch_length: 0.62,
             gnarl: 0.55,
             upward: 0.45,
@@ -895,6 +947,7 @@ impl WoodyParams {
             },
             // Maple in autumn
             4 => Self {
+                arrangement: Phyllotaxis::Opposite,
                 wood: Wood {
                     density: 950.0,
                     flexibility: 0.8,
@@ -1379,9 +1432,96 @@ impl Wood {
         }
     }
 
+    /// The height, metres, at which a straight column of this wood and of `radius`
+    /// buckles under its own weight (Greenhill): (7.8373 E I / (ρ g A))^⅓, with
+    /// I / A = r² / 4 for a round one. Trees stay well below it.
+    pub fn buckling_height(&self, radius: f32) -> f32 {
+        (7.8373 * self.stiffness() * radius * radius / (4.0 * self.density.max(1.0) * GRAVITY))
+            .cbrt()
+    }
+
     /// How much further than ordinary wood the whole plant moves in wind.
     pub(crate) fn wind_scale(&self) -> f32 {
         self.flexibility.clamp(0.1, 10.0).sqrt()
+    }
+}
+
+/// Leonardo's rule: where a branch forks, the cross-sections of what leaves the fork add
+/// up to the cross-section that enters it, r₀ⁿ = Σ rᵢⁿ with n = 2. Measured trees give
+/// exponents of roughly 1.8 to 2.3.
+pub(crate) const LEONARDO: f32 = 2.0;
+
+/// How a trunk or branch thins from its foot to its tip.
+///
+/// Up to the first fork it is a beam of even strength (Metzger): what it carries bends
+/// it with a moment that grows towards the foot, and the bending stress 4M / (π r³)
+/// stays the same if r³ grows in step with the distance to where that load pulls. Past
+/// the first fork its cross-section shrinks by what each fork takes away (Leonardo's
+/// rule), and each fork takes a share in proportion to the foliage it feeds (the pipe
+/// model).
+pub(crate) struct Taper {
+    /// Where the first child branch (or leaf) leaves, 0 at the foot to 1 at the tip.
+    first: f32,
+    /// Where the foliage that is carried pulls, 0 to 1.
+    centre: f32,
+    /// Child branches: where each leaves, and its share of the foliage. Empty if the
+    /// foliage leaves evenly from `first` to the tip.
+    forks: Vec<(f32, f32)>,
+    /// The share of the cross-section that is left at the very tip.
+    tip: f32,
+}
+
+impl Taper {
+    /// A branch whose children leave it at `forks`: where (0 to 1), and how much
+    /// foliage each feeds, in any unit.
+    pub fn forked(forks: &[(f32, f32)], tip: f32) -> Option<Self> {
+        let total: f32 = forks.iter().map(|f| f.1).sum();
+        if total <= 0.0 {
+            return None;
+        }
+        let first = forks.iter().map(|f| f.0).fold(1.0, f32::min);
+        let centre = forks.iter().map(|f| f.0 * f.1).sum::<f32>() / total;
+        Some(Self {
+            first,
+            centre: centre.max(first + 0.1),
+            forks: forks.iter().map(|f| (f.0, f.1 / total)).collect(),
+            tip,
+        })
+    }
+
+    /// A branch that loses its foliage evenly from `first` to the tip.
+    pub fn even(first: f32, tip: f32) -> Self {
+        Self {
+            first,
+            centre: (first + 1.0) * 0.5,
+            forks: Vec::new(),
+            tip,
+        }
+    }
+
+    /// The radius of the beam of even strength at `t`, as a share of that at the foot.
+    fn beam(&self, t: f32) -> f32 {
+        ((self.centre - t.min(self.first)) / self.centre).cbrt()
+    }
+
+    /// The share of the foliage that is still fed past `t`.
+    fn left(&self, t: f32) -> f32 {
+        if self.forks.is_empty() {
+            1.0 - ((t - self.first) / (1.0 - self.first).max(1e-3)).clamp(0.0, 1.0)
+        } else {
+            self.forks.iter().filter(|f| f.0 > t).map(|f| f.1).sum()
+        }
+    }
+
+    /// The radius at `t`, as a share of the radius at the foot.
+    pub fn radius(&self, t: f32) -> f32 {
+        self.beam(t) * (self.tip + (1.0 - self.tip) * self.left(t)).powf(1.0 / LEONARDO)
+    }
+
+    /// The radius of child branch `k` at its foot, as a share of the parent's foot.
+    pub fn child(&self, k: usize) -> f32 {
+        let share = self.forks.get(k).map_or(0.0, |f| f.1);
+        self.beam(1.0) * ((1.0 - self.tip) * share).powf(1.0 / LEONARDO)
     }
 }
 
@@ -1803,5 +1943,90 @@ fn grow(spec: &PlantSpec, lod: &Lod, full_height: Option<f32>) -> Plant {
         radius,
         wind,
         mass,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cross_sections_add_up_at_every_fork() {
+        let forks = [(0.3, 2.0), (0.5, 5.0), (0.5, 1.0), (0.8, 3.0)];
+        let taper = Taper::forked(&forks, 0.03).unwrap();
+        let area = |r: f32| r.powf(LEONARDO);
+        // Each fork takes from the branch what its children get.
+        for t in [0.3, 0.5, 0.8] {
+            let children: f32 = (0..forks.len())
+                .filter(|&k| forks[k].0 == t)
+                .map(|k| area(taper.child(k)))
+                .sum();
+            let lost = area(taper.radius(t - 1e-4)) - area(taper.radius(t + 1e-4));
+            assert!(
+                (lost - children).abs() < 5e-4,
+                "at {t}: {lost} vs {children}"
+            );
+        }
+        // All children and the tip together are the branch below its first fork.
+        let children: f32 = (0..forks.len()).map(|k| area(taper.child(k))).sum();
+        let below = area(taper.radius(0.3 - 1e-6));
+        let tip = area(taper.radius(1.0));
+        assert!((children + tip - below).abs() < 5e-4);
+        // The thicker child is the one that feeds more foliage.
+        assert!(taper.child(1) > taper.child(3) && taper.child(3) > taper.child(2));
+    }
+
+    #[test]
+    fn the_bare_part_of_a_branch_is_a_beam_of_even_strength() {
+        let taper = Taper::forked(&[(0.4, 1.0), (0.8, 1.0)], 0.03).unwrap();
+        // The load pulls at 0.6; r³ grows in step with the distance to there.
+        let cube = |t: f32| taper.radius(t).powi(3);
+        assert!((cube(0.0) - 1.0).abs() < 1e-5);
+        assert!((cube(0.3) - 0.5).abs() < 1e-4);
+        assert!((cube(0.15) - 0.75).abs() < 1e-4);
+        // A twig thins all the way to its tip, and never to nothing.
+        let twig = Taper::even(0.25, 0.03);
+        let radii: Vec<f32> = (0..=20).map(|i| twig.radius(i as f32 / 20.0)).collect();
+        assert!(radii.windows(2).all(|w| w[1] <= w[0]));
+        assert!(radii[20] > 0.1 && radii[20] < 0.25);
+    }
+
+    #[test]
+    fn shoots_are_arranged_by_their_phyllotaxis() {
+        use std::f32::consts::{FRAC_PI_2, PI};
+        let turn = |a: Phyllotaxis, k| a.place(k, false);
+        // Opposite: pairs share a place and face each other; pairs are 90° apart.
+        assert_eq!(
+            turn(Phyllotaxis::Opposite, 2).0,
+            turn(Phyllotaxis::Opposite, 3).0
+        );
+        assert!(
+            (turn(Phyllotaxis::Opposite, 3).1 - turn(Phyllotaxis::Opposite, 2).1 - PI).abs() < 1e-5
+        );
+        assert!(
+            (turn(Phyllotaxis::Opposite, 2).1 - turn(Phyllotaxis::Opposite, 0).1 - FRAC_PI_2).abs()
+                < 1e-5
+        );
+        // Two rows: alternating sides of the level plane, except on an upright stem.
+        assert_eq!(turn(Phyllotaxis::TwoRanked, 3), (3, 3.0 * PI, true));
+        assert!(!Phyllotaxis::TwoRanked.place(3, true).2);
+        // Spiral: the golden angle, 137.5°.
+        let golden = turn(Phyllotaxis::Spiral, 1).1.to_degrees();
+        assert!((golden - 137.5).abs() < 0.05);
+    }
+
+    #[test]
+    fn a_column_buckles_at_greenhills_height() {
+        // (7.8373 · 9 GPa · r² / (4 · 900 kg/m³ · g))^⅓ with r = 0.25 m.
+        let oak = Wood {
+            density: 900.0,
+            flexibility: 1.0,
+            ..Wood::default()
+        };
+        let height = oak.buckling_height(0.25);
+        assert!((height - 49.98).abs() < 0.2, "{height}");
+        // Twice as thick stands 2^⅔ times as tall.
+        let ratio = oak.buckling_height(0.5) / height;
+        assert!((ratio - 2f32.powf(2.0 / 3.0)).abs() < 1e-3);
     }
 }

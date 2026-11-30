@@ -1015,3 +1015,29 @@ fn the_simplifier_takes_triangles_out_of_the_lower_levels() {
     println!("woody plants, levels 1 to 3: {with} triangles, {without} without the simplifier");
     assert!(with * 100 <= without * 97, "{with} of {without}");
 }
+
+/// Trees stand several times below the height at which their trunk would buckle under
+/// its own weight (McMahon found a margin of about four for record trees).
+#[test]
+fn trunks_stand_well_below_their_buckling_height() {
+    for kind in PlantKind::ALL {
+        for (i, name) in kind.presets().iter().enumerate() {
+            let spec = PlantSpec::preset(kind, i, 1);
+            let (wood, radius, height) = match &spec.params {
+                PlantParams::Bush(p) | PlantParams::Tree(p) => {
+                    // The thinnest stems of a bush are 0.7 times as thick as the thickest.
+                    let thinnest = if p.stems > 1 { 0.7 } else { 1.0 };
+                    (p.wood, p.trunk_radius * thinnest, p.height)
+                }
+                PlantParams::Conifer(p) => (p.wood, p.trunk_radius, p.height),
+                PlantParams::Palm(p) => (p.wood, p.trunk_radius, p.height),
+                _ => continue,
+            };
+            let margin = wood.buckling_height(radius) / height;
+            assert!(
+                margin >= 3.0,
+                "{name}: only {margin:.1} times below buckling"
+            );
+        }
+    }
+}

@@ -6,14 +6,19 @@ use std::f32::consts::TAU;
 use bevy::math::{Vec2, Vec3};
 
 use super::{
-    Builder, CONE_KG_PER_M3, ConiferParams, GRAVITY, NEEDLE_KG_PER_M2, WindResponse, add_bark,
-    bark_material, detailed, leaf_material,
+    Builder, CONE_KG_PER_M3, ConiferParams, GRAVITY, NEEDLE_KG_PER_M2, Taper, WindResponse,
+    add_bark, bark_material, detailed, leaf_material,
 };
 use crate::{
     meshdata::{Leaf, TubePoint, Wind},
     rng::Rng,
     texture::{BarkStyle, LeafShape},
 };
+
+/// The share of the trunk's cross-section that is left for the leader at the very top.
+const LEADER_SHARE: f32 = 0.01;
+/// The share of a branch's cross-section that is left at its tip.
+const TWIG_TIP_SHARE: f32 = 0.03;
 
 pub(crate) fn build(
     p: &ConiferParams,
@@ -27,6 +32,22 @@ pub(crate) fn build(
     let aspect = LeafShape::Needles.aspect();
     let bark_v = 1.0 / (TAU * p.trunk_radius).max(0.05);
 
+    // Where the rings of branches leave the trunk, and how far each reaches: a branch
+    // takes a share of the trunk's cross-section in proportion to its reach.
+    let whorls = p.whorls.max(1);
+    let per_whorl = detailed(p.branches_per_whorl as f32, detail.clamp(0.6, 1.2), 3);
+    let rings: Vec<(f32, f32)> = (0..whorls)
+        .map(|w| {
+            let tn = w as f32 / whorls as f32;
+            (
+                p.crown_start + (1.0 - p.crown_start) * (tn + 0.3 / whorls as f32) * 0.97,
+                p.height * p.branch_length * (1.0 - tn).powf(p.crown_shape.max(0.05)).max(0.06),
+            )
+        })
+        .collect();
+    let taper = Taper::forked(&rings, LEADER_SHARE).unwrap_or(Taper::even(0.0, LEADER_SHARE));
+    let twig = Taper::even(0.0, TWIG_TIP_SHARE);
+
     // Trunk.
     let segments = detailed(10.0, detail, 4);
     let lean = rng.unit_vec3() * 0.01;
@@ -35,7 +56,7 @@ pub(crate) fn build(
             let t = i as f32 / segments as f32;
             TubePoint {
                 pos: Vec3::Y * p.height * t + lean * p.height * t * t,
-                radius: p.trunk_radius * ((1.0 - t).max(0.04) + 0.5 * (-t * 16.0).exp()),
+                radius: p.trunk_radius * (taper.radius(t) + 0.5 * (-t * 16.0).exp()),
                 sway: 0.0,
             }
         })
@@ -59,15 +80,14 @@ pub(crate) fn build(
         )
     };
 
-    let whorls = p.whorls.max(1);
-    let per_whorl = detailed(p.branches_per_whorl as f32, detail.clamp(0.6, 1.2), 3);
     let droop = p.droop.to_radians();
     let mut spin = rng.f32() * TAU;
     for w in 0..whorls {
         let tn = w as f32 / whorls as f32;
-        let t = p.crown_start + (1.0 - p.crown_start) * (tn + 0.3 / whorls as f32) * 0.97;
+        let (t, reach) = rings[w as usize];
         let (origin, trunk_r) = trunk_at(t);
-        let reach = p.height * p.branch_length * (1.0 - tn).powf(p.crown_shape.max(0.05)).max(0.06);
+        // Leonardo's rule: the branches of the ring share what the trunk loses here.
+        let pipe = p.trunk_radius * taper.child(w as usize) / (per_whorl as f32).sqrt();
         spin += 0.7 + rng.f32();
         for b in 0..per_whorl {
             let mut r = rng.fork();
@@ -99,20 +119,18 @@ pub(crate) fn build(
             }
             let level_part = angle.cos().abs();
             let load = |radius: f32| {
-                // The branch tapers to 15% of its radius.
-                let wood = std::f32::consts::FRAC_PI_3 * length * radius * radius * 1.1725;
+                // Its cross-section shrinks evenly towards the tip, to half on average.
+                let wood = std::f32::consts::PI * length * radius * radius * 0.5;
                 foliage + wood * p.wood.density
             };
-            // Strength: the branch is as thick as its load needs, between a twig and a
-            // limb a quarter as thick as the trunk.
-            let thickest = (trunk_r * 0.28).clamp(0.006, 0.05);
-            let mut radius = thickest;
+            // Strength: the branch is at least as thick as its load needs, and never
+            // thicker than the trunk it grows from.
+            let thinnest = pipe.max(0.003);
+            let thickest = (trunk_r * 0.7).max(thinnest);
+            let mut radius = thinnest;
             for _ in 0..3 {
                 let moment = GRAVITY * load(radius) * 0.5 * length * level_part;
-                radius = p
-                    .wood
-                    .radius_for(moment)
-                    .clamp(thickest.min(0.004), thickest);
+                radius = p.wood.radius_for(moment).clamp(thinnest, thickest);
             }
             let mass = load(radius);
 
@@ -124,7 +142,7 @@ pub(crate) fn build(
                 let s = i as f32 / steps as f32;
                 path.push(TubePoint {
                     pos,
-                    radius: radius * (1.0 - 0.85 * s),
+                    radius: radius * twig.radius(s),
                     sway: 0.55 * s,
                 });
                 dirs.push(dir);
@@ -137,7 +155,7 @@ pub(crate) fn build(
                     * length
                     * Vec2::new(dir.x, dir.z).length()
                     * (1.0 - s).powi(3);
-                dir = p.wood.sag(dir, moment, radius * (1.0 - 0.85 * s), step);
+                dir = p.wood.sag(dir, moment, radius * twig.radius(s), step);
                 // A branch that reaches the ground lies on it.
                 let floor = p.sprig_size * 0.3;
                 if dir.y < 0.0 && pos.y + dir.y * step < floor {

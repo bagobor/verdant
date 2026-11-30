@@ -21,7 +21,8 @@ use verdant::{
     export::{ExportOptions, write_glb},
     plant::{
         ConiferParams, FernParams, FlowerParams, GrassFlower, GrassParams, Lod, Mass, PalmParams,
-        Plant, PlantKind, PlantParams, PlantSpec, SeedHead, Wood, WoodyParams, generate,
+        Phyllotaxis, Plant, PlantKind, PlantParams, PlantSpec, SeedHead, Wood, WoodyParams,
+        generate,
     },
     render,
     rng::Rng,
@@ -1043,6 +1044,12 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
         e.u("branches", &mut p.branches, 2..=14);
         e.f("bare trunk", &mut p.branch_start, 0.02..=0.8);
         e.f("branch angle (°)", &mut p.branch_angle, 10.0..=90.0);
+        e.pick(
+            "arrangement",
+            &mut p.arrangement,
+            &Phyllotaxis::ALL,
+            Phyllotaxis::label,
+        );
         e.f("branch length", &mut p.branch_length, 0.2..=1.0);
         e.f("gnarl", &mut p.gnarl, 0.0..=1.5);
         e.f("upward / weeping", &mut p.upward, -1.5..=1.5);

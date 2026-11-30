@@ -237,25 +237,69 @@ volume, leaves and petals by area:
 
 `Plant::mass` holds the totals; `verdant export` prints them.
 
-Trees and bushes also use the weights while they grow. The plant is grown twice from the
-same random numbers: the first pass weighs every branch together with the branches,
-leaves, blossoms and fruits it carries, and the second pass shapes the branches for that
-load, using the three properties of the wood (`Wood` in the parameters):
+Trees and bushes also use the weights while they grow. The plant is grown three times
+from the same random numbers: the first pass finds how it forks, which sets how thick
+every branch is (see [Branch thickness](#branch-thickness)); the second weighs every
+branch together with the branches, leaves, blossoms and fruits it carries; and the third
+shapes the branches for that load, using the three properties of the wood (`Wood` in the
+parameters):
 
 | Property | Effect |
 |---|---|
 | density (kg/m³) | weight of the wood, and so the load on every branch below it |
 | flexibility | how far a branch sags under its load. The stiffness is 9 GPa ÷ flexibility; each stretch of a branch curves down by M / (E·I), with I = π r⁴ / 4. The plant also moves further in wind, by √flexibility. |
-| strength (MPa) | how thick a branch must be. The bending stress at its foot, 4M / (π r³), stays below a quarter of the strength; a branch that would be too thin grows thicker, up to nine tenths of the limb it grows from. |
+| strength (MPa) | how thick a branch must be at least. The bending stress at its foot, 4M / (π r³), stays below a quarter of the strength; a branch that its share of the cross-section leaves too thin grows thicker, up to nine tenths of the limb it grows from. |
 
 Conifers and palms follow the same rules with a simpler load. A conifer branch carries
-its sprigs of needles, its cones and its own wood; it grows as thick as that load needs
-(at most about a quarter of the trunk's radius) and sags under it. A palm frond hangs
+its sprigs of needles, its cones and its own wood; it is as thick as its share of the
+trunk's cross-section, or thicker if that load needs it, and sags under it. A palm frond hangs
 from a midrib sized for the frond's weight and curves down under it, on top of the droop
 set in the parameters. Needle sprays weigh 0.5 kg and palm fronds 0.6 kg per m² of card.
 
 With ordinary values thick limbs hardly move and twigs with fruit hang a little; a
 flexibility of 5 to 10 gives hanging crowns, and a low strength gives stout branches.
+
+### Branch thickness
+
+Only the trunk's radius at the ground is a parameter. Every other radius follows from
+three rules taken from measurements of real trees:
+
+- **Leonardo's rule.** Where a branch forks, the cross-sections of what leaves the fork
+  add up to the cross-section that enters it (r₀² = Σ rᵢ²). A trunk therefore thins in
+  steps, by what each limb takes away, and two equal limbs are each 71% as thick as the
+  stem below them.
+- **The pipe model.** A fork hands out the cross-section in proportion to the foliage
+  each side feeds, measured as the length of leafy twig. A limb that carries a third of
+  the crown gets a third of the cross-section.
+- **Even strength (Metzger).** Below its first fork a trunk or branch is bent by
+  everything it carries. The bending stress stays the same along it if r³ grows in step
+  with the distance to where that load pulls, so the bare bole of a pine is nearly a
+  cylinder, and a short bole under a deep crown widens quickly towards the ground.
+
+Twigs lose their cross-section evenly along the part that carries leaves, and conifers
+follow the same rules with one fork per ring of branches. The strength of the wood is a
+lower limit on top: a twig heavy with fruit is thicker than its share.
+
+`Wood::buckling_height(radius)` gives the height at which a column of that wood buckles
+under its own weight (Greenhill: (7.8373 E I / (ρ g A))^⅓). Every tree, bush, conifer
+and palm preset stands at least three times below it, as real trees do; a test keeps it
+that way.
+
+### Arrangement of branches and leaves
+
+Trees and bushes have an `arrangement` parameter (phyllotaxis) for how branches leave a
+limb and leaves leave a twig:
+
+| Arrangement | | Examples |
+|---|---|---|
+| `Spiral` | one at a time, each turned by the golden angle (137.5°) | oak, birch, apple, cherry, willow |
+| `Opposite` | pairs facing each other, each pair turned by 90° | maple, ash |
+| `TwoRanked` | alternating left and right in one level plane, which makes flat sprays | elm, beech |
+
+The maple preset uses `Opposite`; the others are spirals. Parameter files written before
+this parameter existed load as `Spiral`.
+
+### Bark
 
 Bark is added on top of the wood. Its thickness runs from `bark_base` at the ground to
 `bark_top` at the top of the plant; `bark_falloff` shapes the gradient (1 thins evenly,
@@ -347,11 +391,42 @@ they also run in build scripts and asset pipelines.
 | `src/main.rs` | the viewer and the command line |
 | `tests/generate.rs` | checks every preset: sound meshes, bounds, determinism, glTF round trip, parameter files, levels of detail, the simplifier and optimizer passes, and that no part comes off the plant, in still air or in wind |
 
+## Sources
+
+The rules above come from these works:
+
+- Leonardo's rule and why trees follow it: C. Eloy, [Leonardo's rule, self-similarity
+  and wind-induced stresses in trees](https://arxiv.org/abs/1105.2591) (2011).
+- The pipe model and area-preserving branching: Sperry et al., [review in Tree
+  Physiology](https://sperry.biology.utah.edu/publications/TreePhys05.pdf) (2005).
+- Even strength of stems: Metzger (1893), as summarised in the ANU forest mensuration
+  notes on [stem form and taper](https://fennerschool-associated.anu.edu.au/mensuration/BrackandWood1998/SHAPE.HTM).
+- Buckling height: Greenhill (1881), see [Self-buckling](https://en.wikipedia.org/wiki/Self-buckling);
+  T. McMahon, [Size and shape in biology](https://www.sccs.swarthmore.edu/users/08/bblonder/phys120/docs/mcmahon.pdf) (1973).
+- Phyllotaxis: [classification of patterns](https://www.science.smith.edu/phyllo/About/Classification.html),
+  Smith College.
+- Procedural trees: Weber and Penn, [Creation and rendering of realistic trees](https://history.siggraph.org/?p=118727)
+  (1995); Runions et al., [Modeling trees with a space colonization algorithm](https://www.algorithmicbotany.org/papers/colonization.egwnp2007.pdf)
+  (2007); Palubicki et al., [Self-organizing tree models for image synthesis](https://www.algorithmicbotany.org/papers/selforg.sig2009.small.pdf)
+  (2009).
+
 ## Limitations
 
 - Weights are estimates from the generated shapes and typical densities, not
   measurements, and sagging is worked out once, in still air. Bark is drawn on the trunks
   of conifers and palms only, and palm trunks don't bend under the crown.
+- The branching itself is still drawn from parameters (how many branches, at what angle,
+  how long), not grown: branches don't compete for light, shaded twigs don't die back,
+  and no branch avoids another. The models that do this (space colonisation,
+  self-organising trees) are the next step towards trees that fit their surroundings.
+- A tree has three or four orders of branches where a real one has six or more, so a
+  twig here stands for a small branch with its side shoots, and is as thick as one.
+- Sagging is the bending of a finished branch under its whole weight. Real branches
+  correct their posture with reaction wood as they grow, so the sag of thick limbs is an
+  approximation; the `upward` parameter stands in for that correction.
+- How far and how fast a plant moves in wind is set per kind of plant and scaled by the
+  wood's flexibility, not derived from its size. Real sway frequency rises with trunk
+  diameter and falls with the square of the height.
 - The wind is a vertex shader effect; plants don't collide with anything or react to
   characters walking through them.
 - `update_wind` writes the wind into every plant material each frame. That is fine for

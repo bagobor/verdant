@@ -6,7 +6,7 @@ use std::f32::consts::TAU;
 use bevy::math::{Quat, Vec2, Vec3};
 
 use super::{
-    Builder, FLOWER_KG_PER_M2, FRUIT_KG_PER_M3, GRAVITY, LEAF_KG_PER_M2, MaterialSpec,
+    Builder, FLOWER_KG_PER_M2, FRUIT_KG_PER_M3, GRAVITY, LEAF_KG_PER_M2, MaterialSpec, Taper,
     WindResponse, WoodyParams, add_bark, bark_material, detailed, leaf_material,
 };
 use crate::{
@@ -16,10 +16,11 @@ use crate::{
 };
 
 const GOLDEN_ANGLE: f32 = 2.399_963;
+/// The share of a branch's cross-section that is left at its very tip, past everything
+/// that grows from it.
+const TIP_SHARE: f32 = 0.03;
 
-/// What a branch carries: itself, the branches that grow from it, and their leaves,
-/// blossoms and fruits.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 struct Load {
     /// Weight, kg.
     mass: f32,
@@ -27,7 +28,16 @@ struct Load {
     arm: f32,
     /// The horizontal part of `arm`: the lever the weight pulls on.
     reach: f32,
+    /// The length of leafy twig the branch feeds, metres. The pipe model takes the
+    /// cross-section of a branch to be in proportion to the foliage it supplies.
+    pipes: f32,
+    /// Where along the branch (0 at the foot, 1 at the tip) its child branches leave it,
+    /// and the `pipes` of each.
+    forks: Vec<(f32, f32)>,
 }
+
+/// The part of a twig, from its foot, that carries no leaves.
+const TWIG_BARE: f32 = 0.25;
 
 /// A weight and the sum of weight × position, from which the centre of mass follows.
 #[derive(Clone, Copy, Default)]
@@ -83,17 +93,21 @@ pub(crate) fn build(
     rng: &mut Rng,
     out: &mut Builder,
 ) -> WindResponse {
-    // Grow the plant twice from the same random numbers: once to weigh every branch
-    // with what it carries, then again with the branches answering to that weight.
-    let loads = pass(
-        p,
-        detail,
-        seed,
-        &mut rng.clone(),
-        &mut Builder::default(),
-        None,
-    );
-    pass(p, detail, seed, rng, out, Some(loads));
+    // Grow the plant three times from the same random numbers: once to see how it
+    // forks, which decides how thick every branch is; once more to weigh every branch
+    // with what it carries; and a last time with the branches answering to that weight.
+    let mut plan = None;
+    for _ in 0..2 {
+        plan = Some(pass(
+            p,
+            detail,
+            seed,
+            &mut rng.clone(),
+            &mut Builder::default(),
+            plan,
+        ));
+    }
+    pass(p, detail, seed, rng, out, plan);
 
     let give = p.wood.wind_scale();
     if p.stems > 1 {
@@ -182,17 +196,25 @@ impl Grower<'_> {
         let p = self.p;
         let index = self.loads.len();
         self.loads.push(Load::default());
-        let load = self.plan.as_ref().and_then(|plan| plan.get(index).copied());
+        let load = self.plan.as_ref().and_then(|plan| plan.get(index).cloned());
         // Strength: the bending stress at the foot of a round branch is 4M / (π r³).
         // The branch is at least thick enough to keep that below what the wood
         // withstands.
-        let foot = match load {
+        let foot = match &load {
             Some(load) => {
                 let needed = p.wood.radius_for(GRAVITY * load.mass * load.reach);
                 b.radius.max(needed.min(b.max_radius))
             }
             None => b.radius,
         };
+        let taper = load.as_ref().and_then(|load| {
+            if load.forks.is_empty() {
+                // A twig loses its leaves evenly from where they start to its tip.
+                (load.pipes > 0.0).then(|| Taper::even(TWIG_BARE, TIP_SHARE))
+            } else {
+                Taper::forked(&load.forks, TIP_SHARE)
+            }
+        });
         let last_level = b.level >= p.levels;
         let mut segments = detailed((8.0 - 1.5 * b.level as f32).max(3.0), self.detail, 2);
         if last_level {
@@ -219,7 +241,11 @@ impl Grower<'_> {
             };
         for i in 0..=segments {
             let t = i as f32 / segments as f32;
-            let mut radius = foot * (1.0 - t).powf(0.75).max(0.08);
+            let mut radius = foot
+                * match &taper {
+                    Some(taper) => taper.radius(t),
+                    None => (1.0 - t).powf(0.75).max(0.08),
+                };
             if b.level == 0 && !bushy {
                 // Root flare.
                 radius *= 1.0 + 0.7 * (-t * 14.0).exp();
@@ -252,7 +278,7 @@ impl Grower<'_> {
             // Sag: the weight further out bends the branch down. The curvature of a
             // beam is M / (E I), with I = π r⁴ / 4 for a round one; a branch that
             // already hangs straight down is not bent any further.
-            if let Some(load) = load {
+            if let Some(load) = &load {
                 let level_part = Vec2::new(dir.x, dir.z).length();
                 let moment = GRAVITY * load.mass * load.arm * level_part * (1.0 - t).powi(3);
                 dir = p.wood.sag(dir, moment, radius, step);
@@ -303,7 +329,10 @@ impl Grower<'_> {
 
         if last_level {
             weight.merge(self.foliage(b, &at, r));
-            self.loads[index] = load_of(weight, b.start);
+            self.loads[index] = Load {
+                pipes: b.length,
+                ..load_of(weight, b.start)
+            };
             return weight;
         }
 
@@ -317,16 +346,25 @@ impl Grower<'_> {
             0.22
         };
         let spin = r.f32() * TAU;
+        let mut forks = Vec::with_capacity(count as usize);
+        let mut shift = 0.0;
         for k in 0..count {
             let mut cr = r.fork();
-            let tn = (k as f32 + cr.f32() * 0.8) / count as f32;
+            let (slot, turn, level) = p.arrangement.place(k, b.dir.y.abs() > 0.8);
+            // The branches of a pair leave at the same height.
+            let own = cr.f32();
+            if slot == k {
+                shift = own;
+            }
+            let tn = (slot as f32 + shift * 0.8) / count as f32;
             let t = (start + (1.0 - start) * tn).min(0.97);
             let (pos, parent_dir, radius, sway) = at(t);
-            let azimuth = spin + k as f32 * GOLDEN_ANGLE + cr.signed() * 0.35;
+            let (spin, base) = turn_base(parent_dir, spin, level);
+            let azimuth = spin + turn + cr.signed() * 0.35;
             let angle = (p.branch_angle * cr.range(0.75, 1.2)).to_radians()
                 // Branches near the top point more steeply upwards.
                 * (1.0 - 0.45 * tn * tn);
-            let hinge = Quat::from_axis_angle(parent_dir, azimuth) * perpendicular(parent_dir);
+            let hinge = Quat::from_axis_angle(parent_dir, azimuth) * base;
             let dir = Quat::from_axis_angle(hinge, angle) * parent_dir;
             // Crown outline: round (longest in the middle) or conical (longest at the bottom).
             let round = 0.5 + 0.5 * (std::f32::consts::PI * tn.powf(0.8)).sin();
@@ -340,7 +378,11 @@ impl Grower<'_> {
                 start: pos,
                 dir,
                 length,
-                radius: (radius * 0.62).min(foot * 0.55).max(p.trunk_radius * 0.02),
+                radius: match &taper {
+                    Some(taper) => foot * taper.child(forks.len()),
+                    None => (radius * 0.62).min(foot * 0.55),
+                }
+                .max(p.trunk_radius * 0.02),
                 max_radius: radius * 0.9,
                 level: b.level + 1,
                 sway,
@@ -355,12 +397,18 @@ impl Grower<'_> {
             if muted {
                 self.out.mute(true);
             }
+            let child_index = self.loads.len();
             weight.merge(self.grow(&child, &mut cr));
+            forks.push((t, self.loads[child_index].pipes));
             if muted {
                 self.out.mute(false);
             }
         }
-        self.loads[index] = load_of(weight, b.start);
+        self.loads[index] = Load {
+            pipes: forks.iter().map(|f| f.1).sum(),
+            forks,
+            ..load_of(weight, b.start)
+        };
         weight
     }
 
@@ -381,17 +429,25 @@ impl Grower<'_> {
         let leaf_aspect = leaf_card_aspect(p.leaf_shape, p.leaf_spray);
         let nodes = self.leaf_nodes(b);
         let segments = detailed(2.0, self.detail, 1);
+        let mut shift = 0.0;
         for i in 0..nodes {
             let terminal = i + 1 == nodes;
+            let (slot, turn, level) = p.arrangement.place(i, false);
             let t = if terminal {
                 1.0
             } else {
-                0.25 + 0.75 * (i as f32 + r.f32()) / nodes as f32
+                // The leaves of a pair sit at the same joint.
+                let own = r.f32();
+                if slot == i {
+                    shift = own;
+                }
+                TWIG_BARE + (1.0 - TWIG_BARE) * (slot as f32 + shift) / nodes as f32
             };
             let (pos, twig, _, sway) = at(t);
             let phase = b.phase;
-            let azimuth = i as f32 * GOLDEN_ANGLE + r.signed() * 0.5;
-            let hinge = Quat::from_axis_angle(twig, azimuth) * perpendicular(twig);
+            let (spin, base) = turn_base(twig, 0.0, level);
+            let azimuth = spin + turn + r.signed() * if level { 0.25 } else { 0.5 };
+            let hinge = Quat::from_axis_angle(twig, azimuth) * base;
             let spread = if terminal {
                 r.range(0.0, 0.3)
             } else {
@@ -536,6 +592,18 @@ impl Grower<'_> {
     }
 }
 
+/// The angle and the axis that the turns of the shoots around `parent` start from. In
+/// `level` rows the shoots leave to the left and right of the parent rather than
+/// starting from the random `spin`, unless the parent stands upright.
+fn turn_base(parent: Vec3, spin: f32, level: bool) -> (f32, Vec3) {
+    let side = parent.cross(Vec3::Y);
+    if level && side.length_squared() > 0.01 {
+        (0.0, parent.cross(side).normalize())
+    } else {
+        (spin, perpendicular(parent))
+    }
+}
+
 /// The load a branch that starts at `foot` carries, from the weight on it.
 fn load_of(weight: Weight, foot: Vec3) -> Load {
     if weight.0 <= 0.0 {
@@ -546,5 +614,6 @@ fn load_of(weight: Weight, foot: Vec3) -> Load {
         mass: weight.0,
         arm: offset.length(),
         reach: Vec2::new(offset.x, offset.z).length(),
+        ..Load::default()
     }
 }
