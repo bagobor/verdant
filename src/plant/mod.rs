@@ -73,7 +73,18 @@ impl PlantKind {
     /// Names of the built-in presets of this kind.
     pub fn presets(self) -> &'static [&'static str] {
         match self {
-            PlantKind::Grass => &["Meadow grass", "Tall dry grass", "Lawn tuft", "Reeds"],
+            PlantKind::Grass => &[
+                "Meadow grass",
+                "Tall dry grass",
+                "Lawn tuft",
+                "Reeds",
+                "Wheat",
+                "Wild oats",
+                "Pampas grass",
+                "Flowering meadow",
+                "Clover lawn",
+                "Bluebell grass",
+            ],
             PlantKind::Flower => &["Daisy", "Tulip", "Poppy", "Sunflower", "Bluebell cluster"],
             PlantKind::Bush => &[
                 "Round shrub",
@@ -163,6 +174,110 @@ impl PlantSpec {
 // Parameters
 // ---------------------------------------------------------------------------------------
 
+/// The shape of the seed heads of grass.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SeedHead {
+    /// One dense, smooth spike (timothy, plantain).
+    #[default]
+    Spike,
+    /// A nodding ear with long bristles (wheat, barley, foxtail).
+    Bearded,
+    /// An open spray of fine branches with a spikelet on each (meadow grasses).
+    Panicle,
+    /// A few large spikelets hanging from arching stalks (oats, brome).
+    Oat,
+    /// A thick, velvety cylinder with the stalk poking out above it (cattail).
+    Cattail,
+    /// A big, soft, feathery plume (pampas grass, common reed).
+    Plume,
+}
+
+impl SeedHead {
+    pub const ALL: [SeedHead; 6] = [
+        SeedHead::Spike,
+        SeedHead::Bearded,
+        SeedHead::Panicle,
+        SeedHead::Oat,
+        SeedHead::Cattail,
+        SeedHead::Plume,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            SeedHead::Spike => "Spike",
+            SeedHead::Bearded => "Bearded ear",
+            SeedHead::Panicle => "Panicle",
+            SeedHead::Oat => "Oat",
+            SeedHead::Cattail => "Cattail",
+            SeedHead::Plume => "Plume",
+        }
+    }
+
+    pub fn slug(self) -> &'static str {
+        match self {
+            SeedHead::Spike => "spike",
+            SeedHead::Bearded => "bearded",
+            SeedHead::Panicle => "panicle",
+            SeedHead::Oat => "oat",
+            SeedHead::Cattail => "cattail",
+            SeedHead::Plume => "plume",
+        }
+    }
+
+    pub fn from_slug(s: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|k| k.slug().eq_ignore_ascii_case(s))
+    }
+}
+
+/// The kind of flower that grows among the blades of grass.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GrassFlower {
+    /// A flat ring of narrow petals around a round centre.
+    #[default]
+    Daisy,
+    /// Five broad petals in a shallow cup.
+    Buttercup,
+    /// A hanging bell on a stalk that nods over.
+    Bell,
+    /// A round head of many small petals (clover, thrift).
+    Clover,
+}
+
+impl GrassFlower {
+    pub const ALL: [GrassFlower; 4] = [
+        GrassFlower::Daisy,
+        GrassFlower::Buttercup,
+        GrassFlower::Bell,
+        GrassFlower::Clover,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            GrassFlower::Daisy => "Daisy",
+            GrassFlower::Buttercup => "Buttercup",
+            GrassFlower::Bell => "Bell",
+            GrassFlower::Clover => "Clover",
+        }
+    }
+
+    pub fn slug(self) -> &'static str {
+        match self {
+            GrassFlower::Daisy => "daisy",
+            GrassFlower::Buttercup => "buttercup",
+            GrassFlower::Bell => "bell",
+            GrassFlower::Clover => "clover",
+        }
+    }
+
+    pub fn from_slug(s: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|k| k.slug().eq_ignore_ascii_case(s))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GrassParams {
@@ -185,7 +300,17 @@ pub struct GrassParams {
     pub dry_color: Rgb,
     /// Fraction of blades that carry a seed head.
     pub seed_heads: f32,
+    pub seed_head: SeedHead,
+    /// Size of the seed heads next to what is usual for their type.
+    pub seed_size: f32,
     pub seed_color: Rgb,
+    /// Fraction of blades that are a flower on a stalk instead.
+    pub flowers: f32,
+    pub flower: GrassFlower,
+    /// Width of an open flower, metres.
+    pub flower_size: f32,
+    pub flower_color: Rgb,
+    pub flower_centre: Rgb,
 }
 
 impl Default for GrassParams {
@@ -203,7 +328,14 @@ impl Default for GrassParams {
             dry: 0.1,
             dry_color: [0.72, 0.62, 0.32],
             seed_heads: 0.0,
+            seed_head: SeedHead::Spike,
+            seed_size: 1.0,
             seed_color: [0.78, 0.66, 0.38],
+            flowers: 0.0,
+            flower: GrassFlower::Daisy,
+            flower_size: 0.035,
+            flower_color: [0.96, 0.95, 0.9],
+            flower_centre: [0.95, 0.74, 0.1],
         }
     }
 }
@@ -223,6 +355,7 @@ impl GrassParams {
                 tip_color: [0.78, 0.68, 0.36],
                 dry: 0.6,
                 seed_heads: 0.3,
+                seed_head: SeedHead::Panicle,
                 ..Self::default()
             },
             2 => Self {
@@ -248,7 +381,97 @@ impl GrassParams {
                 tip_color: [0.36, 0.52, 0.18],
                 dry: 0.2,
                 seed_heads: 0.35,
+                seed_head: SeedHead::Cattail,
                 seed_color: [0.34, 0.2, 0.1],
+                ..Self::default()
+            },
+            4 => Self {
+                blades: 50,
+                height: 0.85,
+                height_variation: 0.2,
+                width: 0.018,
+                curl: 0.6,
+                spread: 0.2,
+                lean: 0.25,
+                base_color: [0.46, 0.42, 0.16],
+                tip_color: [0.84, 0.72, 0.36],
+                dry: 0.7,
+                seed_heads: 0.6,
+                seed_head: SeedHead::Bearded,
+                seed_color: [0.86, 0.7, 0.34],
+                ..Self::default()
+            },
+            5 => Self {
+                blades: 60,
+                height: 0.8,
+                height_variation: 0.35,
+                width: 0.015,
+                curl: 0.8,
+                spread: 0.2,
+                lean: 0.4,
+                base_color: [0.2, 0.34, 0.1],
+                tip_color: [0.56, 0.66, 0.26],
+                dry: 0.3,
+                seed_heads: 0.35,
+                seed_head: SeedHead::Oat,
+                seed_color: [0.74, 0.7, 0.4],
+                ..Self::default()
+            },
+            6 => Self {
+                blades: 110,
+                height: 1.5,
+                height_variation: 0.3,
+                width: 0.02,
+                curl: 1.5,
+                spread: 0.35,
+                lean: 0.6,
+                base_color: [0.16, 0.3, 0.1],
+                tip_color: [0.5, 0.62, 0.3],
+                dry: 0.25,
+                seed_heads: 0.16,
+                seed_head: SeedHead::Plume,
+                seed_size: 1.2,
+                seed_color: [0.93, 0.88, 0.76],
+                ..Self::default()
+            },
+            7 => Self {
+                blades: 80,
+                spread: 0.22,
+                seed_heads: 0.1,
+                seed_head: SeedHead::Panicle,
+                seed_color: [0.66, 0.6, 0.36],
+                flowers: 0.14,
+                flower: GrassFlower::Daisy,
+                ..Self::default()
+            },
+            8 => Self {
+                blades: 90,
+                height: 0.16,
+                height_variation: 0.3,
+                width: 0.012,
+                curl: 0.5,
+                spread: 0.14,
+                lean: 0.5,
+                dry: 0.03,
+                flowers: 0.12,
+                flower: GrassFlower::Clover,
+                flower_size: 0.024,
+                flower_color: [0.93, 0.86, 0.92],
+                flower_centre: [0.8, 0.5, 0.66],
+                ..Self::default()
+            },
+            9 => Self {
+                blades: 70,
+                height: 0.36,
+                spread: 0.18,
+                base_color: [0.08, 0.24, 0.07],
+                tip_color: [0.3, 0.52, 0.16],
+                dry: 0.03,
+                flowers: 0.16,
+                flower: GrassFlower::Bell,
+                flower_size: 0.03,
+                flower_color: [0.36, 0.4, 0.9],
+                flower_centre: [0.9, 0.9, 0.6],
                 ..Self::default()
             },
             _ => Self::default(),
@@ -1329,6 +1552,8 @@ pub fn generate(spec: &PlantSpec) -> Plant {
         match part.material.texture {
             _ if part.name == "cones" => mass.fruits += volume * CONE_KG_PER_M3,
             _ if part.name == "seeds" => mass.fruits += volume * SEED_HEAD_KG_PER_M3,
+            // Bristles and plumes are part of the seed heads.
+            _ if part.name == "awns" => mass.fruits += area * LEAF_KG_PER_M2 * 0.5,
             TextureSpec::Bark { .. } => mass.wood += volume * wood_density,
             TextureSpec::Leaf { .. } | TextureSpec::Blade { .. } => {
                 mass.leaves += area * leaf_kg_per_m2 + volume * GREEN_KG_PER_M3

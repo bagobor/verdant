@@ -20,8 +20,8 @@ use bevy_egui::{
 use verdant::{
     export::{ExportOptions, write_glb},
     plant::{
-        ConiferParams, FernParams, FlowerParams, GrassParams, Mass, PalmParams, Plant, PlantKind,
-        PlantParams, PlantSpec, Wood, WoodyParams, generate,
+        ConiferParams, FernParams, FlowerParams, GrassFlower, GrassParams, Mass, PalmParams, Plant,
+        PlantKind, PlantParams, PlantSpec, SeedHead, Wood, WoodyParams, generate,
     },
     render,
     rng::Rng,
@@ -51,6 +51,12 @@ OPTIONS
   --bark <cm>            bark thickness at the ground
   --bark-top <cm>        bark thickness at the top
   --bark-gradient <f>    1 thins evenly with height; more keeps thick bark low
+
+  grass (the preset's values by default)
+  --seed-head <type>     spike, bearded, panicle, oat, cattail or plume
+  --seed-heads <f>       share of the stalks that carry a seed head, 0 to 1
+  --grass-flower <type>  daisy, buttercup, bell or clover
+  --flowers <f>          share of the stalks that carry a flower, 0 to 1
 
   viewer only
   --wind <f>             wind strength (1)
@@ -94,6 +100,10 @@ struct Args {
     /// Changes to the preset's wood: density, flexibility, strength, bark at the
     /// ground and at the top (cm), bark gradient.
     wood: [Option<f32>; 6],
+    seed_head: Option<SeedHead>,
+    seed_heads: Option<f32>,
+    grass_flower: Option<GrassFlower>,
+    flowers: Option<f32>,
 }
 
 impl Args {
@@ -101,6 +111,19 @@ impl Args {
     fn spec(&self, kind: PlantKind, preset: usize) -> PlantSpec {
         let mut spec = PlantSpec::preset(kind, preset, self.seed);
         spec.detail = self.detail;
+        if let PlantParams::Grass(p) = &mut spec.params {
+            // Naming a type is asking to see it, so a preset without any gets some.
+            if let Some(head) = self.seed_head {
+                p.seed_head = head;
+                p.seed_heads = p.seed_heads.max(0.25);
+            }
+            if let Some(flower) = self.grass_flower {
+                p.flower = flower;
+                p.flowers = p.flowers.max(0.15);
+            }
+            p.seed_heads = self.seed_heads.unwrap_or(p.seed_heads).clamp(0.0, 1.0);
+            p.flowers = self.flowers.unwrap_or(p.flowers).clamp(0.0, 1.0);
+        }
         let wood = match &mut spec.params {
             PlantParams::Bush(p) | PlantParams::Tree(p) => &mut p.wood,
             PlantParams::Conifer(p) => &mut p.wood,
@@ -128,6 +151,10 @@ impl Args {
 fn parse_args() -> Result<Args, String> {
     let mut args = Args {
         wood: [None; 6],
+        seed_head: None,
+        seed_heads: None,
+        grass_flower: None,
+        flowers: None,
         command: "view".into(),
         kind: None,
         preset: 0,
@@ -175,6 +202,18 @@ fn parse_args() -> Result<Args, String> {
             "--bark" => args.wood[3] = Some(number(&arg, value(&arg)?)?),
             "--bark-top" => args.wood[4] = Some(number(&arg, value(&arg)?)?),
             "--bark-gradient" => args.wood[5] = Some(number(&arg, value(&arg)?)?),
+            "--seed-head" => {
+                let v = value(&arg)?;
+                args.seed_head =
+                    Some(SeedHead::from_slug(&v).ok_or(format!("unknown seed head '{v}'"))?);
+            }
+            "--seed-heads" => args.seed_heads = Some(number(&arg, value(&arg)?)?),
+            "--grass-flower" => {
+                let v = value(&arg)?;
+                args.grass_flower =
+                    Some(GrassFlower::from_slug(&v).ok_or(format!("unknown flower '{v}'"))?);
+            }
+            "--flowers" => args.flowers = Some(number(&arg, value(&arg)?)?),
             "--wind" => args.wind = number("--wind", value("--wind")?)?,
             "--yaw" => args.yaw = number("--yaw", value("--yaw")?)?,
             "--pitch" => args.pitch = number("--pitch", value("--pitch")?)?,
@@ -814,7 +853,21 @@ fn grass_controls(e: &mut Editor, p: &mut GrassParams) {
     });
     e.section("Seed heads", |e| {
         e.f("share of stalks", &mut p.seed_heads, 0.0..=0.8);
+        e.pick("type", &mut p.seed_head, &SeedHead::ALL, SeedHead::label);
+        e.f("size", &mut p.seed_size, 0.3..=2.5);
         e.color("seeds", &mut p.seed_color);
+    });
+    e.section("Flowers", |e| {
+        e.f("share of stalks", &mut p.flowers, 0.0..=0.6);
+        e.pick(
+            "flower",
+            &mut p.flower,
+            &GrassFlower::ALL,
+            GrassFlower::label,
+        );
+        e.cm("width (cm)", &mut p.flower_size, 0.5..=12.0);
+        e.color("petals", &mut p.flower_color);
+        e.color("centre", &mut p.flower_centre);
     });
 }
 

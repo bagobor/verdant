@@ -55,13 +55,48 @@ The panel also shows the plant's triangle count, size and estimated weight.
 
 | Kind | Presets | Optional parts |
 |---|---|---|
-| grass | Meadow grass, Tall dry grass, Lawn tuft, Reeds | seed heads |
+| grass | Meadow grass, Tall dry grass, Lawn tuft, Reeds, Wheat, Wild oats, Pampas grass, Flowering meadow, Clover lawn, Bluebell grass | seed heads (six types), flowers (four types) |
 | flower | Daisy, Tulip, Poppy, Sunflower, Bluebell cluster | stem and ground leaves |
 | bush | Round shrub, Berry bush, Flowering bush, Rose bush, Bare thicket | leaves, flowers, berries |
 | tree | Oak, Birch, Apple tree, Cherry blossom, Maple (autumn), Willow | leaves, flowers, fruits |
 | conifer | Spruce, Pine, Cypress | cones |
 | palm | Coconut palm, Date palm, Young palm | coconuts or dates |
 | fern | Forest fern, Bracken | |
+
+### Seed heads and flowers of grass
+
+Any share of the blades of a tuft can be a stalk with a seed head or a flower instead.
+The viewer has both under **Seed heads** and **Flowers**; on the command line
+`--seed-head <type>`, `--seed-heads <share>`, `--grass-flower <type>` and
+`--flowers <share>` change the preset.
+
+| Seed head | Looks like |
+|---|---|
+| `spike` | one dense, smooth spike (timothy, plantain) |
+| `bearded` | a nodding ear of grains with long bristles (wheat, barley, foxtail) |
+| `panicle` | an open spray of fine branches, a spikelet on each (meadow grasses) |
+| `oat` | a few large spikelets hanging from arching stalks (oats, brome) |
+| `cattail` | a thick cylinder with the tip of the stalk above it |
+| `plume` | a big feathery plume (pampas grass, common reed) |
+
+| Flower | Looks like |
+|---|---|
+| `daisy` | a flat ring of narrow petals around a round centre |
+| `buttercup` | five broad petals in a shallow cup |
+| `bell` | a hanging bell on a stalk that nods over |
+| `clover` | a round head of many small petals |
+
+Size and colours of both are parameters. Seed heads count as fruits and the flowers as
+flowers in the weight of the plant.
+
+```sh
+cargo run --release -- --kind grass --preset meadow --seed-head plume
+cargo run --release -- --kind grass --preset lawn --grass-flower buttercup --flowers 0.3
+```
+
+| | | | |
+|---|---|---|---|
+| ![Wheat](docs/grass-wheat.png) | ![Cattails](docs/grass-cattail.png) | ![Pampas plumes](docs/grass-plume.png) | ![Bluebells in grass](docs/grass-bluebells.png) |
 
 ## Exported files
 

@@ -592,3 +592,92 @@ fn conifer_branches_and_palm_fronds_sag_too() {
         );
     }
 }
+
+#[test]
+fn grass_grows_every_seed_head_and_flower() {
+    use verdant::plant::{GrassFlower, SeedHead};
+    let grass = |change: &dyn Fn(&mut verdant::plant::GrassParams), detail: f32| {
+        let mut spec = PlantSpec::preset(PlantKind::Grass, 0, 7);
+        spec.detail = detail;
+        let PlantParams::Grass(params) = &mut spec.params else {
+            panic!("grass presets hold grass parameters");
+        };
+        change(params);
+        generate(&spec)
+    };
+    let attached = |name: &str, plant: &Plant| {
+        for (strength, time) in [(0.0, 0.0), (2.5, 1.7), (2.5, 4.3)] {
+            let floating = floating_parts(plant, strength, time);
+            assert!(
+                floating.is_empty(),
+                "{name}, wind {strength} at {time} s: {floating:?}"
+            );
+        }
+    };
+    let plain = grass(&|_| {}, 1.0);
+    for detail in [1.0, 0.4] {
+        for head in SeedHead::ALL {
+            for size in [0.5, 1.0, 2.0] {
+                let plant = grass(
+                    &|p| {
+                        p.seed_heads = 0.5;
+                        p.seed_head = head;
+                        p.seed_size = size;
+                    },
+                    detail,
+                );
+                attached(&format!("{head:?} x{size}, detail {detail}"), &plant);
+                let made = if head == SeedHead::Plume {
+                    "awns"
+                } else {
+                    "seeds"
+                };
+                assert!(!part(&plant, made).is_empty());
+                assert!(
+                    plant.mass.fruits > 0.0,
+                    "{head:?}: seed heads weigh nothing"
+                );
+            }
+        }
+        for flower in GrassFlower::ALL {
+            let plant = grass(
+                &|p| {
+                    p.flowers = 0.4;
+                    p.flower = flower;
+                },
+                detail,
+            );
+            attached(&format!("{flower:?}, detail {detail}"), &plant);
+            assert!(!part(&plant, "petals").is_empty());
+            assert!(
+                plant.mass.flowers > 0.0,
+                "{flower:?}: flowers weigh nothing"
+            );
+        }
+    }
+    // The types really differ, and grass without stalks is what it was.
+    let shapes: Vec<usize> = SeedHead::ALL
+        .into_iter()
+        .map(|head| {
+            grass(
+                &|p| {
+                    p.seed_heads = 0.5;
+                    p.seed_head = head;
+                },
+                1.0,
+            )
+            .parts
+            .iter()
+            .map(|part| part.mesh.triangle_count())
+            .sum()
+        })
+        .collect();
+    for (i, a) in shapes.iter().enumerate() {
+        assert!(
+            !shapes[..i].contains(a),
+            "two seed heads are alike: {shapes:?}"
+        );
+    }
+    assert!(plain.parts.iter().all(|p| p.name == "blades"));
+    assert_eq!(plain.mass.flowers, 0.0);
+}

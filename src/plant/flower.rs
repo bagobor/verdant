@@ -202,7 +202,7 @@ pub(crate) fn build(
     }
 }
 
-fn head(
+pub(crate) fn head(
     p: &FlowerParams,
     detail: f32,
     r: &mut Rng,
