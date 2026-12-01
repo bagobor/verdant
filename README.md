@@ -320,7 +320,8 @@ Three things follow from the light each twig gets, all scaled by the `light` par
   al.).
 - **Shedding.** A twig that gets less than `shed` of the open sky's light is dropped
   with everything it carries, the darkest first and never more than 40% of the twigs.
-  The light is then worked out again without them.
+  The light is then worked out again without them. A branch falls with its twigs only
+  when all of them fell; one that never had a twig stays.
 - **Turning.** Branches bend towards the brighter side as they grow.
 
 | Light 0 | Light 0.7 (default) |
@@ -421,12 +422,13 @@ adds up the area it holds into the wind: 0.7 of the side of its wood, 0.5 of its
 and 0.1 of its leaf area, since leaves turn out of the wind and shelter one another.
 That force acts where the area sits, and the branch bends under it as a beam fixed at
 its foot: each stretch curves by M / (E·I), the same rule as for sagging. A branch
-carries the swing of the limb it grows from, and no branch swings further than a
-quarter of its length.
+carries the swing of the limb it grows from, and no stretch of a branch turns by more
+than a quarter: one turned that far lies along the wind and is not pushed much further.
 
 So a stout oak hardly leans and only its twigs and leaves move, a birch leans a few
-centimetres, a willow's whips swing by half a metre, and thin bush stems rock as a
-whole. The trunk's deflection becomes `bend`; the widest swing becomes `sway`, and the
+centimetres, a willow's whips swing by half a metre, and the stems of a bush lean
+together while their branches swing. The trunk's deflection (for a bush, its stems'
+on average) becomes `bend`; the widest swing becomes `sway`, and the
 sway weights are each vertex's own swing as a share of it. `rate` comes from the
 stem's natural frequency, √(k/m) / 2π with k the force per metre of deflection: at
 0.3 Hz or more the plant keeps the shader's pace, a slower stem swings slower, down to
@@ -443,8 +445,10 @@ not between two joints.
 offset: the plant leans with the wind, branches swing, leaves tremble, and gusts travel
 over the ground so neighbouring plants bow one after another. A stem that leans also
 gets lower, so that it turns and does not stretch; for plants with `limbs` only the lean
-of the whole plant counts for that, not the swing of a branch. The function is about
-fifty lines and ports directly to other shading languages.
+of the whole plant counts for that, not the swing of a branch. Branches are moved, not
+turned, so on those plants the swing grows only a little past wind of strength 1, to at
+most 1.6 times as far; without that, a limb in a storm would visibly lengthen. The
+function is about sixty lines and ports directly to other shading languages.
 
 ### Using the plants in a Bevy game
 
@@ -554,6 +558,9 @@ The rules above come from these works:
   nature changes with wind speed and species, a branch swings about its rest shape
   without a steady push downwind, and the whole plant swings at one rate: every preset
   is stout enough to keep the shader's pace, so `rate` only slows very thin, tall stems.
+- Branches swing by moving, not by turning about their foot, so a limb that points the way
+  it swings gets a little longer: in wind of strength 2.5, most edges by under a fifth.
+  Turning them would need each vertex to know which way its limb points.
 - The wind is a vertex shader effect; plants don't collide with anything or react to
   characters walking through them.
 - `update_wind` writes the wind into every plant material each frame. That is fine for

@@ -243,7 +243,12 @@ fn wind_offset(
     let mut offset = mul(dir, gusty * rock * plant.wind.bend * height * bend);
     let lean = offset;
     let phase = weights[3] * TAU;
-    let sway = weights[1] * plant.wind.sway * height * gusty;
+    let swaying = if plant.wind.limbs && gusty > 1.0 {
+        1.0 + 0.6 * ((gusty - 1.0) / 0.6).tanh()
+    } else {
+        gusty
+    };
+    let sway = weights[1] * plant.wind.sway * height * swaying;
     offset = add(
         offset,
         mul(dir, sway * 0.7 * (time * 1.9 * rate + phase).sin()),
@@ -1272,4 +1277,97 @@ fn palm_fronds_show_every_age() {
         part(&skirted, "fronds").triangle_count(),
         part(&coconut, "fronds").triangle_count()
     );
+}
+
+/// How far the edges of a part of `plant` are drawn out by the sway of its limbs in
+/// strong, gusty wind, as shares of their length: the 95th percentile and the most.
+fn drawn_out(plant: &Plant, mesh: &verdant::meshdata::MeshData) -> (f32, f32) {
+    let mut stretch = Vec::new();
+    for time in [0.3f32, 1.1, 1.7, 2.9, 4.3, 5.2] {
+        // Without the trembling of leaf edges, which is meant to move them.
+        let moved: Vec<V3> = (0..mesh.positions.len())
+            .map(|i| {
+                let [bend, sway, _, phase] = mesh.wind[i];
+                let weights = [bend, sway, 0.0, phase];
+                add(
+                    mesh.positions[i],
+                    wind_offset(
+                        plant,
+                        mesh.positions[i],
+                        mesh.normals[i],
+                        weights,
+                        2.5,
+                        time,
+                    ),
+                )
+            })
+            .collect();
+        for t in mesh.indices.chunks(3) {
+            for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                let (a, b) = (a as usize, b as usize);
+                let rest = sub(mesh.positions[a], mesh.positions[b]);
+                let rest = dot(rest, rest).sqrt();
+                if rest > 0.02 {
+                    let now = sub(moved[a], moved[b]);
+                    stretch.push(dot(now, now).sqrt() / rest - 1.0);
+                }
+            }
+        }
+    }
+    stretch.sort_by(f32::total_cmp);
+    match stretch.last() {
+        Some(&most) => (stretch[(stretch.len() - 1) * 95 / 100], most),
+        None => (0.0, 0.0),
+    }
+}
+
+#[test]
+fn limbs_are_not_drawn_out_in_wind() {
+    // Wind moves limbs instead of turning them, so a limb that swings further at its tip
+    // gets longer. No stretch of a branch turns by more than `FURTHEST`, and in strong
+    // wind limbs swing only a little further than in wind of strength 1, which keeps it
+    // small.
+    for kind in [PlantKind::Tree, PlantKind::Bush, PlantKind::Palm] {
+        for (i, name) in kind.presets().iter().enumerate() {
+            let plant = generate(&PlantSpec::preset(kind, i, 7));
+            assert!(plant.wind.limbs);
+            for part in &plant.parts {
+                let (usual, most) = drawn_out(&plant, &part.mesh);
+                assert!(
+                    usual < 0.2 && most < 0.5,
+                    "{name}, {}: {usual} {most}",
+                    part.name
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn bush_stems_lean_with_the_plant_and_do_not_swing() {
+    // The stems of a bush lean with the wind together, as the trunk of a tree does; the
+    // branches on them swing, each in a rhythm of its own.
+    for (i, name) in PlantKind::Bush.presets().iter().enumerate() {
+        let bush = generate(&PlantSpec::preset(PlantKind::Bush, i, 7));
+        assert!(bush.wind.bend > 0.0, "{name}");
+        let bark = part(&bush, "bark");
+        // The stems are what reaches the ground; their rhythm is theirs alone.
+        let stems: Vec<f32> = bark
+            .positions
+            .iter()
+            .zip(&bark.wind)
+            .filter(|(p, _)| p[1] < bush.height * 0.02)
+            .map(|(_, w)| w[3])
+            .collect();
+        assert!(!stems.is_empty(), "{name}");
+        let mut swinging = 0;
+        for w in &bark.wind {
+            if stems.contains(&w[3]) {
+                assert_eq!(w[1], 0.0, "{name}: a stem swings");
+            } else if w[1] > 0.0 {
+                swinging += 1;
+            }
+        }
+        assert!(swinging > 0, "{name}: no branch swings");
+    }
 }

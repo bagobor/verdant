@@ -125,8 +125,14 @@ Wind, inside those passes:
   joints, so a leaf and its joint clamp together.
 - `build()` returns bend and sway in metres; `grow()` in `mod.rs` divides by the
   plant's height.
-- A single trunk does not swing: its deflection is the plant's `bend`. Bush stems
-  swing themselves.
+- No stem swings: its deflection is the plant's `bend` (for a bush, the mean over its
+  stems). Bush stems used to keep their swing as well, which moved them twice as far.
+  Branches leaving a stem get a phase of their own.
+- A joint's swing is the sum of the capped turns of the stretches before it, so no
+  stretch is drawn out by more than `FURTHEST` of its length. Capping the total swing
+  alone let thin tips jump by up to 0.9 of a segment.
+- Shedding (`shed_bare_branches`) drops a branch only when every twig under it fell. A
+  branch that never had a twig stays, and holds up what it grows from.
 - Muting nests (a shed twig inside a branch a level of detail leaves out); `Grower`
   counts it in `muted`. Do not call `out.mute(false)` directly in `woody.rs`.
 
@@ -192,9 +198,18 @@ simplifier, and on wood-heavy plants it is modest (about 5% over levels 1 to 3).
   for plants with `WindResponse::limbs` it uses the lean alone. Grass and flowers need
   the whole offset there (seed heads came off without it), hence the per-plant switch
   (`wind.shape.x`).
+- The shader moves limbs in fixed world directions instead of turning them, so a limb
+  that points along its swing gets longer by its swing slope. For plants with `limbs`
+  the sway grows past strength 1 only up to `1 + SWAY_ROOM` (0.6). The test
+  `limbs_are_not_drawn_out_in_wind` bounds what is left; see Known gaps.
 
 ## Known gaps
 
+- **Limbs stretch a little in wind.** At strength 2.5, 95% of edges stay within about
+  17% of their length (palm fronds are the worst, bush bark next). A true fix needs
+  each vertex to know its limb's axis and the swing its limb starts from: a new vertex
+  attribute in the mesh, the shader and the glTF export, so the sway can turn about the
+  limb's foot.
 - **Wind from size covers trees, bushes and palms.** Conifers, grass, flowers and ferns
   keep a `WindResponse` set per kind (`limbs: false`, `rate: 1.0`).
 - **Palm fronds are too light.** One card at 0.6 kg/m² weighs a few kilograms, well under a real

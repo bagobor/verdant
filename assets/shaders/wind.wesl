@@ -24,6 +24,8 @@ struct WindUniform {
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> wind: WindUniform;
 
 const TAU: f32 = 6.2831853;
+// How much further than in wind of strength 1 the limbs of a plant swing at most.
+const SWAY_ROOM: f32 = 0.6;
 
 // World-space offset of a vertex at `world_position` with shading normal `normal`,
 // belonging to a plant rooted at `origin` and scaled by `scale`.
@@ -62,9 +64,16 @@ fn wind_offset(
     var offset = dir * (gusty * rock * wind.params.x * height * bend);
     let lean = offset.xz;
 
-    // Branches swing on their own, slower than the leaves.
+    // Branches swing on their own, slower than the leaves. A limb that is turned far
+    // lies along the wind and is not pushed much further: past strength 1 its swing
+    // grows ever more slowly, to no more than 1 + SWAY_ROOM times as far. Moved rather
+    // than turned, a limb swung further would be drawn out longer.
     let phase = weights.w * TAU + plant;
-    let sway = weights.y * wind.params.y * height * gusty;
+    var swaying = gusty;
+    if wind.shape.x > 0.5 && gusty > 1.0 {
+        swaying = 1.0 + SWAY_ROOM * tanh((gusty - 1.0) / SWAY_ROOM);
+    }
+    let sway = weights.y * wind.params.y * height * swaying;
     offset += dir * (sway * 0.7 * sin(time * 1.9 * rate + phase));
     offset += side * (sway * 0.5 * sin(time * 1.4 * rate + phase * 1.7));
     offset.y += sway * 0.3 * sin(time * 2.3 * rate + phase * 0.6);

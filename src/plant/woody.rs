@@ -466,10 +466,11 @@ impl Grower<'_> {
                 turn += bent;
                 let along = (i + 1) as f32 * step;
                 // Beam theory holds for small turns. A branch that is turned far lies
-                // along the wind and is not pushed much further: no more than `FURTHEST`.
-                let far = FURTHEST * along;
-                swing[i + 1] = b.sway + far * ((b.tilt * along + moved) / far).tanh();
+                // along the wind and is not pushed much further: no stretch of it turns
+                // by more than `FURTHEST`. Each joint moves by the turn of the stretch
+                // before it, so that no stretch is drawn out by more than that either.
                 tilts[i + 1] = FURTHEST * ((b.tilt + turn) / FURTHEST).tanh();
+                swing[i + 1] = swing[i] + (tilts[i] + tilts[i + 1]) * 0.5 * step;
                 if along <= load.lever + step * 0.5 {
                     given = moved;
                 }
@@ -479,12 +480,12 @@ impl Grower<'_> {
                 let stiffness = force / given.max(1e-9);
                 let hz = (stiffness / load.mass.max(1e-6)).sqrt() / TAU;
                 self.stems.push((swing[segments as usize], hz));
-                if !bushy {
-                    // A single trunk does not swing against itself: the whole tree
-                    // leans with it, which is the bend of the plant.
-                    swing.fill(0.0);
-                    tilts.fill(0.0);
-                }
+                // A stem does not swing against itself: the whole plant leans with it,
+                // which is the bend of the plant. The stems of a bush all lean with
+                // the wind together, by as much as they do on average; if they swung
+                // as well, they would move twice as far.
+                swing.fill(0.0);
+                tilts.fill(0.0);
             }
         }
         for (point, metres) in path.iter_mut().zip(&mut swing) {
@@ -627,13 +628,9 @@ impl Grower<'_> {
                     let i = f as usize;
                     tilts[i] + (tilts[i + 1] - tilts[i]) * (f - i as f32)
                 },
-                // A limb gets its own rhythm only where it leaves a part that doesn't sway;
-                // anything else would tear it off its parent.
-                phase: if b.level > 0 || bushy {
-                    b.phase
-                } else {
-                    cr.f32()
-                },
+                // A limb gets its own rhythm only where it leaves a part that doesn't sway
+                // (a stem); anything else would tear it off its parent.
+                phase: if b.level > 0 { b.phase } else { cr.f32() },
                 v_start: cr.f32(),
                 parent: Some(index),
                 nominal,
@@ -977,18 +974,75 @@ fn shed(p: &WoodyParams, grown: &Grown, fates: &mut [Fate]) {
             gone += 1;
         }
     }
-    // A branch all of whose branches were shed is shed with them; the stems stay.
+    shed_bare_branches(&grown.parents, &grown.foliage, fates);
+}
+
+/// Sheds every branch all of whose twigs were shed. A branch that never had a twig
+/// was not shaded out and stays, and so does what it grows from; the stems always stay.
+fn shed_bare_branches(parents: &[Option<usize>], foliage: &[Foliage], fates: &mut [Fate]) {
     let mut alive = vec![false; fates.len()];
-    for f in grown.foliage.iter().step_by(3) {
+    let mut twiggy = vec![false; fates.len()];
+    for f in foliage {
         alive[f.twig] = !fates[f.twig].shed;
+        twiggy[f.twig] = true;
     }
+    // Branches grow after the branch they grow from, so going backwards every branch
+    // is reached after all of its own.
     for i in (0..fates.len()).rev() {
-        match grown.parents[i] {
+        match parents[i] {
             Some(parent) => {
+                alive[i] |= !twiggy[i];
                 fates[i].shed = !alive[i];
                 alive[parent] |= alive[i];
+                twiggy[parent] |= twiggy[i];
             }
             None => fates[i].shed = false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_branches_whose_twigs_all_fell_are_shed() {
+        // 0 is the stem. Branch 1 carries twigs 2 and 3; branch 4 carries a bare branch
+        // 5 (it never grew a twig) and twig 6.
+        let parents = [None, Some(0), Some(1), Some(1), Some(0), Some(4), Some(4)];
+        let leaf = |twig: usize| Foliage {
+            pos: Vec3::ZERO,
+            area: 0.01,
+            twig,
+        };
+        let foliage: Vec<Foliage> = [2, 3, 6].into_iter().flat_map(|t| [leaf(t); 3]).collect();
+        let fates = |shed: &[usize]| -> Vec<Fate> {
+            (0..parents.len())
+                .map(|i| Fate {
+                    vigour: 1.0,
+                    shed: shed.contains(&i),
+                })
+                .collect()
+        };
+        let shed = |fates: &[Fate]| -> Vec<usize> {
+            (0..fates.len()).filter(|&i| fates[i].shed).collect()
+        };
+
+        // Nothing in the dark: nothing falls, the bare branch included.
+        let mut none = fates(&[]);
+        shed_bare_branches(&parents, &foliage, &mut none);
+        assert_eq!(shed(&none), Vec::<usize>::new());
+        // Both twigs of branch 1 fell: it falls with them.
+        let mut first = fates(&[2, 3]);
+        shed_bare_branches(&parents, &foliage, &mut first);
+        assert_eq!(shed(&first), vec![1, 2, 3]);
+        // The twig of branch 4 fell, but its bare branch holds it on the plant.
+        let mut second = fates(&[6]);
+        shed_bare_branches(&parents, &foliage, &mut second);
+        assert_eq!(shed(&second), vec![6]);
+        // The stem stays even when every twig fell.
+        let mut all = fates(&[2, 3, 6]);
+        shed_bare_branches(&parents, &foliage, &mut all);
+        assert!(!all[0].shed && !all[4].shed && !all[5].shed && all[1].shed);
     }
 }
