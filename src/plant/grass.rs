@@ -10,7 +10,7 @@ use super::{
     detailed, flower,
 };
 use crate::{
-    meshdata::{Leaf, TubePoint, Wind, perpendicular},
+    meshdata::{Leaf, Limb, TubePoint, Wind, perpendicular},
     rng::Rng,
     texture::TextureSpec,
 };
@@ -58,6 +58,7 @@ fn stalk(
             pos,
             radius: radius * (1.0 - 0.5 * t),
             sway: 0.35 * t * t,
+            limb: Limb::ZERO,
         }
     };
     let mut path = Vec::with_capacity(3 + beyond.len());
@@ -360,6 +361,7 @@ fn seed_head(p: &GrassParams, detail: f32, r: &mut Rng, out: &mut Builder, g: &G
                         pos,
                         radius,
                         sway: joint.sway,
+                        limb: Limb::ZERO,
                     };
                     let (end, axis, mut branch) = if oat {
                         // Arches out and over, and the spikelet hangs from its end.

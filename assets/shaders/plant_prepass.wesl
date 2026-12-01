@@ -8,10 +8,15 @@ import bevy_pbr::{
         view_transformations::position_world_to_clip,
     },
 };
-import super::wind::wind_offset;
+import super::wind::{wind_offset, limb_to_world};
 
 @vertex
-fn vertex(vertex_in: Vertex) -> VertexOutput {
+fn vertex(
+    vertex_in: Vertex,
+    // The limb matrix, see `wind.wesl`.
+    @location(10) limb_diagonal: vec3<f32>,
+    @location(11) limb_across: vec3<f32>,
+) -> VertexOutput {
     var out: VertexOutput;
     let vertex = decompress_vertex(vertex_in, vertex_in.instance_index);
     let world_from_local = mesh_functions::get_world_from_local(vertex_in.instance_index);
@@ -29,6 +34,7 @@ fn vertex(vertex_in: Vertex) -> VertexOutput {
         length(world_from_local[1].xyz),
         world_normal,
         vertex.color,
+        limb_to_world(world_from_local, limb_diagonal, limb_across),
     );
     out.world_position = vec4(out.world_position.xyz + offset, out.world_position.w);
 }

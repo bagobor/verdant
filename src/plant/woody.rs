@@ -11,7 +11,7 @@ use super::{
     light::{Canopy, Foliage},
 };
 use crate::{
-    meshdata::{Leaf, TubePoint, Wind, perpendicular},
+    meshdata::{Leaf, Limb, TubePoint, Wind, perpendicular},
     rng::Rng,
     texture::{TextureSpec, leaf_card_aspect},
 };
@@ -163,6 +163,8 @@ struct Branch {
     sway: f32,
     /// How far that place turns, radians.
     tilt: f32,
+    /// The limbs between that place and the ground, see [`Limb`].
+    limb: Limb,
     /// Wind phase, shared by everything that grows from the same limb.
     phase: f32,
     v_start: f32,
@@ -310,6 +312,7 @@ fn pass(
             level: 0,
             sway: 0.0,
             tilt: 0.0,
+            limb: Limb::ZERO,
             phase: r.f32(),
             v_start: 0.0,
             parent: None,
@@ -407,6 +410,7 @@ impl Grower<'_> {
                 pos,
                 radius,
                 sway: 0.0,
+                limb: Limb::ZERO,
             });
             dirs.push(dir);
             wood.push(radius);
@@ -496,6 +500,8 @@ impl Grower<'_> {
             *metres = metres.min(self.known.swing);
             point.sway = self.sway(*metres);
         }
+        // The swing turns the branch about its foot rather than pushing it along itself.
+        Limb::fill(&mut path, b.limb);
         // Bark goes on top of the wood: thick near the ground, thin towards the top.
         let rough = add_bark(&p.wood, &mut path, p.height);
         let mut weight = Weight::default();
@@ -523,9 +529,9 @@ impl Grower<'_> {
                 b.v_start,
             );
 
-        // Where the branch is at `t`, where it points, how thick its wood is, and how
-        // far it swings there, metres.
-        let at = |t: f32| -> (Vec3, Vec3, f32, f32) {
+        // Where the branch is at `t`, where it points, how thick its wood is, how far it
+        // swings there, metres, and its limbs down to the ground.
+        let at = |t: f32| -> (Vec3, Vec3, f32, f32, Limb) {
             let f = t.clamp(0.0, 1.0) * segments as f32;
             let f = if last_level { f.round() } else { f };
             let i = (f as usize).min(segments as usize - 1);
@@ -535,6 +541,7 @@ impl Grower<'_> {
                 dirs[i].lerp(dirs[i + 1], k).normalize_or(b.dir),
                 wood[i] + (wood[i + 1] - wood[i]) * k,
                 swing[i] + (swing[i + 1] - swing[i]) * k,
+                path[i].limb.lerp(path[i + 1].limb, k),
             )
         };
 
@@ -584,7 +591,7 @@ impl Grower<'_> {
             }
             let tn = (slot as f32 + shift * 0.8) / count as f32;
             let t = (start + (1.0 - start) * tn).min(0.97);
-            let (pos, parent_dir, radius, sway) = at(t);
+            let (pos, parent_dir, radius, sway, limb) = at(t);
             let (spin, base) = turn_base(parent_dir, spin, level);
             let azimuth = spin + turn + cr.signed() * 0.35;
             let angle = (p.branch_angle * cr.range(0.75, 1.2)).to_radians()
@@ -623,6 +630,7 @@ impl Grower<'_> {
                 max_radius: radius * 0.9,
                 level: b.level + 1,
                 sway,
+                limb,
                 tilt: {
                     let f = (t.clamp(0.0, 1.0) * segments as f32).min(segments as f32 - 0.001);
                     let i = f as usize;
@@ -676,7 +684,7 @@ impl Grower<'_> {
     fn foliage(
         &mut self,
         b: &Branch,
-        at: &dyn Fn(f32) -> (Vec3, Vec3, f32, f32),
+        at: &dyn Fn(f32) -> (Vec3, Vec3, f32, f32, Limb),
         r: &mut Rng,
     ) -> (Weight, Weight) {
         let p = self.p;
@@ -699,7 +707,7 @@ impl Grower<'_> {
                 }
                 TWIG_BARE + (1.0 - TWIG_BARE) * (slot as f32 + shift) / nodes as f32
             };
-            let (pos, twig, _, swing) = at(t);
+            let (pos, twig, _, swing, limb) = at(t);
             let sway = self.sway(swing);
             let phase = b.phase;
             let (spin, base) = turn_base(twig, 0.0, level);
@@ -741,7 +749,7 @@ impl Grower<'_> {
                         bend: -p.leaf_droop * r.range(0.4, 1.0),
                         fold: 0.0,
                         segments,
-                        wind: Wind::new(sway, 0.8, phase),
+                        wind: Wind::new(sway, 0.8, phase).with_limb(limb),
                         sway_gain: tip - sway,
                         puff: Some((self.crown_centre, 0.65)),
                         floor: Some(0.02),
@@ -778,7 +786,7 @@ impl Grower<'_> {
                         facing,
                         size,
                         r.f32() * TAU,
-                        Wind::new(sway, 0.6, phase),
+                        Wind::new(sway, 0.6, phase).with_limb(limb),
                     );
                 if blossoms <= 0.0 {
                     break;
@@ -823,11 +831,13 @@ impl Grower<'_> {
                                     pos,
                                     radius: stalk,
                                     sway,
+                                    limb,
                                 },
                                 TubePoint {
                                     pos: hang + jitter,
                                     radius: stalk * 0.8,
                                     sway,
+                                    limb,
                                 },
                             ],
                             3,
@@ -851,7 +861,7 @@ impl Grower<'_> {
                             // Berries are too small to need a round outline.
                             detailed(if p.fruit_size < 0.03 { 2.0 } else { 4.0 }, self.detail, 2),
                             detailed(if p.fruit_size < 0.03 { 5.0 } else { 7.0 }, self.detail, 4),
-                            Wind::new(sway, 0.0, phase),
+                            Wind::new(sway, 0.0, phase).with_limb(limb),
                         );
                 }
             }

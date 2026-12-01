@@ -2,13 +2,19 @@
 //! moves each vertex by its wind weights (see `assets/shaders/wind.wesl`).
 
 use bevy::{
-    pbr::{ExtendedMaterial, MaterialExtension},
+    mesh::MeshVertexBufferLayoutRef,
+    pbr::{ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline},
     prelude::*,
-    render::render_resource::{AsBindGroup, ShaderType},
+    render::render_resource::{
+        AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
+    },
     shader::ShaderRef,
 };
 
-use crate::plant::WindResponse;
+use crate::{
+    plant::WindResponse,
+    render::{ATTRIBUTE_LIMB_ACROSS, ATTRIBUTE_LIMB_DIAGONAL},
+};
 
 pub type PlantMaterial = ExtendedMaterial<StandardMaterial, WindExtension>;
 
@@ -51,6 +57,24 @@ impl MaterialExtension for WindExtension {
 
     fn prepass_vertex_shader() -> ShaderRef {
         "shaders/plant_prepass.wesl".into()
+    }
+
+    /// Both vertex shaders read the limb matrix at locations 10 and 11, after
+    /// everything Bevy's own mesh and prepass pipelines use.
+    fn specialize(
+        _pipeline: &MaterialExtensionPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        layout: &MeshVertexBufferLayoutRef,
+        _key: MaterialExtensionKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        let limb = layout.0.get_layout(&[
+            ATTRIBUTE_LIMB_DIAGONAL.at_shader_location(10),
+            ATTRIBUTE_LIMB_ACROSS.at_shader_location(11),
+        ])?;
+        if let Some(buffer) = descriptor.vertex.buffers.first_mut() {
+            buffer.attributes.extend(limb.attributes);
+        }
+        Ok(())
     }
 }
 

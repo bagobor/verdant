@@ -14,11 +14,15 @@ use bevy::math::{Quat, Vec2, Vec3};
 ///   grows along each branch from where the branch leaves the trunk.
 /// * `flutter` (B): the small, fast trembling of leaf and petal edges.
 /// * `phase` (A): a random number per branch or leaf so that neighbours don't move in step.
+///
+/// `limb` says which way the limbs between the vertex and the ground point; it goes into
+/// two more vertex attributes, see [`Limb`].
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Wind {
     pub sway: f32,
     pub flutter: f32,
     pub phase: f32,
+    pub limb: Limb,
 }
 
 impl Wind {
@@ -27,6 +31,73 @@ impl Wind {
             sway,
             flutter,
             phase,
+            limb: Limb::ZERO,
+        }
+    }
+
+    /// The same wind on a vertex whose limbs point as `limb` says.
+    pub const fn with_limb(self, limb: Limb) -> Self {
+        Self { limb, ..self }
+    }
+}
+
+/// Which way the limbs a vertex hangs from point, weighted by how much each adds to its
+/// sway: the sum of `a aᵀ Δsway` over every stretch of limb between the ground and the
+/// vertex, where `a` is the stretch's direction and `Δsway` how much the sway weight
+/// grows along it. A symmetric 3×3 matrix, stored as `[xx, yy, zz, xy, xz, yz]`.
+///
+/// The shader moves a vertex by `sway · o − limb · o` for a swing `o`: each stretch of
+/// limb passes on only the part of the swing across it, so a limb turns about its foot
+/// instead of being pushed along itself and drawn out. Zero (the default) moves the
+/// vertex by the whole swing, as for grass and flowers. What grows from a limb starts
+/// with the limb's value where it is fixed, so that it moves with it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Limb(pub [f32; 6]);
+
+impl Limb {
+    pub const ZERO: Self = Self([0.0; 6]);
+
+    /// This, and a stretch pointing along `dir` over which the sway weight grows by `grows`.
+    pub fn and(self, dir: Vec3, grows: f32) -> Self {
+        let a = dir.normalize_or_zero();
+        let m = &self.0;
+        Self([
+            m[0] + a.x * a.x * grows,
+            m[1] + a.y * a.y * grows,
+            m[2] + a.z * a.z * grows,
+            m[3] + a.x * a.y * grows,
+            m[4] + a.x * a.z * grows,
+            m[5] + a.y * a.z * grows,
+        ])
+    }
+
+    /// The value `k` of the way from this one to `other`.
+    pub fn lerp(self, other: Self, k: f32) -> Self {
+        Self(std::array::from_fn(|i| {
+            self.0[i] + (other.0[i] - self.0[i]) * k
+        }))
+    }
+
+    /// The matrix times `v`.
+    pub fn times(&self, v: Vec3) -> Vec3 {
+        let m = &self.0;
+        Vec3::new(
+            m[0] * v.x + m[3] * v.y + m[4] * v.z,
+            m[3] * v.x + m[1] * v.y + m[5] * v.z,
+            m[4] * v.x + m[5] * v.y + m[2] * v.z,
+        )
+    }
+
+    /// Fills in the `limb` of every point of a limb that starts as `start`, from the
+    /// points' positions and sway weights.
+    pub fn fill(path: &mut [TubePoint], start: Self) {
+        let mut limb = start;
+        for i in 0..path.len() {
+            if i > 0 {
+                let (a, b) = (path[i - 1], path[i]);
+                limb = limb.and(b.pos - a.pos, b.sway - a.sway);
+            }
+            path[i].limb = limb;
         }
     }
 }
@@ -113,6 +184,8 @@ pub struct MeshData {
     pub uvs: Vec<[f32; 2]>,
     /// `[bend, sway, flutter, phase]`, each in `[0, 1]`.
     pub wind: Vec<[f32; 4]>,
+    /// The [`Limb`] of every vertex.
+    pub limb: Vec<[f32; 6]>,
     pub indices: Vec<u32>,
     /// Volume of the solid shapes in the mesh (tubes, ellipsoids, domes), m³. Weights
     /// are estimated from it.
@@ -158,7 +231,7 @@ pub(crate) struct Tube {
 /// One vertex with all it carries, laid out for the mesh optimizer.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
-struct Packed([f32; 12]);
+struct Packed([f32; 18]);
 
 impl meshopt::DecodePosition for Packed {
     fn decode_position(&self) -> [f32; 3] {
@@ -179,6 +252,8 @@ pub struct TubePoint {
     pub pos: Vec3,
     pub radius: f32,
     pub sway: f32,
+    /// See [`Limb`]; [`Limb::fill`] works it out along a path.
+    pub limb: Limb,
 }
 
 /// One cross-section of a strip: its centre, half-width vector and facing.
@@ -237,16 +312,18 @@ impl MeshData {
         }
         let packed: Vec<Packed> = (0..self.positions.len())
             .map(|i| {
-                let (p, n, uv, w) = (
+                let (p, n, uv, w, l) = (
                     self.positions[i],
                     self.normals[i],
                     self.uvs[i],
                     self.wind[i],
+                    self.limb[i],
                 );
                 // Zero and minus zero are the same place.
                 Packed(
                     [
                         p[0], p[1], p[2], n[0], n[1], n[2], uv[0], uv[1], w[0], w[1], w[2], w[3],
+                        l[0], l[1], l[2], l[3], l[4], l[5],
                     ]
                     .map(|v| v + 0.0),
                 )
@@ -266,6 +343,10 @@ impl MeshData {
         self.wind = packed
             .iter()
             .map(|v| [v.0[8], v.0[9], v.0[10], v.0[11]])
+            .collect();
+        self.limb = packed
+            .iter()
+            .map(|v| std::array::from_fn(|i| v.0[12 + i]))
             .collect();
     }
 
@@ -434,7 +515,18 @@ impl MeshData {
             wind.flutter.clamp(0.0, 1.0),
             wind.phase.rem_euclid(1.0),
         ]);
+        self.limb.push(wind.limb.0);
         index
+    }
+
+    /// The `[xx, yy, zz]` of every vertex's [`Limb`].
+    pub fn limb_diagonal(&self) -> Vec<[f32; 3]> {
+        self.limb.iter().map(|l| [l[0], l[1], l[2]]).collect()
+    }
+
+    /// The `[xy, xz, yz]` of every vertex's [`Limb`].
+    pub fn limb_across(&self) -> Vec<[f32; 3]> {
+        self.limb.iter().map(|l| [l[3], l[4], l[5]]).collect()
     }
 
     pub fn triangle(&mut self, a: u32, b: u32, c: u32) {
@@ -553,7 +645,7 @@ impl MeshData {
                     point.pos + normal * (point.radius + ridge),
                     normal,
                     Vec2::new(s as f32 / sides as f32 * uv_repeat.x, v),
-                    Wind::new(point.sway, 0.0, phase),
+                    Wind::new(point.sway, 0.0, phase).with_limb(point.limb),
                 );
             }
         }
@@ -572,7 +664,7 @@ impl MeshData {
             last.pos + tangent * last.radius * 0.5,
             tangent,
             Vec2::new(uv_repeat.x * 0.5, v + last.radius * uv_repeat.y),
-            Wind::new(last.sway, 0.0, phase),
+            Wind::new(last.sway, 0.0, phase).with_limb(last.limb),
         );
         let base = first + (path.len() as u32 - 1) * ring;
         for s in 0..sides {
@@ -627,6 +719,7 @@ impl MeshData {
         let mut d = dir;
         let mut pos = leaf.base;
         let mut points = Vec::with_capacity(segments as usize + 1);
+        let mut limb = leaf.wind.limb;
         for i in 0..=segments {
             let t = i as f32 / segments as f32;
             let width = leaf.width * 0.5 * leaf.taper.map_or(1.0, |f| f(t));
@@ -646,7 +739,8 @@ impl MeshData {
                     leaf.wind.sway + leaf.sway_gain * t,
                     leaf.wind.flutter * t,
                     leaf.wind.phase,
-                ),
+                )
+                .with_limb(limb),
             });
             d = turn * d;
             normal = turn * normal;
@@ -659,6 +753,7 @@ impl MeshData {
                 normal = Quat::from_rotation_arc(d, flat) * normal;
                 d = flat;
             }
+            limb = limb.and(d, leaf.sway_gain / segments as f32);
             pos += d * step;
         }
         if leaf.fold > 0.0 && points.len() >= 2 {
@@ -753,7 +848,10 @@ impl MeshData {
             anchor,
             n,
             Vec2::new(ax * 0.5 + 0.5, 0.5 - ay * 0.5),
-            Wind::new(wind.sway, 0.0, wind.phase),
+            Wind {
+                flutter: 0.0,
+                ..wind
+            },
         );
         for i in 0..4 {
             self.triangle(first + 4, first + i, first + (i + 1) % 4);
@@ -907,5 +1005,30 @@ impl Default for Leaf {
             floor: None,
             taper: None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_limb_turns_across_itself() {
+        // A limb along +X whose sway weight grows from 0 to 1: swung across, its tip
+        // moves the whole way; swung along itself, not at all.
+        let mut path = [0.0, 1.0].map(|x| TubePoint {
+            pos: Vec3::X * x,
+            radius: 0.1,
+            sway: x,
+            limb: Limb::ZERO,
+        });
+        Limb::fill(&mut path, Limb::ZERO);
+        let tip = path[1];
+        let moved = |swing: Vec3| swing * tip.sway - tip.limb.times(swing);
+        assert!((moved(Vec3::Z) - Vec3::Z).length() < 1e-6);
+        assert!(moved(Vec3::X).length() < 1e-6);
+        // Halfway along, the limb is halfway between its ends.
+        let half = path[0].limb.lerp(tip.limb, 0.5);
+        assert!((half.times(Vec3::X) - Vec3::X * 0.5).length() < 1e-6);
     }
 }

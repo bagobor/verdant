@@ -7,6 +7,12 @@
 //   z  flutter  trembling of leaf and petal edges
 //   w  phase    random per limb; the same for everything that grows from it, so that
 //               leaves, flowers and fruits stay on their twigs
+//
+// Two more attributes (`_LIMB_DIAGONAL` and `_LIMB_ACROSS`) hold a symmetric matrix, the
+// sum of a a^T times the growth of the sway weight over every stretch of limb between the
+// ground and the vertex, `a` being the stretch's direction. A vertex sways by its weight
+// times the swing less that matrix times the swing: each stretch passes on only the part
+// of the swing across it, so limbs turn about their feet instead of being drawn out.
 
 struct WindUniform {
     // xy: wind direction on the ground plane (x, z); z: strength; w: time in seconds.
@@ -27,14 +33,33 @@ const TAU: f32 = 6.2831853;
 // How much further than in wind of strength 1 the limbs of a plant swing at most.
 const SWAY_ROOM: f32 = 0.6;
 
+// The limb matrix of a vertex in world space, from its two attributes in the plant's own.
+fn limb_to_world(
+    world_from_local: mat4x4<f32>,
+    diagonal: vec3<f32>,
+    across: vec3<f32>,
+) -> mat3x3<f32> {
+    let m = mat3x3(world_from_local[0].xyz, world_from_local[1].xyz, world_from_local[2].xyz);
+    let local = mat3x3(
+        vec3(diagonal.x, across.x, across.y),
+        vec3(across.x, diagonal.y, across.z),
+        vec3(across.y, across.z, diagonal.z),
+    );
+    // Turned with the plant; its scale is taken out again.
+    let scale = dot(m[1], m[1]);
+    return m * local * transpose(m) * (1.0 / max(scale, 1e-12));
+}
+
 // World-space offset of a vertex at `world_position` with shading normal `normal`,
-// belonging to a plant rooted at `origin` and scaled by `scale`.
+// belonging to a plant rooted at `origin` and scaled by `scale`. `limb` is from
+// `limb_to_world`.
 fn wind_offset(
     world_position: vec3<f32>,
     origin: vec3<f32>,
     scale: f32,
     normal: vec3<f32>,
     weights: vec4<f32>,
+    limb: mat3x3<f32>,
 ) -> vec3<f32> {
     let strength = wind.dir_strength.z;
     if strength <= 0.0 {
@@ -64,19 +89,19 @@ fn wind_offset(
     var offset = dir * (gusty * rock * wind.params.x * height * bend);
     let lean = offset.xz;
 
-    // Branches swing on their own, slower than the leaves. A limb that is turned far
-    // lies along the wind and is not pushed much further: past strength 1 its swing
-    // grows ever more slowly, to no more than 1 + SWAY_ROOM times as far. Moved rather
-    // than turned, a limb swung further would be drawn out longer.
+    // Branches swing on their own, slower than the leaves, each stretch of limb turning
+    // across itself. A limb that is turned far lies along the wind and is not pushed
+    // much further: past strength 1 its swing grows ever more slowly, to no more than
+    // 1 + SWAY_ROOM times as far.
     let phase = weights.w * TAU + plant;
     var swaying = gusty;
     if wind.shape.x > 0.5 && gusty > 1.0 {
         swaying = 1.0 + SWAY_ROOM * tanh((gusty - 1.0) / SWAY_ROOM);
     }
-    let sway = weights.y * wind.params.y * height * swaying;
-    offset += dir * (sway * 0.7 * sin(time * 1.9 * rate + phase));
-    offset += side * (sway * 0.5 * sin(time * 1.4 * rate + phase * 1.7));
-    offset.y += sway * 0.3 * sin(time * 2.3 * rate + phase * 0.6);
+    let swing = dir * (0.7 * sin(time * 1.9 * rate + phase))
+        + side * (0.5 * sin(time * 1.4 * rate + phase * 1.7))
+        + vec3(0.0, 0.3 * sin(time * 2.3 * rate + phase * 0.6), 0.0);
+    offset += (swing * weights.y - limb * swing) * (wind.params.y * height * swaying);
 
     // Leaves and petals tremble.
     let flutter = weights.z * wind.params.z * scale * min(gusty, 3.0);

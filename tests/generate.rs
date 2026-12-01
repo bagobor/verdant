@@ -152,6 +152,14 @@ fn glb_parses() {
                     _ => false,
                 });
                 assert!(wind, "{name}: no wind attribute");
+                for limb in ["LIMB_DIAGONAL", "LIMB_ACROSS"] {
+                    assert!(
+                        primitive.attributes().any(
+                            |(semantic, _)| matches!(semantic, gltf::Semantic::Extras(n) if n == limb)
+                        ),
+                        "{name}: no {limb} attribute"
+                    );
+                }
             }
             let extras = doc
                 .nodes()
@@ -228,6 +236,7 @@ fn wind_offset(
     position: V3,
     normal: V3,
     weights: [f32; 4],
+    limb: [f32; 6],
     strength: f32,
     time: f32,
 ) -> V3 {
@@ -248,16 +257,27 @@ fn wind_offset(
     } else {
         gusty
     };
-    let sway = weights[1] * plant.wind.sway * height * swaying;
+    let swing = add(
+        add(
+            mul(dir, 0.7 * (time * 1.9 * rate + phase).sin()),
+            mul(side, 0.5 * (time * 1.4 * rate + phase * 1.7).sin()),
+        ),
+        [0.0, 0.3 * (time * 2.3 * rate + phase * 0.6).sin(), 0.0],
+    );
+    // The limb matrix `[xx, yy, zz, xy, xz, yz]` times the swing.
+    let l = limb;
+    let turned = [
+        l[0] * swing[0] + l[3] * swing[1] + l[4] * swing[2],
+        l[3] * swing[0] + l[1] * swing[1] + l[5] * swing[2],
+        l[4] * swing[0] + l[5] * swing[1] + l[2] * swing[2],
+    ];
     offset = add(
         offset,
-        mul(dir, sway * 0.7 * (time * 1.9 * rate + phase).sin()),
+        mul(
+            sub(mul(swing, weights[1]), turned),
+            plant.wind.sway * height * swaying,
+        ),
     );
-    offset = add(
-        offset,
-        mul(side, sway * 0.5 * (time * 1.4 * rate + phase * 1.7).sin()),
-    );
-    offset[1] += sway * 0.3 * (time * 2.3 * rate + phase * 0.6).sin();
     let flutter = weights[2] * plant.wind.flutter * gusty.min(3.0);
     let jitter = dot(position, [9.0, 13.0, 7.0]);
     offset = add(
@@ -362,6 +382,7 @@ fn floating_parts(plant: &Plant, strength: f32, time: f32) -> Vec<(String, usize
                         m.positions[i],
                         m.normals[i],
                         m.wind[i],
+                        m.limb[i],
                         strength,
                         time,
                     ),
@@ -1296,6 +1317,7 @@ fn drawn_out(plant: &Plant, mesh: &verdant::meshdata::MeshData) -> (f32, f32) {
                         mesh.positions[i],
                         mesh.normals[i],
                         weights,
+                        mesh.limb[i],
                         2.5,
                         time,
                     ),
@@ -1323,10 +1345,12 @@ fn drawn_out(plant: &Plant, mesh: &verdant::meshdata::MeshData) -> (f32, f32) {
 
 #[test]
 fn limbs_are_not_drawn_out_in_wind() {
-    // Wind moves limbs instead of turning them, so a limb that swings further at its tip
-    // gets longer. No stretch of a branch turns by more than `FURTHEST`, and in strong
-    // wind limbs swing only a little further than in wind of strength 1, which keeps it
-    // small.
+    // Each stretch of limb passes on only the part of the swing across it (the limb
+    // matrix), so limbs turn about their feet. A small turn made as a shift across the
+    // limb still lengthens it by the square of the turn; no stretch of a branch turns by
+    // more than `FURTHEST`, and in strong wind limbs swing only a little further than in
+    // wind of strength 1, which keeps that small. Before the limb matrix, palm fronds
+    // were drawn out by 17% (95th percentile) and 43% at most.
     for kind in [PlantKind::Tree, PlantKind::Bush, PlantKind::Palm] {
         for (i, name) in kind.presets().iter().enumerate() {
             let plant = generate(&PlantSpec::preset(kind, i, 7));
@@ -1334,7 +1358,7 @@ fn limbs_are_not_drawn_out_in_wind() {
             for part in &plant.parts {
                 let (usual, most) = drawn_out(&plant, &part.mesh);
                 assert!(
-                    usual < 0.2 && most < 0.5,
+                    usual < 0.12 && most < 0.2,
                     "{name}, {}: {usual} {most}",
                     part.name
                 );

@@ -107,9 +107,11 @@ One `.glb` holds one plant:
 
 - One mesh with a primitive per part (`bark`, `leaves`, `flowers`, `fruits`, ...), each
   with its own material. A tree is two to four draw calls.
-- Attributes `POSITION`, `NORMAL`, `TEXCOORD_0` and the wind weights in `_WIND`
+- Attributes `POSITION`, `NORMAL`, `TEXCOORD_0`, the wind weights in `_WIND`
   (`--wind-as-color` writes them to `COLOR_0` for engines that only read standard
-  attributes).
+  attributes) and the limb matrix in `_LIMB_DIAGONAL` (xx, yy, zz) and `_LIMB_ACROSS`
+  (xy, xz, yz), see [Wind](#wind). An engine that ignores the limb matrix still gets
+  plants that move; their limbs only stretch more.
 - A base-colour and a normal texture per material, embedded as PNGs. Leaves, petals and
   blossoms use alpha `MASK` with a 0.5 cutoff and are double sided.
 - The plant's height, radius, estimated weight (`mass`: `wood`, `leaves`, `flowers`,
@@ -445,10 +447,19 @@ not between two joints.
 offset: the plant leans with the wind, branches swing, leaves tremble, and gusts travel
 over the ground so neighbouring plants bow one after another. A stem that leans also
 gets lower, so that it turns and does not stretch; for plants with `limbs` only the lean
-of the whole plant counts for that, not the swing of a branch. Branches are moved, not
-turned, so on those plants the swing grows only a little past wind of strength 1, to at
-most 1.6 times as far; without that, a limb in a storm would visibly lengthen. The
-function is about sixty lines and ports directly to other shading languages.
+of the whole plant counts for that, not the swing of a branch.
+
+Branches turn about their feet. Each vertex also carries a limb matrix: the sum of
+a·aᵀ·Δw over every stretch of limb between it and the ground, where `a` is the stretch's
+direction and Δw how much the sway weight grows along it. The vertex sways by
+`w·o − L·o` for a swing `o`, so each stretch passes on only the part of the swing across
+it, and a limb pushed along itself does not get longer. What grows from a limb starts
+with the limb's matrix where it is fixed, so it moves with it. A small turn made this way
+still lengthens a limb by the square of the turn, so on plants with `limbs` the swing
+grows only a little past wind of strength 1, to at most 1.6 times as far. In wind of
+strength 2.5, 95% of the edges of a part stay within 7% of their length, 11% for old
+palm fronds (before the limb matrix: 10% for bark, 17% for palm fronds). The function is about seventy lines and ports directly to
+other shading languages.
 
 ### Using the plants in a Bevy game
 
@@ -558,9 +569,9 @@ The rules above come from these works:
   nature changes with wind speed and species, a branch swings about its rest shape
   without a steady push downwind, and the whole plant swings at one rate: every preset
   is stout enough to keep the shader's pace, so `rate` only slows very thin, tall stems.
-- Branches swing by moving, not by turning about their foot, so a limb that points the way
-  it swings gets a little longer: in wind of strength 2.5, most edges by under a fifth.
-  Turning them would need each vertex to know which way its limb points.
+- Branches turn about their feet by a shift across each stretch of limb, not by a true
+  rotation, so a limb that swings far still gets a little longer: in wind of strength
+  2.5, most edges by under 7%, old palm fronds by up to 11%, the most by 15%.
 - The wind is a vertex shader effect; plants don't collide with anything or react to
   characters walking through them.
 - `update_wind` writes the wind into every plant material each frame. That is fine for

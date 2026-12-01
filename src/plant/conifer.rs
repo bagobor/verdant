@@ -10,7 +10,7 @@ use super::{
     add_bark, bark_material, detailed, leaf_material,
 };
 use crate::{
-    meshdata::{Leaf, TubePoint, Wind},
+    meshdata::{Leaf, Limb, TubePoint, Wind},
     rng::Rng,
     texture::{BarkStyle, LeafShape},
 };
@@ -58,6 +58,7 @@ pub(crate) fn build(
                 pos: Vec3::Y * p.height * t + lean * p.height * t * t,
                 radius: p.trunk_radius * (taper.radius(t) + 0.5 * (-t * 16.0).exp()),
                 sway: 0.0,
+                limb: Limb::ZERO,
             }
         })
         .collect();
@@ -144,6 +145,7 @@ pub(crate) fn build(
                     pos,
                     radius: radius * twig.radius(s),
                     sway: 0.55 * s,
+                    limb: Limb::ZERO,
                 });
                 dirs.push(dir);
                 dir = (dir + Vec3::Y * 0.5 * droop.max(0.0) / steps as f32 + r.unit_vec3() * 0.05)

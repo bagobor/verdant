@@ -11,7 +11,7 @@ use super::{
     woody::{FRUIT_DRAG, FURTHEST, LEAF_DRAG, WIND_HZ, WIND_PRESSURE, WOOD_DRAG},
 };
 use crate::{
-    meshdata::{Leaf, TubePoint, Wind},
+    meshdata::{Leaf, Limb, TubePoint, Wind},
     rng::Rng,
     texture::{BarkStyle, LeafShape, TextureSpec},
 };
@@ -141,6 +141,7 @@ pub(crate) fn build_palm(
                 radius: p.trunk_radius * (0.82 + 0.5 * (-t * 9.0).exp() + 0.12 * t.powi(6)),
                 // The trunk only leans; each frond swings on its own from where it joins.
                 sway: 0.0,
+                limb: Limb::ZERO,
             }
         })
         .collect();
@@ -306,11 +307,13 @@ pub(crate) fn build_palm(
                     pos: top - axis * p.trunk_radius * 0.3,
                     radius: stalk,
                     sway: 0.0,
+                    limb: Limb::ZERO,
                 },
                 TubePoint {
                     pos: centre,
                     radius: stalk,
                     sway: 0.0,
+                    limb: Limb::ZERO,
                 },
             ],
             4,

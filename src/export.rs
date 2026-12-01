@@ -2,8 +2,10 @@
 //! PBR materials, and the colour and normal textures embedded as PNGs.
 //!
 //! The wind weights go into the custom vertex attribute `_WIND` (or `COLOR_0` for
-//! engines that only read standard attributes), and the node's `extras` hold the plant's
-//! wind response and the full [`PlantSpec`](crate::plant::PlantSpec) it was built from.
+//! engines that only read standard attributes) and the limb matrix
+//! ([`Limb`](crate::meshdata::Limb)) into `_LIMB_DIAGONAL` (xx, yy, zz) and `_LIMB_ACROSS`
+//! (xy, xz, yz); the node's `extras` hold the plant's wind response and the full
+//! [`PlantSpec`](crate::plant::PlantSpec) it was built from.
 //!
 //! Levels of detail ([`Lod`]) are further meshes in the same file that share the
 //! materials and textures of the full one, tied together with the `MSFT_lod` extension,
@@ -221,9 +223,16 @@ pub fn glb_levels(levels: &[(Lod, Plant)], options: &ExportOptions) -> io::Resul
             let normal = doc.floats(&mesh.normals, false);
             let uv = doc.floats(&mesh.uvs, false);
             let wind = doc.floats(&mesh.wind, false);
+            let limb_diagonal = doc.floats(&mesh.limb_diagonal(), false);
+            let limb_across = doc.floats(&mesh.limb_across(), false);
             let indices = doc.indices(&mesh.indices);
-            let mut attributes =
-                json!({ "POSITION": position, "NORMAL": normal, "TEXCOORD_0": uv });
+            let mut attributes = json!({
+                "POSITION": position,
+                "NORMAL": normal,
+                "TEXCOORD_0": uv,
+                "_LIMB_DIAGONAL": limb_diagonal,
+                "_LIMB_ACROSS": limb_across,
+            });
             attributes[wind_attribute] = json!(wind);
             primitives.push(json!({
                 "attributes": attributes,
@@ -256,6 +265,7 @@ pub fn glb_levels(levels: &[(Lod, Plant)], options: &ExportOptions) -> io::Resul
         "mass": plant.mass,
         "wind": plant.wind,
         "wind_attribute": wind_attribute,
+        "limb_attributes": ["_LIMB_DIAGONAL", "_LIMB_ACROSS"],
         "lods": summary,
         "spec": plant.spec,
     } });

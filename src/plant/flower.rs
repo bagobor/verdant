@@ -9,7 +9,7 @@ use super::{
     Builder, FlowerParams, MaterialSpec, WindResponse, bark_material, detailed, leaf_material,
 };
 use crate::{
-    meshdata::{Leaf, TubePoint, Wind, perpendicular},
+    meshdata::{Leaf, Limb, TubePoint, Wind, perpendicular},
     rng::Rng,
     texture::{BarkStyle, TextureSpec},
 };
@@ -80,6 +80,7 @@ pub(crate) fn build(
                 pos,
                 radius: p.stem_radius * (1.0 - 0.45 * t),
                 sway: 0.45 * t * t,
+                limb: Limb::ZERO,
             });
             dirs.push(dir);
             // Head-heavy stems nod over near the top.
@@ -169,11 +170,13 @@ pub(crate) fn build(
                             pos: base,
                             radius: p.stem_radius * 0.5,
                             sway,
+                            limb: Limb::ZERO,
                         },
                         TubePoint {
                             pos: c,
                             radius: p.stem_radius * 0.4,
                             sway,
+                            limb: Limb::ZERO,
                         },
                     ],
                     3,

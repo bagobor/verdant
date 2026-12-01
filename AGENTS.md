@@ -198,18 +198,26 @@ simplifier, and on wood-heavy plants it is modest (about 5% over levels 1 to 3).
   for plants with `WindResponse::limbs` it uses the lean alone. Grass and flowers need
   the whole offset there (seed heads came off without it), hence the per-plant switch
   (`wind.shape.x`).
-- The shader moves limbs in fixed world directions instead of turning them, so a limb
-  that points along its swing gets longer by its swing slope. For plants with `limbs`
-  the sway grows past strength 1 only up to `1 + SWAY_ROOM` (0.6). The test
-  `limbs_are_not_drawn_out_in_wind` bounds what is left; see Known gaps.
+- Limbs turn through the limb matrix (`meshdata::Limb`, attributes `_LIMB_DIAGONAL`
+  and `_LIMB_ACROSS`, shader locations 10 and 11 added in `WindExtension::specialize`).
+  The sway is `w·o − L·o`, linear in `w` and `L`, so a child that starts between two
+  joints with the interpolated `w` and `L` stays on its parent. Anything attached must
+  take the `Limb` of its joint (`Wind::with_limb`, `TubePoint::limb`), exactly as it
+  takes the sway weight and phase; `leaf()` adds its own rows, `Limb::fill` a tube's.
+  Kinds without `limbs` leave tubes at zero; their leaves still turn.
+- `L·o` is a first-order turn: a stretch still lengthens by about (turn)²/2. For plants
+  with `limbs` the sway grows past strength 1 only up to `1 + SWAY_ROOM` (0.6), which
+  keeps that small. `limbs_are_not_drawn_out_in_wind` holds p95 under 0.12 and the
+  most under 0.2 (measured 0.105 and 0.153, date palm dead fronds).
+- WGSL cannot divide a matrix by a scalar; multiply by the reciprocal. Shader errors
+  only show at run time: render once after any shader change.
 
 ## Known gaps
 
-- **Limbs stretch a little in wind.** At strength 2.5, 95% of edges stay within about
-  17% of their length (palm fronds are the worst, bush bark next). A true fix needs
-  each vertex to know its limb's axis and the swing its limb starts from: a new vertex
-  attribute in the mesh, the shader and the glTF export, so the sway can turn about the
-  limb's foot.
+- **Limbs stretch a little in wind.** The limb matrix makes the stretch second order:
+  at strength 2.5, 95% of a part's edges stay within about 7% of their length (11%
+  for old palm fronds), 15% at most. A true rotation per stretch would remove
+  the rest but needs the turn angle, not only the matrix.
 - **Wind from size covers trees, bushes and palms.** Conifers, grass, flowers and ferns
   keep a `WindResponse` set per kind (`limbs: false`, `rate: 1.0`).
 - **Palm fronds are too light.** One card at 0.6 kg/m² weighs a few kilograms, well under a real

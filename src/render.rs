@@ -3,7 +3,7 @@
 use bevy::{
     asset::RenderAssetUsages,
     image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor},
-    mesh::{Indices, PrimitiveTopology},
+    mesh::{Indices, MeshVertexAttribute, PrimitiveTopology, VertexFormat},
     prelude::*,
     render::render_resource::{Extent3d, Face, TextureDimension, TextureFormat},
 };
@@ -14,7 +14,15 @@ use crate::{
     texture::{TextureData, mip_chain},
 };
 
-/// A Bevy mesh with the wind weights in the colour attribute and tangents for normal maps.
+/// The xx, yy and zz of a vertex's limb matrix, see [`crate::meshdata::Limb`].
+pub const ATTRIBUTE_LIMB_DIAGONAL: MeshVertexAttribute =
+    MeshVertexAttribute::new("Limb_Diagonal", 0x7665_7264_0001, VertexFormat::Float32x3);
+/// The xy, xz and yz of a vertex's limb matrix.
+pub const ATTRIBUTE_LIMB_ACROSS: MeshVertexAttribute =
+    MeshVertexAttribute::new("Limb_Across", 0x7665_7264_0002, VertexFormat::Float32x3);
+
+/// A Bevy mesh with the wind weights in the colour attribute, the limb matrix in two
+/// attributes of its own, and tangents for normal maps.
 pub fn mesh(data: &MeshData) -> Mesh {
     let mut mesh = Mesh::new(
         PrimitiveTopology::TriangleList,
@@ -24,6 +32,8 @@ pub fn mesh(data: &MeshData) -> Mesh {
     .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, data.normals.clone())
     .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, data.uvs.clone())
     .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, data.wind.clone())
+    .with_inserted_attribute(ATTRIBUTE_LIMB_DIAGONAL, data.limb_diagonal())
+    .with_inserted_attribute(ATTRIBUTE_LIMB_ACROSS, data.limb_across())
     .with_inserted_indices(Indices::U32(data.indices.clone()));
     if let Err(error) = mesh.generate_tangents() {
         warn!("no tangents: {error}");
