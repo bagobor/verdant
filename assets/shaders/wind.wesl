@@ -30,6 +30,12 @@ struct WindUniform {
     // The glow's pulse. x: breaths per second; y: how far it dims, 0 to 1; z: waves
     // between the ground and the top; w: how far limbs are out of step, in breaths.
     pulse: vec4<f32>,
+    // rgb: the colour a gradient along the plant turns to, linear; a: how much of it
+    // the far end takes.
+    tint: vec4<f32>,
+    // x: iridescence, 0 to 1; y: thickness of its film, nanometres; z: how light the
+    // part's own colour is.
+    look: vec4<f32>,
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> wind: WindUniform;
@@ -64,6 +70,35 @@ fn glow_now(weights: vec4<f32>) -> f32 {
     let breath = wind.dir_strength.w * wind.pulse.x - weights.x * wind.pulse.z
         + weights.w * wind.pulse.w;
     return wind.glow.x * (1.0 - wind.pulse.y * (0.5 - 0.5 * cos(TAU * breath)));
+}
+
+fn lightness(c: vec3<f32>) -> f32 {
+    return dot(c, vec3(0.3, 0.55, 0.15));
+}
+
+// The colour of a place whose own colour is `base` and which is `along` of the way (0
+// to 1) to the far end of the plant's gradient. The new colour keeps the light and dark
+// of what it covers, so bark stays bark.
+fn gradient(base: vec3<f32>, along: f32) -> vec3<f32> {
+    let k = clamp(along, 0.0, 1.0) * wind.tint.a;
+    let light = clamp(lightness(base) / max(wind.look.z, 0.004), 0.55, 1.5);
+    return mix(base, wind.tint.rgb * light, k);
+}
+
+// How strong the plant's iridescence is, 0 to 1.
+fn sheen() -> f32 {
+    return wind.look.x;
+}
+
+// The colour a thin film of the plant's thickness sends back to an eye that sees the
+// surface at `facing`, the cosine between the surface normal and the way to the eye:
+// light that went through the film and back is in or out of step with the light off
+// its top, by wavelength. A film looked at more from the side is a shorter way round.
+fn film(facing: f32) -> vec3<f32> {
+    let ior = 1.3;
+    let inside = sqrt(1.0 - (1.0 - facing * facing) / (ior * ior));
+    let path = 2.0 * ior * wind.look.y * inside;
+    return 0.5 + 0.5 * cos(TAU * path / vec3(650.0, 532.0, 450.0));
 }
 
 // World-space offset of a vertex at `world_position` with shading normal `normal`,

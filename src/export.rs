@@ -14,6 +14,12 @@
 //! (one float per vertex, 0 to 1) scales it; that and the pulse (in the node's `extras`)
 //! need a shader of the engine's own.
 //!
+//! The look of a part ([`Look`]) goes out the same way. A gradient
+//! along each leaf or petal is in its colour texture; one along the plant is the custom
+//! attribute `_TINT` (one float per vertex) with its colour in the material's `extras`.
+//! Iridescence is `KHR_materials_iridescence`, and a translucency other than a plain
+//! leaf's is `KHR_materials_diffuse_transmission` (not ratified when this was written).
+//!
 //! Levels of detail ([`Lod`]) are further meshes in the same file that share the
 //! materials and textures of the full one, tied together with the `MSFT_lod` extension,
 //! or a file each ([`ExportOptions::lod_files`]).
@@ -27,8 +33,8 @@ use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
 use serde_json::{Value, json};
 
 use crate::{
-    plant::{Lod, Plant},
-    texture::{self, GlowPattern, TextureSpec},
+    plant::{Lod, Look, Plant},
+    texture::{self, GlowPattern, Paint, TextureSpec},
 };
 
 #[derive(Clone, Debug)]
@@ -171,10 +177,11 @@ pub fn glb_levels(levels: &[(Lod, Plant)], options: &ExportOptions) -> io::Resul
     // Levels share the material of a part, and parts with the same texture share its
     // images: (spec, colour texture, normal texture).
     let mut material_of: Vec<(&str, usize)> = Vec::new();
-    let mut rendered: Vec<(&TextureSpec, usize, usize)> = Vec::new();
+    let mut rendered: Vec<(&TextureSpec, Paint, usize, usize)> = Vec::new();
     // Glow maps, shared the same way: (spec, pattern, texture).
-    let mut glow_maps: Vec<(&TextureSpec, GlowPattern, usize)> = Vec::new();
+    let mut glow_maps: Vec<(&TextureSpec, Paint, GlowPattern, usize)> = Vec::new();
     let mut glows = false;
+    let (mut tinted, mut iridescent, mut translucent) = (false, false, false);
     let wind_attribute = if options.wind_as_color {
         "COLOR_0"
     } else {
@@ -192,10 +199,12 @@ pub fn glb_levels(levels: &[(Lod, Plant)], options: &ExportOptions) -> io::Resul
                 Some(&(_, material)) => material,
                 None => {
                     let spec = &part.material.texture;
-                    let (color, normal) = match rendered.iter().find(|(s, ..)| *s == spec) {
-                        Some(&(_, color, normal)) => (color, normal),
+                    let paint = part.material.paint();
+                    let found = rendered.iter().find(|(s, p, ..)| *s == spec && *p == paint);
+                    let (color, normal) = match found {
+                        Some(&(.., color, normal)) => (color, normal),
                         None => {
-                            let data = texture::render(spec, options.texture_size);
+                            let data = texture::render_with(spec, &paint, options.texture_size);
                             let wrap = if data.tiles { 10497 } else { 33071 };
                             samplers.push(json!({
                                 "magFilter": 9729, "minFilter": 9987, "wrapS": wrap, "wrapT": wrap
@@ -215,7 +224,7 @@ pub fn glb_levels(levels: &[(Lod, Plant)], options: &ExportOptions) -> io::Resul
                             };
                             let color = add(&data.rgba, "color")?;
                             let normal = add(&data.normal, "normal")?;
-                            rendered.push((spec, color, normal));
+                            rendered.push((spec, paint, color, normal));
                             (color, normal)
                         }
                     };
@@ -242,14 +251,18 @@ pub fn glb_levels(levels: &[(Lod, Plant)], options: &ExportOptions) -> io::Resul
                                 "emissiveStrength": glow.strength.max(0.0),
                             }
                         });
-                        let found = glow_maps
-                            .iter()
-                            .find(|(s, pattern, _)| *s == spec && *pattern == glow.pattern);
+                        let found = glow_maps.iter().find(|(s, p, pattern, _)| {
+                            *s == spec && *p == paint && *pattern == glow.pattern
+                        });
                         let map = match found {
                             Some(&(.., map)) => Some(map),
                             None => {
-                                match texture::render_glow(spec, glow.pattern, options.texture_size)
-                                {
+                                match texture::render_glow(
+                                    spec,
+                                    &paint,
+                                    glow.pattern,
+                                    options.texture_size,
+                                ) {
                                     Some(pixels) => {
                                         let size =
                                             (pixels.len() as f64 / 4.0).sqrt().round() as u32;
@@ -264,7 +277,12 @@ pub fn glb_levels(levels: &[(Lod, Plant)], options: &ExportOptions) -> io::Resul
                                             "sampler": textures[color]["sampler"],
                                             "source": images.len() - 1,
                                         }));
-                                        glow_maps.push((spec, glow.pattern, textures.len() - 1));
+                                        glow_maps.push((
+                                            spec,
+                                            paint,
+                                            glow.pattern,
+                                            textures.len() - 1,
+                                        ));
                                         Some(textures.len() - 1)
                                     }
                                     None => None,
@@ -274,6 +292,34 @@ pub fn glb_levels(levels: &[(Lod, Plant)], options: &ExportOptions) -> io::Resul
                         if let Some(map) = map {
                             material["emissiveTexture"] = json!({ "index": map });
                         }
+                    }
+                    let look = &part.material.look;
+                    if look.iridescence > 0.0 {
+                        iridescent = true;
+                        // One thickness everywhere: without a thickness texture a
+                        // viewer takes the maximum.
+                        material["extensions"]["KHR_materials_iridescence"] = json!({
+                            "iridescenceFactor": look.iridescence.min(1.0),
+                            "iridescenceIor": 1.3,
+                            "iridescenceThicknessMinimum": look.film,
+                            "iridescenceThicknessMaximum": look.film,
+                        });
+                    }
+                    if part.material.thin && look.translucency != Look::LEAF_TRANSLUCENCY {
+                        translucent = true;
+                        material["extensions"]["KHR_materials_diffuse_transmission"] = json!({
+                            "diffuseTransmissionFactor": part.material.translucency(),
+                        });
+                    }
+                    if !part.mesh.tint.is_empty() {
+                        tinted = true;
+                        // What a shader needs to draw the gradient along the plant:
+                        // base colour towards `color` by `amount` times the attribute.
+                        material["extras"] = json!({ "verdant": { "tint": {
+                            "attribute": "_TINT",
+                            "color": look.gradient.color.map(linear),
+                            "amount": look.gradient.amount.clamp(0.0, 1.0),
+                        } } });
                     }
                     materials.push(material);
                     material_of.push((part.name, materials.len() - 1));
@@ -300,6 +346,10 @@ pub fn glb_levels(levels: &[(Lod, Plant)], options: &ExportOptions) -> io::Resul
             if !mesh.glow.is_empty() {
                 let glow: Vec<[f32; 1]> = mesh.glow.iter().map(|&g| [g]).collect();
                 attributes["_GLOW"] = json!(doc.floats(&glow, false));
+            }
+            if !mesh.tint.is_empty() {
+                let tint: Vec<[f32; 1]> = mesh.tint.iter().map(|&t| [t]).collect();
+                attributes["_TINT"] = json!(doc.floats(&tint, false));
             }
             primitives.push(json!({
                 "attributes": attributes,
@@ -357,6 +407,15 @@ pub fn glb_levels(levels: &[(Lod, Plant)], options: &ExportOptions) -> io::Resul
             "pulse": plant.spec.params.glow().pulse,
         });
         extensions.push("KHR_materials_emissive_strength");
+    }
+    if tinted {
+        nodes[0]["extras"]["verdant"]["tint_attribute"] = json!("_TINT");
+    }
+    if iridescent {
+        extensions.push("KHR_materials_iridescence");
+    }
+    if translucent {
+        extensions.push("KHR_materials_diffuse_transmission");
     }
     if levels.len() > 1 {
         // MSFT_lod: the full plant is the node in the scene and lists the lower levels;

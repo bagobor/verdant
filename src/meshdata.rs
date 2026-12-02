@@ -5,6 +5,7 @@
 //! Every vertex carries a wind weight, see [`Wind`].
 
 use bevy::math::{Quat, Vec2, Vec3};
+use serde::{Deserialize, Serialize};
 
 /// Per-vertex wind weights, exported as one RGBA vertex attribute.
 ///
@@ -114,6 +115,10 @@ pub struct Thinning {
     /// The built ones are this much longer and wider, to cover for the missing ones.
     pub grow_length: f32,
     pub grow_width: f32,
+    /// No leaf is grown past this length; one that is longer already stays as it is.
+    /// A leaf a metre long at the top of a tree, grown threefold, would stand metres
+    /// above the full plant.
+    pub longest: f32,
     /// Leaves and cards asked for so far.
     count: u32,
 }
@@ -125,6 +130,7 @@ impl Default for Thinning {
             keep: 1.0,
             grow_length: 1.0,
             grow_width: 1.0,
+            longest: f32::INFINITY,
             count: 0,
         }
     }
@@ -177,6 +183,61 @@ impl Thinning {
     }
 }
 
+/// How the leaves of a mesh are shaped beyond a bent strip. The default shapes
+/// nothing, and a leaf is then built exactly as it was before this existed.
+///
+/// None of it draws random numbers: the same plant has the same branches whatever its
+/// leaves look like.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LeafForm {
+    /// Turns the leaf about its midrib between foot and tip, radians.
+    pub twist: f32,
+    /// Rolls the last stretch of the leaf up, radians: positive towards its face,
+    /// negative under.
+    pub roll: f32,
+    /// Height of the waves along its edges, as a share of the leaf's half-width.
+    pub wave: f32,
+    /// Waves along each edge.
+    pub waves: f32,
+    /// Strips across the leaf. 0 takes as few as the shape needs; a leaf a metre wide
+    /// wants more, so that waves and folds are round.
+    pub columns: u32,
+}
+
+impl LeafForm {
+    /// Whether leaves are left as the plant builds them.
+    pub fn is_plain(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Segments along a leaf the plant would build with `segments`: enough for the
+    /// roll, the twist and the waves to be round.
+    fn segments(&self, segments: u32) -> u32 {
+        if self.is_plain() {
+            return segments;
+        }
+        let roll = (self.roll.abs() / 0.14).ceil() as u32;
+        let twist = (self.twist.abs() / 0.3).ceil() as u32;
+        let waves = if self.wave != 0.0 {
+            (self.waves.abs() * 5.0).ceil() as u32
+        } else {
+            0
+        };
+        segments.max(roll).max(twist).max(waves).clamp(2, 28)
+    }
+
+    /// Strips across a leaf, an even number so that one row of vertices is the midrib.
+    fn strips(&self) -> u32 {
+        let wanted = match self.columns {
+            0 if self.wave != 0.0 => 4,
+            0 => 2,
+            n => n,
+        };
+        (wanted.clamp(2, 16) + 1) / 2 * 2
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct MeshData {
     pub positions: Vec<[f32; 3]>,
@@ -191,6 +252,12 @@ pub struct MeshData {
     /// glow is the same everywhere. Set by `grow` once the vertices are final, see
     /// [`crate::plant::Glow::along`].
     pub glow: Vec<f32>,
+    /// How far each vertex has turned to its material's gradient colour, 0 to 1; empty
+    /// when no gradient runs along the plant. Set by `grow` like `glow`, see
+    /// [`crate::plant::Look::tint`].
+    pub tint: Vec<f32>,
+    /// How leaves built from here on are shaped.
+    pub form: LeafForm,
     /// Volume of the solid shapes in the mesh (tubes, ellipsoids, domes), m³. Weights
     /// are estimated from it.
     pub volume: f32,
@@ -703,12 +770,16 @@ impl MeshData {
         }
         let thinning = self.thinning;
         let grown = thinning.grow_length > 1.0 || thinning.grow_width > 1.0;
+        let room = (thinning.longest / leaf.length).max(1.0);
         let leaf = &Leaf {
-            length: leaf.length * thinning.grow_length,
-            width: leaf.width * thinning.grow_width,
-            segments: thinning.scaled(leaf.segments.max(1), 1),
+            length: leaf.length * thinning.grow_length.min(room),
+            width: leaf.width * thinning.grow_width.min(room),
+            segments: thinning.scaled(self.form.segments(leaf.segments.max(1)), 1),
             ..*leaf
         };
+        if !self.form.is_plain() {
+            return self.sheet(leaf, grown);
+        }
         let dir = leaf.dir.normalize_or(Vec3::Y);
         let mut normal =
             (leaf.normal - dir * leaf.normal.dot(dir)).normalize_or(perpendicular(dir));
@@ -803,6 +874,131 @@ impl MeshData {
                 self.pinned
                     .extend([first, first + 1].map(|v| (v, leaf.base.y)));
             }
+        }
+    }
+
+    /// A leaf as [`MeshData::leaf`] builds it, shaped by `self.form`: a sheet several
+    /// strips wide that can twist, roll up at the tip and wave along its edges. `leaf`
+    /// is already at this level's size and segments.
+    fn sheet(&mut self, leaf: &Leaf, grown: bool) {
+        use std::f32::consts::TAU;
+        let form = self.form;
+        let dir = leaf.dir.normalize_or(Vec3::Y);
+        let mut normal =
+            (leaf.normal - dir * leaf.normal.dot(dir)).normalize_or(perpendicular(dir));
+        let across = dir.cross(normal).normalize();
+        let segments = leaf.segments.max(2);
+        let strips = {
+            let wanted = form.strips();
+            (self.thinning.scaled(wanted, 2) / 2 * 2).max(2)
+        };
+        let step = leaf.length / segments as f32;
+        // The roll is a curl of its own, all of it in the last stretch of the leaf.
+        let rolled = |t: f32| {
+            let k = ((t - 0.5) / 0.5).clamp(0.0, 1.0);
+            k * k * (3.0 - 2.0 * k)
+        };
+        let weights: Vec<f32> = (0..segments)
+            .map(|i| rolled((i as f32 + 0.5) / segments as f32))
+            .collect();
+        let whole: f32 = weights.iter().sum::<f32>().max(1e-6);
+        self.anchors.push(Anchor {
+            pos: leaf.base,
+            thick: false,
+        });
+        let columns = strips + 1;
+        let mut d = dir;
+        let mut pos = leaf.base;
+        let mut limb = leaf.wind.limb;
+        // Position, the facing of its row, texture coordinate and wind of every vertex,
+        // row by row.
+        let mut grid: Vec<(Vec3, Vec3, Vec2, Wind)> =
+            Vec::with_capacity((columns * (segments + 1)) as usize);
+        for i in 0..=segments {
+            let t = i as f32 / segments as f32;
+            let half = leaf.width * 0.5 * leaf.taper.map_or(1.0, |f| f(t));
+            let (sin, cos) = (form.twist * t).sin_cos();
+            let side = across * cos + normal * sin;
+            let face = normal * cos - across * sin;
+            let shaded = match leaf.puff {
+                Some((centre, amount)) => {
+                    let out = (pos - centre).normalize_or(face);
+                    face.lerp(out, amount).normalize_or(face)
+                }
+                None => face,
+            };
+            let wind = Wind::new(
+                leaf.wind.sway + leaf.sway_gain * t,
+                leaf.wind.flutter * t,
+                leaf.wind.phase,
+            )
+            .with_limb(limb);
+            // Waves start a little way up the leaf: its foot stays where it is fixed.
+            let ramp = (t / 0.15).clamp(0.0, 1.0);
+            for j in 0..columns {
+                let x = j as f32 / strips as f32 * 2.0 - 1.0;
+                let out = x.abs();
+                let wave = form.wave
+                    * out.powf(1.5)
+                    * ramp
+                    * (TAU * form.waves * t + if x < 0.0 { 1.9 } else { 0.0 }).sin();
+                let lift = (leaf.fold * out + wave) * half;
+                let u =
+                    leaf.u_range.0 + (leaf.u_range.1 - leaf.u_range.0) * j as f32 / strips as f32;
+                grid.push((
+                    pos + side * (half * x) + face * lift,
+                    shaded,
+                    Vec2::new(u, 1.0 - t),
+                    wind,
+                ));
+            }
+            if i == segments {
+                break;
+            }
+            let turn = Quat::from_axis_angle(
+                across,
+                leaf.bend / segments as f32 + form.roll * weights[i as usize] / whole,
+            );
+            d = turn * d;
+            normal = turn * normal;
+            if let Some(floor) = leaf.floor
+                && d.y < 0.0
+                && pos.y + d.y * step < floor
+            {
+                let flat =
+                    Vec3::new(d.x, ((floor - pos.y) / step).clamp(d.y, 0.0), d.z).normalize_or(d);
+                normal = Quat::from_rotation_arc(d, flat) * normal;
+                d = flat;
+            }
+            limb = limb.and(d, leaf.sway_gain / segments as f32);
+            pos += d * step;
+        }
+        let at = |i: u32, j: u32| grid[(i * columns + j) as usize].0;
+        let first = self.positions.len() as u32;
+        for i in 0..=segments {
+            for j in 0..columns {
+                let (pos, facing, uv, wind) = grid[(i * columns + j) as usize];
+                // The surface's own normal, from its neighbours, so that light shows
+                // the waves and the roll.
+                let along = at((i + 1).min(segments), j) - at(i.saturating_sub(1), j);
+                let over = at(i, (j + 1).min(strips)) - at(i, j.saturating_sub(1));
+                let surface = over.cross(along).normalize_or(facing);
+                let normal = match leaf.puff {
+                    Some((_, amount)) => surface.lerp(facing, amount).normalize_or(surface),
+                    None => surface,
+                };
+                self.vertex(pos, normal, uv, wind);
+            }
+        }
+        for i in 0..segments {
+            for j in 0..strips {
+                let a = first + i * columns + j;
+                self.quad(a, a + 1, a + columns + 1, a + columns);
+            }
+        }
+        if grown {
+            self.pinned
+                .extend((0..columns).map(|j| (first + j, leaf.base.y)));
         }
     }
 

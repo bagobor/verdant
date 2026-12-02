@@ -74,15 +74,27 @@ pub enum BarkStyle {
     Ringed,
     /// Flaky plates (pines).
     Scaly,
+    /// Overlapping scales in rows, like a reptile's skin or a pine cone.
+    Scales,
+    /// Stripes running the length of the stem.
+    Striped,
+    /// Flat facets with seams between them.
+    Crystal,
+    /// Ridges winding around the stem.
+    Spiral,
 }
 
 impl BarkStyle {
-    pub const ALL: [BarkStyle; 5] = [
+    pub const ALL: [BarkStyle; 9] = [
         BarkStyle::Furrowed,
         BarkStyle::Smooth,
         BarkStyle::Birch,
         BarkStyle::Ringed,
         BarkStyle::Scaly,
+        BarkStyle::Scales,
+        BarkStyle::Striped,
+        BarkStyle::Crystal,
+        BarkStyle::Spiral,
     ];
 
     pub fn label(self) -> &'static str {
@@ -92,6 +104,20 @@ impl BarkStyle {
             BarkStyle::Birch => "Birch",
             BarkStyle::Ringed => "Ringed",
             BarkStyle::Scaly => "Scaly",
+            BarkStyle::Scales => "Scales",
+            BarkStyle::Striped => "Striped",
+            BarkStyle::Crystal => "Crystal",
+            BarkStyle::Spiral => "Spiral ridges",
+        }
+    }
+
+    /// How rough the surface is, 0 (a mirror) to 1: bark is dull, crystal shines.
+    pub fn roughness(self) -> f32 {
+        match self {
+            BarkStyle::Crystal => 0.28,
+            BarkStyle::Scales => 0.6,
+            BarkStyle::Striped => 0.75,
+            _ => 0.92,
         }
     }
 }
@@ -146,6 +172,19 @@ impl TextureSpec {
         )
     }
 
+    /// The colour of the part before any detail is drawn on it.
+    pub fn main_color(&self) -> Rgb {
+        match *self {
+            TextureSpec::Bark { color, .. }
+            | TextureSpec::Leaf { color, .. }
+            | TextureSpec::Petal { color, .. }
+            | TextureSpec::Blossom { color, .. }
+            | TextureSpec::Fruit { color, .. }
+            | TextureSpec::Centre { color } => color,
+            TextureSpec::Blade { base, tip, .. } => mix3(base, tip, 0.5),
+        }
+    }
+
     /// Whether the image repeats seamlessly.
     pub fn tiles(&self) -> bool {
         matches!(self, TextureSpec::Bark { .. } | TextureSpec::Fruit { .. })
@@ -161,6 +200,42 @@ impl TextureSpec {
             TextureSpec::Fruit { .. } => "fruit",
             TextureSpec::Centre { .. } => "centre",
         }
+    }
+}
+
+/// What the look of a part adds to its picture, over what the [`TextureSpec`] draws.
+/// The default adds nothing: the picture is then exactly the one [`render`] gives,
+/// which is what keeps plants from before this existed as they were.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Paint {
+    /// The colour the part turns to towards its far end: the tip of a leaf, blade or
+    /// petal, the rim of a blossom or flower centre, the far end of a fruit. Bark has
+    /// no far end in its picture; it changes colour along the plant instead.
+    pub tint: Rgb,
+    /// How much of `tint` the far end takes, 0 to 1.
+    pub amount: f32,
+    /// The share of the part the change runs over, counted back from the far end.
+    pub reach: f32,
+    /// Cells between the veins of a leaf, about this many along its length; 0 draws
+    /// none.
+    pub cells: f32,
+}
+
+impl Default for Paint {
+    fn default() -> Self {
+        Self {
+            tint: [1.0, 1.0, 1.0],
+            amount: 0.0,
+            reach: 0.7,
+            cells: 0.0,
+        }
+    }
+}
+
+impl Paint {
+    /// Whether it leaves the picture as the spec draws it.
+    pub fn is_plain(&self) -> bool {
+        self.amount <= 0.0 && self.cells <= 0.0
     }
 }
 
@@ -206,6 +281,11 @@ fn segment(p: Vec2, a: Vec2, b: Vec2) -> (f32, f32) {
 }
 
 pub fn render(spec: &TextureSpec, size: u32) -> TextureData {
+    render_with(spec, &Paint::default(), size)
+}
+
+/// The texture of `spec` with `paint` over it.
+pub fn render_with(spec: &TextureSpec, paint: &Paint, size: u32) -> TextureData {
     let size = size.clamp(16, 2048);
     let n = (size * size) as usize;
     let mut rgba = vec![0u8; n * 4];
@@ -214,7 +294,7 @@ pub fn render(spec: &TextureSpec, size: u32) -> TextureData {
     for y in 0..size {
         for x in 0..size {
             let uv = Vec2::new((x as f32 + 0.5) * inv, (y as f32 + 0.5) * inv);
-            let texel = shade(spec, uv, inv);
+            let texel = shade(spec, paint, uv, inv);
             let i = (y * size + x) as usize;
             for c in 0..3 {
                 rgba[i * 4 + c] = (texel.color[c].clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
@@ -269,7 +349,44 @@ fn normal_map(heights: &[f32], size: u32, wrap: bool, strength: f32) -> Vec<u8> 
     out
 }
 
-fn shade(spec: &TextureSpec, uv: Vec2, texel: f32) -> Texel {
+fn shade(spec: &TextureSpec, paint: &Paint, uv: Vec2, texel: f32) -> Texel {
+    let mut out = shade_plain(spec, paint.cells, uv, texel);
+    if paint.amount > 0.0
+        && let Some((along, plain)) = far_end(spec, uv)
+    {
+        let reach = paint.reach.clamp(0.05, 1.0);
+        let k = paint.amount.min(1.0) * smoothstep(1.0 - reach, 1.0, along);
+        // The new colour keeps the light and dark of what it covers: veins, streaks
+        // and mottling stay readable.
+        let light = (luma(out.color) / luma(plain).max(0.02)).clamp(0.55, 1.5);
+        out.color = mix3(out.color, scale3(paint.tint, light), k);
+    }
+    out
+}
+
+fn luma(c: Rgb) -> f32 {
+    0.3 * c[0] + 0.55 * c[1] + 0.15 * c[2]
+}
+
+/// How far `uv` is towards the far end of the part `spec` draws, 0 to 1, and the
+/// colour the spec gives that place before any detail. `None` for bark, which tiles.
+fn far_end(spec: &TextureSpec, uv: Vec2) -> Option<(f32, Rgb)> {
+    let rim = |reach: f32| ((uv - Vec2::splat(0.5)).length() / reach).min(1.0);
+    match *spec {
+        TextureSpec::Bark { .. } => None,
+        TextureSpec::Leaf { color, .. } => Some((1.0 - uv.y, color)),
+        TextureSpec::Blade { base, tip, .. } => {
+            let t = 1.0 - uv.y;
+            Some((t, mix3(base, tip, smoothstep(0.0, 1.0, t))))
+        }
+        TextureSpec::Petal { color, .. } => Some((1.0 - uv.y, color)),
+        TextureSpec::Blossom { color, .. } => Some((rim(0.47), color)),
+        TextureSpec::Fruit { color, .. } => Some((uv.y, color)),
+        TextureSpec::Centre { color } => Some((rim(0.5), color)),
+    }
+}
+
+fn shade_plain(spec: &TextureSpec, cells: f32, uv: Vec2, texel: f32) -> Texel {
     match *spec {
         TextureSpec::Bark { style, color, seed } => bark(style, color, seed, uv),
         TextureSpec::Leaf {
@@ -277,7 +394,7 @@ fn shade(spec: &TextureSpec, uv: Vec2, texel: f32) -> Texel {
             color,
             accent,
             spray,
-        } => leaf(shape, color, accent, spray, uv, texel),
+        } => leaf(shape, color, accent, spray, cells, uv, texel),
         TextureSpec::Blade { base, tip, dry } => blade(base, tip, dry, uv),
         TextureSpec::Petal {
             color,
@@ -329,6 +446,68 @@ fn bark(style: BarkStyle, color: Rgb, seed: u32, uv: Vec2) -> Texel {
             let h = plate * 0.8 + fine * 0.2;
             (h, 0.35 + 0.8 * h)
         }
+        BarkStyle::Scales => {
+            // Rows of scales, every other row half a scale along, each lying over the
+            // top of the row after it like tiles on a roof.
+            const COLUMNS: i32 = 5;
+            const ROWS: i32 = 8;
+            let p = Vec2::new(uv.x * COLUMNS as f32, uv.y * ROWS as f32);
+            let row = p.y.floor();
+            let mut found = (0.0f32, 0.5f32);
+            for above in [1.0f32, 0.0] {
+                let r = row - above;
+                let shift = if (r as i32).rem_euclid(2) == 1 {
+                    0.5
+                } else {
+                    0.0
+                };
+                let column = (p.x - shift).floor();
+                let dx = p.x - shift - column - 0.5;
+                let dy = p.y - r;
+                let e = (dx / 0.58).powi(2) + (dy / 2.1).powi(2);
+                if e < 1.0 {
+                    // Thickest towards its free end, with a keel down the middle.
+                    let body = (0.3 + 0.7 * dy / 2.1) * (1.0 - smoothstep(0.55, 1.0, e));
+                    let keel = 0.12 * (1.0 - smoothstep(0.0, 0.12, dx.abs()));
+                    let own = noise(Vec2::new(column, r), (COLUMNS, ROWS), seed + 5);
+                    found = (body + keel, own);
+                    break;
+                }
+            }
+            let h = found.0.min(1.0) * 0.88 + fine * 0.12;
+            (h, (0.32 + 0.8 * h) * (0.85 + 0.3 * found.1))
+        }
+        BarkStyle::Striped => {
+            let wobble = 0.22 * (fbm(uv, (2, 3), 3, seed) - 0.5);
+            // Dark stripes a third as wide as the light ones between them.
+            let band = smoothstep(
+                -0.25,
+                0.25,
+                (std::f32::consts::TAU * (uv.x * 5.0 + wobble)).sin() + 0.5,
+            );
+            let fibre = fbm(uv, (36, 3), 2, seed + 3);
+            (
+                band * 0.6 + fibre * 0.25 + fine * 0.15,
+                mix(0.38, 1.08, band) * (0.9 + 0.2 * fibre),
+            )
+        }
+        BarkStyle::Crystal => {
+            // Flat facets, each tilted its own way, with a groove where two meet.
+            let (edge, cell, offset) = facets(uv, (4, 6), seed);
+            let own = |k: u32| noise(cell, (4, 6), seed + 11 + k);
+            let tilt = Vec2::new(own(0) - 0.5, own(1) - 0.5);
+            let flat = (0.62 + 0.24 * (own(2) - 0.5) + offset.dot(tilt) * 0.6).clamp(0.45, 1.0);
+            let seam = smoothstep(0.0, 0.07, edge);
+            let h = (flat * seam).clamp(0.0, 1.0);
+            (h, (0.55 + 0.7 * own(3)) * (0.45 + 0.55 * seam))
+        }
+        BarkStyle::Spiral => {
+            let wobble = 0.12 * (fbm(uv, (3, 3), 2, seed) - 0.5);
+            let ridge =
+                0.5 + 0.5 * (std::f32::consts::TAU * (uv.x * 3.0 + uv.y * 2.0 + wobble)).cos();
+            let h = ridge.powf(1.4) * 0.85 + fine * 0.15;
+            (h, 0.38 + 0.82 * h)
+        }
     };
     // A touch of colour variation keeps large trunks from looking flat.
     let tint = fbm(uv, (3, 3), 2, seed + 91) - 0.5;
@@ -342,6 +521,54 @@ fn bark(style: BarkStyle, color: Rgb, seed: u32, uv: Vec2) -> Texel {
         alpha: 1.0,
         height,
     }
+}
+
+/// Cells of about equal size, `cells.0` × `cells.1` of them over the unit square, which
+/// tile: the distance from `uv` to the nearest wall between two cells (in cells), the
+/// cell `uv` is in, and where in it (from its seed point).
+fn facets(uv: Vec2, cells: (i32, i32), seed: u32) -> (f32, Vec2, Vec2) {
+    let p = Vec2::new(uv.x * cells.0 as f32, uv.y * cells.1 as f32);
+    let home = p.floor();
+    let point = |c: Vec2| {
+        c + Vec2::new(
+            0.15 + 0.7 * noise(c, cells, seed + 1),
+            0.15 + 0.7 * noise(c, cells, seed + 2),
+        )
+    };
+    let mut nearest = (f32::MAX, home, Vec2::ZERO);
+    for dy in -1..=1 {
+        for dx in -1..=1 {
+            let c = home + Vec2::new(dx as f32, dy as f32);
+            let to = point(c) - p;
+            if to.length_squared() < nearest.0 {
+                nearest = (to.length_squared(), c, to);
+            }
+        }
+    }
+    let (_, cell, to) = nearest;
+    let mut edge = f32::MAX;
+    for dy in -2..=2 {
+        for dx in -2..=2 {
+            let c = cell + Vec2::new(dx as f32, dy as f32);
+            if c == cell {
+                continue;
+            }
+            let other = point(c) - p;
+            let across = other - to;
+            edge = edge.min((to + other).dot(across.normalize_or_zero()) * 0.5);
+        }
+    }
+    (edge.max(0.0), cell, -to)
+}
+
+/// The cell walls of a membrane leaf with about `cells` cells along it: the distance
+/// to the nearest wall in leaf lengths, and a value of its own for the cell. `q` is
+/// the place on the leaf with equal scale on both axes.
+fn membrane(q: Vec2, cells: f32) -> (f32, f32) {
+    let n = cells.clamp(2.0, 64.0);
+    // Far more cells than a leaf has: the pattern never repeats on it.
+    let (edge, cell, _) = facets((q + Vec2::new(1.0, 0.0)) * n / 256.0, (256, 256), 61);
+    (edge / n, noise(cell, (256, 256), 67))
 }
 
 /// Signed distance-like measure (positive inside, in leaf lengths) and the distance to
@@ -505,18 +732,45 @@ fn spray_outline(shape: LeafShape, count: u32, p: Vec2) -> (f32, f32) {
     (best, vein.min(twig + 0.004))
 }
 
-fn leaf(shape: LeafShape, color: Rgb, accent: Rgb, spray: u32, uv: Vec2, texel: f32) -> Texel {
+/// The outline and veins of a leaf texture at `uv`, see [`leaf_outline`], and with
+/// `cells` the walls of its cells among the veins: the value of the cell is the third.
+fn leaf_lines(shape: LeafShape, spray: u32, cells: f32, uv: Vec2) -> (f32, f32, Option<f32>) {
     let p = Vec2::new(uv.x * 2.0 - 1.0, 1.0 - uv.y);
     let (d, vein) = if spray > 1 {
         spray_outline(shape, spray.min(9), p)
     } else {
         leaf_outline(shape, p)
     };
+    if cells <= 0.0 {
+        return (d, vein, None);
+    }
+    let aspect = leaf_card_aspect(shape, spray);
+    let (wall, own) = membrane(Vec2::new(p.x * aspect * 0.5, p.y), cells);
+    // A wall is a finer line than a vein.
+    (d, vein.min(wall * 2.2 + 0.001), Some(own))
+}
+
+fn leaf(
+    shape: LeafShape,
+    color: Rgb,
+    accent: Rgb,
+    spray: u32,
+    cells: f32,
+    uv: Vec2,
+    texel: f32,
+) -> Texel {
+    let (d, vein, cell) = leaf_lines(shape, spray, cells, uv);
     let alpha = smoothstep(-texel, texel, d);
     let vein_line = 1.0 - smoothstep(0.002, 0.012, vein);
     let mottle = fbm(uv, (9, 9), 3, 17);
     let edge = 1.0 - smoothstep(0.0, 0.07, d);
     let mut c = scale3(color, 0.82 + 0.36 * mottle);
+    if let Some(own) = cell {
+        // Every cell is a pane of its own: a little lighter or darker, some of them
+        // towards the accent.
+        c = mix3(c, accent, smoothstep(0.55, 1.0, own) * 0.35);
+        c = scale3(c, 0.88 + 0.24 * own);
+    }
     c = mix3(
         c,
         accent,
@@ -703,7 +957,12 @@ impl GlowPattern {
 ///
 /// It is drawn apart from [`render`] so that a plant without glow costs nothing and
 /// renders exactly what it did before glow existed.
-pub fn render_glow(spec: &TextureSpec, pattern: GlowPattern, size: u32) -> Option<Vec<u8>> {
+pub fn render_glow(
+    spec: &TextureSpec,
+    paint: &Paint,
+    pattern: GlowPattern,
+    size: u32,
+) -> Option<Vec<u8>> {
     if !pattern.has_map() {
         return None;
     }
@@ -713,18 +972,57 @@ pub fn render_glow(spec: &TextureSpec, pattern: GlowPattern, size: u32) -> Optio
     for y in 0..size {
         for x in 0..size {
             let uv = Vec2::new((x as f32 + 0.5) * inv, (y as f32 + 0.5) * inv);
-            let glow = glow_at(spec, pattern, uv, inv).clamp(0.0, 1.0);
+            let glow = glow_at(spec, paint.cells, pattern, uv, inv).clamp(0.0, 1.0);
             // Stored in sRGB, as glTF reads emission textures.
-            let encoded = if glow <= 0.003_130_8 {
-                glow * 12.92
-            } else {
-                1.055 * glow.powf(1.0 / 2.4) - 0.055
+            let encoded = |glow: f32| {
+                let glow = glow.clamp(0.0, 1.0);
+                let encoded = if glow <= 0.003_130_8 {
+                    glow * 12.92
+                } else {
+                    1.055 * glow.powf(1.0 / 2.4) - 0.055
+                };
+                (encoded * 255.0 + 0.5) as u8
             };
             let i = ((y * size + x) * 4) as usize;
-            out[i..i + 3].fill((encoded * 255.0 + 0.5) as u8);
+            match glass(spec, paint, pattern, uv, inv) {
+                // Light through the cells takes their colour; the veins stay white.
+                Some(cells) => {
+                    for (k, cell) in cells.into_iter().enumerate() {
+                        out[i + k] = encoded(glow.max(cell));
+                    }
+                }
+                None => out[i..i + 3].fill(encoded(glow)),
+            }
         }
     }
     Some(out)
+}
+
+/// The light that comes through the cells of a membrane leaf with lit veins: each cell in
+/// its own colour, some brighter than others, like stained glass. `None` for every other
+/// texture, whose glow has no colour of its own.
+fn glass(
+    spec: &TextureSpec,
+    paint: &Paint,
+    pattern: GlowPattern,
+    uv: Vec2,
+    texel: f32,
+) -> Option<Rgb> {
+    let TextureSpec::Leaf { shape, spray, .. } = *spec else {
+        return None;
+    };
+    if paint.cells <= 0.0 || !matches!(pattern, GlowPattern::Veins | GlowPattern::Cracks) {
+        return None;
+    }
+    let (d, _, own) = leaf_lines(shape, spray, paint.cells, uv);
+    let inside = smoothstep(-texel, texel, d);
+    // Deeper than the leaf's own colour, as glass is with light behind it.
+    let color = shade(spec, paint, uv, texel)
+        .color
+        .map(|c| c.max(0.0).powf(1.5));
+    let peak = color[0].max(color[1]).max(color[2]).max(0.02);
+    let light = inside * (0.1 + 0.3 * own.unwrap_or(0.5));
+    Some(scale3(color, light / peak))
 }
 
 /// Round dots of several sizes, about half of `cells` × `cells` of them; tiles.
@@ -748,7 +1046,7 @@ fn dots(uv: Vec2, cells: i32, seed: u32) -> f32 {
     best
 }
 
-fn glow_at(spec: &TextureSpec, pattern: GlowPattern, uv: Vec2, texel: f32) -> f32 {
+fn glow_at(spec: &TextureSpec, cells: f32, pattern: GlowPattern, uv: Vec2, texel: f32) -> f32 {
     use GlowPattern::*;
     match *spec {
         TextureSpec::Bark { style, color, seed } => match pattern {
@@ -761,17 +1059,17 @@ fn glow_at(spec: &TextureSpec, pattern: GlowPattern, uv: Vec2, texel: f32) -> f3
                     BarkStyle::Birch => (0.3, 0.7),
                     BarkStyle::Ringed => (0.2, 0.42),
                     BarkStyle::Scaly => (0.1, 0.4),
+                    BarkStyle::Scales => (0.12, 0.42),
+                    BarkStyle::Striped => (0.2, 0.45),
+                    BarkStyle::Crystal => (0.1, 0.4),
+                    BarkStyle::Spiral => (0.04, 0.2),
                 };
                 1.0 - smoothstep(low, high, bark(style, color, seed, uv).height)
             }
         },
         TextureSpec::Leaf { shape, spray, .. } => {
             let p = Vec2::new(uv.x * 2.0 - 1.0, 1.0 - uv.y);
-            let (d, vein) = if spray > 1 {
-                spray_outline(shape, spray.min(9), p)
-            } else {
-                leaf_outline(shape, p)
-            };
+            let (d, vein, _) = leaf_lines(shape, spray, cells, uv);
             let inside = smoothstep(-texel, texel, d);
             inside
                 * match pattern {

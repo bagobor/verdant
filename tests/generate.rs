@@ -1649,6 +1649,10 @@ impl Fnv {
             if !mesh.glow.is_empty() {
                 self.floats(&mesh.glow);
             }
+            // The same for a gradient along the plant.
+            if !mesh.tint.is_empty() {
+                self.floats(&mesh.tint);
+            }
             self.u32(mesh.indices.len() as u32);
             for i in &mesh.indices {
                 self.u32(*i);
@@ -1669,7 +1673,9 @@ fn fingerprint(spec: &PlantSpec) -> String {
     }
     let mut surface = Fnv::new();
     for part in &levels[0].1.parts {
-        let texture = verdant::texture::render(&part.material.texture, 64);
+        // A plain look paints nothing: the texture is the one `render` gives.
+        let paint = part.material.paint();
+        let texture = verdant::texture::render_with(&part.material.texture, &paint, 64);
         surface.bytes(part.name.as_bytes());
         surface.floats(&[part.material.roughness]);
         surface.u32(part.material.thin as u32);
@@ -1684,10 +1690,15 @@ fn fingerprint(spec: &PlantSpec) -> String {
             surface.floats(&glow.color);
             surface.floats(&[glow.strength, glow.reach]);
             if let Some(map) =
-                verdant::texture::render_glow(&part.material.texture, glow.pattern, 64)
+                verdant::texture::render_glow(&part.material.texture, &paint, glow.pattern, 64)
             {
                 surface.bytes(&map);
             }
+        }
+        // And only a part with a look of its own adds that.
+        let look = &part.material.look;
+        if !look.is_plain() {
+            surface.bytes(format!("{look:?}").as_bytes());
         }
     }
     format!("{:016x} {:016x} {:016x}", full.0, lower.0, surface.0)
@@ -1781,7 +1792,7 @@ fn glb_json(bytes: &[u8]) -> serde_json::Value {
 fn plants_glow_only_when_asked_to() {
     // No plant from before glow existed gives off light, in its meshes or materials.
     let glowing = glowing_presets();
-    assert_eq!(glowing.len(), 5, "{glowing:?}");
+    assert_eq!(glowing.len(), 7, "{glowing:?}");
     for kind in PlantKind::ALL {
         for preset in 0..kind.presets().len() {
             if glowing.iter().any(|&(k, i, _)| k == kind && i == preset) {
@@ -1885,11 +1896,10 @@ fn glb_carries_the_glow() {
         };
         let bytes = glb(&plant, &options).unwrap();
         let json = glb_json(&bytes);
-        assert_eq!(
-            json["extensionsUsed"],
-            serde_json::json!(["KHR_materials_emissive_strength", "MSFT_lod"]),
-            "{name}"
-        );
+        let used = json["extensionsUsed"].as_array().unwrap();
+        for extension in ["KHR_materials_emissive_strength", "MSFT_lod"] {
+            assert!(used.iter().any(|e| e == extension), "{name}: {extension}");
+        }
         assert_eq!(
             json["nodes"][0]["extras"]["verdant"]["glow"]["attribute"],
             "_GLOW"
@@ -1956,5 +1966,438 @@ fn glb_carries_the_glow() {
         } else {
             assert_eq!(json["extensionsUsed"], serde_json::json!(["MSFT_lod"]));
         }
+    }
+}
+
+/// The presets with a look of their own: a gradient, a sheen, a membrane or shaped leaves.
+fn styled_presets() -> Vec<(PlantKind, usize, &'static str)> {
+    let mut out = Vec::new();
+    for kind in PlantKind::ALL {
+        for (i, name) in kind.presets().iter().enumerate() {
+            if !kind.preset(i).look().is_plain() {
+                out.push((kind, i, *name));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn plants_look_as_they_did_unless_asked_to() {
+    use verdant::plant::{Along, Gradient, Look};
+    // No plant from before the look existed carries any of it.
+    let styled = styled_presets();
+    assert_eq!(styled.len(), 7, "{styled:?}");
+    for kind in PlantKind::ALL {
+        for preset in 0..kind.presets().len() {
+            if styled.iter().any(|&(k, i, _)| k == kind && i == preset) {
+                continue;
+            }
+            let mut spec = PlantSpec::preset(kind, preset, 7);
+            spec.detail = 0.5;
+            for part in &generate(&spec).parts {
+                assert!(
+                    part.mesh.tint.is_empty()
+                        && part.mesh.form.is_plain()
+                        && part.material.look.is_plain()
+                        && part.material.paint().is_plain(),
+                    "{} {preset}: {} has a look",
+                    kind.label(),
+                    part.name
+                );
+                if part.material.thin {
+                    assert_eq!(part.material.translucency(), Look::LEAF_TRANSLUCENCY);
+                }
+            }
+        }
+    }
+    // A parameter file written before the look existed has no `look` in it: it loads,
+    // and grows the plant it always did.
+    for kind in PlantKind::ALL {
+        let spec = PlantSpec::preset(kind, 0, 7);
+        let mut json: serde_json::Value = serde_json::from_str(&spec.to_json()).unwrap();
+        let params = json["params"].as_object_mut().unwrap();
+        let params = params.values_mut().next().unwrap().as_object_mut().unwrap();
+        assert!(params.remove("look").is_some(), "{}", kind.label());
+        let old = PlantSpec::from_json(&json.to_string()).unwrap();
+        assert_eq!(old, spec, "{}", kind.label());
+        assert!(same(&generate(&old), &generate(&spec)), "{}", kind.label());
+    }
+    // Colour, sheen and translucency change the surface, never the mesh.
+    let plain = PlantSpec::preset(PlantKind::Tree, 0, 7);
+    let mut painted = plain.clone();
+    let look = painted.params.look_mut();
+    look.leaves = Look {
+        gradient: Gradient {
+            amount: 0.8,
+            ..Gradient::default()
+        },
+        iridescence: 0.7,
+        translucency: 0.9,
+        cells: 8.0,
+        ..Look::default()
+    };
+    look.wood.gradient = Gradient {
+        amount: 0.6,
+        along: Along::Up,
+        ..Gradient::default()
+    };
+    let (plain, painted) = (generate(&plain), generate(&painted));
+    assert_eq!(plain.parts.len(), painted.parts.len());
+    for (a, b) in plain.parts.iter().zip(&painted.parts) {
+        assert!(
+            a.mesh.positions == b.mesh.positions
+                && a.mesh.normals == b.mesh.normals
+                && a.mesh.indices == b.mesh.indices
+                && a.mesh.wind == b.mesh.wind
+                && a.material.texture == b.material.texture,
+            "the look changed the mesh of the {}",
+            a.name
+        );
+    }
+    // The leaves' gradient and cells are painted into their texture; the wood's runs up
+    // the plant, vertex by vertex.
+    let leaves = painted.parts.iter().find(|p| p.name == "leaves").unwrap();
+    assert!(leaves.mesh.tint.is_empty() && !leaves.material.paint().is_plain());
+    assert_eq!(leaves.material.translucency(), 0.9);
+    let bark = painted.parts.iter().find(|p| p.name == "bark").unwrap();
+    assert!(bark.material.paint().is_plain());
+    assert_eq!(bark.mesh.tint.len(), bark.mesh.positions.len());
+    assert_eq!(
+        bark.material.translucency(),
+        0.0,
+        "wood lets no light through"
+    );
+}
+
+#[test]
+fn gradients_follow_the_plant_at_every_level() {
+    let mut by_vertex = 0;
+    for (kind, preset, name) in styled_presets() {
+        for seed in seeds() {
+            let spec = PlantSpec::preset(kind, preset, seed);
+            for (index, (_, level)) in generate_lods(&spec, lod_count()).iter().enumerate() {
+                for part in &level.parts {
+                    let (look, mesh) = (&part.material.look, &part.mesh);
+                    let what = format!("{name} / seed {seed} / level {index} / {}", part.name);
+                    let painted = part.material.paint().amount > 0.0;
+                    if !look.gradient.is_on() || painted || mesh.positions.is_empty() {
+                        assert!(mesh.tint.is_empty(), "{what}: tint values without need");
+                        continue;
+                    }
+                    by_vertex += 1;
+                    assert_eq!(mesh.tint.len(), mesh.positions.len(), "{what}");
+                    assert!(
+                        mesh.tint.iter().all(|t| (0.0..=1.0).contains(t)),
+                        "{what}: tint outside 0 to 1"
+                    );
+                    // It runs from the part's own colour most of the way to the other (a
+                    // trunk ends below the top of its crown).
+                    let most = mesh.tint.iter().copied().fold(0.0f32, f32::max);
+                    let least = mesh.tint.iter().copied().fold(1.0f32, f32::min);
+                    assert!(most > 0.7 && least < 0.3, "{what}: {least} to {most}");
+                }
+            }
+        }
+    }
+    assert!(by_vertex > 0, "no preset has a gradient along its wood");
+}
+
+#[test]
+fn large_leaves_stay_inside_the_tree_at_every_level() {
+    // The leaves left at a lower level grow to cover for the ones that went, up to
+    // threefold. A leaf a metre long at the top of a tree would then stand two metres
+    // above the full tree (the Glassleaf tree did, at its sixth level), so a tree's
+    // leaf is grown to a quarter of the tree's height at most.
+    let glassleaf = PlantKind::Tree
+        .presets()
+        .iter()
+        .position(|name| name.contains("Glassleaf"))
+        .unwrap();
+    let mut giant = PlantSpec::preset(PlantKind::Tree, 0, 7);
+    let PlantParams::Tree(p) = &mut giant.params else {
+        unreachable!()
+    };
+    p.leaf_size *= 6.0;
+    let mut specs = vec![("an oak with giant leaves", giant)];
+    for seed in 1..=12 {
+        let spec = PlantSpec::preset(PlantKind::Tree, glassleaf, seed);
+        specs.push(("Glassleaf tree", spec));
+    }
+    for (name, spec) in specs {
+        let lods = generate_lods(&spec, 6);
+        let full = lods[0].1.height;
+        for (index, (_, plant)) in lods.iter().enumerate() {
+            let leaves = plant.parts.iter().find(|p| p.name == "leaves").unwrap();
+            let (_, hi) = leaves.mesh.bounds().unwrap();
+            assert!(
+                hi.y <= full * 1.25,
+                "{name}, seed {}, level {index}: leaves reach {} m on a {full} m tree",
+                spec.seed,
+                hi.y
+            );
+        }
+    }
+}
+
+#[test]
+fn shaped_leaves_are_finer_and_stay_put() {
+    use verdant::{meshdata::LeafForm, plant::Look};
+    let flat = PlantSpec::preset(PlantKind::Tree, 0, 7);
+    let mut shaped = flat.clone();
+    shaped.params.look_mut().leaves = Look {
+        form: LeafForm {
+            twist: 0.8,
+            roll: 1.2,
+            wave: 0.2,
+            waves: 2.0,
+            columns: 6,
+        },
+        ..Look::default()
+    };
+    let (flat, shaped) = (generate(&flat), generate(&shaped));
+    let (a, b) = (part(&flat, "leaves"), part(&shaped, "leaves"));
+    assert!(
+        b.positions.len() > a.positions.len() * 2,
+        "{} against {} vertices",
+        b.positions.len(),
+        a.positions.len()
+    );
+    // The same leaves at the same places: only their shape differs.
+    assert_eq!(a.anchors().len(), b.anchors().len());
+    assert_eq!(
+        part(&flat, "bark").positions,
+        part(&shaped, "bark").positions
+    );
+    for strength in [0.0, 1.0, 2.5] {
+        let loose = floating_parts(&shaped, strength, 3.0);
+        assert!(loose.is_empty(), "wind {strength}: {loose:?}");
+    }
+    // A leaf a metre wide is not a flat card any more.
+    let glass = generate(&PlantSpec::preset(PlantKind::Tree, 7, 7));
+    let leaves = part(&glass, "leaves");
+    assert!(leaves.form.columns >= 6 && leaves.form.wave > 0.0);
+}
+
+#[test]
+fn glb_carries_the_look() {
+    let mut seen = (0, 0, 0);
+    for (kind, preset, name) in styled_presets() {
+        let plant = generate(&PlantSpec::preset(kind, preset, 3));
+        let options = ExportOptions {
+            texture_size: 64,
+            lods: 2,
+            ..ExportOptions::default()
+        };
+        let bytes = glb(&plant, &options).unwrap();
+        let json = glb_json(&bytes);
+        let used = json["extensionsUsed"].as_array().unwrap();
+        let uses = |extension: &str| used.iter().any(|e| e == extension);
+        let (doc, _, _) = gltf::import_slice(&bytes).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let mesh = doc.meshes().next().unwrap();
+        for (part, primitive) in plant.parts.iter().zip(mesh.primitives()) {
+            let look = &part.material.look;
+            let what = format!("{name} / {}", part.name);
+            let written = &json["materials"][primitive.material().index().unwrap()];
+            let film = &written["extensions"]["KHR_materials_iridescence"];
+            if look.iridescence > 0.0 {
+                seen.0 += 1;
+                assert!(uses("KHR_materials_iridescence"), "{what}");
+                assert_eq!(
+                    film["iridescenceFactor"].as_f64().unwrap() as f32,
+                    look.iridescence,
+                    "{what}"
+                );
+                assert_eq!(
+                    film["iridescenceThicknessMaximum"].as_f64().unwrap() as f32,
+                    look.film,
+                    "{what}"
+                );
+            } else {
+                assert!(film.is_null(), "{what}");
+            }
+            let through = &written["extensions"]["KHR_materials_diffuse_transmission"];
+            if part.material.thin && look.translucency != verdant::plant::Look::LEAF_TRANSLUCENCY {
+                seen.1 += 1;
+                assert!(uses("KHR_materials_diffuse_transmission"), "{what}");
+                assert_eq!(
+                    through["diffuseTransmissionFactor"].as_f64().unwrap() as f32,
+                    look.translucency,
+                    "{what}"
+                );
+            } else {
+                assert!(through.is_null(), "{what}");
+            }
+            let values = primitive
+                .attributes()
+                .find(|(semantic, _)| matches!(semantic, gltf::Semantic::Extras(n) if n == "TINT"))
+                .map(|(_, accessor)| accessor);
+            let tint = &written["extras"]["verdant"]["tint"];
+            match values {
+                Some(accessor) => {
+                    seen.2 += 1;
+                    assert_eq!(accessor.count(), part.mesh.positions.len(), "{what}");
+                    assert_eq!(accessor.dimensions(), gltf::accessor::Dimensions::Scalar);
+                    assert_eq!(tint["attribute"], "_TINT", "{what}");
+                    assert_eq!(
+                        tint["amount"].as_f64().unwrap() as f32,
+                        look.gradient.amount,
+                        "{what}"
+                    );
+                }
+                None => {
+                    assert!(part.mesh.tint.is_empty(), "{what}: _TINT is missing");
+                    assert!(tint.is_null(), "{what}");
+                }
+            }
+        }
+    }
+    assert!(
+        seen.0 > 0 && seen.1 > 0 && seen.2 > 0,
+        "sheen, translucency, tint: {seen:?}"
+    );
+    // A plant without a look is written without any of it.
+    let plant = generate(&PlantSpec::preset(PlantKind::Tree, 0, 3));
+    let options = ExportOptions {
+        texture_size: 64,
+        lods: 1,
+        ..ExportOptions::default()
+    };
+    let json = glb_json(&glb(&plant, &options).unwrap());
+    assert!(json["extensionsUsed"].is_null());
+    assert!(json["nodes"][0]["extras"]["verdant"]["tint_attribute"].is_null());
+    // (The parameters stored with the model name every setting, used or not.)
+    let text = format!("{} {}", json["materials"], json["meshes"]);
+    for word in ["iridescence", "diffuse_transmission", "_TINT", "tint"] {
+        assert!(!text.contains(word), "a plain oak has '{word}' in its file");
+    }
+}
+
+#[test]
+fn every_skin_has_relief_and_cracks_to_light() {
+    use verdant::texture::{
+        BarkStyle, GlowPattern, LeafShape, Paint, TextureSpec, render_glow, render_with,
+    };
+    let lit = |map: &[u8]| {
+        map.chunks_exact(4).filter(|p| p[0] > 128).count() as f32 / (map.len() / 4) as f32
+    };
+    for style in BarkStyle::ALL {
+        let spec = TextureSpec::Bark {
+            style,
+            color: [0.4, 0.3, 0.25],
+            seed: 5,
+        };
+        let texture = render_with(&spec, &Paint::default(), 64);
+        let (least, most) = texture
+            .rgba
+            .chunks_exact(4)
+            .map(|p| p[0] as u32 + p[1] as u32 + p[2] as u32)
+            .fold((u32::MAX, 0), |(a, b), v| (a.min(v), b.max(v)));
+        assert!(most > least + 30, "{}: flat colour", style.label());
+        let cracks = render_glow(&spec, &Paint::default(), GlowPattern::Cracks, 128).unwrap();
+        let share = lit(&cracks);
+        assert!(
+            (0.05..=0.4).contains(&share),
+            "{}: {:.0}% of the skin is lit",
+            style.label(),
+            share * 100.0
+        );
+    }
+    // A membrane leaf has walls between its veins, and light comes through its cells in
+    // their own colour.
+    let leaf = TextureSpec::Leaf {
+        shape: LeafShape::Round,
+        color: [0.05, 0.3, 0.34],
+        accent: [0.1, 0.55, 0.4],
+        spray: 1,
+    };
+    let membrane = Paint {
+        cells: 9.0,
+        tint: [0.9, 0.25, 0.7],
+        amount: 0.85,
+        ..Paint::default()
+    };
+    let plain = render_glow(&leaf, &Paint::default(), GlowPattern::Veins, 128).unwrap();
+    let glass = render_glow(&leaf, &membrane, GlowPattern::Veins, 128).unwrap();
+    assert!(lit(&glass) > lit(&plain) * 1.3, "cells add no walls");
+    assert!(plain.chunks_exact(4).all(|p| p[0] == p[1] && p[1] == p[2]));
+    assert!(glass.chunks_exact(4).any(|p| p[0].abs_diff(p[1]) > 20));
+    assert_ne!(
+        render_with(&leaf, &membrane, 64).rgba,
+        render_with(&leaf, &Paint::default(), 64).rgba
+    );
+}
+
+/// Writes textures as pictures, to look at one without the viewer. Not run by default:
+/// `SWATCHES=/some/folder cargo test --release -- --ignored swatches`
+/// writes every bark style with its glowing cracks beside it, and leaves with cells
+/// and a gradient.
+#[test]
+#[ignore]
+fn swatches() {
+    use verdant::texture::{
+        BarkStyle, GlowPattern, LeafShape, Paint, TextureSpec, render_glow, render_with,
+    };
+    let folder = std::path::PathBuf::from(std::env::var("SWATCHES").expect("SWATCHES"));
+    std::fs::create_dir_all(&folder).unwrap();
+    let size = 256u32;
+    let save = |name: &str, spec: &TextureSpec, paint: &Paint, pattern: GlowPattern| {
+        let texture = render_with(spec, paint, size);
+        let glow = render_glow(spec, paint, pattern, size).unwrap();
+        let lit = glow
+            .chunks_exact(4)
+            .map(|p| p[0] as f32 / 255.0)
+            .sum::<f32>()
+            / (size * size) as f32;
+        println!("{name}: {:.0}% lit", lit * 100.0);
+        let mut wide = vec![0u8; (size * 3 * size * 4) as usize];
+        for y in 0..size as usize {
+            for (k, source) in [&texture.rgba, &texture.normal, &glow].iter().enumerate() {
+                let row = y * size as usize * 4;
+                let to = (y * size as usize * 3 + k * size as usize) * 4;
+                wide[to..to + size as usize * 4]
+                    .copy_from_slice(&source[row..row + size as usize * 4]);
+            }
+        }
+        image::save_buffer(
+            folder.join(format!("{name}.png")),
+            &wide,
+            size * 3,
+            size,
+            image::ExtendedColorType::Rgba8,
+        )
+        .unwrap();
+    };
+    for style in BarkStyle::ALL {
+        let spec = TextureSpec::Bark {
+            style,
+            color: [0.42, 0.33, 0.25],
+            seed: 3,
+        };
+        save(
+            &format!("bark-{}", style.label().to_lowercase().replace(' ', "-")),
+            &spec,
+            &Paint::default(),
+            GlowPattern::Cracks,
+        );
+    }
+    for (name, shape, cells) in [
+        ("leaf-ovate-cells", LeafShape::Ovate, 9.0),
+        ("leaf-round-cells", LeafShape::Round, 14.0),
+        ("leaf-ovate-plain", LeafShape::Ovate, 0.0),
+    ] {
+        let spec = TextureSpec::Leaf {
+            shape,
+            color: [0.1, 0.45, 0.5],
+            accent: [0.3, 0.75, 0.7],
+            spray: 1,
+        };
+        let paint = Paint {
+            tint: [0.85, 0.2, 0.65],
+            amount: 0.9,
+            reach: 0.7,
+            cells,
+        };
+        save(name, &spec, &paint, GlowPattern::Veins);
     }
 }

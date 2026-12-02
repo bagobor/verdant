@@ -22,13 +22,13 @@ use bevy_egui::{
 use verdant::{
     export::{ExportOptions, write_glb},
     plant::{
-        ConiferParams, FernParams, FlowerParams, GlowGroup, GlowPlace, GrassFlower, GrassParams,
-        Lod, Mass, PalmParams, Phyllotaxis, Plant, PlantGlow, PlantKind, PlantParams, PlantSpec,
-        SeedHead, Wood, WoodyParams, generate,
+        Along, ConiferParams, FernParams, FlowerParams, GlowGroup, GlowPlace, GrassFlower,
+        GrassParams, Lod, Mass, PalmParams, Phyllotaxis, Plant, PlantGlow, PlantKind, PlantLook,
+        PlantParams, PlantSpec, SeedHead, Wood, WoodyParams, generate,
     },
     render,
     rng::Rng,
-    texture::{self, BarkStyle, GlowPattern, LeafShape, Rgb, TextureSpec},
+    texture::{self, BarkStyle, GlowPattern, LeafShape, Paint, Rgb, TextureSpec},
     wind::{GlowView, PlantMaterial, Wind, WindExtension, WindPlugin},
 };
 
@@ -490,31 +490,37 @@ struct Orbit {
 /// Images already rendered, so that moving a shape slider doesn't redraw the textures.
 #[derive(Resource, Default)]
 struct TextureCache {
-    surfaces: Vec<(TextureSpec, u32, Handle<Image>, Handle<Image>)>,
-    glows: Vec<(TextureSpec, GlowPattern, u32, Handle<Image>)>,
+    surfaces: Vec<(TextureSpec, Paint, u32, Handle<Image>, Handle<Image>)>,
+    glows: Vec<(TextureSpec, Paint, GlowPattern, u32, Handle<Image>)>,
 }
 
 impl TextureCache {
     fn get(
         &mut self,
         spec: &TextureSpec,
+        paint: &Paint,
         size: u32,
         images: &mut Assets<Image>,
     ) -> (Handle<Image>, Handle<Image>) {
-        if let Some((_, _, color, normal)) = self
+        if let Some((.., color, normal)) = self
             .surfaces
             .iter()
-            .find(|(s, z, ..)| s == spec && *z == size)
+            .find(|(s, p, z, ..)| s == spec && p == paint && *z == size)
         {
             return (color.clone(), normal.clone());
         }
-        let (color, normal) = render::images(&texture::render(spec, size));
+        let (color, normal) = render::images(&texture::render_with(spec, paint, size));
         let handles = (images.add(color), images.add(normal));
         if self.surfaces.len() >= 48 {
             self.surfaces.remove(0);
         }
-        self.surfaces
-            .push((spec.clone(), size, handles.0.clone(), handles.1.clone()));
+        self.surfaces.push((
+            spec.clone(),
+            *paint,
+            size,
+            handles.0.clone(),
+            handles.1.clone(),
+        ));
         handles
     }
 
@@ -522,6 +528,7 @@ impl TextureCache {
     fn glow(
         &mut self,
         spec: &TextureSpec,
+        paint: &Paint,
         pattern: GlowPattern,
         size: u32,
         images: &mut Assets<Image>,
@@ -529,18 +536,18 @@ impl TextureCache {
         if let Some((.., image)) = self
             .glows
             .iter()
-            .find(|(s, p, z, _)| s == spec && *p == pattern && *z == size)
+            .find(|(s, c, p, z, _)| s == spec && c == paint && *p == pattern && *z == size)
         {
             return Some(image.clone());
         }
-        let rgba = texture::render_glow(spec, pattern, size)?;
+        let rgba = texture::render_glow(spec, paint, pattern, size)?;
         let tiles = spec.tiles();
         let image = images.add(render::glow_image(&rgba, size, tiles));
         if self.glows.len() >= 48 {
             self.glows.remove(0);
         }
         self.glows
-            .push((spec.clone(), pattern, size, image.clone()));
+            .push((spec.clone(), *paint, pattern, size, image.clone()));
         Some(image)
     }
 }
@@ -885,12 +892,18 @@ fn regenerate(
                 ));
             }
         } else {
-            let (color, normal) =
-                cache.get(&part.material.texture, viewer.texture_size, &mut images);
+            let paint = part.material.paint();
+            let (color, normal) = cache.get(
+                &part.material.texture,
+                &paint,
+                viewer.texture_size,
+                &mut images,
+            );
             let glow = part.material.glow;
             let glow_map = glow.is_on().then(|| {
                 cache.glow(
                     &part.material.texture,
+                    &paint,
                     glow.pattern,
                     viewer.texture_size,
                     &mut images,
@@ -899,7 +912,8 @@ fn regenerate(
             let material = plant_materials.add(PlantMaterial {
                 base: render::standard_material(&part.material, color, normal, glow_map.flatten()),
                 extension: WindExtension::new(plant.wind, plant.height)
-                    .with_pulse(viewer.spec.params.glow().pulse),
+                    .with_pulse(viewer.spec.params.glow().pulse)
+                    .with_look(&part.material),
             });
             for transform in &transforms {
                 commands.spawn((
@@ -1423,6 +1437,51 @@ fn glow_controls(e: &mut Editor, glow: &mut PlantGlow, groups: &[GlowGroup]) {
     });
 }
 
+/// Colour gradients, sheen, translucency and leaf shaping of each group of parts; only
+/// the groups the plant has are shown.
+fn look_controls(e: &mut Editor, look: &mut PlantLook, groups: &[GlowGroup]) {
+    e.section("Look", |e| {
+        for group in groups {
+            let part = look.group_mut(*group);
+            let thin = matches!(group, GlowGroup::Leaves | GlowGroup::Flowers);
+            e.ui.label(group.label());
+            e.scope(group.label(), |e| {
+                e.ui.indent("look", |ui| {
+                    let mut e = Editor { ui, changed: false };
+                    e.f("gradient", &mut part.gradient.amount, 0.0..=1.0);
+                    if part.gradient.is_on() {
+                        e.color("towards", &mut part.gradient.color);
+                        e.pick("runs", &mut part.gradient.along, &Along::ALL, Along::label);
+                        e.f("reach", &mut part.gradient.reach, 0.05..=1.0);
+                    }
+                    e.f("iridescence", &mut part.iridescence, 0.0..=1.0);
+                    if part.iridescence > 0.0 {
+                        e.f("film, nm", &mut part.film, 150.0..=700.0);
+                    }
+                    if thin {
+                        e.f("light through", &mut part.translucency, 0.0..=1.0);
+                        if *group == GlowGroup::Leaves {
+                            e.f("cells between veins", &mut part.cells, 0.0..=24.0);
+                        }
+                        e.f("twist", &mut part.form.twist, -3.0..=3.0);
+                        e.f("rolled tip", &mut part.form.roll, -4.0..=4.0);
+                        e.f("wavy edge", &mut part.form.wave, 0.0..=0.6);
+                        if part.form.wave != 0.0 {
+                            e.f("waves", &mut part.form.waves, 0.0..=5.0);
+                        }
+                        if !part.form.is_plain() {
+                            e.u("columns (0: as needed)", &mut part.form.columns, 0..=16);
+                        }
+                    }
+                    e.changed
+                })
+                .inner
+                .then(|| e.changed = true);
+            });
+        }
+    });
+}
+
 fn ui(
     mut contexts: EguiContexts,
     mut viewer: ResMut<Viewer>,
@@ -1551,6 +1610,7 @@ fn controls(
         PlantParams::Palm(p) => palm_controls(&mut editor, p),
         PlantParams::Fern(p) => fern_controls(&mut editor, p),
     }
+    look_controls(&mut editor, viewer.spec.params.look_mut(), &groups);
     glow_controls(&mut editor, viewer.spec.params.glow_mut(), &groups);
     viewer.dirty |= editor.changed;
 

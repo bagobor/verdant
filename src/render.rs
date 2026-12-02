@@ -23,12 +23,18 @@ pub const ATTRIBUTE_LIMB_ACROSS: MeshVertexAttribute =
 
 /// A Bevy mesh with the wind weights in the colour attribute, the limb matrix in two
 /// attributes of its own, how much each vertex glows in the x of the second texture
-/// coordinate, and tangents for normal maps.
+/// coordinate and how far it has turned to the gradient colour in its y, and tangents
+/// for normal maps.
 pub fn mesh(data: &MeshData) -> Mesh {
     // Always there, so that one shader serves every plant: the vertex shader writes the
     // pulse into it.
     let glow: Vec<[f32; 2]> = (0..data.positions.len())
-        .map(|i| [data.glow.get(i).copied().unwrap_or(1.0), 0.0])
+        .map(|i| {
+            [
+                data.glow.get(i).copied().unwrap_or(1.0),
+                data.tint.get(i).copied().unwrap_or(0.0),
+            ]
+        })
         .collect();
     let mut mesh = Mesh::new(
         PrimitiveTopology::TriangleList,
@@ -136,7 +142,7 @@ pub fn standard_material(
         // normals of a crown so that it shades as one volume.
         cull_mode: if spec.thin { None } else { Some(Face::Back) },
         double_sided: false,
-        diffuse_transmission: if spec.thin { 0.3 } else { 0.0 },
+        diffuse_transmission: spec.translucency(),
         ..default()
     }
 }

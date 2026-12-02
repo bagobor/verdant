@@ -18,6 +18,7 @@ Run everything from the repository root; shaders load from `assets/`.
 | More seeds, more levels | `VERDANT_SEEDS=1-100 VERDANT_LODS=6 cargo test --release` (see below) |
 | Look at one failing plant | `PROBE="conifer 2 10 1.0 3 2.5 1.7" cargo test --release -- --ignored probe --nocapture` |
 | Accept changed plants | `VERDANT_BLESS=1 cargo test --release -- presets_are` (see below) |
+| See every texture | `SWATCHES=/some/folder cargo test --release -- --ignored swatches --nocapture` |
 | Format | `cargo fmt` |
 
 - Running `target/release/verdant` directly shows no plants unless
@@ -93,12 +94,17 @@ default camera unless flags say otherwise.
 | `glow-orchid` | `--kind flower --preset neon --scene blacklight --zoom 1.3 --look 0.55` |
 | `glow-bush`, `glow-grass` | `--kind bush --preset lantern --scene night`, `--kind grass --preset glow --patch --scene night` |
 | `glow-fern-day`, `-dusk`, `-night` | `--kind fern --preset ember --zoom 2 --look 0.3` with `--scene day`, `dusk`, `night` |
+| `look-glassleaf-tree`, `look-glassleaf`, `look-glassleaf-night` | `--kind tree --preset glassleaf`; with `--zoom 2.6 --look 0.72`; with that and `--scene night` |
+| `look-palm`, `look-fern`, `look-lily` | `--kind palm --preset sunset --zoom 1.6 --look 0.7`, `--kind fern --preset flame --zoom 2 --look 0.3`, `--kind flower --preset opal --zoom 2.4 --look 0.8` |
+| `look-scarab`, `look-grass`, `look-spruce` | `--kind bush --preset scarab --zoom 2.4 --look 0.6`, `--kind grass --preset aurora --zoom 2.2 --look 0.4`, `--kind conifer --preset crystal --zoom 3 --look 0.12` |
+| `skins` | the `swatches` test: `bark-smooth`, `-scales`, `-striped`, `-crystal`, `-spiral-ridges` side by side, each 256 pixels high |
 
 - The first eight and the first four glow pictures stay at 1600×900. The wood, bark,
-  grass, light, posture and glow fern pictures are shrunk to 800×450.
+  grass, light, posture, glow fern and look pictures are shrunk to 800×450.
 - `--preset` takes the first preset whose name contains the word: `willow`, `berry`,
   `fern` and `grass` are the old presets, the glowing ones are `moon`, `lantern`,
-  `ember`, `glow` and `neon`.
+  `ember`, `glow` and `neon`, the ones with a look `glassleaf`, `flame`, `opal`,
+  `scarab`, `aurora`, `crystal` and `sunset`.
 - `tree-lods` is the middle 520 pixels of each of its four renders side by side, shrunk
   to 1040×450.
 - Stitching needs an image library. `/usr/bin/python3` has Pillow on this machine; the
@@ -262,8 +268,9 @@ four groups of parts and one `Pulse`. Nothing in the generators knows about it.
   height percentiles again.
 - In the viewer the per-vertex glow rides in `UV_1.x` (1 when a mesh has none). The
   vertex shader multiplies it by `glow_now` (viewer gain × pulse) and the fragment
-  shader (`plant_fragment.wesl`) scales the emission by it. So `uv_b` is taken: do not
-  use a second UV set for anything else.
+  shader (`plant_fragment.wesl`) scales the emission by it. `UV_1.y` is the gradient
+  along the plant (see Look). So `uv_b` is taken: do not use a second UV set for
+  anything else.
 - Emission is not scaled by the camera's exposure here, so scenes change the lights,
   never the exposure, and a glow strength means the same in every scene.
 - With `Hdr` on the camera the clear colour is tone-mapped like everything else. The
@@ -277,6 +284,64 @@ four groups of parts and one `Pulse`. Nothing in the generators knows about it.
   the colour texture, `_GLOW` only on primitives whose glow is not even.
   `extensionsUsed` is built as a list; a plant without glow gets exactly the JSON it
   got before.
+
+## Look
+
+`PlantLook` sits beside `PlantGlow` on every parameter struct: a `Look` for each of the
+same four groups (gradient, iridescence, film, translucency, cells, leaf form). Like
+glow it is handed out in `grow()` by part name, and the generators know only one thing
+of it: `Builder::part()` sets `MeshData.form`, which `leaf()` reads.
+
+- **Plain takes the old path.** A default `Look` and a plain `LeafForm` must run the
+  code that ran before, not new code that happens to give the same numbers: that is
+  what keeps the hashes. `leaf()` branches to `sheet()` only when the form is not
+  plain; `texture::render` calls `render_with` with an empty `Paint`; the export writes
+  an extension only when its value differs from the default.
+- **Two homes for a gradient.** `Along::Each` on anything but bark is painted into the
+  texture (`texture::Paint`, from `Look::paint`), because each leaf has its own UVs
+  from base to tip. Everything else is one value per vertex (`MeshData.tint`, from
+  `Look::tint`), read off the finished vertices as the glow is. Never both: `tint` is
+  empty when the texture carries the gradient. Bark with `Each` goes by how far the
+  wood swings.
+- **`Tips` is per plant.** On the Crystal spruce it whitened only the ends of the
+  lowest branches. "Every sprig pale at its end" is `Each`.
+- **`Paint` is derived, not stored.** Parameter files hold `look`; the texture spec is
+  unchanged by it, which the look test checks. A texture cache keyed by the spec alone
+  would be wrong: key it by spec and paint.
+- **Shaped leaves keep their anchors.** `sheet()` moves the surface of a leaf, never
+  its foot, and gives every vertex the wind of its leaf, so twist, roll and waves
+  cannot pull a leaf off (`shaped_leaves_are_finer_and_stay_put`). It draws no random
+  numbers. `LeafForm::segments` raises the count along the leaf for a roll, a twist or
+  waves; `columns` 0 means as few strips as the shape needs.
+- **Thin film.** `film()` in `wind.wesl` is two-beam interference at ior 1.3 (the same
+  ior the export writes), three wavelengths. Thickness was chosen by rendering one
+  bush at 200, 260, 400 and 560 nm: 200 is blue, 260 teal with gold, 400 brown and
+  orange on dark green (muddy), 560 green and magenta. On a pale base 400 is pastel
+  pink and blue. Dark base colours make every film look dirty; brighten the base
+  first. The fragment shader lays the film's hue over the base colour, most of it at
+  grazing angles, and tints highlights; both faces of a leaf shine.
+- **Stained glass.** A glow map is grey, except for a leaf with cells and a `Veins` or
+  `Cracks` glow: `texture::glass` lights each cell in its own colour, deepened
+  (`powf(1.5)`), under white veins. Without it the night render of the Glassleaf tree
+  was a net of cyan lines with black between them and the gradient was lost.
+- **Large leaves and levels of detail.** The leaves a lower level keeps grow up to
+  threefold to cover for the rest. The Glassleaf tree's leaves are about a metre long,
+  and at the sixth level one stood 2 m above the full tree (seed 6, found by the wide
+  check, not by the default four levels). A tree's leaf is now grown to a quarter of
+  the full tree's height at most (`LONGEST_LEAF`, `Thinning::longest`). Two limits
+  that were tried changed old plants and were dropped: the same cap on bushes (every
+  bush's lower levels changed: their leaves are a large share of their height), and a
+  cap on the added length (the Rose bush changed, and a bent leaf can still rise by
+  its whole length). Bushes have no cap.
+- **New bark styles** need what the old ones have: relief in the normal map and 5–40%
+  of the surface as cracks for the glow (`every_skin_has_relief_and_cracks_to_light`).
+- **Export.** `KHR_materials_iridescence` with minimum and maximum thickness both set
+  to `film` (without a thickness texture a viewer takes the maximum).
+  `KHR_materials_diffuse_transmission` only for a thin part whose translucency is not
+  `Look::LEAF_TRANSLUCENCY` (0.3). `_TINT` only on primitives with a per-vertex
+  gradient, with colour and amount in the material's `extras.verdant.tint`. A plant's
+  stored parameters name every look setting, so a test that searches the whole file
+  for "iridescence" finds it in a plain oak: search `materials` and `meshes`.
 
 ## Shaders
 
@@ -350,6 +415,18 @@ four groups of parts and one `Pulse`. Nothing in the generators knows about it.
   and 23, and two exports opened in Blender 5.2 run without a window (emission, strength,
   map and `_GLOW` all arrive). Not checked: the pulse in motion (screenshots are one
   moment), the glow controls in the panel, and a glowing file in Babylon.js.
+- **Look checks that were made:** day screenshots of the seven presets with a look,
+  night ones of the Glassleaf tree, the float, level and mesh tests over them at seeds
+  1 to 25 and six levels, and three exports (Opal lily, Sunset palm, Glassleaf tree)
+  opened in Blender 5.2 run without a window: thin film thickness and ior, `_TINT` and
+  the material extras arrive; diffuse transmission is ignored by its importer, and the
+  gradient along the plant is not drawn without a shader that reads `_TINT`. Not
+  checked: any other glTF viewer, shaped leaves in moving wind beyond the float test,
+  and the Look section of the panel.
+- **Iridescence is not the extension's.** The viewer shifts the surface colour; the
+  glTF extension tints reflections. A file looks tamer elsewhere than in Verdant.
+- **Scales and the smooth skin have no preset.** Both are reachable from the bark type
+  list only and were seen as swatches, not on a plant.
 - **Never checked:** the viewer panel by clicking.
 
 ## Commits

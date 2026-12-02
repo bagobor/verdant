@@ -1,6 +1,8 @@
 // Fragment shader of the plant material: Bevy's standard one, with the glow of the
 // material scaled by what the vertex shader passed on (how much of it this place on
-// the plant gives off, times the pulse). Forward pass only; glow casts no shadow.
+// the plant gives off, times the pulse), the colour turned to the plant's gradient by
+// how far along it the vertex is, and the sheen of a thin film for iridescent parts.
+// Forward pass only; glow casts no shadow.
 
 import bevy_pbr::render::{
     forward_io::{VertexOutput, FragmentOutput},
@@ -8,6 +10,7 @@ import bevy_pbr::render::{
     pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing},
     pbr_types::STANDARD_MATERIAL_FLAGS_UNLIT_BIT,
 };
+import super::wind::{gradient, sheen, film, lightness};
 
 @fragment
 fn fragment(
@@ -27,6 +30,32 @@ fn fragment(
         pbr_input.material.emissive.rgb * in.uv_b.x,
         pbr_input.material.emissive.a
     );
+@if(VERTEX_UVS_B)
+    pbr_input.material.base_color = vec4<f32>(
+        gradient(pbr_input.material.base_color.rgb, in.uv_b.y),
+        pbr_input.material.base_color.a
+    );
+
+    let strength = sheen();
+    if strength > 0.0 {
+        // Both faces of a leaf shine: the film is the same seen from behind.
+        let facing = abs(dot(pbr_input.N, pbr_input.V));
+        let colour = film(facing);
+        let base = pbr_input.material.base_color.rgb;
+        // The film's hue at the brightness of what is under it, most of it where the
+        // surface turns away from the eye; and highlights in the film's colour.
+        let shifted = colour * (lightness(base) / max(lightness(colour), 0.08));
+        let share = strength * (0.4 + 0.6 * pow(1.0 - facing, 2.0));
+        pbr_input.material.base_color = vec4<f32>(
+            mix(base, shifted, share),
+            pbr_input.material.base_color.a
+        );
+        pbr_input.material.reflectance = mix(
+            pbr_input.material.reflectance,
+            colour,
+            strength
+        );
+    }
 
     var out: FragmentOutput;
     if (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u {

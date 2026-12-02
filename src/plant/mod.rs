@@ -7,9 +7,9 @@ use bevy::math::Vec3;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    meshdata::{Anchor, MeshData, Thinning, TubePoint},
+    meshdata::{Anchor, LeafForm, MeshData, Thinning, TubePoint},
     rng::Rng,
-    texture::{BarkStyle, GlowPattern, LeafShape, Rgb, TextureSpec},
+    texture::{BarkStyle, GlowPattern, LeafShape, Paint, Rgb, TextureSpec},
 };
 
 mod conifer;
@@ -86,6 +86,7 @@ impl PlantKind {
                 "Clover lawn",
                 "Bluebell grass",
                 "Glow grass",
+                "Aurora grass",
             ],
             PlantKind::Flower => &[
                 "Daisy",
@@ -94,6 +95,7 @@ impl PlantKind {
                 "Sunflower",
                 "Bluebell cluster",
                 "Neon orchid",
+                "Opal lily",
             ],
             PlantKind::Bush => &[
                 "Round shrub",
@@ -102,6 +104,7 @@ impl PlantKind {
                 "Rose bush",
                 "Bare thicket",
                 "Lantern-berry bush",
+                "Scarab bush",
             ],
             PlantKind::Tree => &[
                 "Oak",
@@ -111,10 +114,11 @@ impl PlantKind {
                 "Maple (autumn)",
                 "Willow",
                 "Moon willow",
+                "Glassleaf tree",
             ],
-            PlantKind::Conifer => &["Spruce", "Pine", "Cypress"],
-            PlantKind::Palm => &["Coconut palm", "Date palm", "Young palm"],
-            PlantKind::Fern => &["Forest fern", "Bracken", "Ember fern"],
+            PlantKind::Conifer => &["Spruce", "Pine", "Cypress", "Crystal spruce"],
+            PlantKind::Palm => &["Coconut palm", "Date palm", "Young palm", "Sunset palm"],
+            PlantKind::Fern => &["Forest fern", "Bracken", "Ember fern", "Flame fern"],
         }
     }
 
@@ -177,6 +181,29 @@ impl PlantParams {
             PlantParams::Conifer(p) => &mut p.glow,
             PlantParams::Palm(p) => &mut p.glow,
             PlantParams::Fern(p) => &mut p.glow,
+        }
+    }
+
+    /// Colour gradients, iridescence, translucency and leaf shaping.
+    pub fn look(&self) -> &PlantLook {
+        match self {
+            PlantParams::Grass(p) => &p.look,
+            PlantParams::Flower(p) => &p.look,
+            PlantParams::Bush(p) | PlantParams::Tree(p) => &p.look,
+            PlantParams::Conifer(p) => &p.look,
+            PlantParams::Palm(p) => &p.look,
+            PlantParams::Fern(p) => &p.look,
+        }
+    }
+
+    pub fn look_mut(&mut self) -> &mut PlantLook {
+        match self {
+            PlantParams::Grass(p) => &mut p.look,
+            PlantParams::Flower(p) => &mut p.look,
+            PlantParams::Bush(p) | PlantParams::Tree(p) => &mut p.look,
+            PlantParams::Conifer(p) => &mut p.look,
+            PlantParams::Palm(p) => &mut p.look,
+            PlantParams::Fern(p) => &mut p.look,
         }
     }
 }
@@ -380,12 +407,16 @@ pub struct GrassParams {
     /// Light the plant gives off; off unless set.
     #[serde(default)]
     pub glow: PlantGlow,
+    /// Colour gradients, iridescence, translucency and leaf shaping; plain unless set.
+    #[serde(default)]
+    pub look: PlantLook,
 }
 
 impl Default for GrassParams {
     fn default() -> Self {
         Self {
             glow: PlantGlow::default(),
+            look: PlantLook::default(),
             blades: 60,
             height: 0.45,
             height_variation: 0.45,
@@ -570,6 +601,36 @@ impl GrassParams {
                 },
                 ..Self::default()
             },
+            // Aurora grass: twisted ribbons, teal at the foot and violet at the tip, with
+            // a sheen that turns with the view
+            11 => Self {
+                blades: 70,
+                height: 0.55,
+                width: 0.03,
+                curl: 1.1,
+                base_color: [0.03, 0.14, 0.2],
+                tip_color: [0.08, 0.5, 0.48],
+                dry: 0.0,
+                look: PlantLook {
+                    leaves: Look {
+                        gradient: Gradient {
+                            color: [0.8, 0.28, 0.95],
+                            amount: 0.9,
+                            along: Along::Each,
+                            reach: 0.55,
+                        },
+                        iridescence: 0.5,
+                        film: 320.0,
+                        form: LeafForm {
+                            twist: 1.6,
+                            ..LeafForm::default()
+                        },
+                        ..Look::default()
+                    },
+                    ..PlantLook::default()
+                },
+                ..Self::default()
+            },
             _ => Self::default(),
         }
     }
@@ -615,12 +676,16 @@ pub struct FlowerParams {
     /// Light the plant gives off; off unless set.
     #[serde(default)]
     pub glow: PlantGlow,
+    /// Colour gradients, iridescence, translucency and leaf shaping; plain unless set.
+    #[serde(default)]
+    pub look: PlantLook,
 }
 
 impl Default for FlowerParams {
     fn default() -> Self {
         Self {
             glow: PlantGlow::default(),
+            look: PlantLook::default(),
             stems: 5,
             height: 0.42,
             height_variation: 0.3,
@@ -791,6 +856,56 @@ impl FlowerParams {
                 },
                 ..Self::default()
             },
+            // Opal lily: pale petals with a film of colour, rolled back at their tips
+            6 => Self {
+                stems: 3,
+                height: 0.55,
+                height_variation: 0.2,
+                stem_radius: 0.006,
+                stem_curve: 0.3,
+                spread: 0.07,
+                stem_color: [0.12, 0.3, 0.22],
+                leaves: 3,
+                basal_leaves: 6,
+                leaf_size: 0.2,
+                leaf_color: [0.08, 0.28, 0.22],
+                heads: 1,
+                petals: 6,
+                petal_layers: 2,
+                petal_length: 0.09,
+                petal_width: 0.04,
+                cup: 0.45,
+                curl: -0.3,
+                pointed: 0.6,
+                petal_color: [0.9, 0.9, 0.95],
+                petal_inner: [0.75, 0.85, 0.95],
+                centre_size: 0.008,
+                centre_color: [0.95, 0.8, 0.3],
+                nod: 0.5,
+                look: PlantLook {
+                    flowers: Look {
+                        gradient: Gradient {
+                            color: [0.95, 0.4, 0.75],
+                            amount: 0.7,
+                            along: Along::Each,
+                            reach: 0.6,
+                        },
+                        iridescence: 0.9,
+                        film: 400.0,
+                        translucency: 0.6,
+                        form: LeafForm {
+                            roll: -1.6,
+                            wave: 0.12,
+                            waves: 1.5,
+                            columns: 4,
+                            ..LeafForm::default()
+                        },
+                        ..Look::default()
+                    },
+                    ..PlantLook::default()
+                },
+                ..Self::default()
+            },
             _ => Self::default(),
         }
     }
@@ -923,12 +1038,16 @@ pub struct WoodyParams {
     /// Light the plant gives off; off unless set.
     #[serde(default)]
     pub glow: PlantGlow,
+    /// Colour gradients, iridescence, translucency and leaf shaping; plain unless set.
+    #[serde(default)]
+    pub look: PlantLook,
 }
 
 impl Default for WoodyParams {
     fn default() -> Self {
         Self {
             glow: PlantGlow::default(),
+            look: PlantLook::default(),
             wood: Wood::default(),
             height: 6.5,
             trunk_radius: 0.24,
@@ -1160,6 +1279,67 @@ impl WoodyParams {
                 },
                 ..Self::tree_preset(5)
             },
+            // Glassleaf tree: a few leaves as wide as a table, cells of colour between lit
+            // veins like stained glass, on wood with spiral ridges
+            7 => Self {
+                height: 5.5,
+                trunk_radius: 0.26,
+                levels: 2,
+                branches: 6,
+                branch_start: 0.4,
+                branch_angle: 58.0,
+                branch_length: 0.7,
+                gnarl: 0.8,
+                upward: 0.3,
+                shed: 0.0,
+                bark: BarkStyle::Spiral,
+                bark_color: [0.16, 0.13, 0.2],
+                leaf_shape: LeafShape::Round,
+                leaf_spray: 1,
+                leaf_size: 1.0,
+                leaf_density: 2.4,
+                leaf_color: [0.04, 0.3, 0.34],
+                leaf_accent: [0.1, 0.55, 0.4],
+                leaf_droop: 0.5,
+                glow: PlantGlow {
+                    wood: Glow {
+                        pattern: GlowPattern::Cracks,
+                        color: [0.3, 0.9, 1.0],
+                        strength: 4.0,
+                        place: GlowPlace::Base,
+                        reach: 0.6,
+                    },
+                    leaves: Glow {
+                        pattern: GlowPattern::Veins,
+                        color: [0.8, 1.0, 0.95],
+                        strength: 2.5,
+                        ..Glow::default()
+                    },
+                    ..PlantGlow::default()
+                },
+                look: PlantLook {
+                    leaves: Look {
+                        gradient: Gradient {
+                            color: [0.9, 0.25, 0.7],
+                            amount: 0.85,
+                            along: Along::Each,
+                            reach: 0.75,
+                        },
+                        translucency: 0.85,
+                        cells: 9.0,
+                        form: LeafForm {
+                            roll: 0.5,
+                            wave: 0.14,
+                            waves: 1.5,
+                            columns: 6,
+                            ..LeafForm::default()
+                        },
+                        ..Look::default()
+                    },
+                    ..PlantLook::default()
+                },
+                ..Self::default()
+            },
             _ => Self::default(),
         }
     }
@@ -1279,6 +1459,23 @@ impl WoodyParams {
                 },
                 ..Self::bush_preset(1)
             },
+            // Scarab bush: leaves with the sheen of a beetle's wing on striped stems
+            6 => Self {
+                bark: BarkStyle::Striped,
+                bark_color: [0.42, 0.16, 0.5],
+                leaf_shape: LeafShape::Ovate,
+                leaf_color: [0.05, 0.22, 0.13],
+                leaf_accent: [0.08, 0.32, 0.2],
+                look: PlantLook {
+                    leaves: Look {
+                        iridescence: 0.85,
+                        film: 260.0,
+                        ..Look::default()
+                    },
+                    ..PlantLook::default()
+                },
+                ..base
+            },
             _ => base,
         }
     }
@@ -1316,12 +1513,16 @@ pub struct ConiferParams {
     /// Light the plant gives off; off unless set.
     #[serde(default)]
     pub glow: PlantGlow,
+    /// Colour gradients, iridescence, translucency and leaf shaping; plain unless set.
+    #[serde(default)]
+    pub look: PlantLook,
 }
 
 impl Default for ConiferParams {
     fn default() -> Self {
         Self {
             glow: PlantGlow::default(),
+            look: PlantLook::default(),
             // Softwood: light, with scaly bark that stays fairly thick up the trunk.
             wood: Wood {
                 density: 850.0,
@@ -1391,6 +1592,31 @@ impl ConiferParams {
                 needle_accent: [0.1, 0.28, 0.14],
                 ..Self::default()
             },
+            // Crystal spruce: faceted wood with a cold sheen, needles frosted at their ends
+            3 => Self {
+                bark: BarkStyle::Crystal,
+                bark_color: [0.5, 0.66, 0.85],
+                needle_color: [0.05, 0.22, 0.3],
+                needle_accent: [0.12, 0.4, 0.5],
+                look: PlantLook {
+                    wood: Look {
+                        iridescence: 0.7,
+                        film: 250.0,
+                        ..Look::default()
+                    },
+                    leaves: Look {
+                        gradient: Gradient {
+                            color: [0.85, 0.95, 1.0],
+                            amount: 0.9,
+                            along: Along::Each,
+                            reach: 0.5,
+                        },
+                        ..Look::default()
+                    },
+                    ..PlantLook::default()
+                },
+                ..Self::default()
+            },
             _ => Self::default(),
         }
     }
@@ -1420,12 +1646,16 @@ pub struct PalmParams {
     /// Light the plant gives off; off unless set.
     #[serde(default)]
     pub glow: PlantGlow,
+    /// Colour gradients, iridescence, translucency and leaf shaping; plain unless set.
+    #[serde(default)]
+    pub look: PlantLook,
 }
 
 impl Default for PalmParams {
     fn default() -> Self {
         Self {
             glow: PlantGlow::default(),
+            look: PlantLook::default(),
             // Palm trunks are fibrous: they bend a long way, and have a thin, even rind.
             wood: Wood {
                 density: 700.0,
@@ -1483,6 +1713,37 @@ impl PalmParams {
                 coconuts: 0,
                 ..Self::default()
             },
+            // Sunset palm: fronds that run from violet to orange, a trunk that warms
+            // towards the crown
+            3 => Self {
+                bark_color: [0.3, 0.2, 0.32],
+                frond_color: [0.3, 0.08, 0.4],
+                frond_accent: [0.6, 0.15, 0.4],
+                coconuts: 0,
+                look: PlantLook {
+                    wood: Look {
+                        gradient: Gradient {
+                            color: [1.0, 0.5, 0.25],
+                            amount: 0.9,
+                            along: Along::Up,
+                            reach: 0.8,
+                        },
+                        ..Look::default()
+                    },
+                    leaves: Look {
+                        gradient: Gradient {
+                            color: [1.0, 0.55, 0.1],
+                            amount: 0.95,
+                            along: Along::Each,
+                            reach: 0.7,
+                        },
+                        translucency: 0.6,
+                        ..Look::default()
+                    },
+                    ..PlantLook::default()
+                },
+                ..Self::default()
+            },
             _ => Self::default(),
         }
     }
@@ -1503,12 +1764,16 @@ pub struct FernParams {
     /// Light the plant gives off; off unless set.
     #[serde(default)]
     pub glow: PlantGlow,
+    /// Colour gradients, iridescence, translucency and leaf shaping; plain unless set.
+    #[serde(default)]
+    pub look: PlantLook,
 }
 
 impl Default for FernParams {
     fn default() -> Self {
         Self {
             glow: PlantGlow::default(),
+            look: PlantLook::default(),
             fronds: 14,
             frond_length: 0.75,
             length_variation: 0.3,
@@ -1554,6 +1819,47 @@ impl FernParams {
                         scatter: 0.6,
                     },
                     ..PlantGlow::default()
+                },
+                ..Self::default()
+            },
+            // Flame fern: fronds that twist like flames, crimson at the foot and yellow at
+            // the tip
+            3 => Self {
+                fronds: 11,
+                frond_length: 0.9,
+                rise: 72.0,
+                droop: 0.45,
+                frond_color: [0.5, 0.04, 0.2],
+                frond_accent: [0.85, 0.2, 0.1],
+                glow: PlantGlow {
+                    leaves: Glow {
+                        pattern: GlowPattern::Veins,
+                        color: [1.0, 0.6, 0.1],
+                        strength: 2.0,
+                        place: GlowPlace::Tips,
+                        reach: 0.7,
+                    },
+                    ..PlantGlow::default()
+                },
+                look: PlantLook {
+                    leaves: Look {
+                        gradient: Gradient {
+                            color: [1.0, 0.8, 0.12],
+                            amount: 0.95,
+                            along: Along::Each,
+                            reach: 0.8,
+                        },
+                        translucency: 0.6,
+                        form: LeafForm {
+                            twist: 1.3,
+                            roll: -0.6,
+                            wave: 0.18,
+                            waves: 2.5,
+                            columns: 4,
+                        },
+                        ..Look::default()
+                    },
+                    ..PlantLook::default()
                 },
                 ..Self::default()
             },
@@ -1937,7 +2243,7 @@ impl Default for Pulse {
     }
 }
 
-/// The parts of a plant that share one glow setting.
+/// The parts of a plant that share one glow setting and one [`Look`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GlowGroup {
     Wood,
@@ -2023,6 +2329,206 @@ impl PlantGlow {
 }
 
 // ---------------------------------------------------------------------------------------
+// Look
+// ---------------------------------------------------------------------------------------
+
+/// What a colour gradient runs along.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Along {
+    /// Every leaf, blade, petal and fruit from its own base to its own tip, painted
+    /// into its texture. Wood has no picture of a whole part: it changes towards the
+    /// ends that swing furthest instead.
+    #[default]
+    Each,
+    /// Up the plant: the top takes the colour.
+    Up,
+    /// Down the plant: the ground takes the colour.
+    Down,
+    /// Towards the ends that swing furthest in wind: twig tips, blade tips.
+    Tips,
+}
+
+impl Along {
+    pub const ALL: [Along; 4] = [Along::Each, Along::Up, Along::Down, Along::Tips];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Along::Each => "Each part, base to tip",
+            Along::Up => "Towards the top",
+            Along::Down => "Towards the ground",
+            Along::Tips => "Towards the tips",
+        }
+    }
+}
+
+/// A second colour a group of parts turns to.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Gradient {
+    pub color: Rgb,
+    /// How much of `color` the far end takes, 0 (none, the default) to 1.
+    pub amount: f32,
+    pub along: Along,
+    /// The share of the part, or of the plant, the change runs over.
+    pub reach: f32,
+}
+
+impl Default for Gradient {
+    fn default() -> Self {
+        Self {
+            color: [0.95, 0.35, 0.75],
+            amount: 0.0,
+            along: Along::Each,
+            reach: 0.7,
+        }
+    }
+}
+
+impl Gradient {
+    pub fn is_on(&self) -> bool {
+        self.amount > 0.0
+    }
+}
+
+/// How the surface of one group of parts differs from a plain plant's.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Look {
+    pub gradient: Gradient,
+    /// A sheen that changes colour with the angle it is seen from, like a beetle's
+    /// wing or oil on water: 0 (none) to 1. Written to glTF as
+    /// `KHR_materials_iridescence`.
+    pub iridescence: f32,
+    /// Thickness of the film that makes the sheen, nanometres: it sets which colours
+    /// show. About 250 is gold turning blue where the surface turns away, 320 violet
+    /// turning pale green, 400 green turning gold and red.
+    pub film: f32,
+    /// How much light a thin part (leaf, petal, blade) lets through from behind: 0.3
+    /// is an ordinary leaf, 0.8 a membrane. Solid parts let none through.
+    pub translucency: f32,
+    /// Cells drawn between the veins of a leaf, about this many along it; 0 draws
+    /// none. With glowing veins the cell walls glow too.
+    pub cells: f32,
+    /// How leaves and petals are shaped.
+    pub form: LeafForm,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Self {
+            gradient: Gradient::default(),
+            iridescence: 0.0,
+            film: 400.0,
+            translucency: Self::LEAF_TRANSLUCENCY,
+            cells: 0.0,
+            form: LeafForm::default(),
+        }
+    }
+}
+
+impl Look {
+    /// What every thin part let through before it could be set.
+    pub const LEAF_TRANSLUCENCY: f32 = 0.3;
+
+    pub fn is_plain(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// What it adds to the picture of a part with `texture`.
+    pub fn paint(&self, texture: &TextureSpec) -> Paint {
+        let bark = matches!(texture, TextureSpec::Bark { .. });
+        let mut paint = Paint::default();
+        if self.gradient.is_on() && self.gradient.along == Along::Each && !bark {
+            paint.tint = self.gradient.color;
+            paint.amount = self.gradient.amount.min(1.0);
+            paint.reach = self.gradient.reach;
+        }
+        if matches!(texture, TextureSpec::Leaf { .. }) && self.cells > 0.0 {
+            paint.cells = self.cells;
+        }
+        paint
+    }
+
+    /// How far every vertex of `mesh` has turned to the gradient's colour, 0 to 1, on
+    /// a plant `height` tall; empty when no gradient runs along the plant (none at
+    /// all, or one painted into the texture).
+    ///
+    /// Like [`Glow::along`] it is read off the finished vertices.
+    pub fn tint(&self, mesh: &MeshData, height: f32, texture: &TextureSpec) -> Vec<f32> {
+        let bark = matches!(texture, TextureSpec::Bark { .. });
+        let along = match self.gradient.along {
+            _ if !self.gradient.is_on() => return Vec::new(),
+            Along::Each if bark => Along::Tips,
+            Along::Each => return Vec::new(),
+            other => other,
+        };
+        let reach = self.gradient.reach.clamp(0.02, 1.0);
+        let ramp = |from: f32, to: f32, x: f32| {
+            let t = ((x - from) / (to - from)).clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
+        };
+        let furthest = mesh.wind.iter().map(|w| w[1]).fold(0.0f32, f32::max);
+        mesh.positions
+            .iter()
+            .zip(&mesh.wind)
+            .map(|(p, wind)| {
+                let up = p[1] / height;
+                match along {
+                    Along::Down => 1.0 - ramp(0.0, reach, up),
+                    // A part that does not swing has no tips to tell; its top stands in.
+                    Along::Tips if furthest > 1e-4 => ramp(1.0 - reach, 1.0, wind[1] / furthest),
+                    _ => ramp(1.0 - reach, 1.0, up),
+                }
+            })
+            .collect()
+    }
+}
+
+/// The look of a plant, by group of parts. The default is plain, and a plain plant is
+/// built and drawn exactly as before looks existed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PlantLook {
+    /// Bark and green stems.
+    pub wood: Look,
+    /// Leaves, needles, fronds and grass blades.
+    pub leaves: Look,
+    /// Petals, blossoms and flower centres.
+    pub flowers: Look,
+    /// Fruits, berries, cones and seed heads.
+    pub fruits: Look,
+}
+
+impl PlantLook {
+    /// The look of the part called `name`.
+    pub fn of(&self, name: &str) -> Look {
+        GlowGroup::of(name).map_or_else(Look::default, |group| *self.group(group))
+    }
+
+    pub fn group(&self, group: GlowGroup) -> &Look {
+        match group {
+            GlowGroup::Wood => &self.wood,
+            GlowGroup::Leaves => &self.leaves,
+            GlowGroup::Flowers => &self.flowers,
+            GlowGroup::Fruits => &self.fruits,
+        }
+    }
+
+    pub fn group_mut(&mut self, group: GlowGroup) -> &mut Look {
+        match group {
+            GlowGroup::Wood => &mut self.wood,
+            GlowGroup::Leaves => &mut self.leaves,
+            GlowGroup::Flowers => &mut self.flowers,
+            GlowGroup::Fruits => &mut self.fruits,
+        }
+    }
+
+    pub fn is_plain(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+// ---------------------------------------------------------------------------------------
 // Generated plants
 // ---------------------------------------------------------------------------------------
 
@@ -2036,6 +2542,25 @@ pub struct MaterialSpec {
     /// The light it gives off. Builders leave it off; `grow` sets it from the plant's
     /// [`PlantGlow`] by the part's name.
     pub glow: Glow,
+    /// Its gradient, sheen and translucency, set by `grow` in the same way from the
+    /// plant's [`PlantLook`].
+    pub look: Look,
+}
+
+impl MaterialSpec {
+    /// What its look paints over its texture.
+    pub fn paint(&self) -> Paint {
+        self.look.paint(&self.texture)
+    }
+
+    /// How much light it lets through from behind.
+    pub fn translucency(&self) -> f32 {
+        if self.thin {
+            self.look.translucency.clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
 }
 
 /// One mesh with one material: the bark, the leaves, the petals…
@@ -2122,7 +2647,19 @@ pub(crate) struct Builder {
     /// While set, what is built is thrown away, see [`Builder::mute`].
     muted: bool,
     scrap: MeshData,
+    /// The plant's look, for the shaping of its leaves.
+    look: PlantLook,
+    /// The longest a leaf may be grown to at a lower level of detail, if there is a
+    /// limit, see [`LONGEST_LEAF`].
+    longest_leaf: Option<f32>,
 }
+
+/// The longest a leaf of a tree is grown to for a lower level of detail, as a share of
+/// the full tree's height. However a leaf at the very top bends, it then ends no more
+/// than this above the full plant, which is what
+/// `levels_of_detail_are_the_same_plant_with_less` allows. Bushes have none: their
+/// leaves are a large share of their height to begin with, and sit lower.
+const LONGEST_LEAF: f32 = 0.25;
 
 impl Builder {
     /// The mesh of the part called `name`, created with `material` on first use.
@@ -2137,10 +2674,15 @@ impl Builder {
         let index = match self.parts.iter().position(|p| p.name == name) {
             Some(i) => i,
             None => {
+                let mut thinning = self.lod.thinning(name, self.twigs > 0);
+                if let Some(longest) = self.longest_leaf {
+                    thinning.longest = longest;
+                }
                 self.parts.push(Part {
                     name,
                     mesh: MeshData {
-                        thinning: self.lod.thinning(name, self.twigs > 0),
+                        thinning,
+                        form: self.look.of(name).form,
                         ..MeshData::default()
                     },
                     material: material(),
@@ -2188,9 +2730,10 @@ impl Builder {
 pub(crate) fn bark_material(style: BarkStyle, color: Rgb, seed: u32) -> MaterialSpec {
     MaterialSpec {
         texture: TextureSpec::Bark { style, color, seed },
-        roughness: 0.92,
+        roughness: style.roughness(),
         thin: false,
         glow: Glow::default(),
+        look: Look::default(),
     }
 }
 
@@ -2205,6 +2748,7 @@ pub(crate) fn leaf_material(shape: LeafShape, color: Rgb, accent: Rgb, spray: u3
         roughness: 0.62,
         thin: true,
         glow: Glow::default(),
+        look: Look::default(),
     }
 }
 
@@ -2336,6 +2880,11 @@ fn grow(spec: &PlantSpec, lod: &Lod, full_height: Option<f32>) -> Plant {
     let detail = spec.detail.clamp(0.2, 3.0);
     let mut builder = Builder {
         lod: *lod,
+        look: *spec.params.look(),
+        longest_leaf: match (&spec.params, full_height) {
+            (PlantParams::Tree(_), Some(height)) => Some(height * LONGEST_LEAF),
+            _ => None,
+        },
         ..Builder::default()
     };
     let wind = match &spec.params {
@@ -2392,6 +2941,11 @@ fn grow(spec: &PlantSpec, lod: &Lod, full_height: Option<f32>) -> Plant {
         part.mesh.optimize();
         part.material.glow = spec.params.glow().of(part.name);
         part.mesh.glow = part.material.glow.along(&part.mesh, height);
+        part.material.look = spec.params.look().of(part.name);
+        part.mesh.tint = part
+            .material
+            .look
+            .tint(&part.mesh, height, &part.material.texture);
     }
     let wood_density = match &spec.params {
         PlantParams::Bush(p) | PlantParams::Tree(p) => p.wood.density,

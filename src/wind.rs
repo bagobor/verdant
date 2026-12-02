@@ -13,7 +13,7 @@ use bevy::{
 };
 
 use crate::{
-    plant::{Pulse, WindResponse},
+    plant::{MaterialSpec, Pulse, WindResponse},
     render::{ATTRIBUTE_LIMB_ACROSS, ATTRIBUTE_LIMB_DIAGONAL},
 };
 
@@ -33,6 +33,12 @@ pub struct WindUniform {
     pub glow: Vec4,
     /// The plant's [`Pulse`]: rate, depth, travel, scatter.
     pub pulse: Vec4,
+    /// The colour a gradient along the plant turns to, in linear values, and in w how
+    /// much of it the far end takes. Each vertex says how far along it is.
+    pub tint: Vec4,
+    /// x: iridescence, 0 to 1; y: thickness of its film in nanometres; z: how light
+    /// the part's own colour is, which the gradient colour is shaded against.
+    pub look: Vec4,
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
@@ -62,6 +68,27 @@ impl WindExtension {
             pulse.depth.clamp(0.0, 1.0),
             pulse.travel,
             pulse.scatter,
+        );
+        self
+    }
+
+    /// The same with the gradient and sheen of a part's material.
+    pub fn with_look(mut self, spec: &MaterialSpec) -> Self {
+        let linear = |[r, g, b]: [f32; 3]| Color::srgb(r, g, b).to_linear();
+        let look = &spec.look;
+        let tint = linear(look.gradient.color);
+        let own = linear(spec.texture.main_color());
+        self.wind.tint = Vec4::new(
+            tint.red,
+            tint.green,
+            tint.blue,
+            look.gradient.amount.clamp(0.0, 1.0),
+        );
+        self.wind.look = Vec4::new(
+            look.iridescence.clamp(0.0, 1.0),
+            look.film.clamp(50.0, 1200.0),
+            0.3 * own.red + 0.55 * own.green + 0.15 * own.blue,
+            0.0,
         );
         self
     }

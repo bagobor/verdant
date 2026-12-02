@@ -32,6 +32,9 @@ Grass / Bluebell grass / seed 23: 4114b4304d951442 f759693f28408162 7b03237426b0
 Grass / Glow grass / seed 1: cf2dc80374994e7a 75bf0ddb71070571 0ea88d09e24a7e32
 Grass / Glow grass / seed 7: eaf175af28b84552 a47909a28ff71043 0ea88d09e24a7e32
 Grass / Glow grass / seed 23: 3aaefd3959d8cb58 011297df5ca75468 0ea88d09e24a7e32
+Grass / Aurora grass / seed 1: e88d9da41c633b7f 20c098420050ae12 06d243131ab7ef07
+Grass / Aurora grass / seed 7: c5d8b72682edfa58 985d2a2644e39f5b 06d243131ab7ef07
+Grass / Aurora grass / seed 23: 8e28cd8756323c98 7e4c1b2694374778 06d243131ab7ef07
 Flower / Daisy / seed 1: 26ea5cde1b09bd50 aba4ffe77d57d325 59a5a9f384376b33
 Flower / Daisy / seed 7: 8b52f6d22eedde15 aad3a53b322cfff0 59a5a9f384376b33
 Flower / Daisy / seed 23: 0af5db6f37cebe2d a82bcccf195d1712 59a5a9f384376b33
@@ -50,6 +53,9 @@ Flower / Bluebell cluster / seed 23: 18a7322340818265 a89b646dec5c10f1 37201f13c
 Flower / Neon orchid / seed 1: 14e41b1672d4688d 4330d5693f648414 a2bc39ebc9487180
 Flower / Neon orchid / seed 7: 09e7b83c86bf6ed0 d79cfe40536cfd69 a2bc39ebc9487180
 Flower / Neon orchid / seed 23: 2a98d89c55b04b40 8f18910f48f581b8 a2bc39ebc9487180
+Flower / Opal lily / seed 1: 89ca9d8f0e2ba2b8 9f25f14dce39eae1 daf3c45f0dfc5acd
+Flower / Opal lily / seed 7: 072e07ea6c1652c6 607fff4aef9931d7 daf3c45f0dfc5acd
+Flower / Opal lily / seed 23: d2edf0898296ac7d 3fea59372432cfbe daf3c45f0dfc5acd
 Bush / Round shrub / seed 1: 329db1d22e4b572c 79fcd251da7f5890 295f956a19e09928
 Bush / Round shrub / seed 7: 9d184d0ba1a5eacc 7887da167ba2511b fe9bca3a798f8f8b
 Bush / Round shrub / seed 23: 342d035d76e68083 c93e4b18a7ccf26d e6138b409edc0a3f
@@ -68,6 +74,9 @@ Bush / Bare thicket / seed 23: e405bcf31d415fd6 7e93c3d03482372c 318ca3f86eca341
 Bush / Lantern-berry bush / seed 1: d93adc362403cc0b aa48e59b2758923e 978e3f84c9e0446e
 Bush / Lantern-berry bush / seed 7: 7c4fa7ce8a9380dc 70edaadd09a7f4c2 4b1e33322d8b7b9d
 Bush / Lantern-berry bush / seed 23: d3bcce9a7b863770 a7cf5288baefcd69 83932af5a5637519
+Bush / Scarab bush / seed 1: 329db1d22e4b572c 79fcd251da7f5890 90b38bd2ec7ee7cb
+Bush / Scarab bush / seed 7: 9d184d0ba1a5eacc 7887da167ba2511b 546547a2ab82b387
+Bush / Scarab bush / seed 23: 342d035d76e68083 c93e4b18a7ccf26d 4dab2abcda76f9ad
 Tree / Oak / seed 1: 629c683c81cace74 307fa110906e538f 276a8ecb179ac8d8
 Tree / Oak / seed 7: 34aa5a795c7be6dd 7e5889a10d8de3d0 9da614c07be85e12
 Tree / Oak / seed 23: 73963002d76083b7 d2f88ed2ec5690b2 a6e8c5a43bf0635d
@@ -89,6 +98,9 @@ Tree / Willow / seed 23: ab93dd0577855860 e3ae81de32271d2d 2c000e11819117b0
 Tree / Moon willow / seed 1: b492dfdec66b92fd 17520514b5e641b4 ca42caac42e871b6
 Tree / Moon willow / seed 7: 4499685205ada2f0 eba359ce1943f6e9 fd59c993f062c479
 Tree / Moon willow / seed 23: 7ebb51a99c549b06 8c1d3bdd739d4048 33197b430dc507b4
+Tree / Glassleaf tree / seed 1: 762f4597842726d9 bff42ad6709dd86a fcdf9cc0276a2b8c
+Tree / Glassleaf tree / seed 7: 6ef551bdfa95eb6c c1f8c18c23b47678 b5e2f414b3840ba9
+Tree / Glassleaf tree / seed 23: e7c0ef339fe43908 fa040a2ab0bd14c0 e082fe7eb61a5211
 Conifer / Spruce / seed 1: ee8d3bb4d6e73878 2022e95708228002 2e7305ad9fcd882f
 Conifer / Spruce / seed 7: 41b762b1bef85e6c 55d468b9afa2d987 36aa22658dffaa37
 Conifer / Spruce / seed 23: 7d0546e9781affda 9dc5950a146cd3a1 b8082a62ca370495
@@ -98,6 +110,9 @@ Conifer / Pine / seed 23: 74bde94413444848 64664b47c6a4c0ba e1342f139e28bfce
 Conifer / Cypress / seed 1: 8d668a046ec0d395 84164b637c2a10c1 7c6f8e8bf44567ee
 Conifer / Cypress / seed 7: 10398b7fbeb77bca 93a12749e1f7435c 97b08757d0633c1a
 Conifer / Cypress / seed 23: 793d0074e822b02e 0b40d0c78ae04385 6589dbde44596ee1
+Conifer / Crystal spruce / seed 1: ee8d3bb4d6e73878 2022e95708228002 d6c817128903df1a
+Conifer / Crystal spruce / seed 7: 41b762b1bef85e6c 55d468b9afa2d987 c36d5d793f0deb79
+Conifer / Crystal spruce / seed 23: 7d0546e9781affda 9dc5950a146cd3a1 e6ecd47e41ae7408
 Palm / Coconut palm / seed 1: 86ad942b5cf248f8 7f16d0ee5f767f5c 89db1e53a54b431b
 Palm / Coconut palm / seed 7: e5dbf1ede43bf23e 352ba5120e08cd3c 3e5ed855f639a933
 Palm / Coconut palm / seed 23: 17fbb2c8eb729780 2804889430dc59af fe6dd8deeb70d426
@@ -107,6 +122,9 @@ Palm / Date palm / seed 23: abc1480ba9762d3c b5fdc58fafd6f50a 0843b86c3541d541
 Palm / Young palm / seed 1: 3fc2a2972bb38d45 afe5999f1f453670 e8da2e2ef654736d
 Palm / Young palm / seed 7: b094e3dc09f490bf 74f9857e83f2c16f 0e0da94a8f178365
 Palm / Young palm / seed 23: 12fdc2c2d8284253 f9b81e7d37cb97ee 872b862da55211cc
+Palm / Sunset palm / seed 1: a8b9c521b5324201 ff861eba956eceda 639cbae6d2c20554
+Palm / Sunset palm / seed 7: bebb1a603c2eda78 d96816880fd84196 274a4bcff0cac54b
+Palm / Sunset palm / seed 23: 64dc3095fd1b73b9 fe06ca700b735d4f 3616ddd9dfc9a78a
 Fern / Forest fern / seed 1: ab6af0266428d92f d385222564f05c3c 6ae1954674e77626
 Fern / Forest fern / seed 7: edc9b5fcd8314f6e f0bb6c836c2e5a1b 6ae1954674e77626
 Fern / Forest fern / seed 23: 81b79496b8c99a5f 4c351fc9915b12d7 6ae1954674e77626
@@ -116,3 +134,6 @@ Fern / Bracken / seed 23: 5dc67807aa4a1a2b c6b348611022990f f2d6356e4837d7a7
 Fern / Ember fern / seed 1: 525b924439c8d05c abd17e069b8731af 38763837836f8010
 Fern / Ember fern / seed 7: 3d63d7e7ad1c5fc8 c1b8eebfb1747e6d 38763837836f8010
 Fern / Ember fern / seed 23: 68b9a2ef7b46caff 6a7ef686ebe523f9 38763837836f8010
+Fern / Flame fern / seed 1: 2153843ccced5215 a69a363cbf5329b4 2b625679b3ff5132
+Fern / Flame fern / seed 7: ee0d541953414919 21516e86eb8f3c1a 2b625679b3ff5132
+Fern / Flame fern / seed 23: ab4a0d28cbb58c10 cecc9b49e4e1139a 2b625679b3ff5132

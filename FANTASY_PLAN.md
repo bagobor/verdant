@@ -1,8 +1,9 @@
 # Plan: sci-fi and fantasy plants
 
-Status, 2026-12-01: milestones 0 and 1 are built (the hash test, glow, the four scenes
-and five glowing presets); see "Glow" in `README.md` and `AGENTS.md`. Milestones 2 to 5
-are proposals.
+Status, 2026-12-01: milestones 0, 1 and 2 are built (the hash test, glow, the four
+scenes and five glowing presets; gradients, iridescence, translucency, skins, membrane
+leaves and seven presets with a look); see "Glow" and "Colour and surface" in
+`README.md`, "Glow" and "Look" in `AGENTS.md`. Milestones 3 to 5 are proposals.
 
 Verdant today grows believable Earth plants. The six reference pictures ask for plants
 that glow, carry shapes no Earth plant has, and are put together freely. This plan says
@@ -86,7 +87,7 @@ swinging ends). Checked in Blender; not yet in Babylon.js.
 Check: night screenshots of each preset; hash test unchanged; a glowing export opened
 in Blender and Babylon.js.
 
-### 2. Colour and surface (M)
+### 2. Colour and surface (M) — built
 
 - **Gradients.** A third colour per part, blended from base to tip, in leaf, petal and
   blade textures and along tubes (per-vertex, same channel family as `_GLOW`).
@@ -101,6 +102,24 @@ in Blender and Babylon.js.
   metre wide (references 1 and 4).
 
 Check: screenshots against references 1 and 4 leaf by leaf; hash test unchanged.
+
+As built:
+
+- All of it is a `Look` per group of parts (`PlantLook`), the same four groups as glow,
+  not a setting per kind. The hash file gained 21 lines for seven new presets and
+  changed none.
+- A gradient along each leaf, petal, blade or fruit is in its texture; one along the
+  plant, and any gradient on wood, is per vertex (`_TINT`).
+- Membrane leaves at night were not in the plan: with glowing veins each cell is lit
+  in its own colour, which is what reference 1 shows.
+- Iridescence in the viewer shifts the surface colour as well as the highlights, so it
+  is stronger than `KHR_materials_iridescence` in other viewers.
+- Leaf shape applies to everything built by `leaf()`: leaves, petals, fronds, blades
+  and needles. Woody blossom cards are left as they were.
+- Presets: Glassleaf tree, Flame fern, Opal lily, Scarab bush, Aurora grass, Crystal
+  spruce, Sunset palm. The comparison with references 1 and 4 was by eye on the
+  Glassleaf tree and the Flame fern; the references' large single leaves (a metre
+  wide, standing from the ground) wait for milestone 3's organs.
 
 ### 3. Organs (L)
 
@@ -183,9 +202,10 @@ describe plants nobody tried.
   check that is about shape runs in the day scene.
 - **Recipes can describe nonsense.** Limits on depth and counts, and the random-recipe
   float test, are part of milestone 4, not an afterthought.
-- **Engine APIs not yet verified.** `KHR_materials_iridescence` (milestone 2) is to be
-  looked up when its milestone starts. Bloom, HDR and
-  `KHR_materials_emissive_strength` were settled in milestone 1.
+- **Engine APIs, settled.** Bloom, HDR and `KHR_materials_emissive_strength` in
+  milestone 1. `KHR_materials_iridescence` in milestone 2: Blender 5.2 reads it;
+  the viewer draws it with a formula of its own in the fragment shader.
+  `KHR_materials_diffuse_transmission` is written too, and Blender ignores it.
 - **Vertex size, measured.** `_GLOW` is written only where the glow is not even: the
   moon willow's file is 5% larger than the willow's, glow maps included.
 

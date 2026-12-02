@@ -5,14 +5,16 @@ Procedural plants for games, written in Rust on the [Bevy](https://bevyengine.or
 Verdant generates grass, flowers, bushes, trees, conifers, palms and ferns from a handful
 of parameters and a seed. Each plant comes with generated colour and normal textures,
 PBR materials, and per-vertex wind weights, so it can sway in a vertex shader. Any part
-can [glow](#glow), for plants that never grew on Earth. Plants are edited in a viewer and
-exported as `.glb` files.
+can [glow](#glow) and take [colours and surfaces](#colour-and-surface) no Earth plant
+has: gradients, iridescence, leaves like stained glass, skins that are not bark. Plants
+are edited in a viewer and exported as `.glb` files.
 
 | | | | |
 |---|---|---|---|
 | ![Apple tree](docs/apple.png) | ![Willow](docs/willow.png) | ![Coconut palm](docs/palm.png) | ![Spruce](docs/spruce.png) |
 | ![Berry bush](docs/berry-bush.png) | ![Tulips](docs/tulips.png) | ![Grass patch](docs/grass-patch.png) | ![Fern](docs/fern.png) |
 | ![Moon willow](docs/glow-willow.png) | ![Neon orchid](docs/glow-orchid.png) | ![Lantern-berry bush](docs/glow-bush.png) | ![Glow grass](docs/glow-grass.png) |
+| ![Glassleaf tree](docs/look-glassleaf.png) | ![Sunset palm](docs/look-palm.png) | ![Flame fern](docs/look-fern.png) | ![Opal lily](docs/look-lily.png) |
 
 ## Running
 
@@ -50,6 +52,9 @@ Drag to orbit, right-drag to pan, scroll to zoom. The panel on the left has:
   and the bark thickness at the ground and at the top with the gradient between them.
 - **Glow**: for the wood, leaves, flowers and fruits the plant has, a pattern, colour and
   strength, where along the plant it is strongest, and the pulse. See [Glow](#glow).
+- **Look**: for the same groups, a gradient to a second colour, iridescence, how much
+  light leaves and petals let through, cells between the veins, and the shape of leaves
+  (twist, rolled tip, wavy edge). See [Colour and surface](#colour-and-surface).
 - **Wind**: direction, strength and gusts.
 - **View**: the scene (day, dusk, night, black light), how strongly glow is shown,
   ground, a patch of 25 plants, the wind weights as colours, texture size.
@@ -63,13 +68,13 @@ The panel also shows the plant's triangle count, size and estimated weight.
 
 | Kind | Presets | Optional parts |
 |---|---|---|
-| grass | Meadow grass, Tall dry grass, Lawn tuft, Reeds, Wheat, Wild oats, Pampas grass, Flowering meadow, Clover lawn, Bluebell grass, Glow grass | seed heads (six types), flowers (four types) |
-| flower | Daisy, Tulip, Poppy, Sunflower, Bluebell cluster, Neon orchid | stem and ground leaves |
-| bush | Round shrub, Berry bush, Flowering bush, Rose bush, Bare thicket, Lantern-berry bush | leaves, flowers, berries |
-| tree | Oak, Birch, Apple tree, Cherry blossom, Maple (autumn), Willow, Moon willow | leaves, flowers, fruits |
-| conifer | Spruce, Pine, Cypress | cones |
-| palm | Coconut palm, Date palm, Young palm | coconuts or dates |
-| fern | Forest fern, Bracken, Ember fern | |
+| grass | Meadow grass, Tall dry grass, Lawn tuft, Reeds, Wheat, Wild oats, Pampas grass, Flowering meadow, Clover lawn, Bluebell grass, Glow grass, Aurora grass | seed heads (six types), flowers (four types) |
+| flower | Daisy, Tulip, Poppy, Sunflower, Bluebell cluster, Neon orchid, Opal lily | stem and ground leaves |
+| bush | Round shrub, Berry bush, Flowering bush, Rose bush, Bare thicket, Lantern-berry bush, Scarab bush | leaves, flowers, berries |
+| tree | Oak, Birch, Apple tree, Cherry blossom, Maple (autumn), Willow, Moon willow, Glassleaf tree | leaves, flowers, fruits |
+| conifer | Spruce, Pine, Cypress, Crystal spruce | cones |
+| palm | Coconut palm, Date palm, Young palm, Sunset palm | coconuts or dates |
+| fern | Forest fern, Bracken, Ember fern, Flame fern | |
 
 ### Seed heads and flowers of grass
 
@@ -122,6 +127,12 @@ One `.glb` holds one plant:
 - For a part that glows: the glow colour as `emissiveFactor`, its strength as
   `KHR_materials_emissive_strength`, the glow map as `emissiveTexture`, and, where the
   glow changes along the plant, one float per vertex in `_GLOW`. See [Glow](#glow).
+- For a part with a look of its own: iridescence as `KHR_materials_iridescence`, a
+  translucency other than a plain leaf's as `KHR_materials_diffuse_transmission`, and,
+  where a gradient runs along the plant, one float per vertex in `_TINT` with its
+  colour in the material's `extras.verdant.tint`. Gradients along each leaf and the
+  cells of membrane leaves are in the colour texture. See
+  [Colour and surface](#colour-and-surface).
 - The plant's height, radius, estimated weight (`mass`: `wood`, `leaves`, `flowers`,
   `fruits`, in kg), wind response and full parameters in the node's `extras.verdant`, so
   a file can be regenerated or re-edited.
@@ -580,18 +591,79 @@ own, as the wind does: the fade along the plant (multiply the emission by `_GLOW
 a primitive has it) and the pulse (its numbers are in `extras.verdant.glow.pulse`;
 `assets/shaders/wind.wesl` has the formula as `glow_now`).
 
+## Colour and surface
+
+The same four groups of parts (wood and stems, leaves, flowers, fruits and seeds) each
+have a look. A plant with no look set is built, drawn and exported exactly as before,
+and the stored hashes hold that here too.
+
+| | | |
+|---|---|---|
+| ![Glassleaf tree](docs/look-glassleaf-tree.png) | ![Its leaves](docs/look-glassleaf.png) | ![Its leaves at night](docs/look-glassleaf-night.png) |
+| ![Scarab bush](docs/look-scarab.png) | ![Aurora grass](docs/look-grass.png) | ![Crystal spruce](docs/look-spruce.png) |
+
+The Glassleaf tree by day and at night; the Scarab bush, Aurora grass and the trunk of
+the Crystal spruce.
+
+- **Gradient.** A second colour, how much of it, and where the part turns to it: along
+  each leaf, blade, petal or fruit from its base to its tip, up the plant, down to the
+  ground, or towards the tips that swing. A gradient along each part is painted into
+  its texture. One along the plant is a value per vertex, as the fade of the glow is,
+  because bark textures repeat along a trunk: the Sunset palm's trunk turns orange
+  towards its crown that way.
+- **Iridescence.** A sheen that changes colour with the angle it is seen from, as a
+  beetle's wing or oil on water does. `film` is the thickness of the film in
+  nanometres and sets which colours show: about 260 is teal with gold (Scarab bush),
+  320 violet (Aurora grass), 400 pink and blue on a pale petal (Opal lily).
+- **Light through.** How much light a leaf or petal lets through from behind. 0.3 is
+  an ordinary leaf, which is what every plant had before; the Glassleaf tree has 0.85.
+- **Cells between veins.** A leaf texture of cells walled off by fine veins, each cell
+  a little lighter or darker than the next. With glowing veins the walls glow white and
+  every cell is lit in its own colour, so at night the leaf is stained glass.
+- **Leaf shape.** Twist about the midrib, a tip rolled up or under, and waves along the
+  edges, for leaves, petals, fronds, blades and needles. A shaped leaf is built from
+  more strips (`columns` sets how many across), so a leaf a metre wide stays round.
+  Where a leaf stands on the plant does not change, so nothing comes off.
+- **Skins.** Five bark types that are not bark: smooth, scales, stripes, crystal facets
+  and spiral ridges. Each has its own relief and its own cracks for the glow.
+
+![Smooth, scales, stripes, crystal, spiral ridges](docs/skins.png)
+
+The five skins: for each, colour, normal map and the cracks that light up.
+
+Seven presets use these: Glassleaf tree, Flame fern, Opal lily, Scarab bush, Aurora
+grass, Crystal spruce and Sunset palm.
+
+```bash
+cargo run --release -- --kind tree --preset glassleaf --scene night
+```
+
+```bash
+cargo run --release -- --kind bush --preset scarab
+```
+
+In an exported file, gradients along each leaf and the cells are in the textures, so
+every viewer shows them. Iridescence is the standard glTF extension, which tints
+reflections only: the viewer here also shifts the colour of the surface, so a plant is
+more colourful in Verdant than in a plain glTF viewer. Blender 5.2 reads the
+iridescence and the `_TINT` attribute and ignores diffuse transmission. The gradient
+along the plant needs a shader of the engine's own: mix the base colour towards
+`extras.verdant.tint.color` by `amount` × `_TINT`.
+
+This is the second step of [FANTASY_PLAN.md](FANTASY_PLAN.md).
+
 ## Layout
 
 | Path | Contents |
 |---|---|
 | `src/plant/` | parameters, presets and the generators for each kind; `light.rs` is the light inside a crown |
 | `src/meshdata.rs` | mesh building blocks: tubes, leaves, cards, ellipsoids; the simplifier and mesh optimizer passes |
-| `src/texture.rs` | procedural bark, leaf, petal, blossom and fruit textures, and their glow maps |
+| `src/texture.rs` | procedural bark, skin, leaf, petal, blossom and fruit textures, their gradients and cells, and their glow maps |
 | `src/export.rs` | the `.glb` writer |
-| `src/wind.rs`, `assets/shaders/` | the wind material and its shaders, which also scale and pulse the glow |
+| `src/wind.rs`, `assets/shaders/` | the wind material and its shaders, which also scale and pulse the glow and draw gradients and iridescence |
 | `src/render.rs` | conversion to Bevy meshes, images and materials |
 | `src/main.rs` | the viewer and the command line |
-| `tests/generate.rs` | checks every preset: sound meshes, bounds, determinism, glTF round trip, parameter files, levels of detail, the simplifier and optimizer passes, glow, that no part comes off the plant, in still air or in wind, and that every preset is still the plant stored in `tests/presets.snapshot` |
+| `tests/generate.rs` | checks every preset: sound meshes, bounds, determinism, glTF round trip, parameter files, levels of detail, the simplifier and optimizer passes, glow, looks, that no part comes off the plant, in still air or in wind, and that every preset is still the plant stored in `tests/presets.snapshot` |
 
 ## Sources
 
@@ -666,6 +738,13 @@ The rules above come from these works:
   ground or its neighbours. A part glows in one colour, and the pattern is one of six.
   The fade along the plant and the pulse are in the viewer's shader and in the exported
   data, but a plain glTF viewer shows the steady glow only.
+- A part has one gradient, to one colour. Iridescence in the viewer is a thin-film
+  formula laid over the surface colour, not a measured material, and is stronger than
+  what the glTF extension gives in other viewers. Shaped leaves cost triangles: a
+  shaped leaf has more than twice the vertices of a plain one. The woody
+  blossom cards are not shaped. At a lower level of detail a tree's leaf grows to a
+  quarter of the tree's height at most, so a crown of very large leaves thins out more
+  than one of small leaves.
 - Textures are stylised and generated per plant, not shared in an atlas.
 - The viewer loads parameter files, not `.glb` files; the parameters in a `.glb`
   (`extras.verdant.spec`) are the same data.
