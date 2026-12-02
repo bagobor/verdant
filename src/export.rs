@@ -49,6 +49,9 @@ pub struct ExportOptions {
     /// Write each lower level to a file of its own (`name_lod1.glb`, ...) instead of
     /// into the same file. Only [`write_glb`] looks at this.
     pub lod_files: bool,
+    /// Draw the small branches of the last two levels as cards, see
+    /// [`Lod::levels_with`].
+    pub cards: bool,
     /// Also write the plant's parameters next to the model, as `name.json`. Only
     /// [`write_glb`] looks at this.
     pub params_file: bool,
@@ -61,6 +64,7 @@ impl Default for ExportOptions {
             wind_as_color: false,
             lods: 4,
             lod_files: false,
+            cards: false,
             params_file: false,
         }
     }
@@ -154,7 +158,7 @@ fn png(rgba: &[u8], size: u32) -> io::Result<Vec<u8>> {
 /// The plant as the bytes of a `.glb` file, with [`ExportOptions::lods`] levels of
 /// detail in it. `plant` has to be the full plant.
 pub fn glb(plant: &Plant, options: &ExportOptions) -> io::Result<Vec<u8>> {
-    let levels: Vec<(Lod, Plant)> = Lod::levels(options.lods)
+    let levels: Vec<(Lod, Plant)> = Lod::levels_with(options.lods, options.cards)
         .into_iter()
         .map(|lod| (lod, plant.at_lod(&lod)))
         .collect();
@@ -176,7 +180,8 @@ pub fn glb_levels(levels: &[(Lod, Plant)], options: &ExportOptions) -> io::Resul
     let mut materials: Vec<Value> = Vec::new();
     // Levels share the material of a part, and parts with the same texture share its
     // images: (spec, colour texture, normal texture).
-    let mut material_of: Vec<(&str, usize)> = Vec::new();
+    // Keyed by the texture as well: the cards of two levels show different pictures.
+    let mut material_of: Vec<(&str, &TextureSpec, usize)> = Vec::new();
     let mut rendered: Vec<(&TextureSpec, Paint, usize, usize)> = Vec::new();
     // Glow maps, shared the same way: (spec, pattern, texture).
     let mut glow_maps: Vec<(&TextureSpec, Paint, GlowPattern, usize)> = Vec::new();
@@ -195,8 +200,11 @@ pub fn glb_levels(levels: &[(Lod, Plant)], options: &ExportOptions) -> io::Resul
     for (index, (lod, level)) in levels.iter().enumerate() {
         let mut primitives = Vec::new();
         for part in &level.parts {
-            let material = match material_of.iter().find(|(n, _)| *n == part.name) {
-                Some(&(_, material)) => material,
+            let material = match material_of
+                .iter()
+                .find(|(n, s, _)| *n == part.name && **s == part.material.texture)
+            {
+                Some(&(.., material)) => material,
                 None => {
                     let spec = &part.material.texture;
                     let paint = part.material.paint();
@@ -322,7 +330,7 @@ pub fn glb_levels(levels: &[(Lod, Plant)], options: &ExportOptions) -> io::Resul
                         } } });
                     }
                     materials.push(material);
-                    material_of.push((part.name, materials.len() - 1));
+                    material_of.push((part.name, &part.material.texture, materials.len() - 1));
                     materials.len() - 1
                 }
             };
@@ -373,6 +381,7 @@ pub fn glb_levels(levels: &[(Lod, Plant)], options: &ExportOptions) -> io::Resul
             "keep": lod.keep,
             "screen_height": lod.screen_height,
             "simplify": lod.simplify,
+            "cards": lod.cards,
         }));
     }
 
@@ -469,7 +478,10 @@ pub fn write_glb(plant: &Plant, path: &Path, options: &ExportOptions) -> io::Res
     let mut written = Vec::new();
     if options.lod_files {
         let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-        for (index, lod) in Lod::levels(options.lods).into_iter().enumerate() {
+        for (index, lod) in Lod::levels_with(options.lods, options.cards)
+            .into_iter()
+            .enumerate()
+        {
             let file = if index == 0 {
                 path.to_path_buf()
             } else {

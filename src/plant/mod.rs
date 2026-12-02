@@ -12,6 +12,7 @@ use crate::{
     texture::{BarkStyle, GlowPattern, LeafShape, Paint, Rgb, TextureSpec},
 };
 
+mod cards;
 mod conifer;
 mod flower;
 mod frond;
@@ -20,6 +21,7 @@ mod light;
 mod organs;
 mod woody;
 
+pub use cards::CardAtlas;
 pub use organs::{Beard, Flesh, Fringe, OrganKind, Organs, Strands, Thorns, TipOrgan};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -2846,6 +2848,13 @@ pub(crate) struct Builder {
     /// The longest a leaf may be grown to at a lower level of detail, if there is a
     /// limit, see [`LONGEST_LEAF`].
     longest_leaf: Option<f32>,
+    /// The cards that stand in for whole small branches at this level, see
+    /// [`cards`].
+    cards: Option<std::sync::Arc<cards::Plan>>,
+    /// While set, the triangles of every cluster are noted for the cards.
+    recording: Option<cards::Recording>,
+    /// Clusters begun so far, see [`Builder::begin_cluster`].
+    clusters: u32,
 }
 
 /// The longest a leaf of a tree is grown to for a lower level of detail, as a share of
@@ -2969,6 +2978,12 @@ pub struct Lod {
     /// as a share of the plant's height; 0 leaves the mesh as it was built.
     #[serde(default)]
     pub simplify: f32,
+    /// How many orders of branches up from the twigs are drawn as cards: 0 draws the
+    /// plant as built, 1 draws every branch that carries twigs as its wood with a card
+    /// or two showing all it carries, 2 does so one order further down. Trees and
+    /// bushes only.
+    #[serde(default)]
+    pub cards: u32,
 }
 
 impl Default for Lod {
@@ -2987,6 +3002,7 @@ impl Lod {
         keep: 1.0,
         screen_height: 0.0,
         simplify: 0.0,
+        cards: 0,
     };
 
     /// `count` levels (1 to 6) from the full plant down to one with about an eighth of
@@ -3015,13 +3031,29 @@ impl Lod {
                     } else {
                         SIMPLIFY_SCREEN_SHARE / (0.5 * 0.4f32.powi(i as i32 - 1))
                     },
+                    cards: 0,
                 }
             })
             .collect()
     }
 
+    /// [`Lod::levels`], with the last two levels drawing the small branches of trees
+    /// and bushes as cards when `cards` is set: the one before the last those that
+    /// carry twigs, the last one bigger branches, as virtual geometry draws ever larger
+    /// clusters further away.
+    pub fn levels_with(count: usize, cards: bool) -> Vec<Lod> {
+        let mut levels = Self::levels(count);
+        if cards {
+            let count = levels.len();
+            for (i, lod) in levels.iter_mut().enumerate().skip(1) {
+                lod.cards = ((i + 3).saturating_sub(count)).min(2).min(i) as u32;
+            }
+        }
+        levels
+    }
+
     pub fn is_full(&self) -> bool {
-        self.mesh >= 1.0 && self.keep >= 1.0 && self.simplify <= 0.0
+        self.mesh >= 1.0 && self.keep >= 1.0 && self.simplify <= 0.0 && self.cards == 0
     }
 
     /// Share of the twigs that is kept: thinning a crown takes twigs and leaves alike.
@@ -3070,9 +3102,24 @@ pub fn generate_lods(spec: &PlantSpec, count: usize) -> Vec<(Lod, Plant)> {
         .collect()
 }
 
+/// Grows the plant of `spec` into `builder`, and says how it gives in to the wind.
+fn build(spec: &PlantSpec, rng: &mut Rng, builder: &mut Builder) -> WindResponse {
+    let detail = spec.detail.clamp(0.2, 3.0);
+    match &spec.params {
+        PlantParams::Grass(p) => grass::build(p, detail, rng, builder),
+        PlantParams::Flower(p) => flower::build(p, detail, rng, builder),
+        PlantParams::Bush(p) | PlantParams::Tree(p) => {
+            woody::build(p, detail, spec.seed, rng, builder)
+        }
+        PlantParams::Conifer(p) => conifer::build(p, detail, spec.seed, rng, builder),
+        PlantParams::Palm(p) => frond::build_palm(p, detail, spec.seed, rng, builder),
+        PlantParams::Fern(p) => frond::build_fern(p, detail, rng, builder),
+    }
+}
+
 fn grow(spec: &PlantSpec, lod: &Lod, full_height: Option<f32>) -> Plant {
     let mut rng = Rng::new(spec.seed as u64 ^ ((spec.kind() as u64) << 40));
-    let detail = spec.detail.clamp(0.2, 3.0);
+    let woody = matches!(spec.params, PlantParams::Bush(_) | PlantParams::Tree(_));
     let mut builder = Builder {
         lod: *lod,
         look: *spec.params.look(),
@@ -3080,18 +3127,12 @@ fn grow(spec: &PlantSpec, lod: &Lod, full_height: Option<f32>) -> Plant {
             (PlantParams::Tree(_), Some(height)) => Some(height * LONGEST_LEAF),
             _ => None,
         },
+        cards: (woody && lod.cards > 0)
+            .then(|| cards::plan(spec, lod.cards))
+            .flatten(),
         ..Builder::default()
     };
-    let wind = match &spec.params {
-        PlantParams::Grass(p) => grass::build(p, detail, &mut rng, &mut builder),
-        PlantParams::Flower(p) => flower::build(p, detail, &mut rng, &mut builder),
-        PlantParams::Bush(p) | PlantParams::Tree(p) => {
-            woody::build(p, detail, spec.seed, &mut rng, &mut builder)
-        }
-        PlantParams::Conifer(p) => conifer::build(p, detail, spec.seed, &mut rng, &mut builder),
-        PlantParams::Palm(p) => frond::build_palm(p, detail, spec.seed, &mut rng, &mut builder),
-        PlantParams::Fern(p) => frond::build_fern(p, detail, &mut rng, &mut builder),
-    };
+    let wind = build(spec, &mut rng, &mut builder);
     let mut parts: Vec<Part> = builder
         .parts
         .into_iter()
@@ -3177,6 +3218,8 @@ fn grow(spec: &PlantSpec, lod: &Lod, full_height: Option<f32>) -> Plant {
                 mass.flowers += area * FLOWER_KG_PER_M2 + volume * GREEN_KG_PER_M3 * 0.5
             }
             TextureSpec::Fruit { .. } => mass.fruits += volume * FRUIT_KG_PER_M3,
+            // What cards show is weighed with the full plant, see `Plant::at_lod`.
+            TextureSpec::Cards(_) => {}
         }
     }
     Plant {

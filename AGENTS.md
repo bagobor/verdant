@@ -49,8 +49,8 @@ Run everything from the repository root; shaders load from `assets/`.
   one machine; another processor or maths library may round differently, so on a fresh
   machine with untouched code, write the file again there.
 - There is no CI. Run `cargo fmt` and `cargo test --release` before a commit.
-- `cargo clippy` reports two warnings in `src/export.rs` and `src/meshdata.rs` that
-  predate the current work.
+- `cargo clippy` reports three warnings, one in `src/export.rs` and two in
+  `src/meshdata.rs`, that predate the current work.
 
 ## Checking a change by eye
 
@@ -283,6 +283,35 @@ records its `Anchor`s for this.
 
 The lossless optimizer pass gains little (0.3% fewer vertices). The saving is in the
 simplifier, and on wood-heavy plants it is modest (about 5% over levels 1 to 3).
+
+### Cards
+
+`Lod.cards` (0 = none) says how many orders up from the twigs a level draws as cards;
+`Lod::levels_with(n, true)` gives the last level 2 and the one before it 1.
+`cluster_level` turns that into the branch order, never the trunk. Only woody plants
+(trees, bushes) read it.
+
+- `cards::plan` grows the full plant again with a `Recording` on the builder, which
+  notes the index range of every part between `begin_cluster` and `end_cluster` in
+  `Grower::grow`. From that it orients each card (principal axes; a second, crossed
+  card unless the cluster is flat), picks the joint nearest the cluster's centre as
+  its anchor, packs the atlas tiles and keeps the triangles to draw. The atlas itself
+  is drawn lazily by `CardAtlas::render` when the texture is asked for.
+- At the level itself `begin_cluster` emits the cards into part `"cards"` and returns
+  true; the grower then mutes the builder for the subtree (the `muted` counter, so it
+  nests with shed twigs) and still grows it, so the random numbers stay in step.
+- The card mesh is a fan around the anchor vertex. Wind weights (sway, limb, phase)
+  come from the anchor joint; the corners take `CARD_FLUTTER`, the anchor none. That
+  is what keeps cards on the plant in `nothing_floats`-style checks.
+- `TextureSpec::Cards` is `#[serde(skip)]`: it lives only in a grown plant, never in a
+  parameter file. Export matches materials on name and texture, because two carded
+  levels have two different atlases under one name.
+- **Traps.** The plan regrows the whole plant for every carded level (about 3× the
+  export time). Cards drop glow, iridescence and pulse; the gradient is baked in. The
+  tests' atlas coverage floor is 0.5% because the thorn-moss tree's hanging strands
+  cover under 2% of their tiles. `cards_are_the_same_plant_with_less` and
+  `glb_holds_the_cards_of_each_level` hold the rules; presets without `--cards` are
+  unchanged (the stored hashes pass untouched).
 
 ## Glow
 

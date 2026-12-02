@@ -49,6 +49,8 @@ OPTIONS
   --params <file>        build the plant of a parameter file (.json) instead of a
                          preset; --kind, --preset, --seed and --detail are ignored
   --lods <n>             levels of detail, 1 to 6 (4); 1 is the full plant only
+  --cards                draw the small branches of trees and bushes in the last two
+                         levels as cards with a picture of them
   --texture-size <n>     texture width and height in pixels (512)
 
   wood of trees, bushes, conifers and palms (the preset's values by default)
@@ -142,6 +144,7 @@ struct Args {
     lods: usize,
     lod: usize,
     lod_files: bool,
+    cards: bool,
     save_params: bool,
 }
 
@@ -234,6 +237,7 @@ fn parse_args() -> Result<Args, String> {
         lods: 4,
         lod: 0,
         lod_files: false,
+        cards: false,
         save_params: false,
     };
     let mut preset: Option<String> = None;
@@ -306,6 +310,7 @@ fn parse_args() -> Result<Args, String> {
             "--lods" => args.lods = number::<usize>("--lods", value("--lods")?)?.clamp(1, 6),
             "--lod" => args.lod = number("--lod", value("--lod")?)?,
             "--lod-files" => args.lod_files = true,
+            "--cards" => args.cards = true,
             "--save-params" => args.save_params = true,
             other => return Err(format!("unknown argument '{other}' (try --help)")),
         }
@@ -395,6 +400,7 @@ fn export(args: &Args) -> std::io::Result<()> {
         wind_as_color: args.wind_as_color,
         lods: args.lods,
         lod_files: args.lod_files,
+        cards: args.cards,
         params_file: args.save_params,
     };
     let mut jobs: Vec<(PlantKind, usize)> = Vec::new();
@@ -432,7 +438,10 @@ fn export(args: &Args) -> std::io::Result<()> {
             plant.height,
             weight_summary(&plant.mass, ", ")
         );
-        for (i, lod) in Lod::levels(options.lods).iter().enumerate() {
+        for (i, lod) in Lod::levels_with(options.lods, options.cards)
+            .iter()
+            .enumerate()
+        {
             let level = plant.at_lod(lod);
             println!(
                 "  LOD{i}  {:>6} triangles  {:>6} vertices  {:>3.0}% of the leaves  shown down to {:.0}% of the screen height",
@@ -480,6 +489,8 @@ struct Viewer {
     lods: usize,
     lod: usize,
     lod_files: bool,
+    /// Cards in the last two levels, see [`Lod::levels_with`].
+    cards: bool,
     save_params: bool,
     /// Parameter file to save to and load from.
     params_path: String,
@@ -722,6 +733,7 @@ fn view(args: Args) {
         lods: args.lods,
         lod: args.lod.min(args.lods - 1),
         lod_files: args.lod_files,
+        cards: args.cards,
         save_params: args.save_params,
         params_path: match &args.params {
             Some(path) => path.display().to_string(),
@@ -894,7 +906,8 @@ fn regenerate(
     }
 
     let full = generate(&viewer.spec);
-    let level = Lod::levels(viewer.lods)[viewer.lod.min(viewer.lods.clamp(1, 6) - 1)];
+    let level =
+        Lod::levels_with(viewer.lods, viewer.cards)[viewer.lod.min(viewer.lods.clamp(1, 6) - 1)];
     let plant = full.at_lod(&level);
     let transforms = instances(&viewer, &plant);
     // Wind weights are stored as vertex colours, which an unlit plain material shows as they are.
@@ -1992,8 +2005,13 @@ fn controls(
             if lods > 1 {
                 ui.add(egui::Slider::new(&mut lod, 0..=lods - 1).text("level on show"));
             }
-            if (lods, lod) != (viewer.lods, viewer.lod) {
-                (viewer.lods, viewer.lod) = (lods, lod);
+            let mut cards = viewer.cards;
+            ui.checkbox(
+                &mut cards,
+                "cards for small branches in the last two levels",
+            );
+            if (lods, lod, cards) != (viewer.lods, viewer.lod, viewer.cards) {
+                (viewer.lods, viewer.lod, viewer.cards) = (lods, lod, cards);
                 viewer.dirty = true;
             }
             ui.checkbox(
@@ -2013,6 +2031,7 @@ fn controls(
                     wind_as_color: viewer.wind_as_color,
                     lods: viewer.lods,
                     lod_files: viewer.lod_files,
+                    cards: viewer.cards,
                     params_file: viewer.save_params,
                 };
                 viewer.message = match write_glb(plant, &path, &options) {

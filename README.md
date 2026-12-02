@@ -62,7 +62,7 @@ Drag to orbit, right-drag to pan, scroll to zoom. The panel on the left has:
 - **View**: the scene (day, dusk, night, black light), how strongly glow is shown,
   ground, a patch of 25 plants, the wind weights as colours, texture size.
 - **Export**: writes the current plant to `exports/` with the chosen number of levels of
-  detail (and shows any one of them), and saves or loads the plant's parameters as a
+  detail, with or without branch cards on the last two (and shows any one of them), and saves or loads the plant's parameters as a
   file.
 
 The panel also shows the plant's triangle count, size and estimated weight.
@@ -216,6 +216,42 @@ graphics card's vertex cache, overdraw and vertex fetch. This changes no triangl
 level looks exactly as before. The generator already builds its meshes strip by strip,
 so the gain is small: over all presets about 0.3% fewer vertices and 2% fewer vertex
 cache misses (0.90 to 0.88 per triangle).
+
+#### Cards for the far levels
+
+Trees and bushes can draw their small branches as cards at the last two levels
+(`--cards`, the "cards" box in the panel, or `Lod::levels_with(n, true)`): the idea of
+Nanite's clusters, done once at export time. Every branch of a chosen order is a
+cluster. The level draws one or two flat cards in its place, crossed when the cluster
+is not flat, each showing a picture of the subtree (twigs, leaves, flowers, fruits)
+drawn into a texture atlas. The second-to-last level cards the branches one order above
+the twigs, the last level the order above that, so clusters get coarser with
+distance, as Nanite's do. Trunk and limbs stay meshes.
+
+| triangles, LOD2 / LOD3 | without cards | with cards |
+|---|---|---|
+| oak | 4233 / 3279 | 2410 / 420 |
+| birch | 5642 / 4637 | 2846 / 464 |
+| willow | 5456 / 4148 | 2670 / 452 |
+| berry bush | 9404 / 5933 | 3111 / 1964 |
+| thorn-moss tree | 5663 / 3508 | 3798 / 1153 |
+
+- Each card is fixed at the branch joint nearest the middle of its cluster and takes
+  that joint's wind weights, so it sways with its branch; its corners flutter a
+  little, the joint does not. Nothing comes off at any level, as before.
+- The atlas is drawn on the processor (`src/plant/cards.rs`): the full plant is grown
+  a second time, recording which triangles belong to which cluster, and each cluster
+  is rasterized with a depth test into its tile, with a normal map in the card's own
+  space and its colours bled into the empty pixels around it so mipmaps keep no dark
+  rims. An export with cards takes about three times as long (0.27 s for the oak).
+- In the file, the cards are one more part and material per carded level (`cards`,
+  alpha-masked and double-sided, with its own atlas), and `extras.verdant.lods` gives each level's `cards`
+  order (0 for none).
+- Cards are off by default, so files written without `--cards` are unchanged.
+
+```bash
+cargo run --release -- export --kind tree --preset oak --cards
+```
 
 ### Parameter files
 
@@ -802,8 +838,10 @@ The rules above come from these works:
   characters walking through them.
 - `update_wind` writes the wind into every plant material each frame. That is fine for
   tens of materials; a game with many should move the wind into a global uniform.
-- The levels of detail are meshes; the billboard (impostor) that SpeedTree puts behind
-  its last mesh level is not generated. Limbs keep every joint that a twig, leaf or
+- The levels of detail are meshes, with optional branch cards on the last two (trees
+  and bushes only); the billboard (impostor) of the whole plant that SpeedTree puts
+  behind its last mesh level is not generated. Cards show no glow, iridescence or
+  pulse: the atlas holds the plant's colours with their gradient, lit by nothing. Limbs keep every joint that a twig, leaf or
   fruit is fixed to, at every level, so wood-heavy plants thin out less than leafy
   ones: the simplifier removes only the joints nothing is fixed to.
 - Glow is light the plant shows, not light it casts: a glowing plant does not light the

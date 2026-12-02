@@ -2716,3 +2716,128 @@ fn files_from_before_organs_grow_what_they_did() {
     );
     assert!(p.organs.any());
 }
+
+#[test]
+fn cards_are_the_same_plant_with_less() {
+    // Off unless asked for, and then only on the last two levels.
+    assert_eq!(Lod::levels_with(4, false), Lod::levels(4));
+    let cards = |count| -> Vec<u32> {
+        Lod::levels_with(count, true)
+            .iter()
+            .map(|l| l.cards)
+            .collect()
+    };
+    assert_eq!(cards(4), [0, 0, 1, 2]);
+    assert_eq!(cards(2), [0, 1]);
+    assert_eq!(cards(1), [0]);
+    assert!(
+        Lod::levels_with(4, true)
+            .iter()
+            .skip(2)
+            .all(|l| !l.is_full())
+    );
+    // A level stored before cards existed has none.
+    let old: Lod = serde_json::from_str(r#"{"mesh":0.5,"keep":0.3,"screen_height":0.1}"#).unwrap();
+    assert_eq!(old.cards, 0);
+
+    let mut failures = Vec::new();
+    let count = lod_count().clamp(2, 6);
+    for (name, full) in all_plants(1.0) {
+        let woody = matches!(full.spec.kind(), PlantKind::Tree | PlantKind::Bush);
+        let plain = Lod::levels(count);
+        for (index, lod) in Lod::levels_with(count, true).iter().enumerate() {
+            if lod.cards == 0 {
+                continue;
+            }
+            let without = full.at_lod(&plain[index]);
+            let with = full.at_lod(lod);
+            let carded = with.parts.iter().find(|p| p.name == "cards");
+            if !woody {
+                // Only trees and bushes have cards; the rest is as it was.
+                if !same(&with, &without) {
+                    failures.push(format!("{name}, level {index}: changed without cards"));
+                }
+                continue;
+            }
+            let Some(carded) = carded else {
+                failures.push(format!("{name}, level {index}: no cards"));
+                continue;
+            };
+            if with.triangle_count() >= without.triangle_count() {
+                failures.push(format!(
+                    "{name}, level {index}: {} triangles with cards, {} without",
+                    with.triangle_count(),
+                    without.triangle_count()
+                ));
+            }
+            if !same(&with, &full.at_lod(lod)) {
+                failures.push(format!("{name}, level {index}: not the same twice"));
+            }
+            if (with.height, with.radius, with.mass) != (full.height, full.radius, full.mass) {
+                failures.push(format!("{name}, level {index}: size or weight differs"));
+            }
+            let (_, hi) = carded.mesh.bounds().unwrap();
+            if hi.y > full.height * 1.25 + 0.05 {
+                failures.push(format!(
+                    "{name}, level {index}: cards reach {} m on a {} m plant",
+                    hi.y, full.height
+                ));
+            }
+            if !carded
+                .mesh
+                .wind
+                .iter()
+                .flatten()
+                .all(|w| (0.0..=1.0).contains(w))
+            {
+                failures.push(format!("{name}, level {index}: wind weights out of range"));
+            }
+            // The picture shows something, and not one solid sheet. Hanging strands
+            // (thorn-moss) cover under 2% of it.
+            let image = verdant::texture::render_with(
+                &carded.material.texture,
+                &carded.material.paint(),
+                256,
+            );
+            let covered = image.rgba.chunks_exact(4).filter(|p| p[3] > 127).count() as f32
+                / (image.size * image.size) as f32;
+            if !(0.005..0.9).contains(&covered) {
+                failures.push(format!(
+                    "{name}, level {index}: the cards' picture covers {covered:.3}"
+                ));
+            }
+            for (strength, time) in [(0.0, 0.0), (2.5, 1.7), (2.5, 4.3)] {
+                let floating = floating_parts(&with, strength, time);
+                if !floating.is_empty() {
+                    failures.push(format!(
+                        "{name}, level {index}, wind {strength} at {time} s: {floating:?}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "cards:\n{}", failures.join("\n"));
+}
+
+#[test]
+fn glb_holds_the_cards_of_each_level() {
+    let full = generate(&PlantSpec::preset(PlantKind::Tree, 0, 1));
+    let options = ExportOptions {
+        cards: true,
+        ..ExportOptions::default()
+    };
+    let json = glb_json(&glb(&full, &options).unwrap());
+    let plain = glb_json(&glb(&full, &ExportOptions::default()).unwrap());
+    // The two card levels show different pictures, so each has a material of its own.
+    let materials = json["materials"].as_array().unwrap().len();
+    let before = plain["materials"].as_array().unwrap().len();
+    assert_eq!(materials, before + 2, "{}", json["materials"]);
+    let lods = &json["nodes"][0]["extras"]["verdant"]["lods"];
+    let cards: Vec<u64> = lods
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["cards"].as_u64().unwrap())
+        .collect();
+    assert_eq!(cards, [0, 0, 1, 2]);
+}

@@ -713,6 +713,15 @@ impl Grower<'_> {
             return (weight, drag);
         }
 
+        // A branch of the order drawn as cards keeps its own wood; what grows from it is
+        // shown by its cards, and grown muted so that the rest stays as it was.
+        let cluster = self.out.cluster_level(p.levels) == Some(b.level);
+        let carded = cluster && self.out.begin_cluster(&path, b.phase, self.crown_centre);
+        if carded {
+            self.muted += 1;
+            self.out.mute(true);
+        }
+
         // Child branches.
         let count = ((p.branches as f32) * 0.62f32.powi(b.level as i32))
             .round()
@@ -822,6 +831,15 @@ impl Grower<'_> {
                 drag.merge(carried.1);
                 forks.push((t, self.loads[child_index].pipes));
             }
+        }
+        if carded {
+            self.muted -= 1;
+            if self.muted == 0 {
+                self.out.mute(false);
+            }
+        }
+        if cluster {
+            self.out.end_cluster();
         }
         self.loads[index] = Load {
             pipes: forks.iter().map(|f| f.1).sum(),
