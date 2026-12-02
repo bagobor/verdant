@@ -242,6 +242,10 @@ distance, as Nanite's do. Trunk and limbs stay meshes.
   laid first; each leaf goes to one card only, so nothing is drawn twice. A leaf that
   stands across its card is turned towards it until the card shows at least 60% of it,
   instead of being pressed into a streak.
+- In the viewer a card fades out as it turns edge-on to the eye, where it would be a
+  thin line of leaves; the other cards of its cluster face other ways and show it
+  there. A glTF file has no way to say this, so an engine drawing the cards should
+  fade them by view angle too.
 - Each card is fixed at the branch joint it goes through and takes that joint's wind
   weights, so it sways with its branch; its corners flutter a little, the joint does
   not. Nothing comes off at any level, as before.

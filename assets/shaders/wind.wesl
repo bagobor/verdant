@@ -23,7 +23,8 @@ struct WindUniform {
     // x: gust amount; y: gust size (waves per metre); z: gust speed;
     // w: how fast the plant sways, 1 for one that follows the wind.
     gust: vec4<f32>,
-    // x: 1 for a plant whose branches swing about the limbs they grow from.
+    // x: 1 for a plant whose branches swing about the limbs they grow from;
+    // y: 1 for branch cards, which fade out as they turn edge-on to the eye.
     shape: vec4<f32>,
     // x: how much brighter or dimmer than set the viewer shows every glow.
     glow: vec4<f32>,
@@ -181,4 +182,21 @@ fn wind_offset(
         offset.y -= h * (1.0 - up / u);
     }
     return offset;
+}
+
+// Cards from the far levels fade out as they turn edge-on to the eye, where a card is a
+// thin line of leaves; the cluster's other cards, facing other ways, show it there.
+// `facing` is |n·v| with the card's own normal. Pixels are dropped in a fixed pattern
+// (interleaved gradient noise), so the fade dissolves the card instead of thinning
+// its leaves. Below FADE_FROM nothing of the card is left, above FADE_TO all of it.
+const FADE_FROM: f32 = 0.2;
+const FADE_TO: f32 = 0.45;
+
+fn card_kept(facing: f32, pixel: vec2<f32>) -> bool {
+    if wind.shape.y <= 0.0 {
+        return true;
+    }
+    let shown = smoothstep(FADE_FROM, FADE_TO, facing);
+    let noise = fract(52.9829189 * fract(dot(floor(pixel), vec2(0.06711056, 0.00583715))));
+    return shown > noise;
 }

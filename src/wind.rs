@@ -15,6 +15,7 @@ use bevy::{
 use crate::{
     plant::{MaterialSpec, Pulse, WindResponse},
     render::{ATTRIBUTE_LIMB_ACROSS, ATTRIBUTE_LIMB_DIAGONAL},
+    texture::TextureSpec,
 };
 
 pub type PlantMaterial = ExtendedMaterial<StandardMaterial, WindExtension>;
@@ -27,7 +28,8 @@ pub struct WindUniform {
     pub params: Vec4,
     /// x: gust amount; y: gust size; z: gust speed; w: how fast the plant sways.
     pub gust: Vec4,
-    /// x: 1 for a plant whose branches swing about the limbs they grow from.
+    /// x: 1 for a plant whose branches swing about the limbs they grow from; y: 1 for
+    /// branch cards, which fade out as they turn edge-on to the eye.
     pub shape: Vec4,
     /// x: how much brighter or dimmer than set every glow is shown, see [`GlowView`].
     pub glow: Vec4,
@@ -90,6 +92,11 @@ impl WindExtension {
             0.3 * own.red + 0.55 * own.green + 0.15 * own.blue,
             0.0,
         );
+        self.wind.shape.y = if matches!(spec.texture, TextureSpec::Cards(_)) {
+            1.0
+        } else {
+            0.0
+        };
         self
     }
 }

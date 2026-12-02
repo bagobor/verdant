@@ -319,8 +319,12 @@ simplifier, and on wood-heavy plants it is modest (about 5% over levels 1 to 3).
   parameter file. Export matches materials on name and texture, because two carded
   levels have two different atlases under one name.
 - **Traps.** The plan regrows the whole plant for every carded level (about 3× the
-  export time). A card seen edge-on still shows as a thin line of leaves; a fade by
-  view angle in the shader would hide it and is not done. Cards drop glow,
+  export time). A card seen edge-on is a thin line of leaves, so the viewer's shader
+  fades cards out between |n·v| 0.45 and 0.2 (`card_kept` in `wind.wesl`, switched on
+  by `shape.y`, which `WindExtension::with_look` sets for a `TextureSpec::Cards`
+  material). It drops pixels in a fixed screen pattern; a band from 0.12 to 0.4 left
+  edge-on cards as dotted lines. Shadows don't fade (the default prepass fragment), and
+  a glTF file carries no fade: an engine has to do its own. Cards drop glow,
   iridescence and pulse; the gradient is baked in. The
   tests' atlas coverage floor is 0.5% because the thorn-moss tree's hanging strands
   cover under 2% of their tiles. `cards_are_the_same_plant_with_less` and
