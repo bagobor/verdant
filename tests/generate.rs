@@ -2427,98 +2427,157 @@ fn swatches() {
     }
 }
 
-/// Old presets with one of the organs switched on: the name, the tree preset and what
-/// is changed about it.
-fn organ_cases() -> Vec<(&'static str, usize, fn(&mut verdant::plant::WoodyParams))> {
+/// Old presets with organs switched on: the name, the kind and preset, and what is
+/// changed about it. Trees get one organ each; a bush has no preset with organs, so the
+/// bushes here carry several.
+fn organ_cases() -> Vec<(
+    &'static str,
+    PlantKind,
+    usize,
+    fn(&mut verdant::plant::WoodyParams),
+)> {
     use verdant::plant::OrganKind;
     vec![
-        ("an oak with orbs", 0, |p| {
+        ("an oak with orbs", PlantKind::Tree, 0, |p| {
             p.organs.tip.kind = OrganKind::Orb;
             p.organs.tip.size = 0.2;
             p.organs.tip.width = 1.0;
         }),
-        ("a birch with hanging ribbed bulbs", 1, |p| {
-            p.organs.tip.kind = OrganKind::Bulb;
-            p.organs.tip.hang = 0.3;
-            p.organs.tip.ribs = 6;
-            p.organs.tip.share = 0.5;
-        }),
-        ("an apple tree with bent pods", 2, |p| {
+        (
+            "a birch with hanging ribbed bulbs",
+            PlantKind::Tree,
+            1,
+            |p| {
+                p.organs.tip.kind = OrganKind::Bulb;
+                p.organs.tip.hang = 0.3;
+                p.organs.tip.ribs = 6;
+                p.organs.tip.share = 0.5;
+            },
+        ),
+        ("an apple tree with bent pods", PlantKind::Tree, 2, |p| {
             p.organs.tip.kind = OrganKind::Pod;
             p.organs.tip.size = 0.4;
             p.organs.tip.bend = 0.6;
             p.organs.tip.ribs = 5;
         }),
-        ("a bare oak with caps", 0, |p| {
+        ("a bare oak with caps", PlantKind::Tree, 0, |p| {
             p.leaves = false;
             p.organs.tip.kind = OrganKind::Cap;
             p.organs.tip.width = 1.6;
         }),
-        ("a willow with hanging bells", 5, |p| {
+        ("a willow with hanging bells", PlantKind::Tree, 5, |p| {
             p.organs.tip.kind = OrganKind::Bell;
             p.organs.tip.hang = 0.15;
             p.organs.tip.share = 0.6;
         }),
-        ("a bare oak with clubs", 0, |p| {
+        ("a bare oak with clubs", PlantKind::Tree, 0, |p| {
             p.leaves = false;
             p.organs.tip.kind = OrganKind::Club;
             p.organs.tip.size = 0.4;
             p.organs.tip.width = 0.25;
         }),
-        ("a bare maple with curls", 4, |p| {
+        ("a bare maple with curls", PlantKind::Tree, 4, |p| {
             p.leaves = false;
             p.organs.tip.kind = OrganKind::Curl;
             p.organs.tip.size = 0.3;
         }),
-        ("a birch with blossoms", 1, |p| {
+        ("a birch with blossoms", PlantKind::Tree, 1, |p| {
             p.organs.tip.kind = OrganKind::Blossom;
             p.organs.tip.size = 0.5;
             p.organs.tip.share = 0.4;
         }),
-        ("an oak with thorns", 0, |p| {
+        ("an oak with thorns", PlantKind::Tree, 0, |p| {
             p.organs.thorns.density = 14.0;
         }),
-        ("a birch with bristles on stem and limbs", 1, |p| {
-            p.organs.fringe.density = 60.0;
-            p.organs.fringe.levels = 1;
-        }),
-        ("an oak with beaded strings", 0, |p| {
+        (
+            "a birch with bristles on stem and limbs",
+            PlantKind::Tree,
+            1,
+            |p| {
+                p.organs.fringe.density = 60.0;
+                p.organs.fringe.levels = 1;
+            },
+        ),
+        ("an oak with beaded strings", PlantKind::Tree, 0, |p| {
             p.organs.beard.density = 2.5;
             p.organs.beard.beads = 3;
         }),
-        ("a willow with mossy strings", 5, |p| {
+        ("a willow with mossy strings", PlantKind::Tree, 5, |p| {
             p.organs.beard.density = 3.0;
             p.organs.beard.fuzz = 3;
             p.organs.beard.length = 1.2;
         }),
-        ("an oak with a bottle trunk", 0, |p| {
+        ("an oak with a bottle trunk", PlantKind::Tree, 0, |p| {
             p.organs.flesh.base = 0.8;
             p.organs.flesh.belly = 0.9;
         }),
-        ("a bare cherry with club ends", 3, |p| {
+        ("a bare cherry with club ends", PlantKind::Tree, 3, |p| {
             p.leaves = false;
             p.flowers = false;
             p.organs.flesh.club = 1.4;
         }),
-        ("an oak of five strands", 0, |p| {
+        ("an oak of five strands", PlantKind::Tree, 0, |p| {
             p.organs.strands.count = 5;
         }),
-        ("a birch of three strands without roots", 1, |p| {
-            p.organs.strands.count = 3;
-            p.organs.strands.roots = 0.0;
-            p.organs.strands.twist = 1.4;
-        }),
+        (
+            "a birch of three strands without roots",
+            PlantKind::Tree,
+            1,
+            |p| {
+                p.organs.strands.count = 3;
+                p.organs.strands.roots = 0.0;
+                p.organs.strands.twist = 1.4;
+            },
+        ),
+        (
+            "a berry bush with thorns, beaded strings and bells",
+            PlantKind::Bush,
+            1,
+            |p| {
+                p.organs.thorns.density = 14.0;
+                p.organs.thorns.length = 0.05;
+                p.organs.beard.density = 2.0;
+                p.organs.beard.length = 0.5;
+                p.organs.beard.beads = 3;
+                p.organs.tip.kind = OrganKind::Bell;
+                p.organs.tip.size = 0.14;
+                p.organs.tip.share = 0.5;
+                p.organs.tip.hang = 0.1;
+            },
+        ),
+        (
+            "a bare thicket with curls and bristles",
+            PlantKind::Bush,
+            4,
+            |p| {
+                p.organs.tip.kind = OrganKind::Curl;
+                p.organs.tip.size = 0.12;
+                p.organs.fringe.density = 80.0;
+                p.organs.fringe.length = 0.04;
+                p.organs.fringe.levels = 1;
+            },
+        ),
+        (
+            "a rose bush with swollen stems of three strands",
+            PlantKind::Bush,
+            3,
+            |p| {
+                p.organs.flesh.base = 0.8;
+                p.organs.strands.count = 3;
+            },
+        ),
     ]
 }
 
 fn with_organs(
+    kind: PlantKind,
     preset: usize,
     seed: u32,
     change: fn(&mut verdant::plant::WoodyParams),
 ) -> PlantSpec {
-    let mut spec = PlantSpec::preset(PlantKind::Tree, preset, seed);
-    let PlantParams::Tree(params) = &mut spec.params else {
-        panic!("tree presets hold tree parameters");
+    let mut spec = PlantSpec::preset(kind, preset, seed);
+    let (PlantParams::Tree(params) | PlantParams::Bush(params)) = &mut spec.params else {
+        panic!("tree and bush presets hold woody parameters");
     };
     change(params);
     spec
@@ -2527,10 +2586,10 @@ fn with_organs(
 #[test]
 fn organs_stay_on_the_plant_at_every_level() {
     let mut failures = Vec::new();
-    for (name, preset, change) in organ_cases() {
+    for (name, kind, preset, change) in organ_cases() {
         for seed in seeds() {
-            let spec = with_organs(preset, seed, change);
-            let plain = generate(&PlantSpec::preset(PlantKind::Tree, preset, seed));
+            let spec = with_organs(kind, preset, seed, change);
+            let plain = generate(&PlantSpec::preset(kind, preset, seed));
             let lods = generate_lods(&spec, lod_count());
             let full = &lods[0].1;
             if same(full, &plain) {

@@ -20,6 +20,7 @@ Run everything from the repository root; shaders load from `assets/`.
 | Look at one failing plant | `PROBE="conifer 2 10 1.0 3 2.5 1.7" cargo test --release -- --ignored probe --nocapture` |
 | Accept changed plants | `VERDANT_BLESS=1 cargo test --release -- presets_are` (see below) |
 | See every texture | `SWATCHES=/some/folder cargo test --release -- --ignored swatches --nocapture` |
+| The panel in a picture | `--ui --screenshot file.png`, worked first with `--input "click 75 509"` (see below) |
 | Format | `cargo fmt` |
 
 - Running `target/release/verdant` directly shows no plants unless
@@ -66,8 +67,31 @@ opened from an agent session is often never shown by macOS.
   closes the window and waits for the main thread, which waits for the render thread.
 - In zsh, flags kept in a variable (`$FLAGS`) arrive as one argument, and a glob that
   matches nothing aborts the whole command line. Use a shell function for shared flags.
-- The control panel is not in screenshots, so a new control in `src/main.rs` cannot be
-  checked this way.
+- `--ui` draws the control panel into the screenshot (it is 340 pixels wide, and the
+  plant keeps the rest). `--input "<steps>"` works it first, as a pointer would, and
+  implies `--ui`. Steps are separated by `;`, positions are pixels of the screenshot:
+  `click X Y`, `drag X1 Y1 X2 Y2`, `scroll X Y DY` (negative moves down the panel),
+  `wait FRAMES`. The `--frames` before the picture count from the end of the script.
+  - Find positions by rendering first: `--input "scroll 170 500 -780"` shows the Organs
+    section of a tree, `-1500` its Trunk shape section. Rows are 21 pixels apart, a
+    slider's track runs from x 26 to 126 (44 to 144 where it is set in).
+  - A list opens on a click and its entries are 21 pixels apart below it: `click 75
+    509; click 60 555` picks the second entry of the list at 509.
+  - Positions move when the text above them changes its number of lines: the weight
+    line loses "leaves …" when the last leaf goes, and everything below moves up a row.
+    Render again before trusting old positions.
+  - With a script the panel does not animate and a scroll is sent as many small
+    notches. Both are there because frames here are not of one length: egui eases a
+    large wheel step in over a tenth of a second, and the same script landed 16 pixels
+    apart on two runs.
+- The panel's sliders are made by `slider()` in `src/main.rs`, which leaves a value
+  outside its range alone until it is dragged. A plain `egui::Slider` pulls such a
+  value into its range the moment it is drawn: switching thorns on in the panel turned
+  their default of 8 branch levels into 3. `drawing_the_panel_changes_no_preset` and
+  `controls_that_appear_change_nothing` (unit tests in `src/main.rs`, run by `cargo
+  test`) draw the panel without a window for every preset and hold the parameters to
+  what they were. A new control that shows only when something is switched on belongs
+  in the second test's list of switches.
 - Useful flags: `--no-ui --wind 0 --zoom 2.2 --look 0.6 --yaw --pitch --lod <n>`.
 - `--wind-time <s>` holds the wind at one moment. Screenshots at a row of moments (0.1 s
   apart, `--frames 40` each) make a film strip of the motion; the difference of two of
@@ -420,8 +444,9 @@ and the two ways of drawing wood other than as one tube, flesh and strands.
   they are all on the dim side; `glow_follows_the_plant_at_every_level` therefore
   checks the lit and the dim end per group, not per part.
 - **Tests**: `organs_stay_on_the_plant_at_every_level` switches one organ at a time on
-  for old presets (`organ_cases`, 16 of them) and holds each to the float test, in
-  still air and wind, at every level; `organs_weigh_on_their_branches`;
+  for old tree presets and several at once for three bushes (`organ_cases`, 19 of
+  them) and holds each to the float test, in still air and wind, at every level;
+  `organs_weigh_on_their_branches`;
   `files_from_before_organs_grow_what_they_did`.
 
 ## Shaders
@@ -511,10 +536,21 @@ and the two ways of drawing wood other than as one tube, flesh and strands.
   Lantern tree, night for the Finger tree; a sheet of six levels for each; the six
   other twig-end shapes on the Finger tree; every test over the three presets at seeds
   1 to 100 and six levels; and the Lantern and Thorn-moss trees opened in Blender 5.2
-  run without a window (the parts and their emission arrive). Not checked: the Organs
-  and Trunk shape sections of the panel, strings and curls in moving wind beyond the
-  float test, the Finger tree's file in Blender, organs on a bush (same code, no
-  preset, no render), and any other glTF viewer.
+  run without a window (the parts and their emission arrive). Later the same day: the
+  Organs and Trunk shape sections of the panel by scripted clicks and drags (all nine
+  twig-end shapes from the list, every head slider, a colour, strands with twist and
+  root flare; the plant and the weight follow); film strips of the Lantern and
+  Thorn-moss trees (eight moments 0.2 s apart, wind 1.5: strings swing from where they
+  hang, more at their free ends, and curls ride their twigs as one piece); the Finger
+  tree's file in Blender 5.2 (bark, hairs and pods, emission and its maps arrive); and
+  the Berry bush with thorns, beaded strings and bells, by eye at two levels and in
+  wind, and with two more bushes in the float test (all 19 cases pass at seeds 1–40 and
+  six levels). Not checked: any other glTF viewer, and the live
+  viewer's motion (film strips are still pictures).
+- **Seen in those checks and left as it is:** a curl is as thick as its size says,
+  which on a thin twig end is thicker than the twig, with a step where it starts; a
+  string hangs straight down through any branch below it; and the panel moves by a
+  row when the weight line gains or loses its "leaves" part.
 - **A strand trunk is a ridged trunk.** The strands overlap the core and one another.
   Separate stems with air between them would need each strand to carry branches,
   which the plan leaves to milestone 4.
@@ -523,7 +559,11 @@ and the two ways of drawing wood other than as one tube, flesh and strands.
   levels, with or without organs; that is older than the organs.
 - **Scales and the smooth skin have no preset.** Both are reachable from the bark type
   list only and were seen as swatches, not on a plant.
-- **Never checked:** the viewer panel by clicking.
+- **The panel was clicked through only in part.** With `--ui` and `--input`: the kind
+  of twig end, the Organs and Trunk shape sliders, one colour button, scrolling. The
+  Glow and Look sections, the lists of kind and preset, the seed buttons, export and
+  parameter files from the panel were seen drawn and never worked. No one has used the
+  panel in a window on this machine from an agent session.
 
 ## Commits
 

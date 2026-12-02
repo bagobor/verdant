@@ -17,7 +17,8 @@ use bevy::{
     window::PrimaryWindow,
 };
 use bevy_egui::{
-    EguiContexts, EguiPlugin, EguiPrimaryContextPass, egui, input::egui_wants_any_pointer_input,
+    EguiContexts, EguiInput, EguiPlugin, EguiPreUpdateSet, EguiPrimaryContextPass, egui,
+    input::egui_wants_any_pointer_input,
 };
 use verdant::{
     export::{ExportOptions, write_glb},
@@ -84,6 +85,10 @@ OPTIONS
   --no-ui                hide the control panel
   --screenshot <file>    save a 1600x900 PNG of the view after --frames frames and quit
   --frames <n>           frames to wait before the screenshot (120)
+  --ui                   draw the control panel into the screenshot
+  --input <steps>        work the panel before the screenshot, as a pointer would. Steps
+                         are separated by ';', positions are pixels of the screenshot:
+                         click X Y; drag X1 Y1 X2 Y2; scroll X Y DY; wait FRAMES
   --lod <n>              show level of detail n of --lods (0, the full plant)
 
   export only
@@ -116,6 +121,9 @@ struct Args {
     no_ui: bool,
     screenshot: Option<PathBuf>,
     frames: u32,
+    /// The panel is drawn into the screenshot, and worked by these steps first.
+    ui: bool,
+    input: Vec<Step>,
     out: Option<PathBuf>,
     all: bool,
     wind_as_color: bool,
@@ -216,6 +224,8 @@ fn parse_args() -> Result<Args, String> {
         no_ui: false,
         screenshot: None,
         frames: 120,
+        ui: false,
+        input: Vec::new(),
         out: None,
         all: false,
         wind_as_color: false,
@@ -285,6 +295,11 @@ fn parse_args() -> Result<Args, String> {
             "--patch" => args.patch = true,
             "--weights" => args.weights = true,
             "--no-ui" => args.no_ui = true,
+            "--ui" => args.ui = true,
+            "--input" => {
+                args.input = Step::parse(&value("--input")?)?;
+                args.ui = true;
+            }
             "--all" => args.all = true,
             "--wind-as-color" => args.wind_as_color = true,
             "--params" => args.params = Some(value("--params")?.into()),
@@ -695,7 +710,7 @@ fn view(args: Args) {
         patch: args.patch,
         weights: args.weights,
         wind_as_color: args.wind_as_color,
-        hide_ui: args.no_ui || args.screenshot.is_some(),
+        hide_ui: args.no_ui || (args.screenshot.is_some() && !args.ui),
         panel_width: 0.0,
         stats: String::new(),
         message: String::new(),
@@ -742,7 +757,17 @@ fn view(args: Args) {
         })
         .init_resource::<TextureCache>()
         .init_resource::<Shot>()
+        .insert_resource(Script {
+            steps: args.input,
+            ..default()
+        })
         .add_systems(Startup, setup)
+        .add_systems(
+            PreUpdate,
+            play_script
+                .after(EguiPreUpdateSet::ProcessInput)
+                .before(EguiPreUpdateSet::BeginPass),
+        )
         .add_systems(EguiPrimaryContextPass, ui)
         .add_systems(
             Update,
@@ -1008,10 +1033,160 @@ struct Shot {
     target: Option<Handle<Image>>,
 }
 
-fn screenshot(mut commands: Commands, viewer: Res<Viewer>, mut shot: ResMut<Shot>) {
+/// One step of `--input`: what a pointer does to the panel.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Step {
+    Click(egui::Pos2),
+    Drag(egui::Pos2, egui::Pos2),
+    /// Positive moves the content down, as a wheel turned away from you does.
+    Scroll(egui::Pos2, f32),
+    Wait(u32),
+}
+
+impl Step {
+    fn parse(text: &str) -> Result<Vec<Step>, String> {
+        let mut steps = Vec::new();
+        for step in text.split(';').map(str::trim).filter(|s| !s.is_empty()) {
+            let mut words = step.split_whitespace();
+            let name = words.next().unwrap_or_default();
+            let numbers: Vec<f32> = words
+                .map(|w| {
+                    w.parse()
+                        .map_err(|_| format!("--input: '{w}' in '{step}' is not a number"))
+                })
+                .collect::<Result<_, _>>()?;
+            let at = |i: usize| egui::pos2(numbers[i], numbers[i + 1]);
+            steps.push(match (name, numbers.len()) {
+                ("click", 2) => Step::Click(at(0)),
+                ("drag", 4) => Step::Drag(at(0), at(2)),
+                ("scroll", 3) => Step::Scroll(at(0), numbers[2]),
+                ("wait", 1) => Step::Wait(numbers[0].max(0.0) as u32),
+                _ => {
+                    return Err(format!(
+                        "--input: '{step}' is not click X Y, drag X1 Y1 X2 Y2, scroll X Y DY \
+                         or wait FRAMES"
+                    ));
+                }
+            });
+        }
+        Ok(steps)
+    }
+
+    /// Frames a step takes, with a few at its end for the panel to settle.
+    fn frames(self) -> u32 {
+        match self {
+            Step::Click(_) => 8,
+            Step::Drag(..) => 4 + Script::DRAGGED,
+            Step::Scroll(..) => 12,
+            Step::Wait(frames) => frames,
+        }
+    }
+}
+
+/// The steps of `--input` and how far they have been played.
+#[derive(Resource, Default)]
+struct Script {
+    steps: Vec<Step>,
+    at: usize,
+    /// Frames into the step at `at`.
+    frame: u32,
+    /// Frames since the start, to let the first plant and the panel appear.
+    waited: u32,
+}
+
+impl Script {
+    const LEAD: u32 = 30;
+    /// Frames over which a drag moves.
+    const DRAGGED: u32 = 10;
+    /// The most one wheel event turns, in points. egui takes less than 8 at once.
+    const NOTCH: f32 = 6.0;
+
+    fn done(&self) -> bool {
+        self.at >= self.steps.len()
+    }
+}
+
+/// Feeds the next frame of the script to the panel, as pointer events.
+fn play_script(mut script: ResMut<Script>, mut inputs: Query<&mut EguiInput>) {
+    if script.done() {
+        return;
+    }
+    if script.waited < Script::LEAD {
+        script.waited += 1;
+        return;
+    }
+    let Ok(mut input) = inputs.single_mut() else {
+        return;
+    };
+    let frame = script.frame;
+    let button = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let step = script.steps[script.at];
+    match step {
+        Step::Click(at) => match frame {
+            0 => input.events.push(egui::Event::PointerMoved(at)),
+            1 => input.events.push(button(at, true)),
+            2 => input.events.push(button(at, false)),
+            _ => {}
+        },
+        Step::Drag(from, to) => {
+            let last = Script::DRAGGED + 1;
+            match frame {
+                0 => input.events.push(egui::Event::PointerMoved(from)),
+                1 => input.events.push(button(from, true)),
+                f if f < last => {
+                    let k = (f - 1) as f32 / (last - 2) as f32;
+                    input
+                        .events
+                        .push(egui::Event::PointerMoved(from.lerp(to, k)));
+                }
+                f if f == last => input.events.push(button(to, false)),
+                _ => {}
+            }
+        }
+        Step::Scroll(at, by) => match frame {
+            0 => input.events.push(egui::Event::PointerMoved(at)),
+            // In notches too small for egui to spread over time: a larger one is eased
+            // in over a tenth of a second, and frames here are not of one length.
+            1 => {
+                let notches = (by.abs() / Script::NOTCH).ceil().max(1.0);
+                for _ in 0..notches as u32 {
+                    input.events.push(egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: egui::vec2(0.0, by / notches),
+                        phase: egui::TouchPhase::Move,
+                        modifiers: egui::Modifiers::NONE,
+                    });
+                }
+            }
+            _ => {}
+        },
+        Step::Wait(_) => {}
+    }
+    script.frame += 1;
+    if script.frame >= step.frames() {
+        script.frame = 0;
+        script.at += 1;
+    }
+}
+
+fn screenshot(
+    mut commands: Commands,
+    viewer: Res<Viewer>,
+    mut shot: ResMut<Shot>,
+    script: Res<Script>,
+) {
     let Some(path) = viewer.screenshot.clone() else {
         return;
     };
+    // The frames before the picture count from the end of the script.
+    if !script.done() {
+        return;
+    }
     shot.frame += 1;
     if let Some(saved_at) = shot.saved_at {
         if shot.frame >= saved_at + 30 {
@@ -1058,19 +1233,26 @@ struct Editor<'a> {
     changed: bool,
 }
 
+/// A slider that leaves a value outside its range alone until it is dragged. By default
+/// egui pulls such a value into the range when the slider is drawn, and a preset or a
+/// parameter file would then be another plant for having been looked at.
+fn slider<'a, N: egui::emath::Numeric>(
+    value: &'a mut N,
+    range: std::ops::RangeInclusive<N>,
+    label: &str,
+) -> egui::Slider<'a> {
+    egui::Slider::new(value, range)
+        .clamping(egui::SliderClamping::Edits)
+        .text(label)
+}
+
 impl Editor<'_> {
     fn f(&mut self, label: &str, value: &mut f32, range: std::ops::RangeInclusive<f32>) {
-        self.changed |= self
-            .ui
-            .add(egui::Slider::new(value, range).text(label))
-            .changed();
+        self.changed |= self.ui.add(slider(value, range, label)).changed();
     }
 
     fn u(&mut self, label: &str, value: &mut u32, range: std::ops::RangeInclusive<u32>) {
-        self.changed |= self
-            .ui
-            .add(egui::Slider::new(value, range).text(label))
-            .changed();
+        self.changed |= self.ui.add(slider(value, range, label)).changed();
     }
 
     fn check(&mut self, label: &str, value: &mut bool) {
@@ -1107,11 +1289,7 @@ impl Editor<'_> {
     /// A slider in centimetres for a value kept in metres.
     fn cm(&mut self, label: &str, metres: &mut f32, range: std::ops::RangeInclusive<f32>) {
         let mut cm = *metres * 100.0;
-        if self
-            .ui
-            .add(egui::Slider::new(&mut cm, range).text(label))
-            .changed()
-        {
+        if self.ui.add(slider(&mut cm, range, label)).changed() {
             *metres = cm / 100.0;
             self.changed = true;
         }
@@ -1122,6 +1300,19 @@ impl Editor<'_> {
         let changed = self
             .ui
             .push_id(id, |ui| {
+                let mut inner = Editor { ui, changed: false };
+                body(&mut inner);
+                inner.changed
+            })
+            .inner;
+        self.changed |= changed;
+    }
+
+    /// Controls that belong to the one above them, set in from it.
+    fn under(&mut self, body: impl FnOnce(&mut Editor)) {
+        let changed = self
+            .ui
+            .indent("under", |ui| {
                 let mut inner = Editor { ui, changed: false };
                 body(&mut inner);
                 inner.changed
@@ -1345,31 +1536,33 @@ fn organ_controls(e: &mut Editor, o: &mut Organs) {
             if tip.kind == OrganKind::None {
                 return;
             }
-            e.f("share of twigs", &mut tip.share, 0.0..=1.0);
-            e.f("size (m)", &mut tip.size, 0.03..=1.5);
-            match tip.kind {
-                OrganKind::Curl => {
-                    e.f("thickness", &mut tip.width, 0.2..=2.0);
-                    e.f("turns", &mut tip.turns, 0.5..=4.0);
+            e.under(|e| {
+                e.f("share of twigs", &mut tip.share, 0.0..=1.0);
+                e.f("size (m)", &mut tip.size, 0.03..=1.5);
+                match tip.kind {
+                    OrganKind::Curl => {
+                        e.f("thickness", &mut tip.width, 0.2..=2.0);
+                        e.f("turns", &mut tip.turns, 0.5..=4.0);
+                    }
+                    OrganKind::Blossom => {
+                        e.u("petals", &mut tip.petals, 3..=16);
+                        e.u("petal rings", &mut tip.petal_layers, 1..=5);
+                        e.f("cup", &mut tip.cup, 0.0..=1.0);
+                        e.color("petal", &mut tip.color);
+                        e.color("petal base", &mut tip.blush);
+                        e.color("centre", &mut tip.centre);
+                    }
+                    _ => {
+                        e.f("width", &mut tip.width, 0.1..=1.5);
+                        e.u("ribs", &mut tip.ribs, 0..=14);
+                        e.f("rib depth", &mut tip.rib_depth, 0.0..=0.6);
+                        e.f("bend", &mut tip.bend, 0.0..=1.0);
+                        e.f("hang (m)", &mut tip.hang, 0.0..=1.5);
+                        e.color("far end", &mut tip.color);
+                        e.color("at the twig", &mut tip.blush);
+                    }
                 }
-                OrganKind::Blossom => {
-                    e.u("petals", &mut tip.petals, 3..=16);
-                    e.u("petal rings", &mut tip.petal_layers, 1..=5);
-                    e.f("cup", &mut tip.cup, 0.0..=1.0);
-                    e.color("petal", &mut tip.color);
-                    e.color("petal base", &mut tip.blush);
-                    e.color("centre", &mut tip.centre);
-                }
-                _ => {
-                    e.f("width", &mut tip.width, 0.1..=1.5);
-                    e.u("ribs", &mut tip.ribs, 0..=14);
-                    e.f("rib depth", &mut tip.rib_depth, 0.0..=0.6);
-                    e.f("bend", &mut tip.bend, 0.0..=1.0);
-                    e.f("hang (m)", &mut tip.hang, 0.0..=1.5);
-                    e.color("far end", &mut tip.color);
-                    e.color("at the twig", &mut tip.blush);
-                }
-            }
+            });
         });
         e.scope("beard", |e| {
             let beard = &mut o.beard;
@@ -1377,15 +1570,17 @@ fn organ_controls(e: &mut Editor, o: &mut Organs) {
             if beard.density <= 0.0 {
                 return;
             }
-            e.f("length (m)", &mut beard.length, 0.1..=4.0);
-            e.cm("thickness (cm)", &mut beard.thickness, 0.1..=3.0);
-            e.color("string", &mut beard.color);
-            e.u("beads", &mut beard.beads, 0..=12);
-            e.cm("bead size (cm)", &mut beard.bead_size, 0.5..=20.0);
-            e.color("bead", &mut beard.bead_color);
-            e.u("moss tufts", &mut beard.fuzz, 0..=12);
-            e.cm("tuft size (cm)", &mut beard.fuzz_size, 1.0..=30.0);
-            e.color("moss", &mut beard.fuzz_color);
+            e.under(|e| {
+                e.f("length (m)", &mut beard.length, 0.1..=4.0);
+                e.cm("thickness (cm)", &mut beard.thickness, 0.1..=3.0);
+                e.color("string", &mut beard.color);
+                e.u("beads", &mut beard.beads, 0..=12);
+                e.cm("bead size (cm)", &mut beard.bead_size, 0.5..=20.0);
+                e.color("bead", &mut beard.bead_color);
+                e.u("moss tufts", &mut beard.fuzz, 0..=12);
+                e.cm("tuft size (cm)", &mut beard.fuzz_size, 1.0..=30.0);
+                e.color("moss", &mut beard.fuzz_color);
+            });
         });
         e.scope("fringe", |e| {
             let fringe = &mut o.fringe;
@@ -1393,11 +1588,13 @@ fn organ_controls(e: &mut Editor, o: &mut Organs) {
             if fringe.density <= 0.0 {
                 return;
             }
-            e.cm("length (cm)", &mut fringe.length, 1.0..=60.0);
-            e.cm("width (cm)", &mut fringe.width, 0.2..=6.0);
-            e.u("out to branch level", &mut fringe.levels, 0..=3);
-            e.color("hair base", &mut fringe.base);
-            e.color("hair tip", &mut fringe.tip);
+            e.under(|e| {
+                e.cm("length (cm)", &mut fringe.length, 1.0..=60.0);
+                e.cm("width (cm)", &mut fringe.width, 0.2..=6.0);
+                e.u("out to branch level", &mut fringe.levels, 0..=4);
+                e.color("hair base", &mut fringe.base);
+                e.color("hair tip", &mut fringe.tip);
+            });
         });
         e.scope("thorns", |e| {
             let thorns = &mut o.thorns;
@@ -1405,10 +1602,12 @@ fn organ_controls(e: &mut Editor, o: &mut Organs) {
             if thorns.density <= 0.0 {
                 return;
             }
-            e.cm("length (cm)", &mut thorns.length, 1.0..=40.0);
-            e.cm("width (cm)", &mut thorns.width, 0.3..=8.0);
-            e.u("out to branch level", &mut thorns.levels, 0..=3);
-            e.color("thorn", &mut thorns.color);
+            e.under(|e| {
+                e.cm("length (cm)", &mut thorns.length, 1.0..=40.0);
+                e.cm("width (cm)", &mut thorns.width, 0.3..=8.0);
+                e.u("out to branch level", &mut thorns.levels, 0..=4);
+                e.color("thorn", &mut thorns.color);
+            });
         });
     });
     e.section("Trunk shape", |e| {
@@ -1419,8 +1618,10 @@ fn organ_controls(e: &mut Editor, o: &mut Organs) {
         e.f("flesh density (kg/m³)", &mut o.flesh.density, 50.0..=1200.0);
         e.u("strands", &mut o.strands.count, 0..=9);
         if o.strands.count > 0 {
-            e.f("twist", &mut o.strands.twist, 0.0..=2.0);
-            e.f("root flare", &mut o.strands.roots, 0.0..=1.5);
+            e.under(|e| {
+                e.f("twist", &mut o.strands.twist, 0.0..=2.0);
+                e.f("root flare", &mut o.strands.roots, 0.0..=1.5);
+            });
         }
     });
 }
@@ -1583,10 +1784,15 @@ fn ui(
     mut wind: ResMut<Wind>,
     mut scene: ResMut<Scene>,
     mut glow: ResMut<GlowView>,
+    script: Res<Script>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?;
     if viewer.hide_ui {
         return Ok(());
+    }
+    if !script.steps.is_empty() {
+        // A script counts frames, and frames are not of one length: nothing may ease in.
+        ctx.all_styles_mut(|style| style.animation_time = 0.0);
     }
     let mut root = egui::Ui::new(
         ctx.clone(),
@@ -1617,6 +1823,23 @@ fn ui(
         .width();
     viewer.panel_width = width;
     Ok(())
+}
+
+/// The controls of one plant's parameters. True when one of them was changed.
+fn plant_controls(ui: &mut egui::Ui, params: &mut PlantParams, groups: &[GlowGroup]) -> bool {
+    let mut editor = Editor { ui, changed: false };
+    match params {
+        PlantParams::Grass(p) => grass_controls(&mut editor, p),
+        PlantParams::Flower(p) => flower_controls(&mut editor, p),
+        PlantParams::Bush(p) => woody_controls(&mut editor, p, true),
+        PlantParams::Tree(p) => woody_controls(&mut editor, p, false),
+        PlantParams::Conifer(p) => conifer_controls(&mut editor, p),
+        PlantParams::Palm(p) => palm_controls(&mut editor, p),
+        PlantParams::Fern(p) => fern_controls(&mut editor, p),
+    }
+    look_controls(&mut editor, params.look_mut(), groups);
+    glow_controls(&mut editor, params.glow_mut(), groups);
+    editor.changed
 }
 
 fn controls(
@@ -1695,19 +1918,7 @@ fn controls(
             })
         })
         .collect();
-    let mut editor = Editor { ui, changed: false };
-    match &mut viewer.spec.params {
-        PlantParams::Grass(p) => grass_controls(&mut editor, p),
-        PlantParams::Flower(p) => flower_controls(&mut editor, p),
-        PlantParams::Bush(p) => woody_controls(&mut editor, p, true),
-        PlantParams::Tree(p) => woody_controls(&mut editor, p, false),
-        PlantParams::Conifer(p) => conifer_controls(&mut editor, p),
-        PlantParams::Palm(p) => palm_controls(&mut editor, p),
-        PlantParams::Fern(p) => fern_controls(&mut editor, p),
-    }
-    look_controls(&mut editor, viewer.spec.params.look_mut(), &groups);
-    glow_controls(&mut editor, viewer.spec.params.glow_mut(), &groups);
-    viewer.dirty |= editor.changed;
+    viewer.dirty |= plant_controls(ui, &mut viewer.spec.params, &groups);
 
     egui::CollapsingHeader::new("Wind")
         .default_open(true)
@@ -1839,4 +2050,121 @@ fn controls(
                 ui.label(&viewer.message);
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The values at which two parameter sets differ, as `path: before -> after`.
+    fn differences(
+        path: &str,
+        a: &serde_json::Value,
+        b: &serde_json::Value,
+        out: &mut Vec<String>,
+    ) {
+        match (a, b) {
+            (serde_json::Value::Object(a), serde_json::Value::Object(b)) => {
+                for (key, value) in a {
+                    let other = b.get(key).unwrap_or(&serde_json::Value::Null);
+                    differences(&format!("{path}.{key}"), value, other, out);
+                }
+            }
+            _ if a != b => out.push(format!("{path}: {a} -> {b}")),
+            _ => {}
+        }
+    }
+
+    /// A slider pulls a value outside its range into it as soon as it is drawn. A preset
+    /// with such a value would be another plant in the viewer than on the command line.
+    #[test]
+    fn drawing_the_panel_changes_no_preset() {
+        let mut changed = Vec::new();
+        for kind in PlantKind::ALL {
+            for (index, name) in kind.presets().iter().enumerate() {
+                let before = kind.preset(index);
+                let mut after = before.clone();
+                let ctx = egui::Context::default();
+                let mut touched = false;
+                let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    touched |= plant_controls(ui, &mut after, &GlowGroup::ALL);
+                });
+                if touched || after != before {
+                    let (a, b) = (
+                        serde_json::to_value(&before).unwrap(),
+                        serde_json::to_value(&after).unwrap(),
+                    );
+                    let mut found = Vec::new();
+                    differences("", &a, &b, &mut found);
+                    changed.push(format!("{name}: {}", found.join(", ")));
+                }
+            }
+        }
+        assert!(
+            changed.is_empty(),
+            "the panel changed:\n{}",
+            changed.join("\n")
+        );
+    }
+
+    /// Switching an organ on shows its other controls, which must take the values they
+    /// find. The thorns' default of 8 branch levels was pulled to the slider's 3.
+    #[test]
+    fn controls_that_appear_change_nothing() {
+        let switches: [(&str, fn(&mut Organs)); 5] = [
+            ("thorns", |o| o.thorns.density = 5.0),
+            ("hairs", |o| o.fringe.density = 50.0),
+            ("beards", |o| o.beard.density = 1.0),
+            ("strands", |o| o.strands.count = 3),
+            ("twig ends", |o| o.tip.kind = OrganKind::Orb),
+        ];
+        let mut changed = Vec::new();
+        for kind in [PlantKind::Tree, PlantKind::Bush] {
+            for (index, name) in kind.presets().iter().enumerate() {
+                for (switch, on) in switches {
+                    let mut before = kind.preset(index);
+                    match &mut before {
+                        PlantParams::Tree(p) | PlantParams::Bush(p) => on(&mut p.organs),
+                        _ => unreachable!(),
+                    }
+                    let mut after = before.clone();
+                    let ctx = egui::Context::default();
+                    let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+                        plant_controls(ui, &mut after, &GlowGroup::ALL);
+                    });
+                    if after != before {
+                        let (a, b) = (
+                            serde_json::to_value(&before).unwrap(),
+                            serde_json::to_value(&after).unwrap(),
+                        );
+                        let mut found = Vec::new();
+                        differences("", &a, &b, &mut found);
+                        changed.push(format!("{name}, {switch}: {}", found.join(", ")));
+                    }
+                }
+            }
+        }
+        assert!(
+            changed.is_empty(),
+            "the panel changed:\n{}",
+            changed.join("\n")
+        );
+    }
+
+    #[test]
+    fn input_steps_are_read() {
+        let steps = Step::parse("click 10 20; drag 1 2 3 4 ;scroll 5 6 -40; wait 7;").unwrap();
+        assert_eq!(
+            steps,
+            [
+                Step::Click(egui::pos2(10.0, 20.0)),
+                Step::Drag(egui::pos2(1.0, 2.0), egui::pos2(3.0, 4.0)),
+                Step::Scroll(egui::pos2(5.0, 6.0), -40.0),
+                Step::Wait(7),
+            ]
+        );
+        assert!(Step::parse("click 10").is_err());
+        assert!(Step::parse("press 1 2").is_err());
+        assert!(Step::parse("click a b").is_err());
+    }
 }
