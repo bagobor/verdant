@@ -23,8 +23,8 @@ use verdant::{
     export::{ExportOptions, write_glb},
     plant::{
         Along, ConiferParams, FernParams, FlowerParams, GlowGroup, GlowPlace, GrassFlower,
-        GrassParams, Lod, Mass, PalmParams, Phyllotaxis, Plant, PlantGlow, PlantKind, PlantLook,
-        PlantParams, PlantSpec, SeedHead, Wood, WoodyParams, generate,
+        GrassParams, Lod, Mass, OrganKind, Organs, PalmParams, Phyllotaxis, Plant, PlantGlow,
+        PlantKind, PlantLook, PlantParams, PlantSpec, SeedHead, Wood, WoodyParams, generate,
     },
     render,
     rng::Rng,
@@ -1327,6 +1327,101 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
         e.f("hang (m)", &mut p.fruit_hang, 0.0..=0.4);
         e.color("colour", &mut p.fruit_color);
         e.color("blush", &mut p.fruit_blush);
+    });
+    organ_controls(e, &mut p.organs);
+}
+
+/// What a woody plant carries beside leaves, flowers and fruit, and how its wood is drawn.
+fn organ_controls(e: &mut Editor, o: &mut Organs) {
+    e.section("Organs", |e| {
+        e.scope("tip", |e| {
+            let tip = &mut o.tip;
+            e.pick(
+                "at twig ends",
+                &mut tip.kind,
+                &OrganKind::ALL,
+                OrganKind::label,
+            );
+            if tip.kind == OrganKind::None {
+                return;
+            }
+            e.f("share of twigs", &mut tip.share, 0.0..=1.0);
+            e.f("size (m)", &mut tip.size, 0.03..=1.5);
+            match tip.kind {
+                OrganKind::Curl => {
+                    e.f("thickness", &mut tip.width, 0.2..=2.0);
+                    e.f("turns", &mut tip.turns, 0.5..=4.0);
+                }
+                OrganKind::Blossom => {
+                    e.u("petals", &mut tip.petals, 3..=16);
+                    e.u("petal rings", &mut tip.petal_layers, 1..=5);
+                    e.f("cup", &mut tip.cup, 0.0..=1.0);
+                    e.color("petal", &mut tip.color);
+                    e.color("petal base", &mut tip.blush);
+                    e.color("centre", &mut tip.centre);
+                }
+                _ => {
+                    e.f("width", &mut tip.width, 0.1..=1.5);
+                    e.u("ribs", &mut tip.ribs, 0..=14);
+                    e.f("rib depth", &mut tip.rib_depth, 0.0..=0.6);
+                    e.f("bend", &mut tip.bend, 0.0..=1.0);
+                    e.f("hang (m)", &mut tip.hang, 0.0..=1.5);
+                    e.color("far end", &mut tip.color);
+                    e.color("at the twig", &mut tip.blush);
+                }
+            }
+        });
+        e.scope("beard", |e| {
+            let beard = &mut o.beard;
+            e.f("beards (per m)", &mut beard.density, 0.0..=6.0);
+            if beard.density <= 0.0 {
+                return;
+            }
+            e.f("length (m)", &mut beard.length, 0.1..=4.0);
+            e.cm("thickness (cm)", &mut beard.thickness, 0.1..=3.0);
+            e.color("string", &mut beard.color);
+            e.u("beads", &mut beard.beads, 0..=12);
+            e.cm("bead size (cm)", &mut beard.bead_size, 0.5..=20.0);
+            e.color("bead", &mut beard.bead_color);
+            e.u("moss tufts", &mut beard.fuzz, 0..=12);
+            e.cm("tuft size (cm)", &mut beard.fuzz_size, 1.0..=30.0);
+            e.color("moss", &mut beard.fuzz_color);
+        });
+        e.scope("fringe", |e| {
+            let fringe = &mut o.fringe;
+            e.f("hairs (per m)", &mut fringe.density, 0.0..=400.0);
+            if fringe.density <= 0.0 {
+                return;
+            }
+            e.cm("length (cm)", &mut fringe.length, 1.0..=60.0);
+            e.cm("width (cm)", &mut fringe.width, 0.2..=6.0);
+            e.u("out to branch level", &mut fringe.levels, 0..=3);
+            e.color("hair base", &mut fringe.base);
+            e.color("hair tip", &mut fringe.tip);
+        });
+        e.scope("thorns", |e| {
+            let thorns = &mut o.thorns;
+            e.f("thorns (per m)", &mut thorns.density, 0.0..=40.0);
+            if thorns.density <= 0.0 {
+                return;
+            }
+            e.cm("length (cm)", &mut thorns.length, 1.0..=40.0);
+            e.cm("width (cm)", &mut thorns.width, 0.3..=8.0);
+            e.u("out to branch level", &mut thorns.levels, 0..=3);
+            e.color("thorn", &mut thorns.color);
+        });
+    });
+    e.section("Trunk shape", |e| {
+        e.f("swollen base", &mut o.flesh.base, 0.0..=2.0);
+        e.f("belly", &mut o.flesh.belly, 0.0..=2.0);
+        e.f("belly height", &mut o.flesh.belly_at, 0.05..=0.9);
+        e.f("club ends", &mut o.flesh.club, 0.0..=3.0);
+        e.f("flesh density (kg/m³)", &mut o.flesh.density, 50.0..=1200.0);
+        e.u("strands", &mut o.strands.count, 0..=9);
+        if o.strands.count > 0 {
+            e.f("twist", &mut o.strands.twist, 0.0..=2.0);
+            e.f("root flare", &mut o.strands.roots, 0.0..=1.5);
+        }
     });
 }
 

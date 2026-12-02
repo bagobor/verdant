@@ -1104,6 +1104,111 @@ impl MeshData {
         }
     }
 
+    /// A shape turned on a lathe, see [`Lathe`]. It is fixed at its base and is not
+    /// simplified.
+    pub fn lathe(&mut self, lathe: &Lathe) {
+        let profile = lathe.profile;
+        if profile.len() < 2 {
+            return;
+        }
+        let ribs = if lathe.ribs >= 2 && lathe.rib_depth > 0.0 {
+            lathe.ribs
+        } else {
+            0
+        };
+        let sectors = if ribs > 0 {
+            // A crease and a bulge each need a vertex.
+            ribs * self
+                .thinning
+                .scaled((lathe.sectors.max(3) / ribs).max(2), 2)
+        } else {
+            self.thinning.scaled(lathe.sectors.max(3), 4)
+        };
+        self.volume += lathe.volume();
+        let axis = lathe.axis.normalize_or(Vec3::Y);
+        let side = (lathe.toward - axis * lathe.toward.dot(axis)).normalize_or(perpendicular(axis));
+        let (length, radius) = (lathe.length, lathe.radius);
+        let first = self.positions.len() as u32;
+        let ring = sectors + 1;
+        let rows = profile.len() as u32;
+        self.anchors.push(Anchor {
+            pos: lathe.base,
+            thick: true,
+        });
+        self.fixed.extend(first..first + rows * ring);
+        // Distance along the outline, for the texture.
+        let mut run = vec![0.0f32; profile.len()];
+        for i in 1..profile.len() {
+            let (a, b) = (profile[i - 1], profile[i]);
+            run[i] = run[i - 1] + ((b.0 - a.0) * length).hypot((b.1 - a.1) * radius);
+        }
+        let whole = run[profile.len() - 1].max(1e-9);
+        for (i, &(along, out)) in profile.iter().enumerate() {
+            // The axis is an arc that turns by `bend` over its length.
+            let turn = lathe.bend * along;
+            let (centre, forward) = if lathe.bend.abs() < 1e-4 {
+                (lathe.base + axis * along * length, axis)
+            } else {
+                let r = length / lathe.bend;
+                (
+                    lathe.base + axis * r * turn.sin() + side * r * (1.0 - turn.cos()),
+                    axis * turn.cos() + side * turn.sin(),
+                )
+            };
+            let across = side * turn.cos() - axis * turn.sin();
+            let other = forward.cross(across);
+            // The outline's own direction here, in metres, and what faces out of it.
+            let (before, after) = (
+                profile[i.saturating_sub(1)],
+                profile[(i + 1).min(profile.len() - 1)],
+            );
+            let (d_along, d_out) = ((after.0 - before.0) * length, (after.1 - before.1) * radius);
+            let scale = d_along.hypot(d_out).max(1e-9);
+            let (n_out, n_along) = (d_along / scale, -d_out / scale);
+            for s in 0..ring {
+                let theta = s as f32 / sectors as f32 * std::f32::consts::TAU;
+                let crease = if ribs > 0 {
+                    1.0 - lathe.rib_depth * (1.0 - (theta * ribs as f32 * 0.5).cos().abs())
+                } else {
+                    1.0
+                };
+                let radial = across * theta.cos() + other * theta.sin();
+                if out <= 0.0 {
+                    // On the axis the ring is one point: every vertex of it is the
+                    // same, so the optimizer welds them into one. A thorn is then six
+                    // vertices to four triangles, where a ring of its own at the tip
+                    // made it more vertices than a graphics card's cache makes use of.
+                    self.vertex(
+                        centre,
+                        (forward * n_along).normalize_or(forward),
+                        Vec2::new(0.5, run[i] / whole),
+                        lathe.wind,
+                    );
+                    continue;
+                }
+                self.vertex(
+                    centre + radial * out * radius * crease,
+                    (radial * n_out + forward * n_along).normalize_or(radial),
+                    Vec2::new(s as f32 / sectors as f32, run[i] / whole),
+                    lathe.wind,
+                );
+            }
+        }
+        for i in 0..rows - 1 {
+            let (near, far) = (profile[i as usize].1, profile[i as usize + 1].1);
+            for s in 0..sectors {
+                let a = first + i * ring + s;
+                // Where the outline meets the axis the ring is one point.
+                if near > 0.0 {
+                    self.triangle(a, a + 1, a + ring + 1);
+                }
+                if far > 0.0 {
+                    self.triangle(a, a + ring + 1, a + ring);
+                }
+            }
+        }
+    }
+
     /// The upper half of an ellipsoid (a dome), closed by a flat underside facing `-axis`.
     pub fn dome(
         &mut self,
@@ -1163,6 +1268,57 @@ impl MeshData {
     }
 }
 
+/// A shape turned on a lathe: an outline spun about an axis, which may bend. Caps,
+/// bulbs, pods, bells, orbs and thorns are all this with different outlines.
+#[derive(Clone, Copy)]
+pub struct Lathe<'a> {
+    /// Where the axis starts, and where the shape is fixed to the plant.
+    pub base: Vec3,
+    pub axis: Vec3,
+    /// Length along the axis, metres.
+    pub length: f32,
+    /// The radius where the outline is widest, metres.
+    pub radius: f32,
+    /// The outline from the base to the far end: how far along the axis (0 to 1) and
+    /// how far from it (0 to 1). The outside is on the right of the way it runs, seen
+    /// with the axis pointing up, so it may turn back along the axis: the underside of
+    /// a cap, the inner wall of a bell.
+    pub profile: &'a [(f32, f32)],
+    /// How far the axis turns over its length, radians, towards `toward`.
+    pub bend: f32,
+    pub toward: Vec3,
+    /// Bulges around the shape with creases between them; 0 or 1 leaves it round.
+    pub ribs: u32,
+    /// How deep the creases are, as a share of the radius.
+    pub rib_depth: f32,
+    /// Faces around; with ribs, at least two to each.
+    pub sectors: u32,
+    /// The whole shape moves as one piece with this.
+    pub wind: Wind,
+}
+
+impl Lathe<'_> {
+    /// What the shape holds, m³: its walls only where the outline turns back.
+    pub fn volume(&self) -> f32 {
+        let mut volume = 0.0;
+        for pair in self.profile.windows(2) {
+            let ((a0, r0), (a1, r1)) = (pair[0], pair[1]);
+            volume += (a1 - a0) * (r0 * r0 + r0 * r1 + r1 * r1);
+        }
+        (volume * std::f32::consts::FRAC_PI_3 * self.length * self.radius * self.radius).abs()
+    }
+
+    /// The largest area it shows from the side, m².
+    pub fn outline(&self) -> f32 {
+        let mut area = 0.0;
+        for pair in self.profile.windows(2) {
+            let ((a0, r0), (a1, r1)) = (pair[0], pair[1]);
+            area += (a1 - a0).max(0.0) * (r0 + r1);
+        }
+        area * self.length * self.radius
+    }
+}
+
 /// Parameters of [`MeshData::leaf`].
 #[derive(Clone, Copy)]
 pub struct Leaf {
@@ -1211,6 +1367,86 @@ impl Default for Leaf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lathe_turns_a_ball_that_faces_outwards() {
+        let rings = 24;
+        let profile: Vec<(f32, f32)> = (0..=rings)
+            .map(|i| {
+                let phi = i as f32 / rings as f32 * std::f32::consts::PI;
+                ((1.0 - phi.cos()) * 0.5, phi.sin())
+            })
+            .collect();
+        for (bend, ribs) in [(0.0, 0), (0.8, 0), (0.0, 6), (-0.6, 5)] {
+            let lathe = Lathe {
+                base: Vec3::new(0.3, 1.0, -0.2),
+                axis: Vec3::new(0.2, -1.0, 0.1),
+                length: 0.4,
+                radius: 0.2,
+                profile: &profile,
+                bend,
+                toward: Vec3::X,
+                ribs,
+                rib_depth: 0.2,
+                sectors: 24,
+                wind: Wind::default(),
+            };
+            let mut mesh = MeshData::default();
+            mesh.lathe(&lathe);
+            // A ball 0.4 m across.
+            let ball = 4.0 / 3.0 * std::f32::consts::PI * 0.2f32.powi(3);
+            assert!((lathe.volume() - ball).abs() < ball * 0.02);
+            assert_eq!(mesh.volume, lathe.volume());
+            assert!(mesh.triangle_count() > 0);
+            for t in mesh.indices.chunks(3) {
+                let [a, b, c] =
+                    [t[0], t[1], t[2]].map(|i| Vec3::from_array(mesh.positions[i as usize]));
+                let face = (b - a).cross(c - a);
+                assert!(face.length() > 1e-12, "a triangle without area");
+                for i in t {
+                    let normal = Vec3::from_array(mesh.normals[*i as usize]);
+                    assert!((normal.length() - 1.0).abs() < 1e-3);
+                    assert!(
+                        face.dot(normal) > 0.0,
+                        "bend {bend}, ribs {ribs}: a face turned in"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_lathe_faces_both_walls_of_a_bell() {
+        // Up the outside, back down the inside.
+        let profile = [(0.0, 0.0), (0.3, 0.7), (1.0, 1.0), (0.3, 0.5), (0.1, 0.0)];
+        let mut mesh = MeshData::default();
+        mesh.lathe(&Lathe {
+            base: Vec3::ZERO,
+            axis: Vec3::Y,
+            length: 1.0,
+            radius: 1.0,
+            profile: &profile,
+            bend: 0.0,
+            toward: Vec3::X,
+            ribs: 0,
+            rib_depth: 0.0,
+            sectors: 12,
+            wind: Wind::default(),
+        });
+        let ring = 13;
+        // The outer wall faces away from the axis, the inner wall towards it.
+        let outer = Vec3::from_array(mesh.normals[ring]);
+        let inner = Vec3::from_array(mesh.normals[3 * ring]);
+        let out = Vec3::from_array(mesh.positions[ring]).normalize();
+        assert!(outer.dot(out) > 0.3, "{outer}");
+        assert!(inner.dot(out) < -0.3, "{inner}");
+        for t in mesh.indices.chunks(3) {
+            let [a, b, c] =
+                [t[0], t[1], t[2]].map(|i| Vec3::from_array(mesh.positions[i as usize]));
+            let normal = Vec3::from_array(mesh.normals[t[0] as usize]);
+            assert!((b - a).cross(c - a).dot(normal) > 0.0);
+        }
+    }
 
     #[test]
     fn a_limb_turns_across_itself() {

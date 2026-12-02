@@ -1,9 +1,10 @@
 # Plan: sci-fi and fantasy plants
 
-Status, 2026-12-01: milestones 0, 1 and 2 are built (the hash test, glow, the four
-scenes and five glowing presets; gradients, iridescence, translucency, skins, membrane
-leaves and seven presets with a look); see "Glow" and "Colour and surface" in
-`README.md`, "Glow" and "Look" in `AGENTS.md`. Milestones 3 to 5 are proposals.
+Status, 2026-12-01: milestones 0 to 3 are built (the hash test, glow, the four scenes
+and five glowing presets; gradients, iridescence, translucency, skins, membrane leaves
+and seven presets with a look; organs, flesh, strand trunks and three presets that
+carry them); see "Glow", "Colour and surface" and "Organs" in `README.md`, "Glow",
+"Look" and "Organs" in `AGENTS.md`. Milestones 4 and 5 are proposals.
 
 Verdant today grows believable Earth plants. The six reference pictures ask for plants
 that glow, carry shapes no Earth plant has, and are put together freely. This plan says
@@ -121,7 +122,7 @@ As built:
   Glassleaf tree and the Flame fern; the references' large single leaves (a metre
   wide, standing from the ground) wait for milestone 3's organs.
 
-### 3. Organs (L)
+### 3. Organs (L) — built
 
 New primitives in `meshdata.rs`, each recording anchors and wind like the old ones, and
 a new `src/plant/organs.rs` that turns them into things a plant carries. Each organ
@@ -151,6 +152,31 @@ thorn-moss tree (2).
 
 Check: the float test over seeds 1–100 and six levels for the new presets; a level
 sheet per preset; hash test unchanged.
+
+As built:
+
+- One new primitive, the lathe, covers every turned shape and the thorns. Curls and
+  strings are tubes, bristles and moss are leaves cut to a point, beads are ellipsoids.
+- A club was added to the turned shapes: the Finger tree's limbs end in one. Lighting
+  the ends of the wood itself (glow placed at the tips) lit two limbs of the tree and
+  left the rest dark, since "tips" is measured over the whole plant.
+- Fringe is single bristles, each a sliver from the axis of the branch, not a strip
+  sharing the joints of its tube: its foot is then inside the wood whatever a level of
+  detail makes of the bark, as with thorns.
+- Organs draw their random numbers from generators of their own, one per kind of organ
+  and branch, so no organ moves a branch or another organ.
+- Flesh also carries the club ends of twigs. Strands are a thinner core with strands
+  around it that close into the stem towards its top; they overlap, so the trunk reads
+  as deeply ridged with roots, not as separate stems.
+- The options sit on woody plants (`WoodyParams::organs`), so bushes have them as
+  well; no bush preset uses them.
+- The hash file gained nine lines for three new presets and changed none. The wide
+  check found one failure the default seeds did not (Finger tree, seed 94: a bristle
+  under the raised rim of a leaning trunk), fixed before the final run.
+- Against the references by eye: 1 (lantern tree) has the strand trunk, the lit beads
+  and the lanterns, not the references' single metre-wide leaves standing from the
+  ground; 2 has thorns, hanging moss and curls, and no rose on the trunk (a blossom
+  sits at twig ends only); 3 has the bristly trunk and the lit finger ends.
 
 ### 4. Plants from recipes (L)
 

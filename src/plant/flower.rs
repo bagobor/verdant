@@ -1,18 +1,13 @@
 //! Herbaceous flowers: a clump of stems with leaves, each ending in one or more heads
 //! made of a domed centre and rings of petals.
 
-use std::f32::consts::{FRAC_PI_2, TAU};
-
 use bevy::math::{Quat, Vec2, Vec3};
 
-use super::{
-    Builder, FlowerParams, Glow, Look, MaterialSpec, WindResponse, bark_material, detailed,
-    leaf_material,
-};
+use super::{Builder, FlowerParams, WindResponse, bark_material, detailed, leaf_material, organs};
 use crate::{
     meshdata::{Leaf, Limb, TubePoint, Wind, perpendicular},
     rng::Rng,
-    texture::{BarkStyle, TextureSpec},
+    texture::BarkStyle,
 };
 
 const GOLDEN_ANGLE: f32 = 2.399_963;
@@ -221,63 +216,26 @@ pub(crate) fn head(
     scale: f32,
     wind: Wind,
 ) {
-    let size = p.centre_size * scale;
-    out.part("centres", || MaterialSpec {
-        texture: TextureSpec::Centre {
-            color: p.centre_color,
+    organs::head(
+        &organs::Head {
+            centre_size: p.centre_size,
+            centre_color: p.centre_color,
+            petals: p.petals,
+            petal_layers: p.petal_layers,
+            petal_length: p.petal_length,
+            petal_width: p.petal_width,
+            cup: p.cup,
+            curl: p.curl,
+            pointed: p.pointed,
+            petal_color: p.petal_color,
+            petal_inner: p.petal_inner,
         },
-        roughness: 0.85,
-        thin: false,
-        glow: Glow::default(),
-        look: Look::default(),
-    })
-    .dome(
-        centre - axis * size * 0.12,
-        size,
-        size * 0.35,
+        detail,
+        r,
+        out,
+        centre,
         axis,
-        detailed(8.0, detail, 5),
+        scale,
         wind,
     );
-
-    let x = perpendicular(axis);
-    let layers = p.petal_layers.max(1);
-    let spin = r.f32() * TAU;
-    for layer in 0..layers {
-        let lf = layer as f32;
-        // Inner layers stand a little more upright and are a little shorter.
-        let elevation = (p.cup * FRAC_PI_2 * 0.95 + lf * 0.22).clamp(-1.4, 1.5);
-        let length = p.petal_length * scale * (1.0 - 0.14 * lf);
-        for k in 0..p.petals.max(1) {
-            let a = spin + (k as f32 + 0.5 * lf) / p.petals.max(1) as f32 * TAU + r.signed() * 0.04;
-            let radial = Quat::from_axis_angle(axis, a) * x;
-            let dir = radial * elevation.cos() + axis * elevation.sin();
-            let normal = axis * elevation.cos() - radial * elevation.sin();
-            out.part("petals", || MaterialSpec {
-                texture: TextureSpec::Petal {
-                    color: p.petal_color,
-                    inner: p.petal_inner,
-                    pointed: p.pointed,
-                },
-                roughness: 0.6,
-                thin: true,
-                glow: Glow::default(),
-                look: Look::default(),
-            })
-            .leaf(&Leaf {
-                // Petals start inside the centre.
-                base: centre + radial * size * 0.6,
-                dir,
-                normal,
-                length: length * r.range(0.92, 1.05),
-                width: p.petal_width * scale,
-                bend: p.curl + r.signed() * 0.08,
-                fold: 0.0,
-                segments: detailed(3.0, detail, 2),
-                wind: Wind::new(wind.sway, 0.7, wind.phase),
-                sway_gain: 0.0,
-                ..Leaf::default()
-            });
-        }
-    }
 }

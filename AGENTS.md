@@ -16,6 +16,7 @@ Run everything from the repository root; shaders load from `assets/`.
 | Tests | `cargo test --release` (about a minute; a debug run takes four) |
 | One test | `cargo test --release -- nothing_floats` |
 | More seeds, more levels | `VERDANT_SEEDS=1-100 VERDANT_LODS=6 cargo test --release` (see below) |
+| Only some presets | `VERDANT_PRESETS=lantern,finger cargo test --release` (see below) |
 | Look at one failing plant | `PROBE="conifer 2 10 1.0 3 2.5 1.7" cargo test --release -- --ignored probe --nocapture` |
 | Accept changed plants | `VERDANT_BLESS=1 cargo test --release -- presets_are` (see below) |
 | See every texture | `SWATCHES=/some/folder cargo test --release -- --ignored swatches --nocapture` |
@@ -27,8 +28,14 @@ Run everything from the repository root; shaders load from `assets/`.
   `VERDANT_SEEDS=a-b` and `VERDANT_LODS=n` (up to 6) widen that. A hundred seeds at six
   levels take about an hour on one core, so split the range into chunks and run them
   side by side. The quiet runner (`-q`) prints what failed only when the run ends.
+- `VERDANT_PRESETS=word,word` keeps the presets whose name holds one of the words (any
+  kind, any case) in the tests that go through `all_plants`, the float and level tests
+  among them. With it, the whole suite over three presets, 25 seeds and six levels takes
+  about two minutes.
+  The stored-hash test and the tests of single presets walk the presets themselves and
+  are not narrowed by it.
 - `probe` takes kind, preset, seed, detail, level (of `VERDANT_LODS`), wind strength and
-  time. It prints every vertex that came loose and the vertices still on the plant
+  time. The preset is its number, not a word (`tree 9 94 1 0 2.5 1.7`). It prints every vertex that came loose and the vertices still on the plant
   near the first of them, which usually shows what the loose part should be touching.
 - `cargo run` started from a script (`/usr/bin/python3`) and from the shell have
   different environments, and each rebuilds the viewer after the other (two minutes).
@@ -98,13 +105,20 @@ default camera unless flags say otherwise.
 | `look-palm`, `look-fern`, `look-lily` | `--kind palm --preset sunset --zoom 1.6 --look 0.7`, `--kind fern --preset flame --zoom 2 --look 0.3`, `--kind flower --preset opal --zoom 2.4 --look 0.8` |
 | `look-scarab`, `look-grass`, `look-spruce` | `--kind bush --preset scarab --zoom 2.4 --look 0.6`, `--kind grass --preset aurora --zoom 2.2 --look 0.4`, `--kind conifer --preset crystal --zoom 3 --look 0.12` |
 | `skins` | the `swatches` test: `bark-smooth`, `-scales`, `-striped`, `-crystal`, `-spiral-ridges` side by side, each 256 pixels high |
+| `organs-lantern`, `organs-finger`, `organs-thorn` | `--kind tree --preset lantern --scene dusk`, `--kind tree --preset finger --scene night --zoom 1.3 --look 0.6`, `--kind tree --preset thorn` |
+| `organs-strands`, `organs-hairs`, `organs-thorns` | `--kind tree --preset lantern --zoom 3 --look 0.12`, `--kind tree --preset finger --zoom 2.4 --look 0.25`, `--kind tree --preset thorn --zoom 2.6 --look 0.3` |
+| `organs-tips` | the Finger tree's parameter file (`export --save-params`) with `organs.tip.kind` set to `Orb`, `Bulb`, `Pod`, `Cap`, `Bell`, `Blossom` (size 0.5 to 0.6, width 0.8 to 1.0, `organs.fringe.density` 0), each `--params file.json --glow 0 --zoom 2.0 --look 0.72` |
 
 - The first eight and the first four glow pictures stay at 1600×900. The wood, bark,
-  grass, light, posture, glow fern and look pictures are shrunk to 800×450.
+  grass, light, posture, glow fern, look and organ pictures are shrunk to 800×450.
 - `--preset` takes the first preset whose name contains the word: `willow`, `berry`,
   `fern` and `grass` are the old presets, the glowing ones are `moon`, `lantern`,
   `ember`, `glow` and `neon`, the ones with a look `glassleaf`, `flame`, `opal`,
-  `scarab`, `aurora`, `crystal` and `sunset`.
+  `scarab`, `aurora`, `crystal` and `sunset`, the ones with organs `lantern`, `finger`
+  and `thorn`. `lantern` is the Lantern-berry bush with `--kind bush` and the Lantern
+  tree with `--kind tree`.
+- `organs-tips` is columns 480 to 1280 of each of its six renders side by side, each
+  shrunk to 400×450.
 - `tree-lods` is the middle 520 pixels of each of its four renders side by side, shrunk
   to 1040×450.
 - Stitching needs an image library. `/usr/bin/python3` has Pillow on this machine; the
@@ -343,6 +357,73 @@ of it: `Builder::part()` sets `MeshData.form`, which `leaf()` reads.
   stored parameters name every look setting, so a test that searches the whole file
   for "iridescence" finds it in a plain oak: search `materials` and `meshes`.
 
+## Organs
+
+`src/plant/organs.rs` holds everything a woody plant carries besides leaves, flowers and
+fruits (`Organs` on `WoodyParams`): what sits at the twig ends, beards, fringe, thorns,
+and the two ways of drawing wood other than as one tube, flesh and strands.
+`Organs::any()` is false by default, and `woody.rs` then runs the code it ran before.
+
+- **Organs have generators of their own.** `Dice::new(seed, index)` makes one generator
+  per kind of organ for the branch grown as number `index`. Nothing an organ draws
+  comes from the generator that shapes the plant, so switching thorns on does not move
+  a branch, and switching one organ on leaves the others where they were. Inside an
+  organ, draw every number before the first `continue`: a thorn that is skipped (too
+  close to the ground, left out at this level) must use up what a built one does.
+- **A `Socket` is where an organ sits**: a point on the axis of the branch with the
+  direction, the drawn radius, the swing in metres, the limb matrix and the phase
+  there. An organ takes its wind from the socket (`Socket::wind`, `Socket::point`), as
+  everything fixed to a joint does.
+- **Organs start on the axis, not on the bark.** A thorn is a cone from the axis of
+  its branch, a bristle a sliver from the axis, a string a tube whose first point is on
+  the axis. A level of detail redraws the bark with fewer sides, and whatever started
+  on the old surface then hung in the air beside the new one.
+- **Not under the rim of a leaning trunk** (`Socket::clears_ground`). The foot of a
+  leaning, swollen trunk has its rim off the ground on one side. A bristle leaving the
+  axis there came out under the rim, touching nothing, and passed in still air only
+  because its tip was below the height that counts as grounded: Finger tree, seed 94,
+  wind 2.5 at 1.7 s, found by the wide check and by none of seeds 1, 7 and 23.
+  Bristles and thorns are skipped where they would come out lower than 0.4 of the
+  drawn radius.
+- **Each organ returns what it adds** (`Carried`): mass, drag area and their moments,
+  and for strings how far their ends swing. `Grower::carry` adds that to the weight and
+  drag of the branch in the weights pass, so sag, taper and sway follow, and a string's
+  swing counts towards the widest swing that the sway weights are scaled by. Pods count
+  as fruits in `Plant::mass`.
+- **Flesh and strands are drawn only** (`organs::wood` returns a `Drawn`). The joints,
+  the taper and the bending are those of the plain branch. The flesh is the volume
+  drawn beyond the plain tube, weighed at `Flesh::density`. Sockets use the drawn
+  radius (`Drawn::outline`), or organs would start inside the flesh and never show.
+- **A strand trunk's core is thinner than the trunk** (`CORE`, 0.62 of the drawn
+  radius), so a branch leaving it is drawn no thicker than `Drawn::collar` of the wood
+  it leaves: the collar rule again. The first strands were as thick as the gaps between
+  them and the trunk looked like one round tube; they are thinner (1.7 over their
+  number, of the radius), sit further out, and the core shows between them.
+- **A turned shape is one primitive**, `MeshData::lathe`: an outline spun about an axis
+  that may bend, with ribs. A row of the outline that lies on the axis is written as
+  identical vertices, which the optimizer welds into one: a cone of two rows with a
+  full ring of separate vertices at its point failed the vertex cache test (2.2
+  vertices worked out per triangle, 2.0 allowed).
+- **Levels of detail.** Thorns, strings and beads ask `Builder::keeps_whole`, as
+  fruits do; bristles and moss are thinned like grass blades (fewer and wider);
+  a pod goes with its twig. Twigs that carry an organ or a club end are not `bare`
+  for `keeps_twig` (`Organs::dress_twigs`), or a bare tree with lanterns would lose
+  its twigs as fast as one with nothing on them. A string's joints do not depend on the
+  level, because its beads sit on them.
+- **"Tips" is per plant here too.** The Finger tree's lit ends were first a glow on the
+  wood placed at `Tips`: two limbs lit up and the rest stayed dark, as on the Crystal
+  spruce. The ends are now the `Club` organ, a part of its own in the fruits group,
+  whose colour pales along it and which glows with the `Edges` pattern.
+- **Part names**: `pods`, `beads`, `beards`, `thorns`, `hairs`, `moss`; stalks and
+  curls are `bark`, a blossom's parts are the flower's. Each is in `GlowGroup::of`.
+  Beards are in the wood group and hang in the crown, so on a tree lit from its roots
+  they are all on the dim side; `glow_follows_the_plant_at_every_level` therefore
+  checks the lit and the dim end per group, not per part.
+- **Tests**: `organs_stay_on_the_plant_at_every_level` switches one organ at a time on
+  for old presets (`organ_cases`, 16 of them) and holds each to the float test, in
+  still air and wind, at every level; `organs_weigh_on_their_branches`;
+  `files_from_before_organs_grow_what_they_did`.
+
 ## Shaders
 
 - The shadow and depth prepass has no vertex normals. `plant_prepass.wesl` must not
@@ -425,6 +506,21 @@ of it: `Builder::part()` sets `MeshData.form`, which `leaf()` reads.
   and the Look section of the panel.
 - **Iridescence is not the extension's.** The viewer shifts the surface colour; the
   glTF extension tints reflections. A file looks tamer elsewhere than in Verdant.
+- **Organ checks that were made:** day screenshots of the three presets with organs
+  and of their trunks from close by; dusk, night and one moment of wind for the
+  Lantern tree, night for the Finger tree; a sheet of six levels for each; the six
+  other twig-end shapes on the Finger tree; every test over the three presets at seeds
+  1 to 100 and six levels; and the Lantern and Thorn-moss trees opened in Blender 5.2
+  run without a window (the parts and their emission arrive). Not checked: the Organs
+  and Trunk shape sections of the panel, strings and curls in moving wind beyond the
+  float test, the Finger tree's file in Blender, organs on a bush (same code, no
+  preset, no render), and any other glTF viewer.
+- **A strand trunk is a ridged trunk.** The strands overlap the core and one another.
+  Separate stems with air between them would need each strand to carry branches,
+  which the plan leaves to milestone 4.
+- **The organ tests skip `leaves` when checking how low a part reaches.** Leaves that
+  grow to cover for missing ones reach under the ground on weeping trees at lower
+  levels, with or without organs; that is older than the organs.
 - **Scales and the smooth skin have no preset.** Both are reachable from the bark type
   list only and were seen as swatches, not on a plant.
 - **Never checked:** the viewer panel by clicking.

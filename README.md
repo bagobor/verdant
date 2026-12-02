@@ -6,8 +6,10 @@ Verdant generates grass, flowers, bushes, trees, conifers, palms and ferns from 
 of parameters and a seed. Each plant comes with generated colour and normal textures,
 PBR materials, and per-vertex wind weights, so it can sway in a vertex shader. Any part
 can [glow](#glow) and take [colours and surfaces](#colour-and-surface) no Earth plant
-has: gradients, iridescence, leaves like stained glass, skins that are not bark. Plants
-are edited in a viewer and exported as `.glb` files.
+has: gradients, iridescence, leaves like stained glass, skins that are not bark. Trees
+and bushes can carry [organs](#organs): lanterns and pods at their twig ends, strings of
+beads, hanging moss, thorns, bristles, bottle trunks and trunks of twisting strands.
+Plants are edited in a viewer and exported as `.glb` files.
 
 | | | | |
 |---|---|---|---|
@@ -15,6 +17,7 @@ are edited in a viewer and exported as `.glb` files.
 | ![Berry bush](docs/berry-bush.png) | ![Tulips](docs/tulips.png) | ![Grass patch](docs/grass-patch.png) | ![Fern](docs/fern.png) |
 | ![Moon willow](docs/glow-willow.png) | ![Neon orchid](docs/glow-orchid.png) | ![Lantern-berry bush](docs/glow-bush.png) | ![Glow grass](docs/glow-grass.png) |
 | ![Glassleaf tree](docs/look-glassleaf.png) | ![Sunset palm](docs/look-palm.png) | ![Flame fern](docs/look-fern.png) | ![Opal lily](docs/look-lily.png) |
+| ![Lantern tree](docs/organs-lantern.png) | ![Finger tree](docs/organs-finger.png) | ![Thorn-moss tree](docs/organs-thorn.png) | ![Thorns and moss](docs/organs-thorns.png) |
 
 ## Running
 
@@ -70,8 +73,8 @@ The panel also shows the plant's triangle count, size and estimated weight.
 |---|---|---|
 | grass | Meadow grass, Tall dry grass, Lawn tuft, Reeds, Wheat, Wild oats, Pampas grass, Flowering meadow, Clover lawn, Bluebell grass, Glow grass, Aurora grass | seed heads (six types), flowers (four types) |
 | flower | Daisy, Tulip, Poppy, Sunflower, Bluebell cluster, Neon orchid, Opal lily | stem and ground leaves |
-| bush | Round shrub, Berry bush, Flowering bush, Rose bush, Bare thicket, Lantern-berry bush, Scarab bush | leaves, flowers, berries |
-| tree | Oak, Birch, Apple tree, Cherry blossom, Maple (autumn), Willow, Moon willow, Glassleaf tree | leaves, flowers, fruits |
+| bush | Round shrub, Berry bush, Flowering bush, Rose bush, Bare thicket, Lantern-berry bush, Scarab bush | leaves, flowers, berries, organs |
+| tree | Oak, Birch, Apple tree, Cherry blossom, Maple (autumn), Willow, Moon willow, Glassleaf tree, Lantern tree, Finger tree, Thorn-moss tree | leaves, flowers, fruits, organs |
 | conifer | Spruce, Pine, Cypress, Crystal spruce | cones |
 | palm | Coconut palm, Date palm, Young palm, Sunset palm | coconuts or dates |
 | fern | Forest fern, Bracken, Ember fern, Flame fern | |
@@ -652,18 +655,87 @@ along the plant needs a shader of the engine's own: mix the base colour towards
 
 This is the second step of [FANTASY_PLAN.md](FANTASY_PLAN.md).
 
+## Organs
+
+Trees and bushes can carry shapes that are not branches, leaves or fruits, and their
+wood can be drawn as something other than one tube. All of it is off by default, and a
+plant without any is built, drawn and exported exactly as before; the stored hashes
+hold that here as well.
+
+| | | |
+|---|---|---|
+| ![Lantern tree](docs/organs-lantern.png) | ![Finger tree](docs/organs-finger.png) | ![Thorn-moss tree](docs/organs-thorn.png) |
+| ![A trunk of strands](docs/organs-strands.png) | ![Bristles on a swollen trunk](docs/organs-hairs.png) | ![Thorns, curls and moss](docs/organs-thorns.png) |
+
+The Lantern tree at dusk, the Finger tree at night and the Thorn-moss tree by day; under
+each, its trunk from close by.
+
+- **At the twig ends.** A share of the twigs end in one of eight shapes. Six are turned
+  shapes, an outline spun about an axis: orb, bulb, pod, cap, bell and club. Each can
+  have ribs with creases between them, a bent axis, and a stalk to hang from; without
+  a stalk it sits on the end of its twig and points the way the twig does. The other
+  two are a curl (the twig runs on as a tendril that rolls up) and a blossom, which is
+  the flower kind's head of petals on a tree.
+- **Beards.** Strings that hang from the underside of the branches, never lower than
+  the ground, with beads along them, tufts of moss at their joints, or both. A string
+  swings further than the branch it hangs from, the more the longer it is.
+- **Fringe.** Bristles standing out of the wood: on the stems alone, or out to a
+  branch order you choose.
+- **Thorns.** Cones along the wood, out to a branch order you choose. Thin wood
+  carries shorter thorns.
+- **Flesh.** The wood is drawn thicker than it is: a swollen foot, a belly at a chosen
+  height, twigs with club ends. The wood inside carries the plant as before; the flesh
+  around it has a density of its own (lighter than wood by default) and weighs on it.
+- **Strands.** A stem is drawn as a core with strands winding around it. They close
+  into the stem towards its top and run out over the ground as roots at its foot.
+
+![Orb, bulb, pod, cap, bell, blossom](docs/organs-tips.png)
+
+Orb, bulb, pod, cap, bell and blossom at the twig ends of the Finger tree, which has
+clubs.
+
+Every organ adds its weight to the branch it sits on and its area to what the wind gets
+hold of there, so a tree hung with pods has thicker limbs that sag further, as one
+laden with fruit does. An organ moves with the place it is fixed to, and what is left
+out at a lower level of detail is whole organs: pods, thorns and strings go one by one,
+bristles and moss get fewer and wider as grass does.
+
+Organs glow and take a look with the group they belong to: stalks, curls, thorns and
+strings with the wood; bristles and moss with the leaves; pods and beads with the
+fruits; the petals of a blossom with the flowers. In an exported file they are parts
+with materials of their own (`pods`, `beads`, `beards`, `thorns`, `hairs`, `moss`; a
+blossom's are `petals` and `centres`), with the same wind attributes as everything else.
+
+Three presets use them: the Lantern tree (a trunk of strands lit from its roots,
+strings of lit beads, ribbed lanterns), the Finger tree (a bristly swollen trunk whose
+bare limbs end in glowing clubs) and the Thorn-moss tree (a bottle trunk with thorns,
+hanging moss and twigs that end in curls).
+
+```bash
+cargo run --release -- --kind tree --preset lantern --scene dusk
+```
+
+```bash
+cargo run --release -- --kind tree --preset finger --scene night
+```
+
+The viewer has two sections for them on trees and bushes: "Organs" (twig ends, beard,
+fringe, thorns) and "Trunk shape" (flesh and strands).
+
+This is the third step of [FANTASY_PLAN.md](FANTASY_PLAN.md).
+
 ## Layout
 
 | Path | Contents |
 |---|---|
-| `src/plant/` | parameters, presets and the generators for each kind; `light.rs` is the light inside a crown |
-| `src/meshdata.rs` | mesh building blocks: tubes, leaves, cards, ellipsoids; the simplifier and mesh optimizer passes |
+| `src/plant/` | parameters, presets and the generators for each kind; `light.rs` is the light inside a crown, `organs.rs` what a woody plant carries besides leaves and fruits |
+| `src/meshdata.rs` | mesh building blocks: tubes, leaves, cards, ellipsoids, turned shapes; the simplifier and mesh optimizer passes |
 | `src/texture.rs` | procedural bark, skin, leaf, petal, blossom and fruit textures, their gradients and cells, and their glow maps |
 | `src/export.rs` | the `.glb` writer |
 | `src/wind.rs`, `assets/shaders/` | the wind material and its shaders, which also scale and pulse the glow and draw gradients and iridescence |
 | `src/render.rs` | conversion to Bevy meshes, images and materials |
 | `src/main.rs` | the viewer and the command line |
-| `tests/generate.rs` | checks every preset: sound meshes, bounds, determinism, glTF round trip, parameter files, levels of detail, the simplifier and optimizer passes, glow, looks, that no part comes off the plant, in still air or in wind, and that every preset is still the plant stored in `tests/presets.snapshot` |
+| `tests/generate.rs` | checks every preset: sound meshes, bounds, determinism, glTF round trip, parameter files, levels of detail, the simplifier and optimizer passes, glow, looks, organs, that no part comes off the plant, in still air or in wind, and that every preset is still the plant stored in `tests/presets.snapshot` |
 
 ## Sources
 
@@ -745,6 +817,13 @@ The rules above come from these works:
   blossom cards are not shaped. At a lower level of detail a tree's leaf grows to a
   quarter of the tree's height at most, so a crown of very large leaves thins out more
   than one of small leaves.
+- Organs are for trees and bushes; conifers, palms, ferns, flowers and grass carry
+  none. A plant has one kind of organ at its twig ends, one beard, one fringe and one
+  kind of thorn. Pods have a colour that fades to a second one along them and no
+  texture pattern of their own. The strands of a trunk are tubes that overlap the core
+  and one another, so from afar a strand trunk reads as a deeply ridged trunk with
+  roots more than as separate stems. A string hangs straight down and swings; it does
+  not drape over what is under it.
 - Textures are stylised and generated per plant, not shared in an atlas.
 - The viewer loads parameter files, not `.glb` files; the parameters in a `.glb`
   (`extras.verdant.spec`) are the same data.

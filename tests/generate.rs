@@ -32,8 +32,18 @@ fn lod_count() -> usize {
 
 fn all_plants(detail: f32) -> Vec<(String, Plant)> {
     let mut out = Vec::new();
+    // `VERDANT_PRESETS=lantern,finger` keeps the presets whose name holds one of the
+    // words, for a long sweep over a few of them.
+    let only = std::env::var("VERDANT_PRESETS").ok();
     for kind in PlantKind::ALL {
         for (i, name) in kind.presets().iter().enumerate() {
+            if let Some(only) = &only
+                && !only
+                    .split(',')
+                    .any(|word| name.to_lowercase().contains(&word.trim().to_lowercase()))
+            {
+                continue;
+            }
             for seed in seeds() {
                 let mut spec = PlantSpec::preset(kind, i, seed);
                 spec.detail = detail;
@@ -1792,7 +1802,7 @@ fn glb_json(bytes: &[u8]) -> serde_json::Value {
 fn plants_glow_only_when_asked_to() {
     // No plant from before glow existed gives off light, in its meshes or materials.
     let glowing = glowing_presets();
-    assert_eq!(glowing.len(), 7, "{glowing:?}");
+    assert_eq!(glowing.len(), 9, "{glowing:?}");
     for kind in PlantKind::ALL {
         for preset in 0..kind.presets().len() {
             if glowing.iter().any(|&(k, i, _)| k == kind && i == preset) {
@@ -1848,12 +1858,14 @@ fn plants_glow_only_when_asked_to() {
 
 #[test]
 fn glow_follows_the_plant_at_every_level() {
-    use verdant::plant::GlowPlace;
+    use verdant::plant::{GlowGroup, GlowPlace};
     for (kind, preset, name) in glowing_presets() {
         for seed in seeds() {
             let spec = PlantSpec::preset(kind, preset, seed);
             for (index, (_, level)) in generate_lods(&spec, lod_count()).iter().enumerate() {
                 let mut lit = 0;
+                // The most and the least of each group of parts that fades.
+                let mut range: Vec<(GlowGroup, f32, f32)> = Vec::new();
                 for part in &level.parts {
                     let (glow, mesh) = (&part.material.glow, &part.mesh);
                     let what = format!("{name} / seed {seed} / level {index} / {}", part.name);
@@ -1871,10 +1883,23 @@ fn glow_follows_the_plant_at_every_level() {
                         mesh.glow.iter().all(|g| (0.0..=1.0).contains(g)),
                         "{what}: glow outside 0 to 1"
                     );
-                    // It goes from lit to dim somewhere along the plant.
                     let most = mesh.glow.iter().copied().fold(0.0f32, f32::max);
                     let least = mesh.glow.iter().copied().fold(1.0f32, f32::min);
-                    assert!(most > 0.9 && least < 0.5, "{what}: {least} to {most}");
+                    let group = GlowGroup::of(part.name).expect("a part that glows has a group");
+                    match range.iter_mut().find(|(g, ..)| *g == group) {
+                        Some((_, a, b)) => (*a, *b) = (a.max(most), b.min(least)),
+                        None => range.push((group, most, least)),
+                    }
+                }
+                // It goes from lit to dim somewhere along the plant. That holds for a
+                // group, not for each of its parts: strings that hang in the crown of
+                // a tree lit from its roots are all on the dim side.
+                for (group, most, least) in range {
+                    assert!(
+                        most > 0.9 && least < 0.5,
+                        "{name} / seed {seed} / level {index} / {}: {least} to {most}",
+                        group.label()
+                    );
                 }
                 assert!(
                     lit > 0,
@@ -1987,7 +2012,7 @@ fn plants_look_as_they_did_unless_asked_to() {
     use verdant::plant::{Along, Gradient, Look};
     // No plant from before the look existed carries any of it.
     let styled = styled_presets();
-    assert_eq!(styled.len(), 7, "{styled:?}");
+    assert_eq!(styled.len(), 8, "{styled:?}");
     for kind in PlantKind::ALL {
         for preset in 0..kind.presets().len() {
             if styled.iter().any(|&(k, i, _)| k == kind && i == preset) {
@@ -2400,4 +2425,235 @@ fn swatches() {
         };
         save(name, &spec, &paint, GlowPattern::Veins);
     }
+}
+
+/// Old presets with one of the organs switched on: the name, the tree preset and what
+/// is changed about it.
+fn organ_cases() -> Vec<(&'static str, usize, fn(&mut verdant::plant::WoodyParams))> {
+    use verdant::plant::OrganKind;
+    vec![
+        ("an oak with orbs", 0, |p| {
+            p.organs.tip.kind = OrganKind::Orb;
+            p.organs.tip.size = 0.2;
+            p.organs.tip.width = 1.0;
+        }),
+        ("a birch with hanging ribbed bulbs", 1, |p| {
+            p.organs.tip.kind = OrganKind::Bulb;
+            p.organs.tip.hang = 0.3;
+            p.organs.tip.ribs = 6;
+            p.organs.tip.share = 0.5;
+        }),
+        ("an apple tree with bent pods", 2, |p| {
+            p.organs.tip.kind = OrganKind::Pod;
+            p.organs.tip.size = 0.4;
+            p.organs.tip.bend = 0.6;
+            p.organs.tip.ribs = 5;
+        }),
+        ("a bare oak with caps", 0, |p| {
+            p.leaves = false;
+            p.organs.tip.kind = OrganKind::Cap;
+            p.organs.tip.width = 1.6;
+        }),
+        ("a willow with hanging bells", 5, |p| {
+            p.organs.tip.kind = OrganKind::Bell;
+            p.organs.tip.hang = 0.15;
+            p.organs.tip.share = 0.6;
+        }),
+        ("a bare oak with clubs", 0, |p| {
+            p.leaves = false;
+            p.organs.tip.kind = OrganKind::Club;
+            p.organs.tip.size = 0.4;
+            p.organs.tip.width = 0.25;
+        }),
+        ("a bare maple with curls", 4, |p| {
+            p.leaves = false;
+            p.organs.tip.kind = OrganKind::Curl;
+            p.organs.tip.size = 0.3;
+        }),
+        ("a birch with blossoms", 1, |p| {
+            p.organs.tip.kind = OrganKind::Blossom;
+            p.organs.tip.size = 0.5;
+            p.organs.tip.share = 0.4;
+        }),
+        ("an oak with thorns", 0, |p| {
+            p.organs.thorns.density = 14.0;
+        }),
+        ("a birch with bristles on stem and limbs", 1, |p| {
+            p.organs.fringe.density = 60.0;
+            p.organs.fringe.levels = 1;
+        }),
+        ("an oak with beaded strings", 0, |p| {
+            p.organs.beard.density = 2.5;
+            p.organs.beard.beads = 3;
+        }),
+        ("a willow with mossy strings", 5, |p| {
+            p.organs.beard.density = 3.0;
+            p.organs.beard.fuzz = 3;
+            p.organs.beard.length = 1.2;
+        }),
+        ("an oak with a bottle trunk", 0, |p| {
+            p.organs.flesh.base = 0.8;
+            p.organs.flesh.belly = 0.9;
+        }),
+        ("a bare cherry with club ends", 3, |p| {
+            p.leaves = false;
+            p.flowers = false;
+            p.organs.flesh.club = 1.4;
+        }),
+        ("an oak of five strands", 0, |p| {
+            p.organs.strands.count = 5;
+        }),
+        ("a birch of three strands without roots", 1, |p| {
+            p.organs.strands.count = 3;
+            p.organs.strands.roots = 0.0;
+            p.organs.strands.twist = 1.4;
+        }),
+    ]
+}
+
+fn with_organs(
+    preset: usize,
+    seed: u32,
+    change: fn(&mut verdant::plant::WoodyParams),
+) -> PlantSpec {
+    let mut spec = PlantSpec::preset(PlantKind::Tree, preset, seed);
+    let PlantParams::Tree(params) = &mut spec.params else {
+        panic!("tree presets hold tree parameters");
+    };
+    change(params);
+    spec
+}
+
+#[test]
+fn organs_stay_on_the_plant_at_every_level() {
+    let mut failures = Vec::new();
+    for (name, preset, change) in organ_cases() {
+        for seed in seeds() {
+            let spec = with_organs(preset, seed, change);
+            let plain = generate(&PlantSpec::preset(PlantKind::Tree, preset, seed));
+            let lods = generate_lods(&spec, lod_count());
+            let full = &lods[0].1;
+            if same(full, &plain) {
+                failures.push(format!("{name}, seed {seed}: nothing changed"));
+            }
+            if !same(full, &generate(&spec)) {
+                failures.push(format!(
+                    "{name}, seed {seed}: grown differently a second time"
+                ));
+            }
+            let counts: Vec<usize> = lods.iter().map(|(_, p)| p.triangle_count()).collect();
+            if !counts.windows(2).all(|w| w[1] <= w[0]) {
+                failures.push(format!(
+                    "{name}, seed {seed}: a level is heavier: {counts:?}"
+                ));
+            }
+            for (index, (_, plant)) in lods.iter().enumerate() {
+                for part in &plant.parts {
+                    let Some((lo, hi)) = part.mesh.bounds() else {
+                        continue;
+                    };
+                    // Leaves that cover for the ones a level leaves out may reach the
+                    // ground under a weeping tree; what is new here may not.
+                    let low = part.name != "leaves" && lo.y < -0.05 - full.height * 0.03;
+                    if hi.y > full.height * 1.25 + 0.05 || low {
+                        failures.push(format!(
+                            "{name}, seed {seed}, level {index}: {} spans {} to {} m on a {} m \
+                             plant",
+                            part.name, lo.y, hi.y, full.height
+                        ));
+                    }
+                    if !part
+                        .mesh
+                        .wind
+                        .iter()
+                        .flatten()
+                        .all(|w| (0.0..=1.0).contains(w))
+                    {
+                        failures.push(format!(
+                            "{name}, seed {seed}, level {index}: wind weights out of range"
+                        ));
+                    }
+                }
+                for (strength, time) in [(0.0, 0.0), (2.5, 1.7), (2.5, 4.3)] {
+                    let floating = floating_parts(plant, strength, time);
+                    if !floating.is_empty() {
+                        failures.push(format!(
+                            "{name}, seed {seed}, level {index}, wind {strength} at {time} s: \
+                             {floating:?}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "organs:\n{}", failures.join("\n"));
+}
+
+#[test]
+fn organs_weigh_on_their_branches() {
+    // Pods at every twig end: the plant is heavier by what they weigh, and the limbs
+    // that carry them hang lower and grow thicker.
+    let plain = grown(0, |_| {});
+    let laden = grown(0, |p| {
+        p.organs.tip.kind = verdant::plant::OrganKind::Orb;
+        p.organs.tip.size = 0.45;
+        p.organs.tip.width = 1.0;
+    });
+    assert_eq!(plain.mass.fruits, 0.0);
+    assert!(laden.mass.fruits > 20.0, "pods weigh {:?}", laden.mass);
+    assert!(
+        laden.mass.wood > plain.mass.wood,
+        "wood under pods: {} kg, without: {} kg",
+        laden.mass.wood,
+        plain.mass.wood
+    );
+    assert!(
+        mean_height(part(&laden, "leaves")) < mean_height(part(&plain, "leaves")),
+        "a laden crown hangs lower"
+    );
+    // Flesh is lighter than the wood it is drawn around.
+    let bottle = grown(0, |p| {
+        p.organs.flesh.base = 1.0;
+        p.organs.flesh.belly = 1.0;
+    });
+    let woody = grown(0, |p| {
+        p.organs.flesh.base = 1.0;
+        p.organs.flesh.belly = 1.0;
+        p.organs.flesh.density = p.wood.density;
+    });
+    assert!(
+        bottle.mass.wood > plain.mass.wood * 1.2,
+        "a bottle trunk weighs more: {} kg, plain {} kg",
+        bottle.mass.wood,
+        plain.mass.wood
+    );
+    assert!(
+        woody.mass.wood > bottle.mass.wood * 1.3,
+        "flesh is lighter than wood: {} kg as wood, {} kg as flesh",
+        woody.mass.wood,
+        bottle.mass.wood
+    );
+}
+
+#[test]
+fn files_from_before_organs_grow_what_they_did() {
+    let spec = PlantSpec::preset(PlantKind::Tree, 0, 7);
+    let mut json: serde_json::Value = serde_json::from_str(&spec.to_json()).unwrap();
+    let params = json["params"]["Tree"].as_object_mut().unwrap();
+    assert!(params.remove("organs").is_some());
+    let old = PlantSpec::from_json(&json.to_string()).unwrap();
+    assert_eq!(old, spec);
+    assert!(same(&generate(&old), &generate(&spec)));
+    // Part of an organ's settings is enough: the rest is as by default.
+    let mut json: serde_json::Value = serde_json::from_str(&spec.to_json()).unwrap();
+    json["params"]["Tree"]["organs"] = serde_json::json!({ "thorns": { "density": 9.0 } });
+    let PlantParams::Tree(p) = PlantSpec::from_json(&json.to_string()).unwrap().params else {
+        panic!("a tree")
+    };
+    assert_eq!(p.organs.thorns.density, 9.0);
+    assert_eq!(
+        p.organs.thorns.length,
+        verdant::plant::Thorns::default().length
+    );
+    assert!(p.organs.any());
 }

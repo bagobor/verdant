@@ -9,6 +9,7 @@ use super::{
     Builder, FLOWER_KG_PER_M2, FRUIT_KG_PER_M3, GRAVITY, Glow, LEAF_KG_PER_M2, Look, MaterialSpec,
     Taper, WindResponse, WoodyParams, add_bark, bark_material, detailed, leaf_material,
     light::{Canopy, Foliage},
+    organs,
 };
 use crate::{
     meshdata::{Leaf, Limb, TubePoint, Wind, perpendicular},
@@ -352,6 +353,9 @@ impl Grower<'_> {
         let index = self.loads.len();
         self.loads.push(Load::default());
         self.parents.push(b.parent);
+        // What the branch carries besides leaves draws from generators of its own, so
+        // that a plant with none of it is grown from the same numbers as ever.
+        let mut dice = p.organs.any().then(|| organs::Dice::new(self.seed, index));
         let load = self
             .known
             .plan
@@ -527,16 +531,62 @@ impl Grower<'_> {
         // otherwise be a sleeve around that tip without touching it. Only the mesh:
         // the weight above is that of the whole branch.
         path[0].radius = path[0].radius.min(b.collar);
-        self.out
-            .part("bark", || bark_material(p.bark, p.bark_color, self.seed))
-            .tube_rough(
+        // Swollen wood and strand trunks are drawn in place of the one tube.
+        let drawn = match &mut dice {
+            Some(dice) => organs::wood(
+                &p.organs,
+                &mut dice.wood,
+                b.level == 0,
+                last_level,
                 &path,
                 &rough,
-                sides,
-                Vec2::new(around, self.bark_v),
-                b.phase,
-                b.v_start,
-            );
+            ),
+            None => None,
+        };
+        match &drawn {
+            None => {
+                self.out
+                    .part("bark", || bark_material(p.bark, p.bark_color, self.seed))
+                    .tube_rough(
+                        &path,
+                        &rough,
+                        sides,
+                        Vec2::new(around, self.bark_v),
+                        b.phase,
+                        b.v_start,
+                    );
+            }
+            Some(drawn) => {
+                // The wood inside is what it was; the flesh around it weighs on it.
+                weight.add(drawn.flesh * p.organs.flesh.density, drawn.centre);
+                drag.add(drawn.area * WOOD_DRAG, drawn.centre);
+                let mesh = self
+                    .out
+                    .part("bark", || bark_material(p.bark, p.bark_color, self.seed));
+                let before = mesh.volume;
+                for (i, (tube, rough)) in drawn.tubes.iter().enumerate() {
+                    // Strands are thinner than the stem they wind about.
+                    let sides = if i == 0 {
+                        sides
+                    } else {
+                        (sides * 2 / 3).max(4)
+                    };
+                    mesh.tube_rough(
+                        tube,
+                        rough,
+                        sides,
+                        Vec2::new(around, self.bark_v),
+                        b.phase,
+                        b.v_start,
+                    );
+                }
+                // The mass of the plant counts the wood as wood and the flesh as flesh,
+                // whatever tubes they are drawn as.
+                mesh.volume = before
+                    + drawn.plain
+                    + drawn.flesh * p.organs.flesh.density / p.wood.density.max(1.0);
+            }
+        }
 
         // Where the branch is at `t`, where it points, how thick its wood is, how far it
         // swings there, metres, and its limbs down to the ground.
@@ -553,6 +603,77 @@ impl Grower<'_> {
                 path[i].limb.lerp(path[i + 1].limb, k),
             )
         };
+
+        // Where the branch is drawn to at `t`: its wood, bark and flesh.
+        let outer = |t: f32| -> f32 {
+            let f = t.clamp(0.0, 1.0) * segments as f32;
+            let f = if last_level { f.round() } else { f };
+            let i = (f as usize).min(segments as usize - 1);
+            let k = f - i as f32;
+            let (a, c) = match &drawn {
+                Some(drawn) => (drawn.outline[i], drawn.outline[i + 1]),
+                None => (path[i].radius, path[i + 1].radius),
+            };
+            a + (c - a) * k
+        };
+        let scale = self.known.swing;
+        let socket = |t: f32| -> organs::Socket {
+            let (pos, dir, _, swing, limb) = at(t);
+            organs::Socket {
+                pos,
+                dir,
+                radius: outer(t),
+                step,
+                swing,
+                scale,
+                limb,
+                phase: b.phase,
+            }
+        };
+        if let Some(dice) = &mut dice {
+            let seed = self.seed;
+            let o = &p.organs;
+            let mut carried = Vec::with_capacity(3);
+            if o.fringe.density > 0.0 && b.level <= o.fringe.levels {
+                carried.push(organs::fringe(
+                    &o.fringe,
+                    self.detail,
+                    &mut dice.fringe,
+                    self.out,
+                    b.length,
+                    &socket,
+                ));
+            }
+            if o.thorns.density > 0.0 && b.level <= o.thorns.levels {
+                carried.push(organs::thorns(
+                    &o.thorns,
+                    self.detail,
+                    &mut dice.thorns,
+                    self.out,
+                    b.length,
+                    &socket,
+                    seed,
+                    p.wood.density,
+                ));
+            }
+            // Strings hang from the limbs, not from the stems.
+            if o.beard.density > 0.0 && b.level >= 1 {
+                carried.push(organs::beards(
+                    &o.beard,
+                    self.detail,
+                    &mut dice.beards,
+                    self.out,
+                    b.length,
+                    &socket,
+                    floor,
+                    seed,
+                    p.wood.density,
+                ));
+            }
+            for carried in carried {
+                self.carry(&mut weight, &mut drag, carried);
+            }
+        }
 
         if last_level {
             // What the twig holds up to the light, whether or not the plant is in leaf.
@@ -571,6 +692,20 @@ impl Grower<'_> {
             let (leaves, catch) = self.foliage(b, &at, r);
             weight.merge(leaves);
             drag.merge(catch);
+            if let Some(dice) = &mut dice {
+                let seed = self.seed;
+                let carried = organs::tip(
+                    &p.organs.tip,
+                    self.detail,
+                    &mut dice.tip,
+                    self.out,
+                    &socket(1.0),
+                    &|| bark_material(p.bark, p.bark_color, seed),
+                    self.bark_v,
+                    p.wood.density,
+                );
+                self.carry(&mut weight, &mut drag, carried);
+            }
             self.loads[index] = Load {
                 pipes: b.length,
                 ..load_of(weight, drag, b.start)
@@ -625,6 +760,11 @@ impl Grower<'_> {
                 let i = f as usize;
                 path[i].radius + (path[i + 1].radius - path[i].radius) * (f - i as f32)
             };
+            // The core of a strand trunk is thinner than the trunk.
+            let collar = match &drawn {
+                Some(drawn) => collar * drawn.collar,
+                None => collar,
+            };
             let fate = self
                 .known
                 .fates
@@ -660,7 +800,7 @@ impl Grower<'_> {
                 nominal,
             };
             // A lower level of detail leaves out some twigs with all they carry.
-            let bare = !p.leaves && !p.flowers;
+            let bare = !p.leaves && !p.flowers && !p.organs.dress_twigs();
             let left_out = child.level >= p.levels && !self.out.keeps_twig(bare);
             // A branch that is left out or was shed is still grown, so that the random
             // numbers stay the same, but nothing of it is built.
@@ -689,6 +829,15 @@ impl Grower<'_> {
             ..load_of(weight, drag, b.start)
         };
         (weight, drag)
+    }
+
+    /// Adds what organs weigh and catch of the wind to the branch they sit on.
+    fn carry(&mut self, weight: &mut Weight, drag: &mut Weight, carried: organs::Carried) {
+        weight.0 += carried.mass;
+        weight.1 += carried.moment;
+        drag.0 += carried.drag;
+        drag.1 += carried.drag_moment;
+        self.swing = self.swing.max(carried.swing);
     }
 
     /// How many places along a twig carry leaves, blossoms and fruits.

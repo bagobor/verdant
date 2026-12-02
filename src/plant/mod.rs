@@ -17,7 +17,10 @@ mod flower;
 mod frond;
 mod grass;
 mod light;
+mod organs;
 mod woody;
+
+pub use organs::{Beard, Flesh, Fringe, OrganKind, Organs, Strands, Thorns, TipOrgan};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum PlantKind {
@@ -115,6 +118,9 @@ impl PlantKind {
                 "Willow",
                 "Moon willow",
                 "Glassleaf tree",
+                "Lantern tree",
+                "Finger tree",
+                "Thorn-moss tree",
             ],
             PlantKind::Conifer => &["Spruce", "Pine", "Cypress", "Crystal spruce"],
             PlantKind::Palm => &["Coconut palm", "Date palm", "Young palm", "Sunset palm"],
@@ -1041,6 +1047,10 @@ pub struct WoodyParams {
     /// Colour gradients, iridescence, translucency and leaf shaping; plain unless set.
     #[serde(default)]
     pub look: PlantLook,
+    /// Pods, curls, thorns, bristles, hanging strings, swollen wood and strand trunks;
+    /// none unless set.
+    #[serde(default)]
+    pub organs: Organs,
 }
 
 impl Default for WoodyParams {
@@ -1048,6 +1058,7 @@ impl Default for WoodyParams {
         Self {
             glow: PlantGlow::default(),
             look: PlantLook::default(),
+            organs: Organs::default(),
             wood: Wood::default(),
             height: 6.5,
             trunk_radius: 0.24,
@@ -1337,6 +1348,187 @@ impl WoodyParams {
                         ..Look::default()
                     },
                     ..PlantLook::default()
+                },
+                ..Self::default()
+            },
+            // Lantern tree: a trunk of strands with light in the gaps between them, glass
+            // leaves, and strings of lit beads and ribbed lanterns under the branches
+            8 => Self {
+                height: 6.5,
+                trunk_radius: 0.32,
+                branch_start: 0.45,
+                branch_angle: 64.0,
+                bark: BarkStyle::Furrowed,
+                bark_color: [0.1, 0.09, 0.13],
+                leaf_size: 0.8,
+                leaf_color: [0.05, 0.22, 0.3],
+                leaf_accent: [0.12, 0.5, 0.45],
+                glow: PlantGlow {
+                    wood: Glow {
+                        pattern: GlowPattern::Cracks,
+                        color: [1.0, 0.62, 0.22],
+                        strength: 5.0,
+                        place: GlowPlace::Base,
+                        reach: 0.75,
+                    },
+                    leaves: Glow {
+                        pattern: GlowPattern::Veins,
+                        color: [0.6, 1.0, 0.9],
+                        strength: 2.0,
+                        ..Glow::default()
+                    },
+                    fruits: Glow {
+                        pattern: GlowPattern::Whole,
+                        color: [1.0, 0.72, 0.3],
+                        strength: 4.0,
+                        ..Glow::default()
+                    },
+                    pulse: Pulse {
+                        rate: 0.15,
+                        depth: 0.25,
+                        travel: 0.0,
+                        scatter: 0.5,
+                    },
+                    ..PlantGlow::default()
+                },
+                organs: Organs {
+                    strands: Strands {
+                        count: 5,
+                        twist: 0.55,
+                        roots: 0.8,
+                    },
+                    beard: Beard {
+                        density: 1.8,
+                        length: 1.4,
+                        thickness: 0.004,
+                        color: [0.16, 0.14, 0.2],
+                        beads: 4,
+                        bead_size: 0.055,
+                        bead_color: [1.0, 0.8, 0.45],
+                        ..Beard::default()
+                    },
+                    tip: TipOrgan {
+                        kind: OrganKind::Bulb,
+                        share: 0.3,
+                        size: 0.34,
+                        width: 0.75,
+                        ribs: 7,
+                        rib_depth: 0.22,
+                        hang: 0.4,
+                        color: [1.0, 0.6, 0.25],
+                        blush: [1.0, 0.9, 0.6],
+                        ..TipOrgan::default()
+                    },
+                    ..Organs::default()
+                },
+                ..Self::tree_preset(7)
+            },
+            // Finger tree: a few bare limbs that end in clubs, paling to lit white ends,
+            // on a twisted trunk with bristles
+            9 => Self {
+                height: 4.2,
+                trunk_radius: 0.26,
+                levels: 2,
+                branches: 4,
+                branch_start: 0.34,
+                branch_angle: 36.0,
+                branch_length: 0.6,
+                gnarl: 0.9,
+                upward: 0.8,
+                shed: 0.0,
+                leaves: false,
+                bark: BarkStyle::Spiral,
+                bark_color: [0.3, 0.22, 0.34],
+                glow: PlantGlow {
+                    // The far ends of the clubs.
+                    fruits: Glow {
+                        pattern: GlowPattern::Edges,
+                        color: [0.85, 0.95, 1.0],
+                        strength: 2.5,
+                        ..Glow::default()
+                    },
+                    wood: Glow {
+                        pattern: GlowPattern::Spots,
+                        color: [0.7, 0.9, 1.0],
+                        strength: 3.0,
+                        ..Glow::default()
+                    },
+                    ..PlantGlow::default()
+                },
+                organs: Organs {
+                    tip: TipOrgan {
+                        kind: OrganKind::Club,
+                        size: 0.7,
+                        width: 0.26,
+                        color: [0.97, 0.96, 1.0],
+                        blush: [0.3, 0.22, 0.34],
+                        ..TipOrgan::default()
+                    },
+                    flesh: Flesh {
+                        base: 0.35,
+                        ..Flesh::default()
+                    },
+                    fringe: Fringe {
+                        density: 150.0,
+                        length: 0.16,
+                        width: 0.018,
+                        levels: 0,
+                        base: [0.3, 0.2, 0.36],
+                        tip: [0.9, 0.85, 1.0],
+                    },
+                    ..Organs::default()
+                },
+                ..Self::default()
+            },
+            // Thorn-moss tree: a bare, crooked tree on a bottle trunk, thorns along its
+            // wood, moss hanging from its limbs, twigs ending in curls
+            10 => Self {
+                height: 5.2,
+                trunk_radius: 0.2,
+                levels: 3,
+                branches: 5,
+                branch_start: 0.42,
+                branch_angle: 58.0,
+                branch_length: 0.66,
+                gnarl: 1.2,
+                upward: 0.15,
+                shed: 0.0,
+                leaves: false,
+                bark: BarkStyle::Striped,
+                bark_color: [0.2, 0.24, 0.26],
+                organs: Organs {
+                    flesh: Flesh {
+                        base: 0.7,
+                        belly: 0.9,
+                        belly_at: 0.3,
+                        ..Flesh::default()
+                    },
+                    thorns: Thorns {
+                        density: 14.0,
+                        length: 0.17,
+                        width: 0.034,
+                        levels: 2,
+                        color: [0.62, 0.22, 0.14],
+                    },
+                    beard: Beard {
+                        density: 2.0,
+                        length: 1.1,
+                        thickness: 0.003,
+                        color: [0.3, 0.36, 0.22],
+                        fuzz: 5,
+                        fuzz_size: 0.085,
+                        fuzz_color: [0.5, 0.62, 0.36],
+                        ..Beard::default()
+                    },
+                    tip: TipOrgan {
+                        kind: OrganKind::Curl,
+                        share: 0.7,
+                        size: 0.17,
+                        width: 0.9,
+                        turns: 1.6,
+                        ..TipOrgan::default()
+                    },
+                    ..Organs::default()
                 },
                 ..Self::default()
             },
@@ -2272,10 +2464,12 @@ impl GlowGroup {
     /// The group of the part called `name`.
     pub fn of(name: &str) -> Option<GlowGroup> {
         match name {
-            "bark" | "stems" => Some(GlowGroup::Wood),
-            "leaves" | "blades" | "fronds" | "needles" => Some(GlowGroup::Leaves),
+            "bark" | "stems" | "thorns" | "beards" => Some(GlowGroup::Wood),
+            "leaves" | "blades" | "fronds" | "needles" | "hairs" | "moss" => {
+                Some(GlowGroup::Leaves)
+            }
             "flowers" | "petals" | "centres" => Some(GlowGroup::Flowers),
-            "fruits" | "seeds" | "cones" | "awns" => Some(GlowGroup::Fruits),
+            "fruits" | "seeds" | "cones" | "awns" | "pods" | "beads" => Some(GlowGroup::Fruits),
             _ => None,
         }
     }
@@ -2848,7 +3042,8 @@ impl Lod {
         };
         match name {
             "leaves" | "needles" | "flowers" => Thinning::fewer(self.mesh, keep, self.keep, false),
-            "blades" => Thinning::fewer(self.mesh, keep, self.keep, true),
+            // Bristles and moss are slivers like grass: fewer and wider.
+            "blades" | "hairs" | "moss" => Thinning::fewer(self.mesh, keep, self.keep, true),
             // Petals, fronds and seed heads are few and each one shows: they only get
             // coarser.
             _ => Thinning::coarse(self.mesh),
@@ -2971,6 +3166,7 @@ fn grow(spec: &PlantSpec, lod: &Lod, full_height: Option<f32>) -> Plant {
             _ if part.name == "seeds" => mass.fruits += volume * SEED_HEAD_KG_PER_M3,
             // Bristles and plumes are part of the seed heads.
             _ if part.name == "awns" => mass.fruits += area * LEAF_KG_PER_M2 * 0.5,
+            _ if part.name == "pods" => mass.fruits += volume * organs::POD_KG_PER_M3,
             TextureSpec::Bark { .. } => mass.wood += volume * wood_density,
             TextureSpec::Leaf { .. } | TextureSpec::Blade { .. } => {
                 mass.leaves += area * leaf_kg_per_m2 + volume * GREEN_KG_PER_M3
