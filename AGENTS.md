@@ -293,10 +293,22 @@ simplifier, and on wood-heavy plants it is modest (about 5% over levels 1 to 3).
 
 - `cards::plan` grows the full plant again with a `Recording` on the builder, which
   notes the index range of every part between `begin_cluster` and `end_cluster` in
-  `Grower::grow`. From that it orients each card (principal axes; a second, crossed
-  card unless the cluster is flat), picks the joint nearest the cluster's centre as
-  its anchor, packs the atlas tiles and keeps the triangles to draw. The atlas itself
-  is drawn lazily by `CardAtlas::render` when the texture is asked for.
+  `Grower::grow`. From that it lays a billboard cloud per cluster, packs the atlas
+  tiles and keeps the triangles to draw. The atlas itself is drawn lazily by
+  `CardAtlas::render` when the texture is asked for, tile by tile at 2×2 samples.
+- The cloud: planes through up to `JOINTS_TRIED` joints (past the foot), facing the
+  three principal axes or 40 hemisphere directions, are scored by the unclaimed area
+  that fits within `CARD_DEPTH` of the cluster's size; the best is laid, its faces
+  claimed, until `MOST_CARDS` or less than `LEAST_SHARE` of the area is left. The rest
+  go to the nearest card that also faces them. A leaf (thin triangles sharing
+  corners) then goes whole to its largest triangle's card and is turned about its
+  middle until the card shows `LEAST_SHOWN` of it; pieces over `TURNED_SIZE` of the
+  cluster (hanging strands) are not turned.
+- What was tried: one or two crossed cards per cluster showed every leaf twice and
+  looked like two flat sheets. A fit test that needed every corner of a leaf near the
+  card (not its middle) left a quarter of the area unfitted, which ended on the
+  nearest card as confetti and added cards. Pressing a leaf flat onto a card it
+  stands across drew a streak; that is what the turn fixes.
 - At the level itself `begin_cluster` emits the cards into part `"cards"` and returns
   true; the grower then mutes the builder for the subtree (the `muted` counter, so it
   nests with shed twigs) and still grows it, so the random numbers stay in step.
@@ -307,7 +319,9 @@ simplifier, and on wood-heavy plants it is modest (about 5% over levels 1 to 3).
   parameter file. Export matches materials on name and texture, because two carded
   levels have two different atlases under one name.
 - **Traps.** The plan regrows the whole plant for every carded level (about 3× the
-  export time). Cards drop glow, iridescence and pulse; the gradient is baked in. The
+  export time). A card seen edge-on still shows as a thin line of leaves; a fade by
+  view angle in the shader would hide it and is not done. Cards drop glow,
+  iridescence and pulse; the gradient is baked in. The
   tests' atlas coverage floor is 0.5% because the thorn-moss tree's hanging strands
   cover under 2% of their tiles. `cards_are_the_same_plant_with_less` and
   `glb_holds_the_cards_of_each_level` hold the rules; presets without `--cards` are

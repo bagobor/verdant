@@ -222,28 +222,37 @@ cache misses (0.90 to 0.88 per triangle).
 Trees and bushes can draw their small branches as cards at the last two levels
 (`--cards`, the "cards" box in the panel, or `Lod::levels_with(n, true)`): the idea of
 Nanite's clusters, done once at export time. Every branch of a chosen order is a
-cluster. The level draws one or two flat cards in its place, crossed when the cluster
-is not flat, each showing a picture of the subtree (twigs, leaves, flowers, fruits)
-drawn into a texture atlas. The second-to-last level cards the branches one order above
+cluster. The level draws a few flat cards in its place (a billboard cloud, up to six
+per cluster), each showing a picture of the part of the subtree (twigs, leaves,
+flowers, fruits) that lies close to it, drawn into a texture atlas. The second-to-last level cards the branches one order above
 the twigs, the last level the order above that, so clusters get coarser with
 distance, as Nanite's do. Trunk and limbs stay meshes.
 
 | triangles, LOD2 / LOD3 | without cards | with cards |
 |---|---|---|
-| oak | 4233 / 3279 | 2410 / 420 |
-| birch | 5642 / 4637 | 2846 / 464 |
-| willow | 5456 / 4148 | 2670 / 452 |
-| berry bush | 9404 / 5933 | 3111 / 1964 |
-| thorn-moss tree | 5663 / 3508 | 3798 / 1153 |
+| oak | 4233 / 3279 | 2702 / 524 |
+| birch | 5642 / 4637 | 3334 / 616 |
+| willow | 5456 / 4148 | 2894 / 524 |
+| berry bush | 9404 / 5933 | 3491 / 2380 |
+| thorn-moss tree | 5663 / 3508 | 3838 / 1173 |
 
-- Each card is fixed at the branch joint nearest the middle of its cluster and takes
-  that joint's wind weights, so it sways with its branch; its corners flutter a
-  little, the joint does not. Nothing comes off at any level, as before.
+- Cards are chosen per cluster the way a billboard cloud is (Décoret et al., 2003):
+  planes through the branch's joints, facing one of 43 directions, are tried, and the
+  one that takes the most leaf area (counted by how much of each leaf it shows) is
+  laid first; each leaf goes to one card only, so nothing is drawn twice. A leaf that
+  stands across its card is turned towards it until the card shows at least 60% of it,
+  instead of being pressed into a streak.
+- Each card is fixed at the branch joint it goes through and takes that joint's wind
+  weights, so it sways with its branch; its corners flutter a little, the joint does
+  not. Nothing comes off at any level, as before.
 - The atlas is drawn on the processor (`src/plant/cards.rs`): the full plant is grown
   a second time, recording which triangles belong to which cluster, and each cluster
   is rasterized with a depth test into its tile, with a normal map in the card's own
   space and its colours bled into the empty pixels around it so mipmaps keep no dark
-  rims. An export with cards takes about three times as long (0.27 s for the oak).
+  rims. Each tile is drawn at twice its size and averaged down, from the plant's
+  textures at 512 pixels; the atlas is four times the texture size (2048 pixels for
+  the default 512). An export with cards takes about three times as long (0.7 s for
+  the oak).
 - In the file, the cards are one more part and material per carded level (`cards`,
   alpha-masked and double-sided, with its own atlas), and `extras.verdant.lods` gives each level's `cards`
   order (0 for none).

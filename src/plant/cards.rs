@@ -1,6 +1,6 @@
 //! Cards: at a far level of detail, a small branch with everything it carries (its own
-//! branches, twigs, leaves, blossoms, fruits and organs) is drawn as one or two flat
-//! cards with a picture of it, instead of thousands of triangles.
+//! branches, twigs, leaves, blossoms, fruits and organs) is drawn as a few flat cards
+//! with pictures of it, instead of thousands of triangles.
 //!
 //! This borrows the idea of clusters from virtual geometry (Nanite and its kin): the
 //! plant is a hierarchy, every branch of a chosen order is a cluster, and a coarse level
@@ -10,18 +10,21 @@
 //! The pictures are not drawn by hand. The full plant is grown once more with a
 //! [`Recording`] on, which notes which triangles each cluster built; [`plan`] lays a
 //! card through each cluster and keeps those triangles in card space, and [`render`]
-//! draws them into one atlas when a texture is asked for. Each card shows its own
-//! cluster, so a level with cards is still the same plant with less.
+//! draws them into one atlas when a texture is asked for. The cards of a cluster are a
+//! billboard cloud (Décoret et al., 2003): each takes the triangles that lie close to
+//! its plane, so every leaf is drawn once and near where it is. Each card shows only
+//! its own cluster, so a level with cards is still the same plant with less.
 //!
 //! Every card goes through a joint of the branch it stands for and takes that joint's
 //! wind, so it is fixed to the wood and moves with it: nothing floats.
 
 use std::{
+    collections::HashMap,
     hash::{Hash, Hasher},
     sync::Arc,
 };
 
-use bevy::math::{Vec2, Vec3};
+use bevy::math::{Quat, Vec2, Vec3};
 
 use super::{Builder, Lod, MaterialSpec, PlantSpec, build};
 use crate::{
@@ -38,6 +41,28 @@ const CARD_FLUTTER: f32 = 0.4;
 
 /// The share of the atlas the pictures cover; the rest is the gaps between them.
 const ATLAS_FILL: f32 = 0.6;
+
+/// How far from its card a part may lie and still be drawn on it, as a share of the
+/// cluster's size. Smaller keeps the picture truer from the side, with more cards.
+const CARD_DEPTH: f32 = 0.08;
+
+/// The most cards one cluster is drawn with.
+const MOST_CARDS: usize = 6;
+
+/// A further card is laid only for at least this share of the cluster's area.
+const LEAST_SHARE: f32 = 0.03;
+
+/// How many joints of a cluster's branch are tried as the point a card goes through.
+const JOINTS_TRIED: usize = 8;
+
+/// A leaf is turned towards its card until the card shows at least this share of it.
+/// Pressed flat onto a card it stands across, a leaf was a streak where the full plant
+/// has a leaf.
+const LEAST_SHOWN: f32 = 0.6;
+
+/// A thin piece larger than this share of its cluster (a hanging strand) is not turned:
+/// its far end would move too far.
+const TURNED_SIZE: f32 = 0.25;
 
 /// The order of branch whose branches and foliage a level with `depth` cards draws as
 /// cards, on a plant with `levels` orders of branches: `depth` orders up from the
@@ -143,9 +168,18 @@ impl CardAtlas {
 struct Bake {
     sources: Vec<Source>,
     tris: Vec<BakeTri>,
+    /// Each card's triangles and where its picture lies in the atlas.
+    tiles: Vec<Tile>,
     average: Rgb,
     /// Two bakes with the same id are the same picture.
     id: u64,
+}
+
+/// One card's picture: its triangles and its rectangle in the atlas, 0 to 1.
+struct Tile {
+    tris: std::ops::Range<usize>,
+    origin: Vec2,
+    size: Vec2,
 }
 
 /// One texture the cluster triangles were drawn with.
@@ -296,7 +330,10 @@ pub(crate) fn plan(spec: &PlantSpec, depth: u32) -> Option<Arc<Plan>> {
         source_of.push(index as u32);
     }
 
-    // Lay the cards.
+    // Lay the cards: a billboard cloud for every cluster. Each card is a plane through
+    // a joint of the cluster's branch and takes the triangles that lie close to it, so
+    // every triangle is drawn once, near where it really is, and the cards of one
+    // cluster don't show the same leaves twice.
     struct Laid {
         cluster: usize,
         anchor: Vec3,
@@ -305,60 +342,264 @@ pub(crate) fn plan(spec: &PlantSpec, depth: u32) -> Option<Arc<Plan>> {
         n: Vec3,
         lo: Vec2,
         hi: Vec2,
+        /// Part, triangle, and the turn of its leaf towards the card (pivot, rotation).
+        faces: Vec<(usize, [u32; 3], Option<(Vec3, Quat)>)>,
     }
+    struct Face {
+        part: usize,
+        index: [u32; 3],
+        p: [Vec3; 3],
+        centre: Vec3,
+        normal: Vec3,
+        area: f32,
+        thin: bool,
+    }
+    let directions = directions();
     let mut laid: Vec<Laid> = Vec::new();
+    let mut faces: Vec<Face> = Vec::new();
     let mut points = Vec::new();
     for (c, cluster) in recording.clusters.iter().enumerate() {
-        points.clear();
+        faces.clear();
         for &(part, start, end) in &cluster.ranges {
             let mesh = &parts[part].mesh;
-            points.extend(
-                mesh.indices[start..end]
-                    .iter()
-                    .map(|&i| Vec3::from_array(mesh.positions[i as usize])),
-            );
+            let thin = parts[part].material.thin;
+            for t in mesh.indices[start..end].as_chunks::<3>().0 {
+                let p = t.map(|i| Vec3::from_array(mesh.positions[i as usize]));
+                let cross = (p[1] - p[0]).cross(p[2] - p[0]);
+                let area = 0.5 * cross.length();
+                if area <= 1e-12 {
+                    continue;
+                }
+                faces.push(Face {
+                    part,
+                    index: *t,
+                    p,
+                    centre: (p[0] + p[1] + p[2]) / 3.0,
+                    normal: cross / (2.0 * area),
+                    area,
+                    thin,
+                });
+            }
         }
-        if points.len() < 3 || cluster.joints.is_empty() {
+        if faces.is_empty() || cluster.joints.is_empty() {
             continue;
         }
+        points.clear();
+        points.extend(faces.iter().flat_map(|f| f.p));
         let centre = points.iter().copied().sum::<Vec3>() / points.len() as f32;
-        let (axes, spread) = principal_axes(&points, centre);
-        // The joint nearest the middle of what the cluster carries; past the foot,
-        // where nothing grows yet.
-        let anchor = cluster
+        let (axes, _) = principal_axes(&points, centre);
+        let (lo, hi) = points.iter().fold(
+            (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
+            |(lo, hi), p| (lo.min(*p), hi.max(*p)),
+        );
+        let near = CARD_DEPTH * (hi - lo).max_element().max(1e-3);
+        // Planes go through joints past the foot, where something grows.
+        let joints: Vec<Vec3> = cluster
             .joints
             .iter()
-            .enumerate()
             .skip(usize::from(cluster.joints.len() > 2))
-            .min_by(|a, b| {
-                a.1.pos
-                    .distance_squared(centre)
-                    .total_cmp(&b.1.pos.distance_squared(centre))
-            })
-            .map(|(i, _)| i)
-            .unwrap_or(0);
-        let anchor = cluster.joints[anchor].pos;
-        // One card across the flat of the cluster, and a second across its depth
-        // unless it is flat.
-        let mut frames = vec![(axes[0], axes[1], axes[2])];
-        if spread[2] > 0.25 * spread[1] {
-            frames.push((axes[0], axes[2], axes[1]));
-        }
-        for (_, y, n) in frames {
-            // Facing away from the middle of the crown; x, y, n stay right-handed.
-            let (y, n) = if n.dot(anchor - cluster.crown) < 0.0 {
-                (-y, -n)
+            .map(|j| j.pos)
+            .collect();
+        let step = joints.len().div_ceil(JOINTS_TRIED).max(1);
+        let through: Vec<Vec3> = joints.iter().step_by(step).copied().collect();
+        let normals: Vec<Vec3> = axes.iter().chain(&directions).copied().collect();
+        // What a face adds to a card facing `n`: a leaf what it shows that way, wood
+        // about the same from every side.
+        let weight = |f: &Face, n: Vec3| {
+            if f.thin {
+                f.area * (0.2 + 0.8 * f.normal.dot(n).abs())
             } else {
-                (y, n)
+                f.area * 0.4
+            }
+        };
+        // A face is drawn on a card when it lies close to the card's plane: a leaf by
+        // its middle, wood by all of it, since a twig across the card would show as a
+        // stick out of place.
+        let fits = |f: &Face, q: Vec3, n: Vec3| {
+            if f.thin {
+                (f.centre - q).dot(n).abs() <= near
+            } else {
+                f.p.iter().all(|p| (*p - q).dot(n).abs() <= near)
+            }
+        };
+        let total: f32 = faces.iter().map(|f| f.area).sum();
+        let mut owner = vec![usize::MAX; faces.len()];
+        let mut planes: Vec<(Vec3, Vec3)> = Vec::new();
+        while planes.len() < MOST_CARDS {
+            let mut best = (0.0f32, Vec3::ZERO, Vec3::Y);
+            for &n in &normals {
+                for &q in &through {
+                    let score: f32 = faces
+                        .iter()
+                        .zip(&owner)
+                        .filter(|(f, o)| **o == usize::MAX && fits(f, q, n))
+                        .map(|(f, _)| weight(f, n))
+                        .sum();
+                    if score > best.0 {
+                        best = (score, q, n);
+                    }
+                }
+            }
+            let floor = if planes.is_empty() {
+                0.0
+            } else {
+                LEAST_SHARE * total
+            };
+            if best.0 <= floor {
+                break;
+            }
+            let (_, q, n) = best;
+            for (f, o) in faces.iter().zip(owner.iter_mut()) {
+                if *o == usize::MAX && fits(f, q, n) {
+                    *o = planes.len();
+                }
+            }
+            planes.push((q, n));
+        }
+        if planes.is_empty() {
+            let anchor = joints
+                .iter()
+                .copied()
+                .min_by(|a, b| {
+                    a.distance_squared(centre)
+                        .total_cmp(&b.distance_squared(centre))
+                })
+                .unwrap_or(cluster.joints[0].pos);
+            planes.push((anchor, axes[2]));
+        }
+        // The rest go to the card they lie nearest, a leaf to one that also faces it.
+        for (f, o) in faces.iter().zip(owner.iter_mut()) {
+            if *o == usize::MAX {
+                *o = (0..planes.len())
+                    .min_by(|&a, &b| {
+                        let d = |k: usize| {
+                            let (q, n) = planes[k];
+                            let off = (f.centre - q).dot(n).abs() / near;
+                            if f.thin {
+                                off + 2.0 * (1.0 - f.normal.dot(n).abs())
+                            } else {
+                                off
+                            }
+                        };
+                        d(a).total_cmp(&d(b))
+                    })
+                    .unwrap_or(0);
+            }
+        }
+        // A leaf (thin triangles that share corners) goes whole to the card of its
+        // largest triangle, turned towards it until the card shows enough of it.
+        let mut root: Vec<usize> = (0..faces.len()).collect();
+        let mut seen: HashMap<(usize, u32), usize> = HashMap::new();
+        for (i, f) in faces.iter().enumerate() {
+            if !f.thin {
+                continue;
+            }
+            for &v in &f.index {
+                match seen.get(&(f.part, v)) {
+                    Some(&j) => {
+                        let (a, b) = (find(&mut root, i), find(&mut root, j));
+                        root[a] = b;
+                    }
+                    None => {
+                        seen.insert((f.part, v), i);
+                    }
+                }
+            }
+        }
+        let mut members: Vec<Vec<usize>> = vec![Vec::new(); faces.len()];
+        for i in 0..faces.len() {
+            if faces[i].thin {
+                let r = find(&mut root, i);
+                members[r].push(i);
+            }
+        }
+        let mut turn: Vec<Option<(Vec3, Quat)>> = vec![None; faces.len()];
+        let extent = (hi - lo).max_element().max(1e-3);
+        for leaf in members.iter().filter(|m| !m.is_empty()) {
+            let largest = *leaf
+                .iter()
+                .max_by(|&&a, &&b| faces[a].area.total_cmp(&faces[b].area))
+                .expect("a leaf has a triangle");
+            let k = owner[largest];
+            for &m in leaf {
+                owner[m] = k;
+            }
+            let along = faces[largest].normal;
+            let (mut sum, mut middle, mut area) = (Vec3::ZERO, Vec3::ZERO, 0.0);
+            for &m in leaf {
+                let f = &faces[m];
+                sum += f.normal * f.area * f.normal.dot(along).signum();
+                middle += f.centre * f.area;
+                area += f.area;
+            }
+            let middle = middle / area;
+            let size = leaf
+                .iter()
+                .flat_map(|&m| faces[m].p)
+                .map(|p| p.distance(middle))
+                .fold(0.0f32, f32::max);
+            if size > TURNED_SIZE * extent {
+                continue;
+            }
+            let n = planes[k].1;
+            let mut normal = sum.normalize_or(along);
+            if normal.dot(n) < 0.0 {
+                normal = -normal;
+            }
+            let shown = normal.dot(n);
+            if shown >= LEAST_SHOWN {
+                continue;
+            }
+            let axis = normal.cross(n);
+            if axis.length_squared() < 1e-12 {
+                continue;
+            }
+            let angle = shown.clamp(-1.0, 1.0).acos() - LEAST_SHOWN.acos();
+            let q = Quat::from_axis_angle(axis.normalize(), angle);
+            for &m in leaf {
+                turn[m] = Some((middle, q));
+            }
+        }
+        for (k, &(anchor, n)) in planes.iter().enumerate() {
+            // Facing away from the middle of the crown, the picture upright where it
+            // can be; x, y, n stay right-handed.
+            let n = if n.dot(anchor - cluster.crown) < 0.0 {
+                -n
+            } else {
+                n
+            };
+            let up = Vec3::Y - n * n.y;
+            let y = if up.length() > 0.2 {
+                up.normalize()
+            } else {
+                (axes[0] - n * axes[0].dot(n)).normalize_or(n.any_orthonormal_vector())
             };
             let x = y.cross(n).normalize();
+            let mine: Vec<(usize, [u32; 3], Option<(Vec3, Quat)>)> = faces
+                .iter()
+                .zip(&owner)
+                .zip(&turn)
+                .filter(|((_, o), _)| **o == k)
+                .map(|((f, _), t)| (f.part, f.index, *t))
+                .collect();
+            if mine.is_empty() {
+                continue;
+            }
             let mut lo = Vec2::splat(f32::INFINITY);
             let mut hi = Vec2::splat(f32::NEG_INFINITY);
-            for p in &points {
-                let d = *p - anchor;
-                let q = Vec2::new(d.dot(x), d.dot(y));
-                lo = lo.min(q);
-                hi = hi.max(q);
+            for ((f, _), t) in faces
+                .iter()
+                .zip(&owner)
+                .zip(&turn)
+                .filter(|((_, o), _)| **o == k)
+            {
+                for p in f.p {
+                    let p = t.map_or(p, |(c, q)| c + q * (p - c));
+                    let d = p - anchor;
+                    let q = Vec2::new(d.dot(x), d.dot(y));
+                    lo = lo.min(q);
+                    hi = hi.max(q);
+                }
             }
             // The anchor lies well inside, so that no triangle of the fan is a sliver.
             let reach = (hi - lo).max_element().max(1e-3);
@@ -372,6 +613,7 @@ pub(crate) fn plan(spec: &PlantSpec, depth: u32) -> Option<Arc<Plan>> {
                 n,
                 lo,
                 hi,
+                faces: mine,
             });
         }
     }
@@ -382,6 +624,7 @@ pub(crate) fn plan(spec: &PlantSpec, depth: u32) -> Option<Arc<Plan>> {
 
     let mut clusters: Vec<Vec<Card>> = (0..recording.clusters.len()).map(|_| Vec::new()).collect();
     let mut tris = Vec::new();
+    let mut drawn = Vec::with_capacity(laid.len());
     let mut colour = [0.0f32; 3];
     let mut covered = 0.0f32;
     for (card, &(origin, size)) in laid.iter().zip(&tiles) {
@@ -432,45 +675,54 @@ pub(crate) fn plan(spec: &PlantSpec, depth: u32) -> Option<Arc<Plan>> {
             ],
             normal: card.n,
         });
-        for &(part, start, end) in &cluster.ranges {
+        let first = tris.len();
+        for &(part, t, turned) in &card.faces {
             let mesh = &parts[part].mesh;
             let thin = parts[part].material.thin;
             let tint = &tints[part];
-            for t in mesh.indices[start..end].as_chunks::<3>().0 {
-                let mut tri = BakeTri {
-                    xy: [Vec2::ZERO; 3],
-                    depth: [0.0; 3],
-                    uv: [Vec2::ZERO; 3],
-                    normal: [Vec3::Z; 3],
-                    tint: [0.0; 3],
-                    source: source_of[part],
-                };
-                for (k, &i) in t.iter().enumerate() {
-                    let i = i as usize;
-                    let (q, depth) = to_card(Vec3::from_array(mesh.positions[i]));
-                    tri.xy[k] = to_atlas(q);
-                    tri.depth[k] = depth;
-                    tri.uv[k] = Vec2::from_array(mesh.uvs[i]);
-                    let mut normal = Vec3::from_array(mesh.normals[i]);
-                    // A leaf seen from behind shows its other face.
-                    if thin && normal.dot(card.n) < 0.0 {
-                        normal = -normal;
-                    }
-                    tri.normal[k] =
-                        Vec3::new(normal.dot(card.x), normal.dot(card.y), normal.dot(card.n));
-                    tri.tint[k] = tint.get(i).copied().unwrap_or(0.0);
+            let mut tri = BakeTri {
+                xy: [Vec2::ZERO; 3],
+                depth: [0.0; 3],
+                uv: [Vec2::ZERO; 3],
+                normal: [Vec3::Z; 3],
+                tint: [0.0; 3],
+                source: source_of[part],
+            };
+            for (k, &i) in t.iter().enumerate() {
+                let i = i as usize;
+                let p = Vec3::from_array(mesh.positions[i]);
+                let p = turned.map_or(p, |(c, q)| c + q * (p - c));
+                let (q, depth) = to_card(p);
+                tri.xy[k] = to_atlas(q);
+                tri.depth[k] = depth;
+                tri.uv[k] = Vec2::from_array(mesh.uvs[i]);
+                let mut normal = Vec3::from_array(mesh.normals[i]);
+                if let Some((_, q)) = turned {
+                    normal = q * normal;
                 }
-                let area = (tri.xy[1] - tri.xy[0])
-                    .perp_dot(tri.xy[2] - tri.xy[0])
-                    .abs();
-                let main = sources[source_of[part] as usize].spec.main_color();
-                for k in 0..3 {
-                    colour[k] += main[k] * area;
+                // A leaf seen from behind shows its other face.
+                if thin && normal.dot(card.n) < 0.0 {
+                    normal = -normal;
                 }
-                covered += area;
-                tris.push(tri);
+                tri.normal[k] =
+                    Vec3::new(normal.dot(card.x), normal.dot(card.y), normal.dot(card.n));
+                tri.tint[k] = tint.get(i).copied().unwrap_or(0.0);
             }
+            let area = (tri.xy[1] - tri.xy[0])
+                .perp_dot(tri.xy[2] - tri.xy[0])
+                .abs();
+            let main = sources[source_of[part] as usize].spec.main_color();
+            for k in 0..3 {
+                colour[k] += main[k] * area;
+            }
+            covered += area;
+            tris.push(tri);
         }
+        drawn.push(Tile {
+            tris: first..tris.len(),
+            origin,
+            size,
+        });
     }
     let average = if covered > 0.0 {
         colour.map(|c| c / covered)
@@ -502,6 +754,7 @@ pub(crate) fn plan(spec: &PlantSpec, depth: u32) -> Option<Arc<Plan>> {
     let atlas = CardAtlas(Arc::new(Bake {
         sources,
         tris,
+        tiles: drawn,
         average,
         id: hasher.finish(),
     }));
@@ -575,6 +828,20 @@ fn principal_axes(points: &[Vec3], centre: Vec3) -> ([Vec3; 3], [f32; 3]) {
     )
 }
 
+/// Directions spread evenly over a half sphere: the facings tried for cards.
+fn directions() -> Vec<Vec3> {
+    let count = 40;
+    let golden = std::f32::consts::PI * (3.0 - 5.0f32.sqrt());
+    (0..count)
+        .map(|i| {
+            let y = 1.0 - (i as f32 + 0.5) / count as f32;
+            let r = (1.0 - y * y).max(0.0).sqrt();
+            let a = golden * i as f32;
+            Vec3::new(r * a.cos(), y, r * a.sin())
+        })
+        .collect()
+}
+
 /// Places rectangles of `sizes` (metres) in the unit square at one common scale, as
 /// large as fits: the corner and size of each, in atlas units.
 fn pack(sizes: &[Vec2]) -> Vec<(Vec2, Vec2)> {
@@ -635,109 +902,127 @@ fn linear3(c: Rgb) -> [f32; 3] {
 pub fn render(atlas: &CardAtlas, size: u32) -> TextureData {
     let bake = &atlas.0;
     let size = size.clamp(64, 2048);
-    // Two by two samples a pixel, for soft edges, while that stays small.
-    let ss = if size <= 1024 { 2 } else { 1 };
-    let n = (size * ss) as usize;
+    let size_us = size as usize;
+    // Two by two samples a pixel, for soft edges. Each card is drawn on its own, so
+    // the samples of one picture at a time are held.
+    let ss = 2usize;
     let images: Vec<TextureData> = bake
         .sources
         .iter()
-        .map(|s| texture::render_with(&s.spec, &s.paint, 256))
+        .map(|s| texture::render_with(&s.spec, &s.paint, 512))
         .collect();
-    let mut depth = vec![f32::NEG_INFINITY; n * n];
-    let mut colour = vec![[0u8; 3]; n * n];
-    let mut normal = vec![Vec3::Z; n * n];
-    for tri in &bake.tris {
-        let image = &images[tri.source as usize];
-        let source = &bake.sources[tri.source as usize];
-        let p = tri.xy.map(|q| q * n as f32);
-        let area = (p[1] - p[0]).perp_dot(p[2] - p[0]);
-        if area.abs() < 1e-9 {
-            continue;
-        }
-        let lo = p[0].min(p[1]).min(p[2]).max(Vec2::ZERO);
-        let hi = p[0].max(p[1]).max(p[2]).min(Vec2::splat(n as f32 - 1.0));
-        if lo.x > hi.x || lo.y > hi.y {
-            continue;
-        }
-        for py in lo.y.floor() as usize..=hi.y.ceil().min(n as f32 - 1.0) as usize {
-            for px in lo.x.floor() as usize..=hi.x.ceil().min(n as f32 - 1.0) as usize {
-                let c = Vec2::new(px as f32 + 0.5, py as f32 + 0.5);
-                let w0 = (p[2] - p[1]).perp_dot(c - p[1]) / area;
-                let w1 = (p[0] - p[2]).perp_dot(c - p[2]) / area;
-                let w2 = 1.0 - w0 - w1;
-                if w0 < 0.0 || w1 < 0.0 || w2 < 0.0 {
-                    continue;
-                }
-                let at = py * n + px;
-                let d = w0 * tri.depth[0] + w1 * tri.depth[1] + w2 * tri.depth[2];
-                if d <= depth[at] {
-                    continue;
-                }
-                let uv = tri.uv[0] * w0 + tri.uv[1] * w1 + tri.uv[2] * w2;
-                let texel = sample(image, uv);
-                if image.masked && texel[3] < 128 {
-                    continue;
-                }
-                let mut rgb = [texel[0], texel[1], texel[2]];
-                if let Some((tint, amount, own)) = source.gradient {
-                    let k = (w0 * tri.tint[0] + w1 * tri.tint[1] + w2 * tri.tint[2])
-                        .clamp(0.0, 1.0)
-                        * amount;
-                    if k > 0.0 {
-                        let base = rgb.map(|c| linear(c as f32 / 255.0));
-                        let light = ((0.3 * base[0] + 0.55 * base[1] + 0.15 * base[2])
-                            / own.max(0.004))
-                        .clamp(0.55, 1.5);
-                        for i in 0..3 {
-                            let mixed = base[i] + (tint[i] * light - base[i]) * k;
-                            rgb[i] = (srgb(mixed) * 255.0 + 0.5) as u8;
-                        }
-                    }
-                }
-                depth[at] = d;
-                colour[at] = rgb;
-                normal[at] = (tri.normal[0] * w0 + tri.normal[1] * w1 + tri.normal[2] * w2)
-                    .normalize_or(Vec3::Z);
-            }
-        }
-    }
-
-    // Down to the pixels: alpha is the share of samples covered.
-    let size_us = size as usize;
     let mut rgba = vec![0u8; size_us * size_us * 4];
-    let mut normals = vec![0u8; size_us * size_us * 4];
+    let mut normals = [128u8, 128, 255, 255].repeat(size_us * size_us);
     let mut filled = vec![false; size_us * size_us];
-    for y in 0..size_us {
-        for x in 0..size_us {
-            let (mut sum, mut nsum, mut count) = ([0u32; 3], Vec3::ZERO, 0u32);
-            for sy in 0..ss as usize {
-                for sx in 0..ss as usize {
-                    let at = (y * ss as usize + sy) * n + x * ss as usize + sx;
-                    if depth[at] > f32::NEG_INFINITY {
-                        for k in 0..3 {
-                            sum[k] += colour[at][k] as u32;
-                        }
-                        nsum += normal[at];
-                        count += 1;
+    let (mut depth, mut colour, mut normal) = (Vec::new(), Vec::new(), Vec::new());
+    for tile in &bake.tiles {
+        let scale = size as f32;
+        let x0 = (tile.origin.x * scale).floor().max(0.0) as usize;
+        let y0 = (tile.origin.y * scale).floor().max(0.0) as usize;
+        let x1 = (((tile.origin.x + tile.size.x) * scale).ceil() as usize).min(size_us);
+        let y1 = (((tile.origin.y + tile.size.y) * scale).ceil() as usize).min(size_us);
+        if x1 <= x0 || y1 <= y0 {
+            continue;
+        }
+        let (w, h) = ((x1 - x0) * ss, (y1 - y0) * ss);
+        depth.clear();
+        depth.resize(w * h, f32::NEG_INFINITY);
+        colour.clear();
+        colour.resize(w * h, [0u8; 3]);
+        normal.clear();
+        normal.resize(w * h, Vec3::Z);
+        let corner = Vec2::new(x0 as f32, y0 as f32);
+        for tri in &bake.tris[tile.tris.clone()] {
+            let image = &images[tri.source as usize];
+            let source = &bake.sources[tri.source as usize];
+            let p = tri.xy.map(|q| (q * scale - corner) * ss as f32);
+            let area = (p[1] - p[0]).perp_dot(p[2] - p[0]);
+            if area.abs() < 1e-9 {
+                continue;
+            }
+            let lo = p[0].min(p[1]).min(p[2]).max(Vec2::ZERO);
+            let hi = p[0]
+                .max(p[1])
+                .max(p[2])
+                .min(Vec2::new(w as f32 - 1.0, h as f32 - 1.0));
+            if lo.x > hi.x || lo.y > hi.y {
+                continue;
+            }
+            for py in lo.y.floor() as usize..=hi.y.ceil() as usize {
+                for px in lo.x.floor() as usize..=hi.x.ceil() as usize {
+                    let c = Vec2::new(px as f32 + 0.5, py as f32 + 0.5);
+                    let w0 = (p[2] - p[1]).perp_dot(c - p[1]) / area;
+                    let w1 = (p[0] - p[2]).perp_dot(c - p[2]) / area;
+                    let w2 = 1.0 - w0 - w1;
+                    if w0 < 0.0 || w1 < 0.0 || w2 < 0.0 {
+                        continue;
                     }
+                    let at = py * w + px;
+                    let d = w0 * tri.depth[0] + w1 * tri.depth[1] + w2 * tri.depth[2];
+                    if d <= depth[at] {
+                        continue;
+                    }
+                    let uv = tri.uv[0] * w0 + tri.uv[1] * w1 + tri.uv[2] * w2;
+                    let texel = sample(image, uv);
+                    if image.masked && texel[3] < 128 {
+                        continue;
+                    }
+                    let mut rgb = [texel[0], texel[1], texel[2]];
+                    if let Some((tint, amount, own)) = source.gradient {
+                        let k = (w0 * tri.tint[0] + w1 * tri.tint[1] + w2 * tri.tint[2])
+                            .clamp(0.0, 1.0)
+                            * amount;
+                        if k > 0.0 {
+                            let base = rgb.map(|c| linear(c as f32 / 255.0));
+                            let light = ((0.3 * base[0] + 0.55 * base[1] + 0.15 * base[2])
+                                / own.max(0.004))
+                            .clamp(0.55, 1.5);
+                            for i in 0..3 {
+                                let mixed = base[i] + (tint[i] * light - base[i]) * k;
+                                rgb[i] = (srgb(mixed) * 255.0 + 0.5) as u8;
+                            }
+                        }
+                    }
+                    depth[at] = d;
+                    colour[at] = rgb;
+                    normal[at] = (tri.normal[0] * w0 + tri.normal[1] * w1 + tri.normal[2] * w2)
+                        .normalize_or(Vec3::Z);
                 }
             }
-            let i = y * size_us + x;
-            let mut facing = Vec3::Z;
-            if let Some(samples) = std::num::NonZeroU32::new(count) {
+        }
+        // Down to the pixels: alpha is the share of samples covered.
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let (mut sum, mut nsum, mut count) = ([0u32; 3], Vec3::ZERO, 0u32);
+                for sy in 0..ss {
+                    for sx in 0..ss {
+                        let at = ((y - y0) * ss + sy) * w + (x - x0) * ss + sx;
+                        if depth[at] > f32::NEG_INFINITY {
+                            for k in 0..3 {
+                                sum[k] += colour[at][k] as u32;
+                            }
+                            nsum += normal[at];
+                            count += 1;
+                        }
+                    }
+                }
+                let Some(samples) = std::num::NonZeroU32::new(count) else {
+                    continue;
+                };
+                let i = y * size_us + x;
                 for k in 0..3 {
                     rgba[i * 4 + k] = ((sum[k] + count / 2) / samples) as u8;
                 }
-                rgba[i * 4 + 3] = ((count * 255 + (ss * ss) / 2) / (ss * ss)) as u8;
+                let all = (ss * ss) as u32;
+                rgba[i * 4 + 3] = ((count * 255 + all / 2) / all) as u8;
                 filled[i] = true;
                 // Never facing into the card: the picture is seen from the front.
-                facing = Vec3::new(nsum.x, nsum.y, nsum.z.max(0.0) + 0.15 * count as f32)
+                let facing = Vec3::new(nsum.x, nsum.y, nsum.z.max(0.0) + 0.15 * count as f32)
                     .normalize_or(Vec3::Z);
+                for k in 0..3 {
+                    normals[i * 4 + k] = ((facing[k] * 0.5 + 0.5) * 255.0 + 0.5) as u8;
+                }
             }
-            for k in 0..3 {
-                normals[i * 4 + k] = ((facing[k] * 0.5 + 0.5) * 255.0 + 0.5) as u8;
-            }
-            normals[i * 4 + 3] = 255;
         }
     }
     // Spread the colour into the empty pixels around each picture, so that smaller
@@ -782,25 +1067,37 @@ pub fn render(atlas: &CardAtlas, size: u32) -> TextureData {
     }
 }
 
-/// The texel of `image` at `uv`, repeating where the image tiles.
+/// The texel of `image` at `uv`, blended from the four nearest, repeating where the
+/// image tiles.
 fn sample(image: &TextureData, uv: Vec2) -> [u8; 4] {
     let s = image.size as i32;
-    let (x, y) = (
-        (uv.x * s as f32).floor() as i32,
-        (uv.y * s as f32).floor() as i32,
-    );
-    let (x, y) = if image.tiles {
-        (x.rem_euclid(s), y.rem_euclid(s))
-    } else {
-        (x.clamp(0, s - 1), y.clamp(0, s - 1))
+    let fx = uv.x * s as f32 - 0.5;
+    let fy = uv.y * s as f32 - 0.5;
+    let (x, y) = (fx.floor() as i32, fy.floor() as i32);
+    let (tx, ty) = (fx - x as f32, fy - y as f32);
+    let at = |x: i32, y: i32| {
+        let (x, y) = if image.tiles {
+            (x.rem_euclid(s), y.rem_euclid(s))
+        } else {
+            (x.clamp(0, s - 1), y.clamp(0, s - 1))
+        };
+        ((y * s + x) * 4) as usize
     };
-    let i = ((y * s + x) * 4) as usize;
-    [
-        image.rgba[i],
-        image.rgba[i + 1],
-        image.rgba[i + 2],
-        image.rgba[i + 3],
-    ]
+    let corners = [
+        (at(x, y), (1.0 - tx) * (1.0 - ty)),
+        (at(x + 1, y), tx * (1.0 - ty)),
+        (at(x, y + 1), (1.0 - tx) * ty),
+        (at(x + 1, y + 1), tx * ty),
+    ];
+    let mut out = [0u8; 4];
+    for (k, o) in out.iter_mut().enumerate() {
+        let v: f32 = corners
+            .iter()
+            .map(|&(i, w)| image.rgba[i + k] as f32 * w)
+            .sum();
+        *o = (v + 0.5).min(255.0) as u8;
+    }
+    out
 }
 
 #[cfg(test)]
@@ -844,4 +1141,13 @@ mod tests {
             }
         }
     }
+}
+
+/// The root of `i` in a union of sets, flattening the path on the way.
+fn find(root: &mut [usize], mut i: usize) -> usize {
+    while root[i] != i {
+        root[i] = root[root[i]];
+        i = root[i];
+    }
+    i
 }
