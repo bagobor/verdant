@@ -22,8 +22,14 @@ pub const ATTRIBUTE_LIMB_ACROSS: MeshVertexAttribute =
     MeshVertexAttribute::new("Limb_Across", 0x7665_7264_0002, VertexFormat::Float32x3);
 
 /// A Bevy mesh with the wind weights in the colour attribute, the limb matrix in two
-/// attributes of its own, and tangents for normal maps.
+/// attributes of its own, how much each vertex glows in the x of the second texture
+/// coordinate, and tangents for normal maps.
 pub fn mesh(data: &MeshData) -> Mesh {
+    // Always there, so that one shader serves every plant: the vertex shader writes the
+    // pulse into it.
+    let glow: Vec<[f32; 2]> = (0..data.positions.len())
+        .map(|i| [data.glow.get(i).copied().unwrap_or(1.0), 0.0])
+        .collect();
     let mut mesh = Mesh::new(
         PrimitiveTopology::TriangleList,
         RenderAssetUsages::default(),
@@ -31,6 +37,7 @@ pub fn mesh(data: &MeshData) -> Mesh {
     .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, data.positions.clone())
     .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, data.normals.clone())
     .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, data.uvs.clone())
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_1, glow)
     .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, data.wind.clone())
     .with_inserted_attribute(ATTRIBUTE_LIMB_DIAGONAL, data.limb_diagonal())
     .with_inserted_attribute(ATTRIBUTE_LIMB_ACROSS, data.limb_across())
@@ -93,13 +100,28 @@ pub fn images(texture: &TextureData) -> (Image, Image) {
     )
 }
 
-/// The PBR material of one plant part.
+/// The image of a glow map from [`crate::texture::render_glow`], with mip maps.
+pub fn glow_image(rgba: &[u8], size: u32, tiles: bool) -> Image {
+    image(rgba, size, TextureFormat::Rgba8UnormSrgb, false, tiles)
+}
+
+/// The PBR material of one plant part. `glow` is its glow map, for a glow pattern that
+/// has one.
 pub fn standard_material(
     spec: &MaterialSpec,
     color: Handle<Image>,
     normal: Handle<Image>,
+    glow: Option<Handle<Image>>,
 ) -> StandardMaterial {
+    let emissive = if spec.glow.is_on() {
+        let [r, g, b] = spec.glow.color;
+        Color::srgb(r, g, b).to_linear() * spec.glow.strength
+    } else {
+        LinearRgba::BLACK
+    };
     StandardMaterial {
+        emissive,
+        emissive_texture: glow.filter(|_| spec.glow.is_on()),
         base_color_texture: Some(color),
         normal_map_texture: Some(normal),
         perceptual_roughness: spec.roughness,

@@ -6,7 +6,7 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 use bevy::math::{Quat, Vec2, Vec3};
 
 use super::{
-    Builder, FlowerParams, MaterialSpec, WindResponse, bark_material, detailed, leaf_material,
+    Builder, FlowerParams, Glow, MaterialSpec, WindResponse, bark_material, detailed, leaf_material,
 };
 use crate::{
     meshdata::{Leaf, Limb, TubePoint, Wind, perpendicular},
@@ -227,6 +227,7 @@ pub(crate) fn head(
         },
         roughness: 0.85,
         thin: false,
+        glow: Glow::default(),
     })
     .dome(
         centre - axis * size * 0.12,
@@ -258,6 +259,7 @@ pub(crate) fn head(
                 },
                 roughness: 0.6,
                 thin: true,
+                glow: Glow::default(),
             })
             .leaf(&Leaf {
                 // Petals start inside the centre.

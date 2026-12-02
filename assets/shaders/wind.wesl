@@ -25,6 +25,11 @@ struct WindUniform {
     gust: vec4<f32>,
     // x: 1 for a plant whose branches swing about the limbs they grow from.
     shape: vec4<f32>,
+    // x: how much brighter or dimmer than set the viewer shows every glow.
+    glow: vec4<f32>,
+    // The glow's pulse. x: breaths per second; y: how far it dims, 0 to 1; z: waves
+    // between the ground and the top; w: how far limbs are out of step, in breaths.
+    pulse: vec4<f32>,
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(100) var<uniform> wind: WindUniform;
@@ -50,6 +55,15 @@ fn limb_to_world(
     // Turned with the plant; its scale is taken out again.
     let scale = dot(m[1], m[1]);
     return m * local * transpose(m) * (1.0 / max(scale, 1e-12));
+}
+
+// How much of its glow a vertex with the wind weights `weights` gives off now: the
+// viewer's gain, less the dip of the pulse where it has got to. The pulse reads the
+// height and the phase the wind uses, so whatever grows from a limb pulses with it.
+fn glow_now(weights: vec4<f32>) -> f32 {
+    let breath = wind.dir_strength.w * wind.pulse.x - weights.x * wind.pulse.z
+        + weights.w * wind.pulse.w;
+    return wind.glow.x * (1.0 - wind.pulse.y * (0.5 - 0.5 * cos(TAU * breath)));
 }
 
 // World-space offset of a vertex at `world_position` with shading normal `normal`,

@@ -646,6 +646,218 @@ fn centre(color: Rgb, uv: Vec2) -> Texel {
     }
 }
 
+/// Where on a surface its glow sits. Each kind of texture draws the patterns it has a
+/// shape for and falls back to the nearest one for the rest: bark has no outline, so
+/// its edges are its cracks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GlowPattern {
+    /// No glow.
+    #[default]
+    Off,
+    /// The whole surface, evenly.
+    Whole,
+    /// Leaf veins, the rib of a blade, lines along a petal, the furrows of bark.
+    Veins,
+    /// The outline of a leaf or petal.
+    Edges,
+    /// Scattered dots.
+    Spots,
+    /// The low places of bark: furrows, marks, the gaps between plates and rings.
+    Cracks,
+    /// Fading in towards the tip of a leaf, blade or petal.
+    Tip,
+}
+
+impl GlowPattern {
+    pub const ALL: [GlowPattern; 7] = [
+        GlowPattern::Off,
+        GlowPattern::Whole,
+        GlowPattern::Veins,
+        GlowPattern::Edges,
+        GlowPattern::Spots,
+        GlowPattern::Cracks,
+        GlowPattern::Tip,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            GlowPattern::Off => "Off",
+            GlowPattern::Whole => "Whole",
+            GlowPattern::Veins => "Veins",
+            GlowPattern::Edges => "Edges",
+            GlowPattern::Spots => "Spots",
+            GlowPattern::Cracks => "Cracks",
+            GlowPattern::Tip => "Tip",
+        }
+    }
+
+    /// Whether the pattern needs a picture; the others are one value everywhere.
+    pub fn has_map(self) -> bool {
+        !matches!(self, GlowPattern::Off | GlowPattern::Whole)
+    }
+}
+
+/// The glow map of a texture: how much of the material's glow each texel gives off, as a
+/// grey sRGB image the size of the colour texture. `None` for the patterns that are the
+/// same everywhere.
+///
+/// It is drawn apart from [`render`] so that a plant without glow costs nothing and
+/// renders exactly what it did before glow existed.
+pub fn render_glow(spec: &TextureSpec, pattern: GlowPattern, size: u32) -> Option<Vec<u8>> {
+    if !pattern.has_map() {
+        return None;
+    }
+    let size = size.clamp(16, 2048);
+    let inv = 1.0 / size as f32;
+    let mut out = vec![255u8; (size * size * 4) as usize];
+    for y in 0..size {
+        for x in 0..size {
+            let uv = Vec2::new((x as f32 + 0.5) * inv, (y as f32 + 0.5) * inv);
+            let glow = glow_at(spec, pattern, uv, inv).clamp(0.0, 1.0);
+            // Stored in sRGB, as glTF reads emission textures.
+            let encoded = if glow <= 0.003_130_8 {
+                glow * 12.92
+            } else {
+                1.055 * glow.powf(1.0 / 2.4) - 0.055
+            };
+            let i = ((y * size + x) * 4) as usize;
+            out[i..i + 3].fill((encoded * 255.0 + 0.5) as u8);
+        }
+    }
+    Some(out)
+}
+
+/// Round dots of several sizes, about half of `cells` × `cells` of them; tiles.
+fn dots(uv: Vec2, cells: i32, seed: u32) -> f32 {
+    let p = uv * cells as f32;
+    let cell = p.floor();
+    let mut best = 0.0f32;
+    for dy in -1..=1 {
+        for dx in -1..=1 {
+            let c = cell + Vec2::new(dx as f32, dy as f32);
+            let h = |k: u32| noise(c, (cells, cells), seed + k);
+            if h(0) < 0.45 {
+                continue;
+            }
+            let centre = c + Vec2::new(0.3 + 0.4 * h(1), 0.3 + 0.4 * h(2));
+            let radius = 0.14 + 0.2 * h(3);
+            let d = (p - centre).length();
+            best = best.max(1.0 - smoothstep(radius * 0.35, radius, d));
+        }
+    }
+    best
+}
+
+fn glow_at(spec: &TextureSpec, pattern: GlowPattern, uv: Vec2, texel: f32) -> f32 {
+    use GlowPattern::*;
+    match *spec {
+        TextureSpec::Bark { style, color, seed } => match pattern {
+            Spots => dots(uv, 7, seed + 53),
+            _ => {
+                // The lowest seventh or so of each style's heights: its furrows.
+                let (low, high) = match style {
+                    BarkStyle::Furrowed => (0.36, 0.5),
+                    BarkStyle::Smooth => (0.175, 0.205),
+                    BarkStyle::Birch => (0.3, 0.7),
+                    BarkStyle::Ringed => (0.2, 0.42),
+                    BarkStyle::Scaly => (0.1, 0.4),
+                };
+                1.0 - smoothstep(low, high, bark(style, color, seed, uv).height)
+            }
+        },
+        TextureSpec::Leaf { shape, spray, .. } => {
+            let p = Vec2::new(uv.x * 2.0 - 1.0, 1.0 - uv.y);
+            let (d, vein) = if spray > 1 {
+                spray_outline(shape, spray.min(9), p)
+            } else {
+                leaf_outline(shape, p)
+            };
+            let inside = smoothstep(-texel, texel, d);
+            inside
+                * match pattern {
+                    // Wider than the drawn vein, with a faint light in the blade between.
+                    Veins | Cracks => 0.04 + 0.96 * (1.0 - smoothstep(0.002, 0.009, vein)),
+                    Edges => 1.0 - smoothstep(0.0, 0.035, d),
+                    Spots => dots(uv, 9, 71),
+                    _ => smoothstep(0.3, 0.95, p.y),
+                }
+        }
+        TextureSpec::Blade { .. } => {
+            let u = (uv.x * 2.0).fract();
+            let across = (u - 0.5).abs();
+            match pattern {
+                Veins | Cracks => 1.0 - smoothstep(0.02, 0.14, across),
+                Edges => smoothstep(0.3, 0.48, across),
+                Spots => dots(Vec2::new(uv.x * 2.0, uv.y), 8, 83),
+                _ => smoothstep(0.35, 1.0, 1.0 - uv.y),
+            }
+        }
+        TextureSpec::Petal { pointed, .. } => {
+            let x = uv.x * 2.0 - 1.0;
+            let s = 1.0 - uv.y;
+            let tip_power = mix(0.28, 1.1, pointed.clamp(0.0, 1.0));
+            let raw = s.powf(0.5) * (1.0 - s).powf(tip_power);
+            let peak_s = 0.5 / (0.5 + tip_power);
+            let peak = peak_s.powf(0.5) * (1.0 - peak_s).powf(tip_power);
+            let hw = (0.96 * raw / peak.max(1e-4)).max(0.2 * (1.0 - s));
+            let d = (hw - x.abs()) * 0.5;
+            let inside = smoothstep(-texel, texel, d);
+            inside
+                * match pattern {
+                    Veins | Cracks => {
+                        // Lines that fan out from the foot and follow the outline.
+                        let k = x / hw.max(0.08) * 3.5;
+                        let line = (k - k.round()).abs() * hw.max(0.08) / 3.5;
+                        0.05 + 0.95 * (1.0 - smoothstep(0.006, 0.03, line))
+                    }
+                    Edges => 1.0 - smoothstep(0.0, 0.04, d),
+                    Spots => dots(uv, 7, 97),
+                    _ => smoothstep(0.3, 0.95, s),
+                }
+        }
+        TextureSpec::Blossom { petals, .. } => {
+            let p = uv - Vec2::splat(0.5);
+            let r = p.length();
+            let theta = p.y.atan2(p.x);
+            let n = petals.clamp(3, 12) as f32;
+            let lobe = (theta * n * 0.5).cos().abs();
+            let d = 0.47 * (0.3 + 0.7 * lobe.powf(0.45)) - r;
+            let inside = smoothstep(-texel, texel, d);
+            inside
+                * match pattern {
+                    Veins | Cracks => {
+                        // The middle of every petal, and the heart they meet in.
+                        let step = std::f32::consts::TAU / n;
+                        let middle = (theta / step).round() * step;
+                        let line = (r * (theta - middle).sin()).abs();
+                        let heart = 1.0 - smoothstep(0.05, 0.09, r);
+                        (1.0 - smoothstep(0.004, 0.02, line)).max(heart)
+                    }
+                    Edges => 1.0 - smoothstep(0.0, 0.035, d),
+                    Spots => dots(uv, 8, 103),
+                    _ => smoothstep(0.1, 0.42, r),
+                }
+        }
+        TextureSpec::Fruit { .. } => match pattern {
+            Spots | Veins | Cracks => dots(uv, 6, 109),
+            // A fruit has no outline; its far end glows instead.
+            _ => smoothstep(0.25, 0.95, uv.y),
+        },
+        TextureSpec::Centre { .. } => {
+            let p = uv - Vec2::splat(0.5);
+            let r = p.length() * 2.0;
+            let theta = p.y.atan2(p.x);
+            match pattern {
+                Edges => smoothstep(0.6, 0.95, r),
+                Tip => 1.0 - smoothstep(0.1, 0.9, r),
+                _ => ((theta * 8.0 + r * 18.0).sin() * (theta * 13.0 - r * 18.0).sin())
+                    .abs()
+                    .powf(1.5),
+            }
+        }
+    }
+}
+
 /// All mip levels of a square RGBA image, largest first, concatenated. Alpha is nudged
 /// up on the smaller levels so cut-out foliage keeps its density in the distance.
 pub fn mip_chain(rgba: &[u8], size: u32, masked: bool) -> (Vec<u8>, u32) {

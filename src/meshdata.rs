@@ -187,6 +187,10 @@ pub struct MeshData {
     /// The [`Limb`] of every vertex.
     pub limb: Vec<[f32; 6]>,
     pub indices: Vec<u32>,
+    /// How much of its material's glow each vertex gives off, 0 to 1; empty when the
+    /// glow is the same everywhere. Set by `grow` once the vertices are final, see
+    /// [`crate::plant::Glow::along`].
+    pub glow: Vec<f32>,
     /// Volume of the solid shapes in the mesh (tubes, ellipsoids, domes), m³. Weights
     /// are estimated from it.
     pub volume: f32,

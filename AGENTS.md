@@ -17,6 +17,7 @@ Run everything from the repository root; shaders load from `assets/`.
 | One test | `cargo test --release -- nothing_floats` |
 | More seeds, more levels | `VERDANT_SEEDS=1-100 VERDANT_LODS=6 cargo test --release` (see below) |
 | Look at one failing plant | `PROBE="conifer 2 10 1.0 3 2.5 1.7" cargo test --release -- --ignored probe --nocapture` |
+| Accept changed plants | `VERDANT_BLESS=1 cargo test --release -- presets_are` (see below) |
 | Format | `cargo fmt` |
 
 - Running `target/release/verdant` directly shows no plants unless
@@ -31,6 +32,13 @@ Run everything from the repository root; shaders load from `assets/`.
 - `cargo run` started from a script (`/usr/bin/python3`) and from the shell have
   different environments, and each rebuilds the viewer after the other (two minutes).
   In scripts run `BEVY_ASSET_ROOT=$PWD target/release/verdant` instead.
+- `presets_are_what_they_were` compares every preset at seeds 1, 7 and 23 (meshes at
+  four levels, textures) with the hashes in `tests/presets.snapshot`. When it fails,
+  either the change was not meant to alter that plant, or it was: then write the file
+  again with `VERDANT_BLESS=1` and read its diff, since each changed line is a changed
+  plant. A new preset is a new line and needs the same. The hashes hold bit for bit on
+  one machine; another processor or maths library may round differently, so on a fresh
+  machine with untouched code, write the file again there.
 - There is no CI. Run `cargo fmt` and `cargo test --release` before a commit.
 - `cargo clippy` reports two warnings in `src/export.rs` and `src/meshdata.rs` that
   predate the current work.
@@ -41,7 +49,15 @@ Run everything from the repository root; shaders load from `assets/`.
 opened from an agent session is often never shown by macOS.
 
 - Render one screenshot at a time. The first one after a build can be framed wrongly;
-  render it again.
+  render it again. (A "before" picture taken as that first render cost an hour once:
+  compare the horizon row of both pictures before believing a difference.)
+- `--scene day|dusk|night|blacklight` picks the light, `--glow <f>` scales the glow
+  shown. Judge shape in the day scene: a night render with bloom hides gaps.
+- A screenshot run leaves with `std::process::exit` once the picture is saved. Leaving
+  through `AppExit` hung for good about once in a few dozen runs: the render thread
+  closes the window and waits for the main thread, which waits for the render thread.
+- In zsh, flags kept in a variable (`$FLAGS`) arrive as one argument, and a glob that
+  matches nothing aborts the whole command line. Use a shell function for shared flags.
 - The control panel is not in screenshots, so a new control in `src/main.rs` cannot be
   checked this way.
 - Useful flags: `--no-ui --wind 0 --zoom 2.2 --look 0.6 --yaw --pitch --lod <n>`.
@@ -73,9 +89,16 @@ default camera unless flags say otherwise.
 | `light-off`, `light-on` | `--kind tree --preset birch --light 0 --shed 0` / no extra flags |
 | `posture-off`, `posture-on` | `--kind tree --preset apple --flexibility 4 --reaction 0` / `30` |
 | `tree-lods` | `--kind tree --preset 0 --seed 7 --zoom 1.25` with `--lod 0` to `3` |
+| `glow-willow` | `--kind tree --preset moon --scene night --zoom 3 --look 0.15` |
+| `glow-orchid` | `--kind flower --preset neon --scene blacklight --zoom 1.3 --look 0.55` |
+| `glow-bush`, `glow-grass` | `--kind bush --preset lantern --scene night`, `--kind grass --preset glow --patch --scene night` |
+| `glow-fern-day`, `-dusk`, `-night` | `--kind fern --preset ember --zoom 2 --look 0.3` with `--scene day`, `dusk`, `night` |
 
-- The first eight stay at 1600×900. The wood, bark, grass, light and posture pictures
-  are shrunk to 800×450.
+- The first eight and the first four glow pictures stay at 1600×900. The wood, bark,
+  grass, light, posture and glow fern pictures are shrunk to 800×450.
+- `--preset` takes the first preset whose name contains the word: `willow`, `berry`,
+  `fern` and `grass` are the old presets, the glowing ones are `moon`, `lantern`,
+  `ember`, `glow` and `neon`.
 - `tree-lods` is the middle 520 pixels of each of its four renders side by side, shrunk
   to 1040×450.
 - Stitching needs an image library. `/usr/bin/python3` has Pillow on this machine; the
@@ -104,6 +127,9 @@ default camera unless flags say otherwise.
    move a branch. See the next section for how that is kept.
 4. **Old parameter files load.** Parameter structs are `#[serde(default)]`; a new field
    needs a default that reproduces the old behaviour.
+5. **A new feature changes no old plant.** `presets_are_what_they_were` holds every
+   preset to its stored hash. Glow was added under it: a plant with glow off has the
+   same meshes, textures and export as before glow existed.
 
 ## Random numbers
 
@@ -214,6 +240,44 @@ records its `Anchor`s for this.
 The lossless optimizer pass gains little (0.3% fewer vertices). The saving is in the
 simplifier, and on wood-heavy plants it is modest (about 5% over levels 1 to 3).
 
+## Glow
+
+`PlantGlow` (in `src/plant/mod.rs`) sits on every parameter struct: a `Glow` for each of
+four groups of parts and one `Pulse`. Nothing in the generators knows about it.
+
+- `grow()` hands each part its group's `Glow` by the part's name (`GlowGroup::of`). A
+  new part name must be added there, or it never glows; the panel shows the groups the
+  current plant has parts for.
+- The glow along the plant (`Glow::along`) is read off the finished vertices, their
+  height and how far they swing, after the level of detail is built. It draws no random
+  numbers and is the same function at every level. `MeshData.glow` is empty when the
+  glow is even or off, which is what keeps old plants' hashes and exports unchanged:
+  write code that treats empty as "1 everywhere".
+- Glow maps come from `texture::render_glow`, apart from `texture::render`, for the
+  same reason: `render` returns what it always did. A map is a grey mask in sRGB; the
+  colour and strength are in the material. `Off` and `Whole` have no map.
+- The masks were calibrated by measuring: bark "cracks" are the lowest part of each
+  bark style's height field (about 15–25% of the surface lit). The first thresholds lit
+  2% of furrowed bark and nothing showed. After changing a bark style, measure its
+  height percentiles again.
+- In the viewer the per-vertex glow rides in `UV_1.x` (1 when a mesh has none). The
+  vertex shader multiplies it by `glow_now` (viewer gain × pulse) and the fragment
+  shader (`plant_fragment.wesl`) scales the emission by it. So `uv_b` is taken: do not
+  use a second UV set for anything else.
+- Emission is not scaled by the camera's exposure here, so scenes change the lights,
+  never the exposure, and a glow strength means the same in every scene.
+- With `Hdr` on the camera the clear colour is tone-mapped like everything else. The
+  day sky is therefore given in linear values that tone-map to the old sky colour
+  (`Scene::lighting`), and the day bloom threshold (`spill_from` 3.0) sits above the
+  sky's blue: at 2.0 the bloom's soft knee caught the sky and drew a band on the
+  horizon. Day renders now differ from those before HDR only at edges (well under 1%
+  of pixels), because HDR resolves multisampling before tone mapping.
+- Export: `emissiveFactor` is the colour in linear values, the strength goes into
+  `KHR_materials_emissive_strength`, the map into `emissiveTexture` with the sampler of
+  the colour texture, `_GLOW` only on primitives whose glow is not even.
+  `extensionsUsed` is built as a list; a plant without glow gets exactly the JSON it
+  got before.
+
 ## Shaders
 
 - The shadow and depth prepass has no vertex normals. `plant_prepass.wesl` must not
@@ -278,6 +342,14 @@ simplifier, and on wood-heavy plants it is modest (about 5% over levels 1 to 3).
 - **Checked once, not by the default tests:** seeds 1 to 100 at six levels (2026-12-01,
   all tests pass), and a six-level file in Blender 5.2 and Babylon.js 9 (see the
   README). No game engine was tried.
+- **Glow is shown, not cast.** No light falls from a glowing part onto the ground or
+  the plant itself; a few point lights at the brightest clusters are in
+  `FANTASY_PLAN.md` (milestone 5).
+- **Glow checks that were made:** night, dusk and black light screenshots of the five
+  glowing presets, their day shapes, the float and level tests over them at seeds 1, 7
+  and 23, and two exports opened in Blender 5.2 run without a window (emission, strength,
+  map and `_GLOW` all arrive). Not checked: the pulse in motion (screenshots are one
+  moment), the glow controls in the panel, and a glowing file in Babylon.js.
 - **Never checked:** the viewer panel by clicking.
 
 ## Commits

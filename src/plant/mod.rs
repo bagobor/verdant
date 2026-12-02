@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     meshdata::{Anchor, MeshData, Thinning, TubePoint},
     rng::Rng,
-    texture::{BarkStyle, LeafShape, Rgb, TextureSpec},
+    texture::{BarkStyle, GlowPattern, LeafShape, Rgb, TextureSpec},
 };
 
 mod conifer;
@@ -85,14 +85,23 @@ impl PlantKind {
                 "Flowering meadow",
                 "Clover lawn",
                 "Bluebell grass",
+                "Glow grass",
             ],
-            PlantKind::Flower => &["Daisy", "Tulip", "Poppy", "Sunflower", "Bluebell cluster"],
+            PlantKind::Flower => &[
+                "Daisy",
+                "Tulip",
+                "Poppy",
+                "Sunflower",
+                "Bluebell cluster",
+                "Neon orchid",
+            ],
             PlantKind::Bush => &[
                 "Round shrub",
                 "Berry bush",
                 "Flowering bush",
                 "Rose bush",
                 "Bare thicket",
+                "Lantern-berry bush",
             ],
             PlantKind::Tree => &[
                 "Oak",
@@ -101,10 +110,11 @@ impl PlantKind {
                 "Cherry blossom",
                 "Maple (autumn)",
                 "Willow",
+                "Moon willow",
             ],
             PlantKind::Conifer => &["Spruce", "Pine", "Cypress"],
             PlantKind::Palm => &["Coconut palm", "Date palm", "Young palm"],
-            PlantKind::Fern => &["Forest fern", "Bracken"],
+            PlantKind::Fern => &["Forest fern", "Bracken", "Ember fern"],
         }
     }
 
@@ -144,6 +154,29 @@ impl PlantParams {
             PlantParams::Conifer(_) => PlantKind::Conifer,
             PlantParams::Palm(_) => PlantKind::Palm,
             PlantParams::Fern(_) => PlantKind::Fern,
+        }
+    }
+
+    /// The light the plant gives off.
+    pub fn glow(&self) -> &PlantGlow {
+        match self {
+            PlantParams::Grass(p) => &p.glow,
+            PlantParams::Flower(p) => &p.glow,
+            PlantParams::Bush(p) | PlantParams::Tree(p) => &p.glow,
+            PlantParams::Conifer(p) => &p.glow,
+            PlantParams::Palm(p) => &p.glow,
+            PlantParams::Fern(p) => &p.glow,
+        }
+    }
+
+    pub fn glow_mut(&mut self) -> &mut PlantGlow {
+        match self {
+            PlantParams::Grass(p) => &mut p.glow,
+            PlantParams::Flower(p) => &mut p.glow,
+            PlantParams::Bush(p) | PlantParams::Tree(p) => &mut p.glow,
+            PlantParams::Conifer(p) => &mut p.glow,
+            PlantParams::Palm(p) => &mut p.glow,
+            PlantParams::Fern(p) => &mut p.glow,
         }
     }
 }
@@ -344,11 +377,15 @@ pub struct GrassParams {
     pub flower_size: f32,
     pub flower_color: Rgb,
     pub flower_centre: Rgb,
+    /// Light the plant gives off; off unless set.
+    #[serde(default)]
+    pub glow: PlantGlow,
 }
 
 impl Default for GrassParams {
     fn default() -> Self {
         Self {
+            glow: PlantGlow::default(),
             blades: 60,
             height: 0.45,
             height_variation: 0.45,
@@ -507,6 +544,32 @@ impl GrassParams {
                 flower_centre: [0.9, 0.9, 0.6],
                 ..Self::default()
             },
+            // Glow grass: dark blades whose upper halves give off light
+            10 => Self {
+                blades: 70,
+                height: 0.5,
+                curl: 1.0,
+                base_color: [0.03, 0.09, 0.08],
+                tip_color: [0.08, 0.3, 0.24],
+                dry: 0.0,
+                glow: PlantGlow {
+                    leaves: Glow {
+                        pattern: GlowPattern::Tip,
+                        color: [0.3, 1.0, 0.62],
+                        strength: 4.0,
+                        place: GlowPlace::Tips,
+                        reach: 0.8,
+                    },
+                    pulse: Pulse {
+                        rate: 0.3,
+                        depth: 0.35,
+                        travel: 0.0,
+                        scatter: 1.0,
+                    },
+                    ..PlantGlow::default()
+                },
+                ..Self::default()
+            },
             _ => Self::default(),
         }
     }
@@ -549,11 +612,15 @@ pub struct FlowerParams {
     pub centre_color: Rgb,
     /// How far the heads nod over, radians.
     pub nod: f32,
+    /// Light the plant gives off; off unless set.
+    #[serde(default)]
+    pub glow: PlantGlow,
 }
 
 impl Default for FlowerParams {
     fn default() -> Self {
         Self {
+            glow: PlantGlow::default(),
             stems: 5,
             height: 0.42,
             height_variation: 0.3,
@@ -679,6 +746,49 @@ impl FlowerParams {
                 centre_size: 0.003,
                 centre_color: [0.9, 0.9, 0.7],
                 nod: 1.9,
+                ..Self::default()
+            },
+            // Neon orchid: dark petals with lit veins, leaves with lit edges
+            5 => Self {
+                stems: 3,
+                height: 0.5,
+                height_variation: 0.2,
+                stem_radius: 0.005,
+                stem_curve: 0.5,
+                spread: 0.07,
+                stem_color: [0.05, 0.1, 0.12],
+                leaves: 2,
+                basal_leaves: 6,
+                leaf_size: 0.2,
+                leaf_color: [0.03, 0.08, 0.1],
+                heads: 3,
+                petals: 5,
+                petal_layers: 2,
+                petal_length: 0.06,
+                petal_width: 0.036,
+                cup: 0.3,
+                curl: -0.5,
+                pointed: 0.55,
+                petal_color: [0.07, 0.02, 0.12],
+                petal_inner: [0.2, 0.03, 0.22],
+                centre_size: 0.007,
+                centre_color: [0.9, 0.8, 0.3],
+                nod: 0.7,
+                glow: PlantGlow {
+                    leaves: Glow {
+                        pattern: GlowPattern::Edges,
+                        color: [0.1, 0.85, 1.0],
+                        strength: 3.0,
+                        ..Glow::default()
+                    },
+                    flowers: Glow {
+                        pattern: GlowPattern::Veins,
+                        color: [1.0, 0.15, 0.8],
+                        strength: 7.0,
+                        ..Glow::default()
+                    },
+                    ..PlantGlow::default()
+                },
                 ..Self::default()
             },
             _ => Self::default(),
@@ -810,11 +920,15 @@ pub struct WoodyParams {
     pub fruit_blush: Rgb,
 
     pub wood: Wood,
+    /// Light the plant gives off; off unless set.
+    #[serde(default)]
+    pub glow: PlantGlow,
 }
 
 impl Default for WoodyParams {
     fn default() -> Self {
         Self {
+            glow: PlantGlow::default(),
             wood: Wood::default(),
             height: 6.5,
             trunk_radius: 0.24,
@@ -1016,6 +1130,36 @@ impl WoodyParams {
                 leaf_droop: 1.5,
                 ..Self::default()
             },
+            // Moon willow: a willow with light in its leaf veins and in the bark near the
+            // ground
+            6 => Self {
+                bark_color: [0.13, 0.13, 0.18],
+                leaf_color: [0.04, 0.13, 0.16],
+                leaf_accent: [0.06, 0.2, 0.26],
+                glow: PlantGlow {
+                    wood: Glow {
+                        pattern: GlowPattern::Cracks,
+                        color: [0.45, 0.8, 1.0],
+                        strength: 5.0,
+                        place: GlowPlace::Base,
+                        reach: 0.5,
+                    },
+                    leaves: Glow {
+                        pattern: GlowPattern::Veins,
+                        color: [0.25, 0.9, 1.0],
+                        strength: 3.5,
+                        ..Glow::default()
+                    },
+                    pulse: Pulse {
+                        rate: 0.2,
+                        depth: 0.3,
+                        travel: 1.5,
+                        scatter: 0.3,
+                    },
+                    ..PlantGlow::default()
+                },
+                ..Self::tree_preset(5)
+            },
             _ => Self::default(),
         }
     }
@@ -1111,6 +1255,30 @@ impl WoodyParams {
                 bark_color: [0.34, 0.3, 0.26],
                 ..base
             },
+            // Lantern-berry bush: berries that shine like small lamps
+            5 => Self {
+                leaf_color: [0.05, 0.12, 0.08],
+                leaf_accent: [0.08, 0.2, 0.1],
+                fruit_size: 0.02,
+                fruit_color: [0.95, 0.55, 0.12],
+                fruit_blush: [1.0, 0.8, 0.35],
+                glow: PlantGlow {
+                    fruits: Glow {
+                        pattern: GlowPattern::Whole,
+                        color: [1.0, 0.62, 0.2],
+                        strength: 6.0,
+                        ..Glow::default()
+                    },
+                    pulse: Pulse {
+                        rate: 0.25,
+                        depth: 0.3,
+                        travel: 0.0,
+                        scatter: 1.0,
+                    },
+                    ..PlantGlow::default()
+                },
+                ..Self::bush_preset(1)
+            },
             _ => base,
         }
     }
@@ -1145,11 +1313,15 @@ pub struct ConiferParams {
     pub cone_size: f32,
     pub cone_color: Rgb,
     pub wood: Wood,
+    /// Light the plant gives off; off unless set.
+    #[serde(default)]
+    pub glow: PlantGlow,
 }
 
 impl Default for ConiferParams {
     fn default() -> Self {
         Self {
+            glow: PlantGlow::default(),
             // Softwood: light, with scaly bark that stays fairly thick up the trunk.
             wood: Wood {
                 density: 850.0,
@@ -1245,11 +1417,15 @@ pub struct PalmParams {
     /// cleanly (coconut) have none; others keep a skirt of them.
     pub dead_fronds: u32,
     pub wood: Wood,
+    /// Light the plant gives off; off unless set.
+    #[serde(default)]
+    pub glow: PlantGlow,
 }
 
 impl Default for PalmParams {
     fn default() -> Self {
         Self {
+            glow: PlantGlow::default(),
             // Palm trunks are fibrous: they bend a long way, and have a thin, even rind.
             wood: Wood {
                 density: 700.0,
@@ -1324,11 +1500,15 @@ pub struct FernParams {
     pub droop: f32,
     pub frond_color: Rgb,
     pub frond_accent: Rgb,
+    /// Light the plant gives off; off unless set.
+    #[serde(default)]
+    pub glow: PlantGlow,
 }
 
 impl Default for FernParams {
     fn default() -> Self {
         Self {
+            glow: PlantGlow::default(),
             fronds: 14,
             frond_length: 0.75,
             length_variation: 0.3,
@@ -1350,6 +1530,31 @@ impl FernParams {
                 droop: 0.85,
                 frond_color: [0.26, 0.4, 0.1],
                 frond_accent: [0.6, 0.48, 0.16],
+                ..Self::default()
+            },
+            // Ember fern: charred fronds that smoulder towards their tips
+            2 => Self {
+                fronds: 12,
+                frond_length: 0.85,
+                droop: 1.0,
+                frond_color: [0.07, 0.035, 0.03],
+                frond_accent: [0.25, 0.06, 0.03],
+                glow: PlantGlow {
+                    leaves: Glow {
+                        pattern: GlowPattern::Veins,
+                        color: [1.0, 0.33, 0.05],
+                        strength: 6.0,
+                        place: GlowPlace::Tips,
+                        reach: 0.85,
+                    },
+                    pulse: Pulse {
+                        rate: 0.4,
+                        depth: 0.5,
+                        travel: 1.5,
+                        scatter: 0.6,
+                    },
+                    ..PlantGlow::default()
+                },
                 ..Self::default()
             },
             _ => Self::default(),
@@ -1601,6 +1806,223 @@ impl Mass {
 }
 
 // ---------------------------------------------------------------------------------------
+// Glow
+// ---------------------------------------------------------------------------------------
+
+/// Where along a part its glow is strongest. The pattern says where on the surface the
+/// light sits; this says how it changes over the plant, which a tiling bark texture
+/// cannot: "the trunk glows at the roots", "the twig ends glow".
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GlowPlace {
+    /// The same everywhere.
+    #[default]
+    Even,
+    /// Strongest at the ground, gone above `reach` of the plant's height.
+    Base,
+    /// Strongest at the top, gone below `1 - reach` of the plant's height.
+    Top,
+    /// Strongest at the ends that swing furthest in wind: twig tips, blade tips.
+    Tips,
+}
+
+impl GlowPlace {
+    pub const ALL: [GlowPlace; 4] = [
+        GlowPlace::Even,
+        GlowPlace::Base,
+        GlowPlace::Top,
+        GlowPlace::Tips,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            GlowPlace::Even => "Even",
+            GlowPlace::Base => "Towards the ground",
+            GlowPlace::Top => "Towards the top",
+            GlowPlace::Tips => "Towards the tips",
+        }
+    }
+}
+
+/// The light one group of parts gives off.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Glow {
+    pub pattern: GlowPattern,
+    pub color: Rgb,
+    /// How bright: 1 is as bright as a white surface in daylight, more blooms. Written
+    /// to glTF as `KHR_materials_emissive_strength`.
+    pub strength: f32,
+    pub place: GlowPlace,
+    /// The share of the plant the glow fades over, for a `place` other than even.
+    pub reach: f32,
+}
+
+impl Default for Glow {
+    fn default() -> Self {
+        Self {
+            pattern: GlowPattern::Off,
+            color: [0.35, 1.0, 0.8],
+            strength: 3.0,
+            place: GlowPlace::Even,
+            reach: 0.5,
+        }
+    }
+}
+
+impl Glow {
+    pub fn is_on(&self) -> bool {
+        self.pattern != GlowPattern::Off && self.strength > 0.0
+    }
+
+    /// How much of the glow every vertex of `mesh` gives off, 0 to 1, on a plant
+    /// `height` tall; empty when it is the same everywhere.
+    ///
+    /// It is read off the finished vertices (their height and how far they swing), so
+    /// it needs nothing from the builders and is the same function of the plant at
+    /// every level of detail.
+    pub fn along(&self, mesh: &MeshData, height: f32) -> Vec<f32> {
+        if !self.is_on() || self.place == GlowPlace::Even {
+            return Vec::new();
+        }
+        let reach = self.reach.clamp(0.02, 1.0);
+        let ramp = |from: f32, to: f32, x: f32| {
+            let t = ((x - from) / (to - from)).clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
+        };
+        let furthest = mesh.wind.iter().map(|w| w[1]).fold(0.0f32, f32::max);
+        mesh.positions
+            .iter()
+            .zip(&mesh.wind)
+            .map(|(p, wind)| {
+                let up = p[1] / height;
+                match self.place {
+                    GlowPlace::Even => 1.0,
+                    GlowPlace::Base => 1.0 - ramp(0.0, reach, up),
+                    GlowPlace::Top => ramp(1.0 - reach, 1.0, up),
+                    // A part that does not swing has no tips to tell; its top stands in.
+                    GlowPlace::Tips if furthest <= 1e-4 => ramp(1.0 - reach, 1.0, up),
+                    GlowPlace::Tips => ramp(1.0 - reach, 1.0, wind[1] / furthest),
+                }
+            })
+            .collect()
+    }
+}
+
+/// The glow breathing: it dims and returns, and the dimming can travel up the plant
+/// and run out of step from limb to limb. Viewer and custom shaders only; a plain glTF
+/// viewer shows the steady glow.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Pulse {
+    /// Breaths per second.
+    pub rate: f32,
+    /// How far the glow dims at the low point: 0 is steady, 1 goes dark.
+    pub depth: f32,
+    /// Waves between the ground and the top: 0 pulses the whole plant at once, more
+    /// sends bands of light up it.
+    pub travel: f32,
+    /// How far limbs are out of step with each other, in breaths; they take the wind
+    /// phase their vertices already carry, so a limb pulses as one.
+    pub scatter: f32,
+}
+
+impl Default for Pulse {
+    fn default() -> Self {
+        Self {
+            rate: 0.25,
+            depth: 0.0,
+            travel: 0.0,
+            scatter: 0.0,
+        }
+    }
+}
+
+/// The parts of a plant that share one glow setting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GlowGroup {
+    Wood,
+    Leaves,
+    Flowers,
+    Fruits,
+}
+
+impl GlowGroup {
+    pub const ALL: [GlowGroup; 4] = [
+        GlowGroup::Wood,
+        GlowGroup::Leaves,
+        GlowGroup::Flowers,
+        GlowGroup::Fruits,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            GlowGroup::Wood => "Wood and stems",
+            GlowGroup::Leaves => "Leaves",
+            GlowGroup::Flowers => "Flowers",
+            GlowGroup::Fruits => "Fruits and seeds",
+        }
+    }
+
+    /// The group of the part called `name`.
+    pub fn of(name: &str) -> Option<GlowGroup> {
+        match name {
+            "bark" | "stems" => Some(GlowGroup::Wood),
+            "leaves" | "blades" | "fronds" | "needles" => Some(GlowGroup::Leaves),
+            "flowers" | "petals" | "centres" => Some(GlowGroup::Flowers),
+            "fruits" | "seeds" | "cones" | "awns" => Some(GlowGroup::Fruits),
+            _ => None,
+        }
+    }
+}
+
+/// The light a plant gives off, by group of parts. Everything is off by default, and a
+/// plant with no glow is built and drawn exactly as before glow existed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PlantGlow {
+    /// Bark and green stems.
+    pub wood: Glow,
+    /// Leaves, needles, fronds and grass blades.
+    pub leaves: Glow,
+    /// Petals, blossoms and flower centres.
+    pub flowers: Glow,
+    /// Fruits, berries, cones and seed heads.
+    pub fruits: Glow,
+    pub pulse: Pulse,
+}
+
+impl PlantGlow {
+    /// The glow of the part called `name`.
+    pub fn of(&self, name: &str) -> Glow {
+        GlowGroup::of(name).map_or_else(Glow::default, |group| *self.group(group))
+    }
+
+    pub fn group(&self, group: GlowGroup) -> &Glow {
+        match group {
+            GlowGroup::Wood => &self.wood,
+            GlowGroup::Leaves => &self.leaves,
+            GlowGroup::Flowers => &self.flowers,
+            GlowGroup::Fruits => &self.fruits,
+        }
+    }
+
+    pub fn group_mut(&mut self, group: GlowGroup) -> &mut Glow {
+        match group {
+            GlowGroup::Wood => &mut self.wood,
+            GlowGroup::Leaves => &mut self.leaves,
+            GlowGroup::Flowers => &mut self.flowers,
+            GlowGroup::Fruits => &mut self.fruits,
+        }
+    }
+
+    pub fn is_on(&self) -> bool {
+        [self.wood, self.leaves, self.flowers, self.fruits]
+            .iter()
+            .any(Glow::is_on)
+    }
+}
+
+// ---------------------------------------------------------------------------------------
 // Generated plants
 // ---------------------------------------------------------------------------------------
 
@@ -1611,6 +2033,9 @@ pub struct MaterialSpec {
     pub roughness: f32,
     /// Thin parts (leaves, petals, blades) are drawn on both sides and let light through.
     pub thin: bool,
+    /// The light it gives off. Builders leave it off; `grow` sets it from the plant's
+    /// [`PlantGlow`] by the part's name.
+    pub glow: Glow,
 }
 
 /// One mesh with one material: the bark, the leaves, the petals…
@@ -1765,6 +2190,7 @@ pub(crate) fn bark_material(style: BarkStyle, color: Rgb, seed: u32) -> Material
         texture: TextureSpec::Bark { style, color, seed },
         roughness: 0.92,
         thin: false,
+        glow: Glow::default(),
     }
 }
 
@@ -1778,6 +2204,7 @@ pub(crate) fn leaf_material(shape: LeafShape, color: Rgb, accent: Rgb, spray: u3
         },
         roughness: 0.62,
         thin: true,
+        glow: Glow::default(),
     }
 }
 
@@ -1963,6 +2390,8 @@ fn grow(spec: &PlantSpec, lod: &Lod, full_height: Option<f32>) -> Plant {
         }
         // Every level is reordered for the graphics card once its vertices are final.
         part.mesh.optimize();
+        part.material.glow = spec.params.glow().of(part.name);
+        part.mesh.glow = part.material.glow.along(&part.mesh, height);
     }
     let wood_density = match &spec.params {
         PlantParams::Bush(p) | PlantParams::Tree(p) => p.wood.density,

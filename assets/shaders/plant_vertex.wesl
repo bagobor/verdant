@@ -1,12 +1,14 @@
 // Forward vertex shader of the plant material: Bevy's mesh vertex shader plus wind.
 // The colour attribute holds wind weights, not a colour, so it isn't passed on.
+// The second texture coordinate is no coordinate either: its x is how much of the
+// material's glow the vertex gives off, which `plant_fragment.wesl` reads.
 
 import bevy_pbr::render::{
     mesh_functions,
     forward_io::{Vertex, VertexOutput, decompress_vertex},
     view_transformations::position_world_to_clip,
 };
-import super::wind::{wind_offset, limb_to_world};
+import super::wind::{wind_offset, limb_to_world, glow_now};
 
 @vertex
 fn vertex(
@@ -42,6 +44,8 @@ fn vertex(
     out.uv = vertex.uv;
 @if(VERTEX_UVS_B)
     out.uv_b = vertex.uv_b;
+@if(VERTEX_UVS_B && VERTEX_COLORS)
+    out.uv_b.x = vertex.uv_b.x * glow_now(vertex.color);
 
 @if(VERTEX_TANGENTS)
     out.world_tangent = mesh_functions::mesh_tangent_local_to_world(

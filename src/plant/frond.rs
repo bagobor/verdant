@@ -6,7 +6,7 @@ use std::f32::consts::TAU;
 use bevy::math::{Vec2, Vec3};
 
 use super::{
-    Builder, FROND_KG_PER_M2, FRUIT_KG_PER_M3, FernParams, GRAVITY, MaterialSpec, PalmParams,
+    Builder, FROND_KG_PER_M2, FRUIT_KG_PER_M3, FernParams, GRAVITY, Glow, MaterialSpec, PalmParams,
     WindResponse, add_bark, bark_material, detailed, leaf_material,
     woody::{FRUIT_DRAG, FURTHEST, LEAF_DRAG, WIND_HZ, WIND_PRESSURE, WOOD_DRAG},
 };
@@ -328,6 +328,7 @@ pub(crate) fn build_palm(
             },
             roughness: 0.7,
             thin: false,
+            glow: Glow::default(),
         })
         .ellipsoid(
             centre,

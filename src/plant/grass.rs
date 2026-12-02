@@ -6,7 +6,7 @@ use std::f32::consts::TAU;
 use bevy::math::{Quat, Vec2, Vec3};
 
 use super::{
-    Builder, FlowerParams, GrassFlower, GrassParams, MaterialSpec, SeedHead, WindResponse,
+    Builder, FlowerParams, Glow, GrassFlower, GrassParams, MaterialSpec, SeedHead, WindResponse,
     detailed, flower,
 };
 use crate::{
@@ -116,6 +116,7 @@ pub(crate) fn build(
         },
         roughness: 0.55,
         thin: true,
+        glow: Glow::default(),
     };
     let bloom = flower_params(p);
     let count = detailed(p.blades as f32, detail.min(1.5), 3);
@@ -230,6 +231,7 @@ fn seed_head(p: &GrassParams, detail: f32, r: &mut Rng, out: &mut Builder, g: &G
         },
         roughness: 0.8,
         thin: false,
+        glow: Glow::default(),
     };
     // Bristles and feathers: strips in the colours of the seeds.
     let awns = || MaterialSpec {
@@ -240,6 +242,7 @@ fn seed_head(p: &GrassParams, detail: f32, r: &mut Rng, out: &mut Builder, g: &G
         },
         roughness: 0.7,
         thin: true,
+        glow: Glow::default(),
     };
     let twig = || MaterialSpec {
         texture: TextureSpec::Blade {
@@ -249,6 +252,7 @@ fn seed_head(p: &GrassParams, detail: f32, r: &mut Rng, out: &mut Builder, g: &G
         },
         roughness: 0.55,
         thin: true,
+        glow: Glow::default(),
     };
     let size = p.seed_size.max(0.05);
     let phase = g.phase;

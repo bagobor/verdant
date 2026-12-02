@@ -1,5 +1,6 @@
 //! The wind-animated plant material: Bevy's `StandardMaterial` with a vertex shader that
-//! moves each vertex by its wind weights (see `assets/shaders/wind.wesl`).
+//! moves each vertex by its wind weights (see `assets/shaders/wind.wesl`) and a fragment
+//! shader that scales the glow by what each vertex gives off.
 
 use bevy::{
     mesh::MeshVertexBufferLayoutRef,
@@ -12,7 +13,7 @@ use bevy::{
 };
 
 use crate::{
-    plant::WindResponse,
+    plant::{Pulse, WindResponse},
     render::{ATTRIBUTE_LIMB_ACROSS, ATTRIBUTE_LIMB_DIAGONAL},
 };
 
@@ -28,6 +29,10 @@ pub struct WindUniform {
     pub gust: Vec4,
     /// x: 1 for a plant whose branches swing about the limbs they grow from.
     pub shape: Vec4,
+    /// x: how much brighter or dimmer than set every glow is shown, see [`GlowView`].
+    pub glow: Vec4,
+    /// The plant's [`Pulse`]: rate, depth, travel, scatter.
+    pub pulse: Vec4,
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
@@ -44,9 +49,21 @@ impl WindExtension {
                 params: Vec4::new(response.bend, response.sway, response.flutter, height),
                 gust: Vec4::new(0.0, 0.0, 0.0, response.rate),
                 shape: Vec4::new(if response.limbs { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0),
+                glow: Vec4::new(1.0, 0.0, 0.0, 0.0),
                 ..default()
             },
         }
+    }
+
+    /// The same with the plant's glow breathing as `pulse` says.
+    pub fn with_pulse(mut self, pulse: Pulse) -> Self {
+        self.wind.pulse = Vec4::new(
+            pulse.rate.max(0.0),
+            pulse.depth.clamp(0.0, 1.0),
+            pulse.travel,
+            pulse.scatter,
+        );
+        self
     }
 }
 
@@ -57,6 +74,10 @@ impl MaterialExtension for WindExtension {
 
     fn prepass_vertex_shader() -> ShaderRef {
         "shaders/plant_prepass.wesl".into()
+    }
+
+    fn fragment_shader() -> ShaderRef {
+        "shaders/plant_fragment.wesl".into()
     }
 
     /// Both vertex shaders read the limb matrix at locations 10 and 11, after
@@ -109,6 +130,19 @@ impl Default for Wind {
     }
 }
 
+/// How the viewer shows glow: every plant's glow is multiplied by `gain`, to judge a
+/// plant brighter or dimmer without changing it.
+#[derive(Resource, Clone, Copy, Debug)]
+pub struct GlowView {
+    pub gain: f32,
+}
+
+impl Default for GlowView {
+    fn default() -> Self {
+        Self { gain: 1.0 }
+    }
+}
+
 /// Adds the plant material and keeps its wind uniforms up to date.
 pub struct WindPlugin;
 
@@ -116,11 +150,17 @@ impl Plugin for WindPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(MaterialPlugin::<PlantMaterial>::default())
             .init_resource::<Wind>()
+            .init_resource::<GlowView>()
             .add_systems(Update, update_wind);
     }
 }
 
-fn update_wind(time: Res<Time>, wind: Res<Wind>, mut materials: ResMut<Assets<PlantMaterial>>) {
+fn update_wind(
+    time: Res<Time>,
+    wind: Res<Wind>,
+    glow: Res<GlowView>,
+    mut materials: ResMut<Assets<PlantMaterial>>,
+) {
     let dir_strength = Vec4::new(
         wind.direction.cos(),
         wind.direction.sin(),
@@ -133,5 +173,6 @@ fn update_wind(time: Res<Time>, wind: Res<Wind>, mut materials: ResMut<Assets<Pl
         // The fourth value is the plant's own and stays.
         let rate = material.extension.wind.gust.w;
         material.extension.wind.gust = gust.extend(rate);
+        material.extension.wind.glow.x = glow.gain.max(0.0);
     }
 }

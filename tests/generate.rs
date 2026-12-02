@@ -929,6 +929,7 @@ fn same(a: &Plant, b: &Plant) -> bool {
                 && x.mesh.positions == y.mesh.positions
                 && x.mesh.indices == y.mesh.indices
                 && x.mesh.wind == y.mesh.wind
+                && x.mesh.glow == y.mesh.glow
         })
 }
 
@@ -1603,5 +1604,357 @@ fn bush_stems_lean_with_the_plant_and_do_not_swing() {
             }
         }
         assert!(swinging > 0, "{name}: no branch swings");
+    }
+}
+
+/// FNV-1a over the bits of what a plant is made of.
+struct Fnv(u64);
+
+impl Fnv {
+    fn new() -> Self {
+        Self(0xcbf2_9ce4_8422_2325)
+    }
+    fn bytes(&mut self, bytes: &[u8]) {
+        for b in bytes {
+            self.0 = (self.0 ^ *b as u64).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+    fn u32(&mut self, v: u32) {
+        self.bytes(&v.to_le_bytes());
+    }
+    fn floats(&mut self, values: &[f32]) {
+        self.u32(values.len() as u32);
+        for v in values {
+            self.u32(v.to_bits());
+        }
+    }
+    fn mesh(&mut self, plant: &Plant) {
+        let wind = plant.wind;
+        self.floats(&[plant.height, plant.radius]);
+        self.floats(&[wind.bend, wind.sway, wind.flutter, wind.rate]);
+        self.u32(wind.limbs as u32);
+        let mass = plant.mass;
+        self.floats(&[mass.wood, mass.leaves, mass.flowers, mass.fruits]);
+        self.u32(plant.parts.len() as u32);
+        for part in &plant.parts {
+            let mesh = &part.mesh;
+            self.bytes(part.name.as_bytes());
+            self.floats(mesh.positions.as_flattened());
+            self.floats(mesh.normals.as_flattened());
+            self.floats(mesh.uvs.as_flattened());
+            self.floats(mesh.wind.as_flattened());
+            self.floats(mesh.limb.as_flattened());
+            // Only where there is some, so that plants without glow keep the number
+            // they had before glow existed.
+            if !mesh.glow.is_empty() {
+                self.floats(&mesh.glow);
+            }
+            self.u32(mesh.indices.len() as u32);
+            for i in &mesh.indices {
+                self.u32(*i);
+            }
+        }
+    }
+}
+
+/// The meshes of the full plant, the meshes of its lower levels and its surfaces, each
+/// as one number.
+fn fingerprint(spec: &PlantSpec) -> String {
+    let levels = generate_lods(spec, 4);
+    let mut full = Fnv::new();
+    full.mesh(&levels[0].1);
+    let mut lower = Fnv::new();
+    for (_, level) in &levels[1..] {
+        lower.mesh(level);
+    }
+    let mut surface = Fnv::new();
+    for part in &levels[0].1.parts {
+        let texture = verdant::texture::render(&part.material.texture, 64);
+        surface.bytes(part.name.as_bytes());
+        surface.floats(&[part.material.roughness]);
+        surface.u32(part.material.thin as u32);
+        surface.u32(texture.masked as u32);
+        surface.u32(texture.tiles as u32);
+        surface.bytes(&texture.rgba);
+        surface.bytes(&texture.normal);
+        // As for the meshes: only a part that glows adds to the number.
+        let glow = &part.material.glow;
+        if glow.is_on() {
+            surface.bytes(format!("{:?} {:?}", glow.pattern, glow.place).as_bytes());
+            surface.floats(&glow.color);
+            surface.floats(&[glow.strength, glow.reach]);
+            if let Some(map) =
+                verdant::texture::render_glow(&part.material.texture, glow.pattern, 64)
+            {
+                surface.bytes(&map);
+            }
+        }
+    }
+    format!("{:016x} {:016x} {:016x}", full.0, lower.0, surface.0)
+}
+
+/// Every preset at seeds 1, 7 and 23 is the plant it was when `tests/presets.snapshot`
+/// was written: the same meshes at four levels of detail and the same textures. A change
+/// that is meant to alter a plant rewrites the file with `VERDANT_BLESS=1`; look at the
+/// diff of the file afterwards, since every line that changed is a plant that changed.
+///
+/// The numbers hold bit for bit on one machine. Another processor or maths library may
+/// round a sine differently; if this fails on a fresh machine with untouched code,
+/// write the file again there.
+#[test]
+fn presets_are_what_they_were() {
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/presets.snapshot");
+    let mut now = Vec::new();
+    for kind in PlantKind::ALL {
+        for (i, name) in kind.presets().iter().enumerate() {
+            for seed in [1, 7, 23] {
+                let spec = PlantSpec::preset(kind, i, seed);
+                now.push((
+                    format!("{} / {name} / seed {seed}", kind.label()),
+                    fingerprint(&spec),
+                ));
+            }
+        }
+    }
+    if std::env::var("VERDANT_BLESS").is_ok() {
+        let mut text = String::from("# plant: full mesh, lower levels, surfaces\n");
+        for (name, print) in &now {
+            text += &format!("{name}: {print}\n");
+        }
+        std::fs::write(&file, text).unwrap();
+        return;
+    }
+    let text = std::fs::read_to_string(&file)
+        .unwrap_or_else(|_| panic!("{} is missing; VERDANT_BLESS=1 writes it", file.display()));
+    let was: std::collections::HashMap<&str, &str> = text
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .filter_map(|line| line.split_once(": "))
+        .collect();
+    let mut wrong = Vec::new();
+    for (name, print) in &now {
+        match was.get(name.as_str()) {
+            None => wrong.push(format!("{name}: not in the snapshot")),
+            Some(old) if old != print => {
+                let which: Vec<&str> = ["full mesh", "lower levels", "surfaces"]
+                    .into_iter()
+                    .zip(old.split(' ').zip(print.split(' ')))
+                    .filter(|(_, (a, b))| a != b)
+                    .map(|(what, _)| what)
+                    .collect();
+                wrong.push(format!("{name}: {} changed", which.join(", ")));
+            }
+            Some(_) => {}
+        }
+    }
+    assert!(
+        wrong.is_empty() && was.len() == now.len(),
+        "{} of {} presets differ from tests/presets.snapshot ({} lines):\n{}",
+        wrong.len(),
+        now.len(),
+        was.len(),
+        wrong.join("\n")
+    );
+}
+
+/// The presets that give off light: kind, preset index and name.
+fn glowing_presets() -> Vec<(PlantKind, usize, &'static str)> {
+    let mut out = Vec::new();
+    for kind in PlantKind::ALL {
+        for (i, name) in kind.presets().iter().enumerate() {
+            if kind.preset(i).glow().is_on() {
+                out.push((kind, i, *name));
+            }
+        }
+    }
+    out
+}
+
+/// The JSON part of a `.glb` file.
+fn glb_json(bytes: &[u8]) -> serde_json::Value {
+    let length = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+    assert_eq!(&bytes[16..20], b"JSON");
+    serde_json::from_slice(&bytes[20..20 + length]).unwrap()
+}
+
+#[test]
+fn plants_glow_only_when_asked_to() {
+    // No plant from before glow existed gives off light, in its meshes or materials.
+    let glowing = glowing_presets();
+    assert_eq!(glowing.len(), 5, "{glowing:?}");
+    for kind in PlantKind::ALL {
+        for preset in 0..kind.presets().len() {
+            if glowing.iter().any(|&(k, i, _)| k == kind && i == preset) {
+                continue;
+            }
+            let mut spec = PlantSpec::preset(kind, preset, 7);
+            spec.detail = 0.5;
+            for part in &generate(&spec).parts {
+                assert!(
+                    part.mesh.glow.is_empty() && !part.material.glow.is_on(),
+                    "{} {preset}: {} glows",
+                    kind.label(),
+                    part.name
+                );
+            }
+        }
+    }
+    // A parameter file written before glow existed has no `glow` in it: it loads, and
+    // grows the plant it always did.
+    for kind in PlantKind::ALL {
+        let spec = PlantSpec::preset(kind, 0, 7);
+        let mut json: serde_json::Value = serde_json::from_str(&spec.to_json()).unwrap();
+        let params = json["params"].as_object_mut().unwrap();
+        let params = params.values_mut().next().unwrap().as_object_mut().unwrap();
+        assert!(params.remove("glow").is_some(), "{}", kind.label());
+        let old = PlantSpec::from_json(&json.to_string()).unwrap();
+        assert_eq!(old, spec, "{}", kind.label());
+        assert!(!old.params.glow().is_on());
+        assert!(same(&generate(&old), &generate(&spec)), "{}", kind.label());
+    }
+    // Turning a glow on changes the light, never the plant.
+    for (kind, preset, name) in glowing {
+        let lit = PlantSpec::preset(kind, preset, 7);
+        let mut dark: serde_json::Value = serde_json::from_str(&lit.to_json()).unwrap();
+        let params = dark["params"].as_object_mut().unwrap();
+        let params = params.values_mut().next().unwrap().as_object_mut().unwrap();
+        params.remove("glow");
+        let dark = PlantSpec::from_json(&dark.to_string()).unwrap();
+        let (lit, dark) = (generate(&lit), generate(&dark));
+        assert_eq!(lit.parts.len(), dark.parts.len(), "{name}");
+        for (a, b) in lit.parts.iter().zip(&dark.parts) {
+            assert!(
+                a.mesh.positions == b.mesh.positions
+                    && a.mesh.indices == b.mesh.indices
+                    && a.mesh.wind == b.mesh.wind
+                    && a.material.texture == b.material.texture,
+                "{name}: glow changed the {}",
+                a.name
+            );
+        }
+    }
+}
+
+#[test]
+fn glow_follows_the_plant_at_every_level() {
+    use verdant::plant::GlowPlace;
+    for (kind, preset, name) in glowing_presets() {
+        for seed in seeds() {
+            let spec = PlantSpec::preset(kind, preset, seed);
+            for (index, (_, level)) in generate_lods(&spec, lod_count()).iter().enumerate() {
+                let mut lit = 0;
+                for part in &level.parts {
+                    let (glow, mesh) = (&part.material.glow, &part.mesh);
+                    let what = format!("{name} / seed {seed} / level {index} / {}", part.name);
+                    if !glow.is_on() {
+                        assert!(mesh.glow.is_empty(), "{what}: glow values without a glow");
+                        continue;
+                    }
+                    lit += 1;
+                    if glow.place == GlowPlace::Even || mesh.positions.is_empty() {
+                        assert!(mesh.glow.is_empty(), "{what}: an even glow needs no values");
+                        continue;
+                    }
+                    assert_eq!(mesh.glow.len(), mesh.positions.len(), "{what}");
+                    assert!(
+                        mesh.glow.iter().all(|g| (0.0..=1.0).contains(g)),
+                        "{what}: glow outside 0 to 1"
+                    );
+                    // It goes from lit to dim somewhere along the plant.
+                    let most = mesh.glow.iter().copied().fold(0.0f32, f32::max);
+                    let least = mesh.glow.iter().copied().fold(1.0f32, f32::min);
+                    assert!(most > 0.9 && least < 0.5, "{what}: {least} to {most}");
+                }
+                assert!(
+                    lit > 0,
+                    "{name} / seed {seed} / level {index}: nothing glows"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn glb_carries_the_glow() {
+    for (kind, preset, name) in glowing_presets() {
+        let plant = generate(&PlantSpec::preset(kind, preset, 3));
+        let options = ExportOptions {
+            texture_size: 64,
+            lods: 4,
+            ..ExportOptions::default()
+        };
+        let bytes = glb(&plant, &options).unwrap();
+        let json = glb_json(&bytes);
+        assert_eq!(
+            json["extensionsUsed"],
+            serde_json::json!(["KHR_materials_emissive_strength", "MSFT_lod"]),
+            "{name}"
+        );
+        assert_eq!(
+            json["nodes"][0]["extras"]["verdant"]["glow"]["attribute"],
+            "_GLOW"
+        );
+        let (doc, _, _) = gltf::import_slice(&bytes).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let mesh = doc.meshes().next().unwrap();
+        for (part, primitive) in plant.parts.iter().zip(mesh.primitives()) {
+            let glow = &part.material.glow;
+            let material = primitive.material();
+            let what = format!("{name} / {}", part.name);
+            let written = &json["materials"][material.index().unwrap()];
+            let strength = &written["extensions"]["KHR_materials_emissive_strength"];
+            let values = primitive
+                .attributes()
+                .find(|(semantic, _)| matches!(semantic, gltf::Semantic::Extras(n) if n == "GLOW"))
+                .map(|(_, accessor)| accessor);
+            if !glow.is_on() {
+                assert_eq!(material.emissive_factor(), [0.0; 3], "{what}");
+                assert!(material.emissive_texture().is_none(), "{what}");
+                assert!(strength.is_null() && values.is_none(), "{what}");
+                continue;
+            }
+            assert!(
+                material.emissive_factor().iter().any(|&c| c > 0.0),
+                "{what}"
+            );
+            assert!(
+                material.emissive_factor().iter().all(|&c| c <= 1.0),
+                "{what}"
+            );
+            assert_eq!(
+                strength["emissiveStrength"].as_f64().unwrap() as f32,
+                glow.strength,
+                "{what}"
+            );
+            assert_eq!(
+                material.emissive_texture().is_some(),
+                glow.pattern.has_map(),
+                "{what}: glow map"
+            );
+            match values {
+                Some(accessor) => {
+                    assert_eq!(accessor.count(), part.mesh.positions.len(), "{what}");
+                    assert_eq!(accessor.dimensions(), gltf::accessor::Dimensions::Scalar);
+                }
+                None => assert!(part.mesh.glow.is_empty(), "{what}: _GLOW is missing"),
+            }
+        }
+    }
+    // A plant without glow is written as it always was.
+    let plant = generate(&PlantSpec::preset(PlantKind::Tree, 0, 3));
+    for lods in [1, 4] {
+        let options = ExportOptions {
+            texture_size: 64,
+            lods,
+            ..ExportOptions::default()
+        };
+        let json = glb_json(&glb(&plant, &options).unwrap());
+        let text = json.to_string();
+        assert!(!text.contains("emissive") && !text.contains("_GLOW"));
+        assert!(json["nodes"][0]["extras"]["verdant"]["glow"].is_null());
+        if lods == 1 {
+            assert!(json["extensionsUsed"].is_null());
+        } else {
+            assert_eq!(json["extensionsUsed"], serde_json::json!(["MSFT_lod"]));
+        }
     }
 }

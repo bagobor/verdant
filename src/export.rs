@@ -7,6 +7,13 @@
 //! (xy, xz, yz); the node's `extras` hold the plant's wind response and the full
 //! [`PlantSpec`](crate::plant::PlantSpec) it was built from.
 //!
+//! A part that glows ([`Glow`](crate::plant::Glow)) gets standard glTF emission: its
+//! colour as `emissiveFactor`, its strength as `KHR_materials_emissive_strength` and its
+//! glow map, where the pattern has one, as `emissiveTexture`, so any viewer shows a
+//! steady glow. Where the glow changes along the plant, the custom attribute `_GLOW`
+//! (one float per vertex, 0 to 1) scales it; that and the pulse (in the node's `extras`)
+//! need a shader of the engine's own.
+//!
 //! Levels of detail ([`Lod`]) are further meshes in the same file that share the
 //! materials and textures of the full one, tied together with the `MSFT_lod` extension,
 //! or a file each ([`ExportOptions::lod_files`]).
@@ -21,7 +28,7 @@ use serde_json::{Value, json};
 
 use crate::{
     plant::{Lod, Plant},
-    texture::{self, TextureSpec},
+    texture::{self, GlowPattern, TextureSpec},
 };
 
 #[derive(Clone, Debug)]
@@ -88,6 +95,7 @@ impl Document {
             .collect();
         let view = self.view(&bytes, Some(ARRAY_BUFFER));
         let kind = match N {
+            1 => "SCALAR",
             2 => "VEC2",
             3 => "VEC3",
             _ => "VEC4",
@@ -116,6 +124,16 @@ impl Document {
             "bufferView": view, "componentType": UNSIGNED_INT, "count": data.len(), "type": "SCALAR"
         }));
         self.accessors.len() - 1
+    }
+}
+
+/// An sRGB colour value as the linear one glTF factors are given in.
+fn linear(value: f32) -> f32 {
+    let value = value.clamp(0.0, 1.0);
+    if value <= 0.04045 {
+        value / 12.92
+    } else {
+        ((value + 0.055) / 1.055).powf(2.4)
     }
 }
 
@@ -154,6 +172,9 @@ pub fn glb_levels(levels: &[(Lod, Plant)], options: &ExportOptions) -> io::Resul
     // images: (spec, colour texture, normal texture).
     let mut material_of: Vec<(&str, usize)> = Vec::new();
     let mut rendered: Vec<(&TextureSpec, usize, usize)> = Vec::new();
+    // Glow maps, shared the same way: (spec, pattern, texture).
+    let mut glow_maps: Vec<(&TextureSpec, GlowPattern, usize)> = Vec::new();
+    let mut glows = false;
     let wind_attribute = if options.wind_as_color {
         "COLOR_0"
     } else {
@@ -212,6 +233,48 @@ pub fn glb_levels(levels: &[(Lod, Plant)], options: &ExportOptions) -> io::Resul
                         material["alphaMode"] = json!("MASK");
                         material["alphaCutoff"] = json!(0.5);
                     }
+                    let glow = &part.material.glow;
+                    if glow.is_on() {
+                        glows = true;
+                        material["emissiveFactor"] = json!(glow.color.map(linear));
+                        material["extensions"] = json!({
+                            "KHR_materials_emissive_strength": {
+                                "emissiveStrength": glow.strength.max(0.0),
+                            }
+                        });
+                        let found = glow_maps
+                            .iter()
+                            .find(|(s, pattern, _)| *s == spec && *pattern == glow.pattern);
+                        let map = match found {
+                            Some(&(.., map)) => Some(map),
+                            None => {
+                                match texture::render_glow(spec, glow.pattern, options.texture_size)
+                                {
+                                    Some(pixels) => {
+                                        let size =
+                                            (pixels.len() as f64 / 4.0).sqrt().round() as u32;
+                                        let view = doc.view(&png(&pixels, size)?, None);
+                                        images.push(json!({
+                                            "name": format!("{}_{}_glow", part.name, spec.name()),
+                                            "mimeType": "image/png",
+                                            "bufferView": view,
+                                        }));
+                                        // The sampler of the colour texture: same wrapping.
+                                        textures.push(json!({
+                                            "sampler": textures[color]["sampler"],
+                                            "source": images.len() - 1,
+                                        }));
+                                        glow_maps.push((spec, glow.pattern, textures.len() - 1));
+                                        Some(textures.len() - 1)
+                                    }
+                                    None => None,
+                                }
+                            }
+                        };
+                        if let Some(map) = map {
+                            material["emissiveTexture"] = json!({ "index": map });
+                        }
+                    }
                     materials.push(material);
                     material_of.push((part.name, materials.len() - 1));
                     materials.len() - 1
@@ -234,6 +297,10 @@ pub fn glb_levels(levels: &[(Lod, Plant)], options: &ExportOptions) -> io::Resul
                 "_LIMB_ACROSS": limb_across,
             });
             attributes[wind_attribute] = json!(wind);
+            if !mesh.glow.is_empty() {
+                let glow: Vec<[f32; 1]> = mesh.glow.iter().map(|&g| [g]).collect();
+                attributes["_GLOW"] = json!(doc.floats(&glow, false));
+            }
             primitives.push(json!({
                 "attributes": attributes,
                 "indices": indices,
@@ -282,6 +349,15 @@ pub fn glb_levels(levels: &[(Lod, Plant)], options: &ExportOptions) -> io::Resul
         "bufferViews": doc.views,
         "buffers": [{ "byteLength": doc.bin.len() }],
     });
+    let mut extensions: Vec<&str> = Vec::new();
+    if glows {
+        // Emission is in the materials; this says what a shader needs for the rest.
+        nodes[0]["extras"]["verdant"]["glow"] = json!({
+            "attribute": "_GLOW",
+            "pulse": plant.spec.params.glow().pulse,
+        });
+        extensions.push("KHR_materials_emissive_strength");
+    }
     if levels.len() > 1 {
         // MSFT_lod: the full plant is the node in the scene and lists the lower levels;
         // the coverage values say how much of the screen the plant fills when each
@@ -294,7 +370,10 @@ pub fn glb_levels(levels: &[(Lod, Plant)], options: &ExportOptions) -> io::Resul
                 .map(|(lod, _)| lod.screen_height * lod.screen_height)
                 .collect::<Vec<_>>()
         );
-        root["extensionsUsed"] = json!(["MSFT_lod"]);
+        extensions.push("MSFT_lod");
+    }
+    if !extensions.is_empty() {
+        root["extensionsUsed"] = json!(extensions);
     }
     root["nodes"] = json!(nodes);
 

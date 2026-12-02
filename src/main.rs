@@ -7,9 +7,11 @@
 use std::{f32::consts::FRAC_PI_4, path::PathBuf, process::ExitCode};
 
 use bevy::{
+    camera::Hdr,
     core_pipeline::tonemapping::Tonemapping,
     input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit},
     light::CascadeShadowConfigBuilder,
+    post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter},
     prelude::*,
     render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
     window::PrimaryWindow,
@@ -20,14 +22,14 @@ use bevy_egui::{
 use verdant::{
     export::{ExportOptions, write_glb},
     plant::{
-        ConiferParams, FernParams, FlowerParams, GrassFlower, GrassParams, Lod, Mass, PalmParams,
-        Phyllotaxis, Plant, PlantKind, PlantParams, PlantSpec, SeedHead, Wood, WoodyParams,
-        generate,
+        ConiferParams, FernParams, FlowerParams, GlowGroup, GlowPlace, GrassFlower, GrassParams,
+        Lod, Mass, PalmParams, Phyllotaxis, Plant, PlantGlow, PlantKind, PlantParams, PlantSpec,
+        SeedHead, Wood, WoodyParams, generate,
     },
     render,
     rng::Rng,
-    texture::{self, BarkStyle, LeafShape, Rgb, TextureSpec},
-    wind::{PlantMaterial, Wind, WindExtension, WindPlugin},
+    texture::{self, BarkStyle, GlowPattern, LeafShape, Rgb, TextureSpec},
+    wind::{GlowView, PlantMaterial, Wind, WindExtension, WindPlugin},
 };
 
 const HELP: &str = "\
@@ -71,6 +73,8 @@ OPTIONS
   --wind <f>             wind strength (1)
   --wind-time <s>        hold the wind at this moment, in seconds, so that screenshots
                          taken at a row of moments show how a plant moves
+  --scene <name>         the light the plant stands in: day, dusk, night or blacklight (day)
+  --glow <f>             show every glow this many times as bright as it is set (1)
   --yaw <deg>            camera angle around the plant (34)
   --pitch <deg>          camera angle above the horizon (11)
   --zoom <f>             1 frames the whole plant; larger is closer
@@ -101,6 +105,8 @@ struct Args {
     texture_size: u32,
     wind: f32,
     wind_time: Option<f32>,
+    scene: Scene,
+    glow: f32,
     yaw: f32,
     pitch: f32,
     zoom: f32,
@@ -199,6 +205,8 @@ fn parse_args() -> Result<Args, String> {
         texture_size: 512,
         wind: 1.0,
         wind_time: None,
+        scene: Scene::Day,
+        glow: 1.0,
         yaw: 34.0,
         pitch: 11.0,
         zoom: 1.0,
@@ -262,6 +270,11 @@ fn parse_args() -> Result<Args, String> {
             "--flowers" => args.flowers = Some(number(&arg, value(&arg)?)?),
             "--wind" => args.wind = number("--wind", value("--wind")?)?,
             "--wind-time" => args.wind_time = Some(number("--wind-time", value("--wind-time")?)?),
+            "--scene" => {
+                let v = value(&arg)?;
+                args.scene = Scene::from_slug(&v).ok_or(format!("unknown scene '{v}'"))?;
+            }
+            "--glow" => args.glow = number(&arg, value(&arg)?)?,
             "--yaw" => args.yaw = number("--yaw", value("--yaw")?)?,
             "--pitch" => args.pitch = number("--pitch", value("--pitch")?)?,
             "--zoom" => args.zoom = number("--zoom", value("--zoom")?)?,
@@ -476,7 +489,10 @@ struct Orbit {
 
 /// Images already rendered, so that moving a shape slider doesn't redraw the textures.
 #[derive(Resource, Default)]
-struct TextureCache(Vec<(TextureSpec, u32, Handle<Image>, Handle<Image>)>);
+struct TextureCache {
+    surfaces: Vec<(TextureSpec, u32, Handle<Image>, Handle<Image>)>,
+    glows: Vec<(TextureSpec, GlowPattern, u32, Handle<Image>)>,
+}
 
 impl TextureCache {
     fn get(
@@ -485,20 +501,169 @@ impl TextureCache {
         size: u32,
         images: &mut Assets<Image>,
     ) -> (Handle<Image>, Handle<Image>) {
-        if let Some((_, _, color, normal)) =
-            self.0.iter().find(|(s, z, ..)| s == spec && *z == size)
+        if let Some((_, _, color, normal)) = self
+            .surfaces
+            .iter()
+            .find(|(s, z, ..)| s == spec && *z == size)
         {
             return (color.clone(), normal.clone());
         }
         let (color, normal) = render::images(&texture::render(spec, size));
         let handles = (images.add(color), images.add(normal));
-        if self.0.len() >= 48 {
-            self.0.remove(0);
+        if self.surfaces.len() >= 48 {
+            self.surfaces.remove(0);
         }
-        self.0
+        self.surfaces
             .push((spec.clone(), size, handles.0.clone(), handles.1.clone()));
         handles
     }
+
+    /// The glow map of a surface, for a pattern that has one.
+    fn glow(
+        &mut self,
+        spec: &TextureSpec,
+        pattern: GlowPattern,
+        size: u32,
+        images: &mut Assets<Image>,
+    ) -> Option<Handle<Image>> {
+        if let Some((.., image)) = self
+            .glows
+            .iter()
+            .find(|(s, p, z, _)| s == spec && *p == pattern && *z == size)
+        {
+            return Some(image.clone());
+        }
+        let rgba = texture::render_glow(spec, pattern, size)?;
+        let tiles = spec.tiles();
+        let image = images.add(render::glow_image(&rgba, size, tiles));
+        if self.glows.len() >= 48 {
+            self.glows.remove(0);
+        }
+        self.glows
+            .push((spec.clone(), pattern, size, image.clone()));
+        Some(image)
+    }
+}
+
+/// The light the plant stands in. Glow can only be judged in the dark, shape only by
+/// day, so the viewer has both and two steps between.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Scene {
+    #[default]
+    Day,
+    Dusk,
+    Night,
+    BlackLight,
+}
+
+/// What a [`Scene`] sets.
+struct Lighting {
+    sky: Color,
+    sun: Color,
+    /// Lux.
+    sunlight: f32,
+    ambient: Color,
+    ambience: f32,
+    /// How bright a pixel must be to spill light around itself; 1 is display white.
+    spill_from: f32,
+}
+
+impl Scene {
+    const ALL: [Scene; 4] = [Scene::Day, Scene::Dusk, Scene::Night, Scene::BlackLight];
+
+    fn label(self) -> &'static str {
+        match self {
+            Scene::Day => "Day",
+            Scene::Dusk => "Dusk",
+            Scene::Night => "Night",
+            Scene::BlackLight => "Black light",
+        }
+    }
+
+    fn from_slug(slug: &str) -> Option<Scene> {
+        Some(match slug.to_ascii_lowercase().as_str() {
+            "day" => Scene::Day,
+            "dusk" => Scene::Dusk,
+            "night" => Scene::Night,
+            "blacklight" | "black-light" => Scene::BlackLight,
+            _ => return None,
+        })
+    }
+
+    /// The camera's exposure stays the same in every scene, and a glow is not scaled
+    /// by exposure at all: a darker scene is less light, never a brighter glow.
+    fn lighting(self) -> Lighting {
+        match self {
+            Scene::Day => Lighting {
+                // The sky is tone mapped like everything else; this comes out as
+                // sRGB (0.6, 0.74, 0.9).
+                sky: Color::linear_rgb(0.3188, 0.7216, 1.8618),
+                sun: Color::WHITE,
+                sunlight: 11_000.0,
+                ambient: Color::srgb(0.78, 0.86, 1.0),
+                ambience: 700.0,
+                // Above the sky and anything the sun lights: by day only a glow spills.
+                spill_from: 3.0,
+            },
+            Scene::Dusk => Lighting {
+                sky: Color::srgb(0.2, 0.17, 0.3),
+                sun: Color::srgb(1.0, 0.62, 0.42),
+                sunlight: 3_000.0,
+                ambient: Color::srgb(0.55, 0.55, 0.95),
+                ambience: 350.0,
+                spill_from: 1.2,
+            },
+            Scene::Night => Lighting {
+                sky: Color::srgb(0.012, 0.018, 0.04),
+                sun: Color::srgb(0.6, 0.72, 1.0),
+                sunlight: 1_300.0,
+                ambient: Color::srgb(0.4, 0.5, 1.0),
+                ambience: 170.0,
+                spill_from: 1.0,
+            },
+            Scene::BlackLight => Lighting {
+                sky: Color::srgb(0.006, 0.0, 0.02),
+                sun: Color::srgb(0.5, 0.3, 1.0),
+                sunlight: 90.0,
+                ambient: Color::srgb(0.45, 0.2, 1.0),
+                ambience: 25.0,
+                spill_from: 1.0,
+            },
+        }
+    }
+}
+
+/// What spills from anything brighter than `from`, which is what makes a glow read as
+/// light.
+fn bloom(from: f32) -> Bloom {
+    Bloom {
+        intensity: 0.3,
+        prefilter: BloomPrefilter {
+            threshold: from,
+            threshold_softness: 0.3,
+        },
+        composite_mode: BloomCompositeMode::Additive,
+        ..Bloom::NATURAL
+    }
+}
+
+fn apply_scene(
+    scene: Res<Scene>,
+    mut sky: ResMut<ClearColor>,
+    mut ambient: ResMut<GlobalAmbientLight>,
+    mut sun: Single<&mut DirectionalLight>,
+    mut spill: Single<&mut Bloom, With<MainCamera>>,
+) {
+    if !scene.is_changed() {
+        return;
+    }
+    let lighting = scene.lighting();
+    sky.0 = lighting.sky;
+    ambient.color = lighting.ambient;
+    ambient.brightness = lighting.ambience;
+    sun.color = lighting.sun;
+    sun.illuminance = lighting.sunlight;
+    **spill = bloom(lighting.spill_from);
 }
 
 #[derive(Component)]
@@ -553,6 +718,10 @@ fn view(args: Args) {
         .add_plugins(EguiPlugin::default())
         .add_plugins(WindPlugin)
         .insert_resource(viewer)
+        .insert_resource(args.scene)
+        .insert_resource(GlowView {
+            gain: args.glow.max(0.0),
+        })
         .insert_resource(Wind {
             strength: args.wind,
             moment: args.wind_time,
@@ -571,6 +740,7 @@ fn view(args: Args) {
         .add_systems(
             Update,
             (
+                apply_scene,
                 regenerate,
                 orbit_input.run_if(not(egui_wants_any_pointer_input)),
                 place_camera,
@@ -589,7 +759,13 @@ fn setup(
     viewer: Res<Viewer>,
     mut shot: ResMut<Shot>,
 ) {
-    let mut camera = commands.spawn((Camera3d::default(), Tonemapping::AcesFitted, MainCamera));
+    let mut camera = commands.spawn((
+        Camera3d::default(),
+        Hdr,
+        Tonemapping::AcesFitted,
+        bloom(Scene::Day.lighting().spill_from),
+        MainCamera,
+    ));
     if viewer.screenshot.is_some() {
         // Screenshots are rendered off screen, so they don't depend on the window being visible.
         let target = images.add(Image::new_target_texture(
@@ -711,9 +887,19 @@ fn regenerate(
         } else {
             let (color, normal) =
                 cache.get(&part.material.texture, viewer.texture_size, &mut images);
+            let glow = part.material.glow;
+            let glow_map = glow.is_on().then(|| {
+                cache.glow(
+                    &part.material.texture,
+                    glow.pattern,
+                    viewer.texture_size,
+                    &mut images,
+                )
+            });
             let material = plant_materials.add(PlantMaterial {
-                base: render::standard_material(&part.material, color, normal),
-                extension: WindExtension::new(plant.wind, plant.height),
+                base: render::standard_material(&part.material, color, normal, glow_map.flatten()),
+                extension: WindExtension::new(plant.wind, plant.height)
+                    .with_pulse(viewer.spec.params.glow().pulse),
             });
             for transform in &transforms {
                 commands.spawn((
@@ -808,19 +994,17 @@ struct Shot {
     target: Option<Handle<Image>>,
 }
 
-fn screenshot(
-    mut commands: Commands,
-    viewer: Res<Viewer>,
-    mut shot: ResMut<Shot>,
-    mut exit: MessageWriter<AppExit>,
-) {
+fn screenshot(mut commands: Commands, viewer: Res<Viewer>, mut shot: ResMut<Shot>) {
     let Some(path) = viewer.screenshot.clone() else {
         return;
     };
     shot.frame += 1;
     if let Some(saved_at) = shot.saved_at {
         if shot.frame >= saved_at + 30 {
-            exit.write(AppExit::Success);
+            // The picture is on disk. Leaving through `AppExit` can hang for good: the
+            // render thread closes the window and waits for the main thread, which is
+            // waiting for the render thread.
+            std::process::exit(0);
         }
     } else if shot.frame >= shot.next.max(viewer.frames) {
         shot.next = u32::MAX;
@@ -917,6 +1101,19 @@ impl Editor<'_> {
             *metres = cm / 100.0;
             self.changed = true;
         }
+    }
+
+    /// Controls under an id of their own, for a group that appears several times.
+    fn scope(&mut self, id: &str, body: impl FnOnce(&mut Editor)) {
+        let changed = self
+            .ui
+            .push_id(id, |ui| {
+                let mut inner = Editor { ui, changed: false };
+                body(&mut inner);
+                inner.changed
+            })
+            .inner;
+        self.changed |= changed;
     }
 
     fn section(&mut self, title: &str, body: impl FnOnce(&mut Editor)) {
@@ -1182,7 +1379,57 @@ fn fern_controls(e: &mut Editor, p: &mut FernParams) {
     });
 }
 
-fn ui(mut contexts: EguiContexts, mut viewer: ResMut<Viewer>, mut wind: ResMut<Wind>) -> Result {
+/// The light each group of parts gives off; only the groups the plant has are shown.
+fn glow_controls(e: &mut Editor, glow: &mut PlantGlow, groups: &[GlowGroup]) {
+    e.section("Glow", |e| {
+        for group in groups {
+            let part = glow.group_mut(*group);
+            e.scope(group.label(), |e| {
+                e.pick(
+                    group.label(),
+                    &mut part.pattern,
+                    &GlowPattern::ALL,
+                    GlowPattern::label,
+                );
+                if part.pattern == GlowPattern::Off {
+                    return;
+                }
+                e.ui.indent("glow", |ui| {
+                    let mut e = Editor { ui, changed: false };
+                    e.color("colour", &mut part.color);
+                    e.f("strength", &mut part.strength, 0.0..=20.0);
+                    e.pick(
+                        "strongest",
+                        &mut part.place,
+                        &GlowPlace::ALL,
+                        GlowPlace::label,
+                    );
+                    if part.place != GlowPlace::Even {
+                        e.f("reach", &mut part.reach, 0.05..=1.0);
+                    }
+                    e.changed
+                })
+                .inner
+                .then(|| e.changed = true);
+            });
+        }
+        if glow.is_on() {
+            e.ui.label("Pulse");
+            e.f("depth", &mut glow.pulse.depth, 0.0..=1.0);
+            e.f("breaths per second", &mut glow.pulse.rate, 0.0..=3.0);
+            e.f("waves up the plant", &mut glow.pulse.travel, 0.0..=6.0);
+            e.f("limbs out of step", &mut glow.pulse.scatter, 0.0..=1.0);
+        }
+    });
+}
+
+fn ui(
+    mut contexts: EguiContexts,
+    mut viewer: ResMut<Viewer>,
+    mut wind: ResMut<Wind>,
+    mut scene: ResMut<Scene>,
+    mut glow: ResMut<GlowView>,
+) -> Result {
     let ctx = contexts.ctx_mut()?;
     if viewer.hide_ui {
         return Ok(());
@@ -1199,7 +1446,17 @@ fn ui(mut contexts: EguiContexts, mut viewer: ResMut<Viewer>, mut wind: ResMut<W
         .resizable(false)
         .exact_size(340.0)
         .show(&mut root, |ui| {
-            egui::ScrollArea::vertical().show(ui, |ui| controls(ui, viewer, &mut wind));
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                let (mut shown, mut gain) = (*scene, glow.gain);
+                controls(ui, viewer, &mut wind, &mut shown, &mut gain);
+                // Written only on a change, so that the lights are not set every frame.
+                if shown != *scene {
+                    *scene = shown;
+                }
+                if gain != glow.gain {
+                    glow.gain = gain;
+                }
+            });
         })
         .response
         .rect
@@ -1208,7 +1465,13 @@ fn ui(mut contexts: EguiContexts, mut viewer: ResMut<Viewer>, mut wind: ResMut<W
     Ok(())
 }
 
-fn controls(ui: &mut egui::Ui, viewer: &mut Viewer, wind: &mut Wind) {
+fn controls(
+    ui: &mut egui::Ui,
+    viewer: &mut Viewer,
+    wind: &mut Wind,
+    scene: &mut Scene,
+    glow_gain: &mut f32,
+) {
     ui.heading("Verdant");
     ui.label("Drag to orbit, right-drag to pan, scroll to zoom.");
     ui.separator();
@@ -1267,6 +1530,17 @@ fn controls(ui: &mut egui::Ui, viewer: &mut Viewer, wind: &mut Wind) {
     ui.label(&viewer.stats);
     ui.separator();
 
+    let groups: Vec<GlowGroup> = GlowGroup::ALL
+        .into_iter()
+        .filter(|group| {
+            viewer.plant.as_ref().is_none_or(|plant| {
+                plant
+                    .parts
+                    .iter()
+                    .any(|part| GlowGroup::of(part.name) == Some(*group))
+            })
+        })
+        .collect();
     let mut editor = Editor { ui, changed: false };
     match &mut viewer.spec.params {
         PlantParams::Grass(p) => grass_controls(&mut editor, p),
@@ -1277,6 +1551,7 @@ fn controls(ui: &mut egui::Ui, viewer: &mut Viewer, wind: &mut Wind) {
         PlantParams::Palm(p) => palm_controls(&mut editor, p),
         PlantParams::Fern(p) => fern_controls(&mut editor, p),
     }
+    glow_controls(&mut editor, viewer.spec.params.glow_mut(), &groups);
     viewer.dirty |= editor.changed;
 
     egui::CollapsingHeader::new("Wind")
@@ -1298,6 +1573,14 @@ fn controls(ui: &mut egui::Ui, viewer: &mut Viewer, wind: &mut Wind) {
     egui::CollapsingHeader::new("View")
         .default_open(true)
         .show(ui, |ui| {
+            egui::ComboBox::from_label("scene")
+                .selected_text(scene.label())
+                .show_ui(ui, |ui| {
+                    for option in Scene::ALL {
+                        ui.selectable_value(scene, option, option.label());
+                    }
+                });
+            ui.add(egui::Slider::new(glow_gain, 0.0..=4.0).text("glow shown ×"));
             ui.checkbox(&mut viewer.ground, "ground");
             if ui.checkbox(&mut viewer.patch, "patch of plants").changed() {
                 viewer.dirty = true;

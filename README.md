@@ -4,13 +4,15 @@ Procedural plants for games, written in Rust on the [Bevy](https://bevyengine.or
 
 Verdant generates grass, flowers, bushes, trees, conifers, palms and ferns from a handful
 of parameters and a seed. Each plant comes with generated colour and normal textures,
-PBR materials, and per-vertex wind weights, so it can sway in a vertex shader. Plants are
-edited in a viewer and exported as `.glb` files.
+PBR materials, and per-vertex wind weights, so it can sway in a vertex shader. Any part
+can [glow](#glow), for plants that never grew on Earth. Plants are edited in a viewer and
+exported as `.glb` files.
 
 | | | | |
 |---|---|---|---|
 | ![Apple tree](docs/apple.png) | ![Willow](docs/willow.png) | ![Coconut palm](docs/palm.png) | ![Spruce](docs/spruce.png) |
 | ![Berry bush](docs/berry-bush.png) | ![Tulips](docs/tulips.png) | ![Grass patch](docs/grass-patch.png) | ![Fern](docs/fern.png) |
+| ![Moon willow](docs/glow-willow.png) | ![Neon orchid](docs/glow-orchid.png) | ![Lantern-berry bush](docs/glow-bush.png) | ![Glow grass](docs/glow-grass.png) |
 
 ## Running
 
@@ -46,8 +48,11 @@ Drag to orbit, right-drag to pan, scroll to zoom. The panel on the left has:
   optional parts (flowers, fruits, berries, cones, coconuts).
 - **Wood properties** (trees, bushes, conifers, palms): density, flexibility, strength,
   and the bark thickness at the ground and at the top with the gradient between them.
+- **Glow**: for the wood, leaves, flowers and fruits the plant has, a pattern, colour and
+  strength, where along the plant it is strongest, and the pulse. See [Glow](#glow).
 - **Wind**: direction, strength and gusts.
-- **View**: ground, a patch of 25 plants, the wind weights as colours, texture size.
+- **View**: the scene (day, dusk, night, black light), how strongly glow is shown,
+  ground, a patch of 25 plants, the wind weights as colours, texture size.
 - **Export**: writes the current plant to `exports/` with the chosen number of levels of
   detail (and shows any one of them), and saves or loads the plant's parameters as a
   file.
@@ -58,13 +63,13 @@ The panel also shows the plant's triangle count, size and estimated weight.
 
 | Kind | Presets | Optional parts |
 |---|---|---|
-| grass | Meadow grass, Tall dry grass, Lawn tuft, Reeds, Wheat, Wild oats, Pampas grass, Flowering meadow, Clover lawn, Bluebell grass | seed heads (six types), flowers (four types) |
-| flower | Daisy, Tulip, Poppy, Sunflower, Bluebell cluster | stem and ground leaves |
-| bush | Round shrub, Berry bush, Flowering bush, Rose bush, Bare thicket | leaves, flowers, berries |
-| tree | Oak, Birch, Apple tree, Cherry blossom, Maple (autumn), Willow | leaves, flowers, fruits |
+| grass | Meadow grass, Tall dry grass, Lawn tuft, Reeds, Wheat, Wild oats, Pampas grass, Flowering meadow, Clover lawn, Bluebell grass, Glow grass | seed heads (six types), flowers (four types) |
+| flower | Daisy, Tulip, Poppy, Sunflower, Bluebell cluster, Neon orchid | stem and ground leaves |
+| bush | Round shrub, Berry bush, Flowering bush, Rose bush, Bare thicket, Lantern-berry bush | leaves, flowers, berries |
+| tree | Oak, Birch, Apple tree, Cherry blossom, Maple (autumn), Willow, Moon willow | leaves, flowers, fruits |
 | conifer | Spruce, Pine, Cypress | cones |
 | palm | Coconut palm, Date palm, Young palm | coconuts or dates |
-| fern | Forest fern, Bracken | |
+| fern | Forest fern, Bracken, Ember fern | |
 
 ### Seed heads and flowers of grass
 
@@ -114,6 +119,9 @@ One `.glb` holds one plant:
   plants that move; their limbs only stretch more.
 - A base-colour and a normal texture per material, embedded as PNGs. Leaves, petals and
   blossoms use alpha `MASK` with a 0.5 cutoff and are double sided.
+- For a part that glows: the glow colour as `emissiveFactor`, its strength as
+  `KHR_materials_emissive_strength`, the glow map as `emissiveTexture`, and, where the
+  glow changes along the plant, one float per vertex in `_GLOW`. See [Glow](#glow).
 - The plant's height, radius, estimated weight (`mass`: `wood`, `leaves`, `flowers`,
   `fruits`, in kg), wind response and full parameters in the node's `extras.verdant`, so
   a file can be regenerated or re-edited.
@@ -494,10 +502,15 @@ fn spawn_tree(
 ) {
     let plant = generate(&PlantSpec::preset(PlantKind::Tree, 0, 42));
     for part in &plant.parts {
-        let (color, normal) = render::images(&texture::render(&part.material.texture, 512));
+        let spec = &part.material;
+        let (color, normal) = render::images(&texture::render(&spec.texture, 512));
+        // The glow map of a part that glows in a pattern; `None` for the others.
+        let glow = texture::render_glow(&spec.texture, spec.glow.pattern, 512)
+            .map(|map| images.add(render::glow_image(&map, 512, spec.texture.tiles())));
         let material = materials.add(PlantMaterial {
-            base: render::standard_material(&part.material, images.add(color), images.add(normal)),
-            extension: WindExtension::new(plant.wind, plant.height),
+            base: render::standard_material(spec, images.add(color), images.add(normal), glow),
+            extension: WindExtension::new(plant.wind, plant.height)
+                .with_pulse(plant.spec.params.glow().pulse),
         });
         commands.spawn((Mesh3d(meshes.add(render::mesh(&part.mesh))), MeshMaterial3d(material)));
     }
@@ -507,8 +520,65 @@ fn spawn_tree(
 Add `WindPlugin`, copy `assets/shaders/` into the game's assets, and change
 `Res<Wind>` (direction, strength, gusts) at run time. Shadows move with the plants.
 
+For glowing plants give the camera `Hdr` and `Bloom` (the viewer's settings are `bloom`
+in `src/main.rs`); without them the glow is drawn but has no halo. `Res<GlowView>` scales
+all glow at run time.
+
 The generator modules (`plant`, `meshdata`, `texture`, `export`) don't touch the GPU, so
 they also run in build scripts and asset pipelines.
+
+## Glow
+
+Any part of any plant can give off light. Glow is set for four groups of parts: wood and
+stems, leaves (blades, fronds, needles), flowers, and fruits and seeds. A plant without
+glow is built, drawn and exported exactly as before; the test that compares every
+preset with a stored hash (`presets_are_what_they_were`) holds that.
+
+| | | |
+|---|---|---|
+| ![Ember fern by day](docs/glow-fern-day.png) | ![Ember fern at dusk](docs/glow-fern-dusk.png) | ![Ember fern at night](docs/glow-fern-night.png) |
+
+The ember fern in the day, dusk and night scenes.
+
+Each group has:
+
+- **A pattern**, which says where on the surface the light is: the whole surface, the
+  veins or the edges of a leaf or petal, spots, the cracks of bark, or a fade towards
+  the tip of each leaf. The pattern is a grey glow map drawn from the same texture as
+  the colours, so veins of light lie on the veins that are painted.
+- **A colour and a strength.** Strength 1 is about as bright as a white surface in
+  daylight; brighter than that, the bloom of the viewer gives it a halo.
+- **Where it is strongest**: evenly, towards the base of the plant, towards its top, or
+  towards the tips of whatever swings (twigs, blade tips), and over what share of the
+  plant it fades. Bark textures repeat along a trunk, so "the roots glow" cannot come
+  from the texture: it is one value per vertex.
+- **The pulse** (one per plant): breaths per second, how far the light dims, bands
+  travelling up the plant, and how far limbs are out of step. Limbs take their step from
+  the wind phase their vertices already carry, so a twig pulses as one.
+
+Five presets use it: Moon willow, Neon orchid, Lantern-berry bush, Ember fern and Glow
+grass. Glow is the first step of [FANTASY_PLAN.md](FANTASY_PLAN.md), the plan for
+sci-fi and fantasy plants; new shapes come later in it.
+
+The viewer renders in HDR with bloom and has four scenes, because glow cannot be judged
+in daylight and shape cannot be judged at night:
+
+```bash
+cargo run --release -- --kind tree --preset moon --scene night
+```
+
+```bash
+cargo run --release -- --kind flower --preset neon --scene blacklight --glow 1.5
+```
+
+`--scene` is `day`, `dusk`, `night` or `blacklight`; `--glow` scales the glow shown (the
+"glow shown ×" slider) without changing the plant.
+
+In an exported file the glow is standard glTF emission, so Blender or any glTF viewer
+shows it as a steady light with its pattern. Two things need a shader of the engine's
+own, as the wind does: the fade along the plant (multiply the emission by `_GLOW` where
+a primitive has it) and the pulse (its numbers are in `extras.verdant.glow.pulse`;
+`assets/shaders/wind.wesl` has the formula as `glow_now`).
 
 ## Layout
 
@@ -516,12 +586,12 @@ they also run in build scripts and asset pipelines.
 |---|---|
 | `src/plant/` | parameters, presets and the generators for each kind; `light.rs` is the light inside a crown |
 | `src/meshdata.rs` | mesh building blocks: tubes, leaves, cards, ellipsoids; the simplifier and mesh optimizer passes |
-| `src/texture.rs` | procedural bark, leaf, petal, blossom and fruit textures |
+| `src/texture.rs` | procedural bark, leaf, petal, blossom and fruit textures, and their glow maps |
 | `src/export.rs` | the `.glb` writer |
-| `src/wind.rs`, `assets/shaders/` | the wind material and its shaders |
+| `src/wind.rs`, `assets/shaders/` | the wind material and its shaders, which also scale and pulse the glow |
 | `src/render.rs` | conversion to Bevy meshes, images and materials |
 | `src/main.rs` | the viewer and the command line |
-| `tests/generate.rs` | checks every preset: sound meshes, bounds, determinism, glTF round trip, parameter files, levels of detail, the simplifier and optimizer passes, and that no part comes off the plant, in still air or in wind |
+| `tests/generate.rs` | checks every preset: sound meshes, bounds, determinism, glTF round trip, parameter files, levels of detail, the simplifier and optimizer passes, glow, that no part comes off the plant, in still air or in wind, and that every preset is still the plant stored in `tests/presets.snapshot` |
 
 ## Sources
 
@@ -592,6 +662,10 @@ The rules above come from these works:
   its last mesh level is not generated. Limbs keep every joint that a twig, leaf or
   fruit is fixed to, at every level, so wood-heavy plants thin out less than leafy
   ones: the simplifier removes only the joints nothing is fixed to.
+- Glow is light the plant shows, not light it casts: a glowing plant does not light the
+  ground or its neighbours. A part glows in one colour, and the pattern is one of six.
+  The fade along the plant and the pulse are in the viewer's shader and in the exported
+  data, but a plain glTF viewer shows the steady glow only.
 - Textures are stylised and generated per plant, not shared in an atlas.
 - The viewer loads parameter files, not `.glb` files; the parameters in a `.glb`
   (`extras.verdant.spec`) are the same data.

@@ -6,7 +6,7 @@ use std::f32::consts::TAU;
 use bevy::math::{Quat, Vec2, Vec3};
 
 use super::{
-    Builder, FLOWER_KG_PER_M2, FRUIT_KG_PER_M3, GRAVITY, LEAF_KG_PER_M2, MaterialSpec, Taper,
+    Builder, FLOWER_KG_PER_M2, FRUIT_KG_PER_M3, GRAVITY, Glow, LEAF_KG_PER_M2, MaterialSpec, Taper,
     WindResponse, WoodyParams, add_bark, bark_material, detailed, leaf_material,
     light::{Canopy, Foliage},
 };
@@ -795,6 +795,7 @@ impl Grower<'_> {
                         },
                         roughness: 0.6,
                         thin: true,
+                        glow: Glow::default(),
                     })
                     .card(
                         pos,
@@ -869,6 +870,7 @@ impl Grower<'_> {
                             },
                             roughness: 0.35,
                             thin: false,
+                            glow: Glow::default(),
                         })
                         .ellipsoid(
                             hang + jitter,
