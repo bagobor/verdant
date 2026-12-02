@@ -69,6 +69,8 @@ OPTIONS
 
   viewer only
   --wind <f>             wind strength (1)
+  --wind-time <s>        hold the wind at this moment, in seconds, so that screenshots
+                         taken at a row of moments show how a plant moves
   --yaw <deg>            camera angle around the plant (34)
   --pitch <deg>          camera angle above the horizon (11)
   --zoom <f>             1 frames the whole plant; larger is closer
@@ -98,6 +100,7 @@ struct Args {
     detail: f32,
     texture_size: u32,
     wind: f32,
+    wind_time: Option<f32>,
     yaw: f32,
     pitch: f32,
     zoom: f32,
@@ -195,6 +198,7 @@ fn parse_args() -> Result<Args, String> {
         detail: 1.0,
         texture_size: 512,
         wind: 1.0,
+        wind_time: None,
         yaw: 34.0,
         pitch: 11.0,
         zoom: 1.0,
@@ -257,6 +261,7 @@ fn parse_args() -> Result<Args, String> {
             }
             "--flowers" => args.flowers = Some(number(&arg, value(&arg)?)?),
             "--wind" => args.wind = number("--wind", value("--wind")?)?,
+            "--wind-time" => args.wind_time = Some(number("--wind-time", value("--wind-time")?)?),
             "--yaw" => args.yaw = number("--yaw", value("--yaw")?)?,
             "--pitch" => args.pitch = number("--pitch", value("--pitch")?)?,
             "--zoom" => args.zoom = number("--zoom", value("--zoom")?)?,
@@ -550,6 +555,7 @@ fn view(args: Args) {
         .insert_resource(viewer)
         .insert_resource(Wind {
             strength: args.wind,
+            moment: args.wind_time,
             ..default()
         })
         .insert_resource(Orbit {

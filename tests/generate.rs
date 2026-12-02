@@ -5,11 +5,36 @@ use verdant::{
     plant::{Lod, Plant, PlantKind, PlantParams, PlantSpec, Wood, generate, generate_lods},
 };
 
+/// The seeds every preset is tested at: 1, 7 and 23, or the range in `VERDANT_SEEDS`
+/// (`VERDANT_SEEDS=1-200 cargo test --release`) for a longer sweep.
+fn seeds() -> Vec<u32> {
+    match std::env::var("VERDANT_SEEDS") {
+        Ok(range) => {
+            let (a, b) = range.split_once('-').unwrap_or((&range, &range));
+            let parse = |s: &str| {
+                s.trim()
+                    .parse::<u32>()
+                    .unwrap_or_else(|_| panic!("VERDANT_SEEDS: '{range}' is not a range"))
+            };
+            (parse(a)..=parse(b)).collect()
+        }
+        Err(_) => vec![1, 7, 23],
+    }
+}
+
+/// How many levels of detail the level tests build: 4, or `VERDANT_LODS` (up to 6).
+fn lod_count() -> usize {
+    std::env::var("VERDANT_LODS")
+        .ok()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(4)
+}
+
 fn all_plants(detail: f32) -> Vec<(String, Plant)> {
     let mut out = Vec::new();
     for kind in PlantKind::ALL {
         for (i, name) in kind.presets().iter().enumerate() {
-            for seed in [1, 7, 23] {
+            for seed in seeds() {
                 let mut spec = PlantSpec::preset(kind, i, seed);
                 spec.detail = detail;
                 out.push((
@@ -183,24 +208,30 @@ fn glb_parses() {
 
 #[test]
 fn plants_stay_compact() {
+    let mut failures = Vec::new();
     for (name, plant) in all_plants(1.0) {
-        let lowest = plant
-            .parts
-            .iter()
-            .flat_map(|p| &p.mesh.positions)
-            .map(|p| p[1])
-            .fold(f32::MAX, f32::min);
-        assert!(
-            plant.radius < plant.height * 1.5 + 0.5,
-            "{name}: radius {} for height {}",
-            plant.radius,
-            plant.height
-        );
-        assert!(
-            lowest > -0.05 - plant.height * 0.03,
-            "{name}: reaches {lowest} m below the ground"
-        );
+        if plant.radius >= plant.height * 1.5 + 0.5 {
+            failures.push(format!(
+                "{name}: radius {} for height {}",
+                plant.radius, plant.height
+            ));
+        }
+        for part in &plant.parts {
+            let lowest = part
+                .mesh
+                .positions
+                .iter()
+                .map(|p| p[1])
+                .fold(f32::MAX, f32::min);
+            if lowest <= -0.05 - plant.height * 0.03 {
+                failures.push(format!(
+                    "{name}: {} reach {lowest} m below the ground",
+                    part.name
+                ));
+            }
+        }
     }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 // ---------------------------------------------------------------------------------------
@@ -293,8 +324,18 @@ fn wind_offset(
     );
     let h = (weights[0] * height).max(0.0001);
     let over = if plant.wind.limbs { lean } else { offset };
-    let d = over[0].hypot(over[2]).min(h * 0.95);
-    offset[1] -= h - (h * h - d * d).sqrt();
+    let u = over[0].hypot(over[2]) / h;
+    if u > 1e-4 {
+        const STEEPEST: f32 = 0.5;
+        let v = u.min(STEEPEST);
+        let past = u - v;
+        let across = v.sin() * v.sin() + past * (2.0 * v).sin();
+        let up = 0.5 * (2.0 * v).sin() + past * (2.0 * v).cos();
+        let less = 1.0 - across / (u * u);
+        offset[0] -= over[0] * less;
+        offset[2] -= over[2] * less;
+        offset[1] -= h * (1.0 - up / u);
+    }
     offset
 }
 
@@ -368,11 +409,66 @@ fn find(parent: &mut [u32], mut i: u32) -> u32 {
 /// of the plant, with how many triangles of each float.
 fn floating_parts(plant: &Plant, strength: f32, time: f32) -> Vec<(String, usize)> {
     use std::collections::HashMap;
+    let mut floating: HashMap<usize, usize> = HashMap::new();
+    for (part, _) in floating_triangles(plant, strength, time) {
+        *floating.entry(part).or_default() += 1;
+    }
+    let mut out: Vec<(String, usize)> = floating
+        .into_iter()
+        .map(|(part, count)| (plant.parts[part].name.to_string(), count))
+        .collect();
+    out.sort();
+    out
+}
+
+/// Whether `p` lies in wood: whichever way one looks from it, wood is in the way within
+/// `reach`. Two of the fourteen ways may be open, the two along the stem it lies in.
+fn buried(p: V3, wood: &[[V3; 3]], reach: f32) -> bool {
+    let near: Vec<[V3; 3]> = wood
+        .iter()
+        .copied()
+        .filter(|t| {
+            (0..3).all(|k| {
+                let lo = t.iter().map(|c| c[k]).fold(f32::MAX, f32::min);
+                let hi = t.iter().map(|c| c[k]).fold(f32::MIN, f32::max);
+                lo <= p[k] + reach && hi >= p[k] - reach
+            })
+        })
+        .collect();
+    let mut open = 0;
+    for x in -1..=1i32 {
+        for y in -1..=1i32 {
+            for z in -1..=1i32 {
+                // Along the axes and the diagonals of a cube.
+                let length = x * x + y * y + z * z;
+                if length == 1 || length == 3 {
+                    let way = mul(
+                        [x as f32, y as f32, z as f32],
+                        reach / (length as f32).sqrt(),
+                    );
+                    if !near.iter().any(|&t| segment_hits(p, add(p, way), t)) {
+                        open += 1;
+                    }
+                }
+            }
+        }
+    }
+    open <= 2
+}
+
+/// The triangles that aren't joined to the ground through the rest of the plant: the
+/// index of the part and of the triangle in it. A piece that lies wholly in the wood of
+/// the plant doesn't count: it can't be seen. A twig starts on the axis of its stem, and
+/// a coarse level of detail can leave a short one sealed in there.
+fn floating_triangles(plant: &Plant, strength: f32, time: f32) -> Vec<(usize, usize)> {
+    use std::collections::HashMap;
     let tolerance = 0.0005 + plant.height * 0.0005;
     let mut triangles: Vec<[V3; 3]> = Vec::new();
     let mut owner: Vec<usize> = Vec::new();
+    let mut within: Vec<usize> = Vec::new();
     for (index, part) in plant.parts.iter().enumerate() {
         let m = &part.mesh;
+        let first = within.len();
         let moved: Vec<V3> = (0..m.positions.len())
             .map(|i| {
                 add(
@@ -396,6 +492,7 @@ fn floating_parts(plant: &Plant, strength: f32, time: f32) -> Vec<(String, usize
                 moved[t[2] as usize],
             ]);
             owner.push(index);
+            within.push(within.len() - first);
         }
     }
     let n = triangles.len() as u32;
@@ -454,18 +551,120 @@ fn floating_parts(plant: &Plant, strength: f32, time: f32) -> Vec<(String, usize
     }
 
     let ground = find(&mut parent, n);
-    let mut floating: HashMap<usize, usize> = HashMap::new();
-    for i in 0..n {
-        if find(&mut parent, i) != ground {
-            *floating.entry(owner[i as usize]).or_default() += 1;
+    let roots: Vec<u32> = (0..n).map(|i| find(&mut parent, i)).collect();
+    let wood: Vec<[V3; 3]> = (0..n as usize)
+        .filter(|&i| roots[i] == ground && matches!(plant.parts[owner[i]].name, "bark" | "stems"))
+        .map(|i| triangles[i])
+        .collect();
+    let reach = plant.height * 0.1;
+    let mut seen: HashMap<u32, bool> = HashMap::new();
+    for i in (0..n as usize).filter(|&i| roots[i] != ground) {
+        let piece = seen.entry(roots[i]).or_insert(false);
+        *piece = *piece || !triangles[i].iter().all(|&p| buried(p, &wood, reach));
+    }
+    (0..n)
+        .filter(|&i| roots[i as usize] != ground && seen[&roots[i as usize]])
+        .map(|i| (owner[i as usize], within[i as usize]))
+        .collect()
+}
+
+/// Prints where the floating triangles of one plant are. Not run by default:
+/// `PROBE="grass 9 36 0.4 0 2.5 4.3" cargo test --release -- --ignored probe --nocapture`
+/// (kind, preset, seed, detail, level of `VERDANT_LODS`, wind strength, time).
+#[test]
+#[ignore]
+fn probe() {
+    use std::collections::HashSet;
+    let probe = std::env::var("PROBE").expect("PROBE");
+    let f: Vec<&str> = probe.split_whitespace().collect();
+    let kind = PlantKind::ALL
+        .into_iter()
+        .find(|k| k.label().to_lowercase() == f[0])
+        .expect("kind");
+    let mut spec = PlantSpec::preset(kind, f[1].parse().unwrap(), f[2].parse().unwrap());
+    spec.detail = f[3].parse().unwrap();
+    let level: usize = f[4].parse().unwrap();
+    let plant = generate_lods(&spec, lod_count()).swap_remove(level).1;
+    let (strength, time): (f32, f32) = (f[5].parse().unwrap(), f[6].parse().unwrap());
+    println!("height {} radius {}", plant.height, plant.radius);
+    let floating = floating_triangles(&plant, strength, time);
+    let show = |part: usize, i: usize, what: &str| {
+        let m = &plant.parts[part].mesh;
+        let moved = add(
+            m.positions[i],
+            wind_offset(
+                &plant,
+                m.positions[i],
+                m.normals[i],
+                m.wind[i],
+                m.limb[i],
+                strength,
+                time,
+            ),
+        );
+        println!(
+            "{} {what} v{i}: at {:?} moved {:?} wind {:?}",
+            plant.parts[part].name, m.positions[i], moved, m.wind[i]
+        );
+    };
+    let mut loose: HashSet<(usize, usize)> = HashSet::new();
+    for &(part, triangle) in &floating {
+        for &i in &plant.parts[part].mesh.indices[triangle * 3..triangle * 3 + 3] {
+            if loose.insert((part, i as usize)) {
+                show(part, i as usize, "loose");
+            }
         }
     }
-    let mut out: Vec<(String, usize)> = floating
+    // What the loose piece should have been joined to: the vertices still on the plant
+    // around its foot, the loose vertex that sways least.
+    let Some(&(part, foot)) = loose.iter().min_by(|a, b| {
+        let sway = |&(part, i): &(usize, usize)| plant.parts[part].mesh.wind[i][1];
+        sway(a).total_cmp(&sway(b)).then(a.cmp(b))
+    }) else {
+        return;
+    };
+    show(part, foot, "foot");
+    let at = plant.parts[part].mesh.positions[foot];
+    let near = plant.height * 0.06;
+    for (index, other) in plant.parts.iter().enumerate() {
+        let mut seen = HashSet::new();
+        for &i in &other.mesh.indices {
+            let i = i as usize;
+            let p = other.mesh.positions[i];
+            let apart = (0..3).map(|k| (p[k] - at[k]).powi(2)).sum::<f32>().sqrt();
+            if apart < near && !loose.contains(&(index, i)) && seen.insert(i) {
+                show(index, i, "near");
+            }
+        }
+    }
+}
+
+/// The check behind `nothing_floats` has to see a piece that has come off: here the
+/// leaves of a tree, moved to one side of it.
+#[test]
+fn loose_pieces_are_found() {
+    let kind = PlantKind::ALL
         .into_iter()
-        .map(|(part, count)| (plant.parts[part].name.to_string(), count))
-        .collect();
-    out.sort();
-    out
+        .find(|k| k.label().to_lowercase() == "tree")
+        .expect("kind");
+    let mut plant = generate_lods(&PlantSpec::preset(kind, 0, 1), 1)
+        .swap_remove(0)
+        .1;
+    assert_eq!(floating_parts(&plant, 0.0, 0.0), vec![]);
+    let aside = plant.radius * 4.0;
+    let leaves = plant
+        .parts
+        .iter_mut()
+        .find(|part| part.name == "leaves")
+        .expect("leaves");
+    for position in &mut leaves.mesh.positions {
+        position[0] += aside;
+    }
+    let count = leaves.mesh.indices.len() / 3;
+    assert_eq!(
+        floating_parts(&plant, 0.0, 0.0),
+        vec![("leaves".to_string(), count)]
+    );
 }
 
 #[test]
@@ -783,50 +982,61 @@ fn levels_of_detail_are_the_same_plant_with_less() {
     assert_eq!(Lod::levels(99).len(), 6);
 
     let mut failures = Vec::new();
+    let count = lod_count().clamp(2, 6);
     for (name, full) in all_plants(1.0) {
-        let lods = generate_lods(&full.spec, 4);
+        let lods = generate_lods(&full.spec, count);
+        assert_eq!(lods.len(), count, "{name}");
         assert_eq!(lods[0].1.triangle_count(), full.triangle_count(), "{name}");
         let counts: Vec<usize> = lods.iter().map(|(_, p)| p.triangle_count()).collect();
-        assert!(
-            counts.windows(2).all(|w| w[1] < w[0]),
-            "{name}: every level has to be lighter than the one before: {counts:?}"
-        );
+        // Up to four levels each is lighter than the one before. With five or six a small
+        // plant runs out of parts to leave out (a tulip is down to its stem, a leaf and
+        // its petals), so the last levels may come out the same, never heavier.
+        let lighter = counts
+            .windows(2)
+            .enumerate()
+            .all(|(i, w)| w[1] < w[0] || (i >= 3 && w[1] == w[0]));
+        if !lighter {
+            failures.push(format!(
+                "{name}: every level has to be lighter than the one before: {counts:?}"
+            ));
+        }
         // Crowns of twigs and leaves thin out a lot; a single flower has little to lose.
         let share = match full.spec.kind() {
             PlantKind::Tree | PlantKind::Bush | PlantKind::Conifer => 0.5,
             _ => 0.75,
         };
-        assert!(
-            counts[3] as f32 <= counts[0] as f32 * share,
-            "{name}: the last level saves too little: {counts:?}"
-        );
+        if counts[count - 1] as f32 > counts[0] as f32 * share {
+            failures.push(format!(
+                "{name}: the last level saves too little: {counts:?}"
+            ));
+        }
         for (index, (lod, plant)) in lods.iter().enumerate().skip(1) {
-            assert!(same(plant, &full.at_lod(lod)), "{name}");
+            if !same(plant, &full.at_lod(lod)) {
+                failures.push(format!("{name}, level {index}: not what at_lod gives"));
+            }
             // Same size, weight and wind, so levels swap unnoticed.
-            assert_eq!(
-                (plant.height, plant.radius, plant.mass),
-                (full.height, full.radius, full.mass),
-                "{name}, level {index}"
-            );
+            if (plant.height, plant.radius, plant.mass) != (full.height, full.radius, full.mass) {
+                failures.push(format!("{name}, level {index}: size or weight differs"));
+            }
             // The wood is the same wood: nothing of a level reaches far outside the
             // full plant.
             for part in &plant.parts {
                 let (_, hi) = part.mesh.bounds().unwrap();
-                assert!(
-                    hi.y <= full.height * 1.25 + 0.05,
-                    "{name}, level {index}: {} reaches {} m on a {} m plant",
-                    part.name,
-                    hi.y,
-                    full.height
-                );
-                assert!(
-                    part.mesh
-                        .wind
-                        .iter()
-                        .flatten()
-                        .all(|w| (0.0..=1.0).contains(w)),
-                    "{name}, level {index}: wind weights out of range"
-                );
+                if hi.y > full.height * 1.25 + 0.05 {
+                    failures.push(format!(
+                        "{name}, level {index}: {} reaches {} m on a {} m plant",
+                        part.name, hi.y, full.height
+                    ));
+                }
+                if !part
+                    .mesh
+                    .wind
+                    .iter()
+                    .flatten()
+                    .all(|w| (0.0..=1.0).contains(w))
+                {
+                    failures.push(format!("{name}, level {index}: wind weights out of range"));
+                }
             }
             for (strength, time) in [(0.0, 0.0), (2.5, 1.7), (2.5, 4.3)] {
                 let floating = floating_parts(plant, strength, time);
@@ -840,7 +1050,7 @@ fn levels_of_detail_are_the_same_plant_with_less() {
     }
     assert!(
         failures.is_empty(),
-        "parts not joined to the plant:\n{}",
+        "levels of detail:\n{}",
         failures.join("\n")
     );
 }
@@ -965,7 +1175,7 @@ fn every_level_is_optimized_for_the_graphics_card() {
     for kind in PlantKind::ALL {
         for preset in 0..kind.presets().len() {
             let spec = PlantSpec::preset(kind, preset, 5);
-            for (level, (_, plant)) in generate_lods(&spec, 4).iter().enumerate() {
+            for (level, (_, plant)) in generate_lods(&spec, lod_count()).iter().enumerate() {
                 for part in &plant.parts {
                     let name = format!("{} {preset} LOD{level} {}", kind.label(), part.name);
                     let mesh = &part.mesh;

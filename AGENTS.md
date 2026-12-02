@@ -15,10 +15,22 @@ Run everything from the repository root; shaders load from `assets/`.
 | List kinds and presets | `cargo run --release -- list` |
 | Tests | `cargo test --release` (about a minute; a debug run takes four) |
 | One test | `cargo test --release -- nothing_floats` |
+| More seeds, more levels | `VERDANT_SEEDS=1-100 VERDANT_LODS=6 cargo test --release` (see below) |
+| Look at one failing plant | `PROBE="conifer 2 10 1.0 3 2.5 1.7" cargo test --release -- --ignored probe --nocapture` |
 | Format | `cargo fmt` |
 
 - Running `target/release/verdant` directly shows no plants unless
   `BEVY_ASSET_ROOT` is the repository root. `cargo run` sets it.
+- The tests build every preset at seeds 1, 7 and 23 with four levels of detail.
+  `VERDANT_SEEDS=a-b` and `VERDANT_LODS=n` (up to 6) widen that. A hundred seeds at six
+  levels take about an hour on one core, so split the range into chunks and run them
+  side by side. The quiet runner (`-q`) prints what failed only when the run ends.
+- `probe` takes kind, preset, seed, detail, level (of `VERDANT_LODS`), wind strength and
+  time. It prints every vertex that came loose and the vertices still on the plant
+  near the first of them, which usually shows what the loose part should be touching.
+- `cargo run` started from a script (`/usr/bin/python3`) and from the shell have
+  different environments, and each rebuilds the viewer after the other (two minutes).
+  In scripts run `BEVY_ASSET_ROOT=$PWD target/release/verdant` instead.
 - There is no CI. Run `cargo fmt` and `cargo test --release` before a commit.
 - `cargo clippy` reports two warnings in `src/export.rs` and `src/meshdata.rs` that
   predate the current work.
@@ -33,6 +45,9 @@ opened from an agent session is often never shown by macOS.
 - The control panel is not in screenshots, so a new control in `src/main.rs` cannot be
   checked this way.
 - Useful flags: `--no-ui --wind 0 --zoom 2.2 --look 0.6 --yaw --pitch --lod <n>`.
+- `--wind-time <s>` holds the wind at one moment. Screenshots at a row of moments (0.1 s
+  apart, `--frames 40` each) make a film strip of the motion; the difference of two of
+  them shows what moved.
 - To compare wood settings without the panel: `--density --flexibility --strength
   --bark --bark-top --bark-gradient`.
 - To render a parameter the command line has no flag for: `export --save-params`, edit
@@ -75,6 +90,15 @@ default camera unless flags say otherwise.
      from, never between two joints. Wind bends a tube joint by joint.
    - Whatever is attached shares the wind phase of what it is attached to. A branch gets
      its own phase only where it leaves a part that does not sway.
+   - A branch is drawn no thicker at its foot than the wood it leaves (`Branch.collar`
+     in `woody.rs`). One that left the narrowing last stretch of its parent was a
+     sleeve around the parent's tip and touched nothing.
+   - A piece that lies wholly inside the plant's wood does not count as floating
+     (`buried` in the tests): a twig starts on the axis of its stem, and a coarse level
+     can leave a short one sealed in there, where nobody sees it. Building such a twig
+     only when it shows was tried and dropped: at full detail it does come out of the
+     stem, and only the simplified meshes stop crossing. `loose_pieces_are_found` checks
+     that the exception does not hide a piece that really came off.
 2. **Same seed, same plant.** Generation is deterministic (`same_seed_same_plant`).
 3. **Every level of detail is the same plant.** Lower levels leave parts out; they never
    move a branch. See the next section for how that is kept.
@@ -145,7 +169,10 @@ is a parameter:
   load pulls.
 - The wood's strength is only a lower limit and rarely decides anything.
 
-Conifers (`conifer.rs`) use the same `Taper` with one fork per ring of branches.
+Conifers (`conifer.rs`) use the same `Taper` with one fork per ring of branches. A
+conifer branch swings in proportion to its length (`FULL_SWAY_LENGTH`): with one swing
+in metres for every branch, the short upswept branches of a cypress were thrown through
+the trunk, which counts as floating once the trunk of a low level encloses them.
 
 Palms (`frond.rs`) plan the crown before the trunk, because the trunk bends under it:
 fronds and coconuts are drawn into `Frond` and `Nut` lists first, in the order the
@@ -198,6 +225,12 @@ simplifier, and on wood-heavy plants it is modest (about 5% over levels 1 to 3).
   for plants with `WindResponse::limbs` it uses the lean alone. Grass and flowers need
   the whole offset there (seed heads came off without it), hence the per-plant switch
   (`wind.shape.x`).
+- That lowering is an arc that keeps the stem's length: the offset over the height is
+  the angle, up to `STEEPEST` (0.5, a stem leaning about 57° from upright), and the stem
+  runs straight on from there. The first version lowered by offset²/2h without a limit:
+  grass in wind 2.5 was pressed flat, drawn out to several times its length and pushed
+  under the ground on some seeds. Any new formula must hold for an offset larger than
+  the height.
 - Limbs turn through the limb matrix (`meshdata::Limb`, attributes `_LIMB_DIAGONAL`
   and `_LIMB_ACROSS`, shader locations 10 and 11 added in `WindExtension::specialize`).
   The sway is `w·o − L·o`, linear in `w` and `L`, so a child that starts between two
@@ -228,7 +261,9 @@ simplifier, and on wood-heavy plants it is modest (about 5% over levels 1 to 3).
   metres; `FURTHEST` caps a swing at a quarter of the branch's length. Trees with stout
   trunks now lean by millimetres, far less than the old hand-set values. Every preset
   comes out at `rate` 1.0; only a whip (a sixth of the radius, 1.5 × the height,
-  flexibility 10) is slower. The animation has only been checked on stills.
+  flexibility 10) is slower. The motion was checked on film strips (`--wind-time`, 16
+  frames 0.1 s apart) of the meadow, willow, cypress, tulip and spruce, never in the
+  live viewer.
 - **Light is the plant's own shade.** No neighbours, no avoidance between branches, and
   `DENSEST` caps the crown at a leaf area index of 5 because bushes otherwise came out
   with a median light of 0.01 and shed nearly everything. Conifers and palms have no
@@ -236,8 +271,14 @@ simplifier, and on wood-heavy plants it is modest (about 5% over levels 1 to 3).
 - **Posture is one stress.** `Wood::reaction` is subtracted from the bending moment
   once; there is no growth over years. 2 MPa removes nearly all sag from conifer
   branches, so their sag test sets it to 0.
-- **Never checked:** the viewer panel by clicking, seeds other than 1, 7 and 23, six
-  levels of detail, and `MSFT_lod` import in an engine.
+- **Five and six levels add little to small plants.** A flower runs out of parts to
+  leave out: the last two of six levels of every flower preset are the same mesh. The
+  levels test allows equal counts from the fourth pair on, never a heavier level. The
+  last two switch distances are also close together (1.28% and 1% of the screen height).
+- **Checked once, not by the default tests:** seeds 1 to 100 at six levels (2026-12-01,
+  all tests pass), and a six-level file in Blender 5.2 and Babylon.js 9 (see the
+  README). No game engine was tried.
+- **Never checked:** the viewer panel by clicking.
 
 ## Commits
 

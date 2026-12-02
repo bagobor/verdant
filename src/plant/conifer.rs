@@ -19,6 +19,11 @@ use crate::{
 const LEADER_SHARE: f32 = 0.01;
 /// The share of a branch's cross-section that is left at its tip.
 const TWIG_TIP_SHARE: f32 = 0.03;
+/// A branch this long, as a share of the tree's height, swings by the tree's whole sway
+/// at its tip. A shorter one swings by less in proportion, so that all turn through the
+/// same angle: the short branches near the top, or those of a cypress, would otherwise
+/// be thrown about by several times their length and through the trunk.
+const FULL_SWAY_LENGTH: f32 = 0.26;
 
 pub(crate) fn build(
     p: &ConiferParams,
@@ -106,6 +111,7 @@ pub(crate) fn build(
             // joint by joint, and anything fixed between two joints would come off it.
             let steps = detailed(4.0, detail, 2).max(pairs);
             let step = length / steps as f32;
+            let swing = 0.55 * (length / (p.height * FULL_SWAY_LENGTH).max(1e-3)).min(1.0);
 
             // What the branch carries: its sprigs of needles, its cones (as many as it
             // has on average) and its own wood.
@@ -144,7 +150,7 @@ pub(crate) fn build(
                 path.push(TubePoint {
                     pos,
                     radius: radius * twig.radius(s),
-                    sway: 0.55 * s,
+                    sway: swing * s,
                     limb: Limb::ZERO,
                 });
                 dirs.push(dir);

@@ -170,6 +170,9 @@ struct Branch {
     v_start: f32,
     /// The branch this one grows from.
     parent: Option<usize>,
+    /// How thick that branch is where this one leaves it, bark included; a stem grows
+    /// from nothing and has no such limit.
+    collar: f32,
     /// The length it would have if no branch answered to light. Which branches there
     /// are is decided by it, so that every pass grows the same ones.
     nominal: f32,
@@ -316,6 +319,7 @@ fn pass(
             phase: r.f32(),
             v_start: 0.0,
             parent: None,
+            collar: f32::INFINITY,
             nominal: length,
         };
         grower.grow(&branch, &mut r);
@@ -518,6 +522,11 @@ impl Grower<'_> {
                 (a.pos + c.pos) * 0.5,
             );
         }
+        // A branch is drawn no thicker at its foot than the wood it leaves. One that
+        // leaves the last stretch of its parent, which narrows to the tip, would
+        // otherwise be a sleeve around that tip without touching it. Only the mesh:
+        // the weight above is that of the whole branch.
+        path[0].radius = path[0].radius.min(b.collar);
         self.out
             .part("bark", || bark_material(p.bark, p.bark_color, self.seed))
             .tube_rough(
@@ -610,6 +619,12 @@ impl Grower<'_> {
             }
             let length = b.length * grown;
             let child_index = self.loads.len();
+            // How thick this branch is where the child leaves it, bark included.
+            let collar = {
+                let f = (t * segments as f32).min(segments as f32 - 0.001);
+                let i = f as usize;
+                path[i].radius + (path[i + 1].radius - path[i].radius) * (f - i as f32)
+            };
             let fate = self
                 .known
                 .fates
@@ -641,6 +656,7 @@ impl Grower<'_> {
                 phase: if b.level > 0 { b.phase } else { cr.f32() },
                 v_start: cr.f32(),
                 parent: Some(index),
+                collar,
                 nominal,
             };
             // A lower level of detail leaves out some twigs with all they carry.

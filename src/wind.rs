@@ -91,6 +91,9 @@ pub struct Wind {
     pub gust_scale: f32,
     /// How fast gusts travel.
     pub gust_speed: f32,
+    /// The moment the wind is shown at, in seconds: plants stand still as they are
+    /// then. `None` lets the wind run with the clock.
+    pub moment: Option<f32>,
 }
 
 impl Default for Wind {
@@ -101,6 +104,7 @@ impl Default for Wind {
             gust: 0.6,
             gust_scale: 0.35,
             gust_speed: 1.6,
+            moment: None,
         }
     }
 }
@@ -121,7 +125,7 @@ fn update_wind(time: Res<Time>, wind: Res<Wind>, mut materials: ResMut<Assets<Pl
         wind.direction.cos(),
         wind.direction.sin(),
         wind.strength.max(0.0),
-        time.elapsed_secs(),
+        wind.moment.unwrap_or_else(|| time.elapsed_secs()),
     );
     let gust = Vec3::new(wind.gust, wind.gust_scale, wind.gust_speed);
     for (_, material) in materials.iter_mut() {

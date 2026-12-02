@@ -159,6 +159,16 @@ extension, with `MSFT_screencoverage` in its `extras`, and `extras.verdant.lods`
 each level's node, triangle count and `screen_height`. For engines that don't read the
 extension, `--lod-files` writes a file per level instead: `name.glb`, `name_lod1.glb`, ...
 
+How two programs read a six-level file:
+
+- Babylon.js 9 reads the extension and loads the levels one after another, lowest
+  first, ending on the full plant (or on a lower level when
+  `MSFT_lod.maxLODsToLoad` says so). It does not switch by distance; the coverage
+  values arrive in the node's metadata for the application to use.
+- Blender 5.2 ignores the extension. It shows `name_LOD0` and puts the other levels in
+  a collection named "Orphan Nodes" that is not part of the scene. The wind and limb
+  attributes and the `extras` survive the import.
+
 ```bash
 cargo run --release -- export --kind tree --preset oak --lods 4 --lod-files
 ```
@@ -446,8 +456,10 @@ not between two joints.
 [`assets/shaders/wind.wesl`](assets/shaders/wind.wesl) turns these into a world-space
 offset: the plant leans with the wind, branches swing, leaves tremble, and gusts travel
 over the ground so neighbouring plants bow one after another. A stem that leans also
-gets lower, so that it turns and does not stretch; for plants with `limbs` only the lean
-of the whole plant counts for that, not the swing of a branch.
+gets lower, so that it turns and does not stretch: it bends in an arc that keeps its
+length, to about 57° from upright at most, so that a storm lays grass over without
+pressing it into the ground. For plants with `limbs` only the lean of the whole plant
+counts for that, not the swing of a branch.
 
 Branches turn about their feet. Each vertex also carries a limb matrix: the sum of
 a·aᵀ·Δw over every stretch of limb between it and the ground, where `a` is the stretch's

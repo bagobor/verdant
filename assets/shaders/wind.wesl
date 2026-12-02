@@ -32,6 +32,8 @@ struct WindUniform {
 const TAU: f32 = 6.2831853;
 // How much further than in wind of strength 1 the limbs of a plant swing at most.
 const SWAY_ROOM: f32 = 0.6;
+// Half the steepest a stem leans from upright in any wind, in radians.
+const STEEPEST: f32 = 0.5;
 
 // The limb matrix of a vertex in world space, from its two attributes in the plant's own.
 fn limb_to_world(
@@ -109,12 +111,25 @@ fn wind_offset(
     offset += normal * (flutter * sin(time * 11.0 + phase * 3.0 + jitter));
     offset += dir * (flutter * 0.5 * sin(time * 8.3 + phase * 5.0 + jitter * 0.7));
 
-    // A stem that leans over gets lower, not longer. On a plant with limbs only the
-    // lean of the whole plant counts: a branch that swings turns about the limb it
-    // grows from, not about the ground.
+    // A stem that leans over gets lower, not longer: it bends in an arc that keeps its
+    // length, steeper with height up to 2 STEEPEST from upright, and runs straight on
+    // from there. However hard the wind blows, the plant is neither drawn out nor
+    // pressed into the ground. On a plant with limbs only the lean of the whole plant
+    // counts: a branch that swings turns about the limb it grows from, not about the
+    // ground.
     let h = max(weights.x * height, 0.0001);
     let over = select(offset.xz, lean, wind.shape.x > 0.5);
-    let d = min(length(over), h * 0.95);
-    offset.y -= h - sqrt(h * h - d * d);
+    let u = length(over) / h;
+    if u > 1e-4 {
+        let v = min(u, STEEPEST);
+        let past = u - v;
+        // How far across and how high the vertex ends up, as shares of h, times u.
+        let across = sin(v) * sin(v) + past * sin(2.0 * v);
+        let up = 0.5 * sin(2.0 * v) + past * cos(2.0 * v);
+        let less = 1.0 - across / (u * u);
+        offset.x -= over.x * less;
+        offset.z -= over.y * less;
+        offset.y -= h * (1.0 - up / u);
+    }
     return offset;
 }

@@ -46,6 +46,8 @@ pub(crate) fn build(
             segments: detailed(3.0, detail, 2),
             wind: Wind::new(0.0, 0.5, r.f32()),
             sway_gain: 0.25,
+            // A leaf that droops lies on the ground and does not go into it.
+            floor: Some(0.004),
             ..Leaf::default()
         });
     }
@@ -127,6 +129,7 @@ pub(crate) fn build(
                 segments: detailed(3.0, detail, 2),
                 wind: Wind::new(sway, 0.6, phase),
                 sway_gain: 0.1,
+                floor: Some(0.004),
                 ..Leaf::default()
             });
         }
