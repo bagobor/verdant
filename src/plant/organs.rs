@@ -235,7 +235,8 @@ impl Default for Thorns {
             density: 0.0,
             length: 0.08,
             width: 0.014,
-            levels: 8,
+            // Every order a tree of the panel can have: its branching ends at 4.
+            levels: 4,
             color: [0.3, 0.2, 0.16],
         }
     }

@@ -1980,7 +1980,7 @@ fn organ_shape_controls(e: &mut Editor, tip: &mut TipOrgan) {
             e.color("centre", &mut tip.centre);
         }
         _ => {
-            e.f("width", &mut tip.width, 0.1..=1.5);
+            e.f("width", &mut tip.width, 0.1..=2.5);
             e.u("ribs", &mut tip.ribs, 0..=14);
             e.f("rib depth", &mut tip.rib_depth, 0.0..=0.6);
             e.f("bend", &mut tip.bend, 0.0..=1.0);
@@ -2758,6 +2758,69 @@ mod tests {
         assert!(labelled * 5 > values * 4, "{labelled} of {values}");
         // Going through the panel left no probe behind to silence the real one.
         assert!(PROBE.with_borrow(Option::is_none));
+    }
+
+    /// The numbers of a spec that lie beyond the ends of their sliders, as
+    /// `path: value is not in min..max`.
+    fn beyond_sliders(spec: &PlantSpec) -> Vec<String> {
+        let (mut fields, _) = verdant::describe::fields(spec);
+        let _ = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
+            label_fields(ui, spec, &mut fields);
+        });
+        let number = |v: &Option<serde_json::Value>| v.as_ref().and_then(|v| v.as_f64());
+        fields
+            .iter()
+            .filter_map(|f| {
+                let (value, min, max) = (number(&f.value)?, number(&f.min)?, number(&f.max)?);
+                (value < min || value > max)
+                    .then(|| format!("{}: {value} is not in {min}..{max}", f.path))
+            })
+            .collect()
+    }
+
+    /// A preset is a plant somebody looked at, so every number of it is one its slider
+    /// can be set to: `describe` says that values beyond a slider are untried, and the
+    /// thorns' default of 8 branch levels stood beside a slider that ended at 4. The
+    /// same holds for what the recipe panel makes: a rule, and each thing a rule grows.
+    #[test]
+    fn presets_stay_within_their_sliders() {
+        let mut beyond = Vec::new();
+        for kind in PlantKind::ALL {
+            for (index, name) in kind.presets().iter().enumerate() {
+                let spec = PlantSpec::preset(kind, index, 1);
+                beyond.extend(
+                    beyond_sliders(&spec)
+                        .into_iter()
+                        .map(|b| format!("{name}: {b}")),
+                );
+            }
+        }
+        let made: [(&str, Grows); 3] = [
+            ("leaf", Grows::Leaf(LeafRule::default())),
+            ("organ", Grows::Organ(TipOrgan::default())),
+            ("axis", Grows::Axis(0)),
+        ];
+        for (name, grows) in made {
+            let mut spec = PlantSpec::preset(PlantKind::Recipe, 0, 1);
+            let PlantParams::Recipe(recipe) = &mut spec.params else {
+                unreachable!("a recipe was asked for");
+            };
+            recipe.rules = vec![AxisRule::default()];
+            recipe.rules[0].grows = vec![Attach {
+                grows,
+                ..Attach::default()
+            }];
+            beyond.extend(
+                beyond_sliders(&spec)
+                    .into_iter()
+                    .map(|b| format!("a new rule that grows a {name}: {b}")),
+            );
+        }
+        assert!(
+            beyond.is_empty(),
+            "beyond their sliders:\n{}",
+            beyond.join("\n")
+        );
     }
 
     #[test]
