@@ -13,9 +13,11 @@
 //! or wood runs through it, and takes the average colour of what lies in it, gradient
 //! and all. Only the faces between a filled cell and an empty one are built.
 //!
-//! The cubes share their corners, and every corner takes the wind of the nearest joint
-//! of a cluster's branch, so the grid bends as one piece and stays on the wood: a group
-//! of cells is only kept when wood runs through one of them.
+//! Every cell sways with the branch of the nearest joint. The cells of one wind phase
+//! share their corners, each corner taking the wind of the nearest joint of that phase,
+//! so they bend as one piece and stay on the wood; stems of other phases (the stems of
+//! a bush) are shells of their own that may pass through one another, as their leaves
+//! do. A group of cells is only kept when wood runs through one of them.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -30,7 +32,7 @@ use super::{
     cards::{self, linear, linear3, sample, srgb},
 };
 use crate::{
-    meshdata::{MeshData, Wind},
+    meshdata::{MeshData, TubePoint, Wind},
     texture::{self, Rgb, TextureData},
 };
 
@@ -273,8 +275,10 @@ fn voxelize(
 
     // Sample every triangle of every cluster into the grid, a few points a cell.
     let mut grid: HashMap<IVec3, Fill> = HashMap::new();
-    let mut joints: Vec<(Vec3, Wind)> = Vec::new();
-    let mut roots: HashSet<IVec3> = HashSet::new();
+    // The stretches of the clusters' branches, from joint to joint, with their wind.
+    let mut joints: Vec<(Vec3, Vec3, Wind, Wind)> = Vec::new();
+    // The cells a cluster's branch runs through, with the phase it sways in.
+    let mut roots: HashMap<IVec3, u32> = HashMap::new();
     for cluster in &recording.clusters {
         if cluster.ranges.is_empty() {
             continue;
@@ -284,14 +288,19 @@ fn voxelize(
             let (a, b) = (pair[0].pos, pair[1].pos);
             let steps = ((b - a).length() / (0.4 * cell)).ceil().max(1.0) as usize;
             for k in 0..=steps {
-                roots.insert(cell_of(a.lerp(b, k as f32 / steps as f32)));
+                roots
+                    .entry(cell_of(a.lerp(b, k as f32 / steps as f32)))
+                    .or_insert(cluster.phase.to_bits());
             }
         }
-        for joint in &cluster.joints {
-            joints.push((
-                joint.pos,
-                Wind::new(joint.sway, 0.0, cluster.phase).with_limb(joint.limb),
-            ));
+        let wind = |j: &TubePoint| Wind::new(j.sway, 0.0, cluster.phase).with_limb(j.limb);
+        match cluster.joints.as_slice() {
+            [only] => joints.push((only.pos, only.pos, wind(only), wind(only))),
+            many => {
+                for pair in many.windows(2) {
+                    joints.push((pair[0].pos, pair[1].pos, wind(&pair[0]), wind(&pair[1])));
+                }
+            }
         }
         for &(part, start, end) in &cluster.ranges {
             let mesh = &parts[part].mesh;
@@ -408,7 +417,7 @@ fn voxelize(
                 }
             }
         }
-        if group.iter().any(|c| roots.contains(c)) {
+        if group.iter().any(|c| roots.contains_key(c)) {
             kept.extend(group);
         } else {
             loose.push(group);
@@ -428,7 +437,7 @@ fn voxelize(
                 if from.contains_key(&n) {
                     continue;
                 }
-                let on_wood = roots.contains(&n) || kept.contains(&n);
+                let on_wood = roots.contains_key(&n) || kept.contains(&n);
                 if !on_wood && !grid.get(&n).is_some_and(|f| f.wood) {
                     continue;
                 }
@@ -514,14 +523,60 @@ fn voxelize(
         id: hasher.finish(),
     }));
 
-    // The faces between a kept cell and an empty one.
+    // Every cell sways with the nearest joint's branch. Stems that swing apart (the
+    // stems of a bush each have a phase of their own) would draw out the cubes between
+    // them, so each phase is a shell of its own: cells share corners only within one,
+    // and a face is built where a cell meets another phase as well as where it meets
+    // the air.
+    // The wind of the nearest point on a branch (of `phase`): the bark between two
+    // joints moves as a blend of them, and so does a corner beside it.
+    let nearest = |pos: Vec3, phase: Option<u32>| {
+        joints
+            .iter()
+            .filter(|j| phase.is_none_or(|p| j.2.phase.to_bits() == p))
+            .map(|&(a, b, wa, wb)| {
+                let ab = b - a;
+                let k = ((pos - a).dot(ab) / ab.length_squared().max(1e-12)).clamp(0.0, 1.0);
+                let wind = Wind::new(wa.sway + (wb.sway - wa.sway) * k, 0.0, wa.phase)
+                    .with_limb(wa.limb.lerp(wb.limb, k));
+                ((a + ab * k).distance_squared(pos), wind)
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|j| j.1)
+    };
+    // A phase spreads from the cells its branch runs through to the cells nearest
+    // them, so every shell holds on to wood of its own.
+    let mut phase_of: HashMap<IVec3, u32> = HashMap::new();
+    let mut queue: std::collections::VecDeque<IVec3> = std::collections::VecDeque::new();
+    for &c in &cells {
+        if let Some(&phase) = roots.get(&c) {
+            phase_of.insert(c, phase);
+            queue.push_back(c);
+        }
+    }
+    while let Some(c) = queue.pop_front() {
+        let phase = phase_of[&c];
+        for n in neighbours(c) {
+            if kept.contains(&n) && !phase_of.contains_key(&n) {
+                phase_of.insert(n, phase);
+                queue.push_back(n);
+            }
+        }
+    }
+    for &c in &cells {
+        phase_of.entry(c).or_insert_with(|| {
+            nearest((c.as_vec3() + 0.5) * cell, None).map_or(0, |w| w.phase.to_bits())
+        });
+    }
+
+    // The faces between a kept cell and an empty one, or one of another phase.
     let axes = [IVec3::X, IVec3::Y, IVec3::Z];
     let mut faces: Vec<(IVec3, IVec3, [IVec3; 4])> = Vec::new();
     for &c in &cells {
         for a in 0..3 {
             for positive in [true, false] {
                 let out = if positive { axes[a] } else { -axes[a] };
-                if kept.contains(&(c + out)) {
+                if phase_of.get(&(c + out)) == Some(&phase_of[&c]) {
                     continue;
                 }
                 let (u, v) = if positive {
@@ -534,35 +589,29 @@ fn voxelize(
             }
         }
     }
-    let mut corner_normal: HashMap<IVec3, Vec3> = HashMap::new();
-    for (_, out, corners) in &faces {
+    let mut corner_normal: HashMap<(IVec3, u32), Vec3> = HashMap::new();
+    for (c, out, corners) in &faces {
         for corner in corners {
-            *corner_normal.entry(*corner).or_default() += out.as_vec3();
+            *corner_normal.entry((*corner, phase_of[c])).or_default() += out.as_vec3();
         }
     }
     let middle = cells.iter().map(|c| c.as_vec3() + 0.5).sum::<Vec3>() / cells.len() as f32 * cell;
-    let mut corner_wind: HashMap<IVec3, Wind> = HashMap::new();
-    let mut shared: HashMap<(IVec3, usize), u32> = HashMap::new();
+    let mut corner_wind: HashMap<(IVec3, u32), Wind> = HashMap::new();
+    let mut shared: HashMap<(IVec3, u32, usize), u32> = HashMap::new();
     let mut vertices = Vec::with_capacity(faces.len() * 4);
     let mut indices = Vec::with_capacity(faces.len() * 6);
     for (c, _, corners) in &faces {
         let colour = colour_of[c];
+        let phase = phase_of[c];
         let uv = palette.uv(colour);
         let at = corners.map(|corner| {
-            *shared.entry((corner, colour)).or_insert_with(|| {
+            *shared.entry((corner, phase, colour)).or_insert_with(|| {
                 let pos = corner.as_vec3() * cell;
-                let round = corner_normal[&corner].normalize_or_zero();
+                let round = corner_normal[&(corner, phase)].normalize_or_zero();
                 let out = (pos - middle).normalize_or(Vec3::Y);
                 let normal = (out * CROWN_NORMAL + round * (1.0 - CROWN_NORMAL)).normalize_or(out);
-                let wind = *corner_wind.entry(corner).or_insert_with(|| {
-                    joints
-                        .iter()
-                        .min_by(|a, b| {
-                            a.0.distance_squared(pos)
-                                .total_cmp(&b.0.distance_squared(pos))
-                        })
-                        .map(|j| j.1)
-                        .unwrap_or(Wind::new(0.0, 0.0, 0.0))
+                let wind = *corner_wind.entry((corner, phase)).or_insert_with(|| {
+                    nearest(pos, Some(phase)).unwrap_or(Wind::new(0.0, 0.0, 0.0))
                 });
                 vertices.push((pos, normal, uv, wind));
                 vertices.len() as u32 - 1

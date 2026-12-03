@@ -285,9 +285,9 @@ at a distance. With `--cards` as well, the level before the last keeps its cards
 | triangles, LOD3 | without | cards | voxels |
 |---|---|---|---|
 | oak | 3279 | 524 | 1400 |
-| birch | 4637 | 616 | 768 |
+| birch | 4637 | 616 | 776 |
 | willow | 4148 | 524 | 2844 |
-| berry bush | 5933 | 2380 | 4060 |
+| berry bush | 5933 | 2380 | 4164 |
 | thorn-moss tree | 3508 | 1173 | 1373 |
 
 - The clusters' twigs, leaves, flowers and fruits are sampled into a grid of 28 cells
@@ -297,10 +297,15 @@ at a distance. With `--cards` as well, the level before the last keeps its cards
   keeps its gaps.
 - Every group of touching cubes hangs on the plant: on a branch that is still drawn,
   or through a chain of cells its bark runs through (those take the colour of the
-  leaves around them). A group nothing leads to is left out. Each corner sways with
-  the nearest joint of its cluster, so nothing comes off in the wind.
-- Only the faces between a filled cell and an empty one are drawn, and corners are
-  shared, so a cube costs well under twelve triangles. Their normals lean away from
+  leaves around them). A group nothing leads to is left out. Each cube sways with
+  the branch its cells hang on, every corner as the nearest point of that branch, so
+  nothing comes off in the wind.
+- Cubes of branches that sway in step share their corners and bend as one piece.
+  Branches that swing apart, such as the stems of a bush, are each a shell of their
+  own that may pass through the next, as their leaves do; shared cubes were drawn
+  out to more than twice their size.
+- Only the faces between a filled cell and an empty one (or one of another shell)
+  are drawn, and corners are shared, so a cube costs well under twelve triangles. Their normals lean away from
   the middle of the crown, so it is shaded as one round mass and not as flat blocks.
 - The voxels are given at most three quarters of the triangles the clusters take at
   that level. Where 28 cells up take more, a coarser grid is tried (down to 8); a

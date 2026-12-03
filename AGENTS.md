@@ -356,7 +356,23 @@ instead; `Lod::levels_for(n, cards, voxels)` puts it on the last level only
   densest cells until `FULLNESS` of the hidden leaf area, keeps 26-connected groups
   that touch a root cell (a cell the cluster's branch joints run through) or reach
   one by BFS through bark cells, and emits only exposed faces. A coarser grid (×0.8,
-  down to `COARSEST`) is tried while the budget isn't met.
+  ending at exactly `COARSEST`) is tried while the budget isn't met or a grid comes
+  out empty.
+- Wind: every kept cell gets a phase by BFS (26-neighbours) from the root cells, each
+  root carrying its cluster's phase (first cluster wins). Cells of one phase share
+  corners; a face is built between cells of different phases too, so each phase is a
+  closed shell. A corner takes the wind of the nearest point on a branch stretch of
+  its phase, sway and `Limb` blended between the two joints (offset is linear in
+  both, so it moves like the bark centre line). Before, one shared skin with
+  nearest-joint corners drew bush cubes out by p95 0.2, max 1.6 at strength 2.5
+  (stems have ~30 phases); now p95 ≤ 0.06, max ≤ 0.21 for the presets, guarded in
+  `voxels_are_the_same_plant_with_less` (max 0.4: seeds 27–29 reach 0.35).
+- **Known gap.** With `VERDANT_SEEDS=1-30`, 4 bush cases leave one or two cubes
+  floating in wind (flowering 27/30, berry 28, lantern-berry 17; the single skin had
+  9). The root's cluster branch seems not to be drawn at that level (simplification drops
+  it, as far as a probe showed: the nearest drawn bark is 8–13 cm off and of other
+  phases), so its shell follows wood that isn't there. The fix would seed phases only
+  from roots on bark the level keeps, which `voxels::plan` doesn't see yet.
 - Colours are quantised (`& 0xfc`) into `VoxelPalette`, a `#[serde(skip)]`
   `TextureSpec::Voxels` drawn as 8-pixel squares. Bark-only connector cells take
   their kept leafy neighbours' colour, or the whole plant's leaf average: a brown

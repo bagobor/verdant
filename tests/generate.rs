@@ -2911,6 +2911,14 @@ fn voxels_are_the_same_plant_with_less() {
                 failures.push(format!("{name}, wind {strength} at {time} s: {floating:?}"));
             }
         }
+        // The stems of a bush swing apart; cubes shared between them were drawn out to
+        // more than twice their size.
+        let (usual, most) = drawn_out(&with, &voxels.mesh);
+        if usual > 0.1 || most > 0.4 {
+            failures.push(format!(
+                "{name}: voxels drawn out by {usual:.3} usually, {most:.3} at most"
+            ));
+        }
     }
     assert!(failures.is_empty(), "voxels:\n{}", failures.join("\n"));
 }
