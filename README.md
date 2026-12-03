@@ -62,7 +62,7 @@ Drag to orbit, right-drag to pan, scroll to zoom. The panel on the left has:
 - **View**: the scene (day, dusk, night, black light), how strongly glow is shown,
   ground, a patch of 25 plants, the wind weights as colours, texture size.
 - **Export**: writes the current plant to `exports/` with the chosen number of levels of
-  detail, with or without branch cards on the last two (and shows any one of them), and saves or loads the plant's parameters as a
+  detail, with or without branch cards on the last two or voxels on the last (and shows any one of them), and saves or loads the plant's parameters as a
   file.
 
 The panel also shows the plant's triangle count, size and estimated weight.
@@ -264,6 +264,45 @@ distance, as Nanite's do. Trunk and limbs stay meshes.
 
 ```bash
 cargo run --release -- export --kind tree --preset oak --cards
+```
+
+#### Voxels for the last level
+
+The last level can draw the same clusters as solid voxels instead (`--voxels`, the
+"voxels" box in the panel, or `Lod::levels_for(n, cards, true)`): opaque cubes on a
+grid, with no alpha test, no picture to fade edge-on and no overdraw from layers of
+cut-out leaves. It is the coarsest stage of the voxel levels Nanite's foliage goes to
+at a distance. With `--cards` as well, the level before the last keeps its cards.
+
+| triangles, LOD3 | without | cards | voxels |
+|---|---|---|---|
+| oak | 3279 | 524 | 1400 |
+| birch | 4637 | 616 | 768 |
+| willow | 4148 | 524 | 2844 |
+| berry bush | 5933 | 2380 | 4060 |
+| thorn-moss tree | 3508 | 1173 | 1373 |
+
+- The clusters' twigs, leaves, flowers and fruits are sampled into a grid of 28 cells
+  up the plant, each cell keeping the area of leaves in it and their colour as drawn
+  (the leaf picture where it isn't cut out, and the gradient). The densest cells are
+  filled first, until the cubes hide about 60% of what the leaves did, so the crown
+  keeps its gaps.
+- Every group of touching cubes hangs on the plant: on a branch that is still drawn,
+  or through a chain of cells its bark runs through (those take the colour of the
+  leaves around them). A group nothing leads to is left out. Each corner sways with
+  the nearest joint of its cluster, so nothing comes off in the wind.
+- Only the faces between a filled cell and an empty one are drawn, and corners are
+  shared, so a cube costs well under twelve triangles. Their normals lean away from
+  the middle of the crown, so it is shaded as one round mass and not as flat blocks.
+- The voxels are given at most three quarters of the triangles the clusters take at
+  that level. Where 28 cells up take more, a coarser grid is tried (down to 8); a
+  plant where even that saves nothing, or without leaves, keeps the plain level.
+- In the file the voxels are one more part (`voxels`), opaque and single-sided, with
+  a small texture of colour squares; `extras.verdant.lods` gives each level's
+  `voxels` (true or false).
+
+```bash
+cargo run --release -- export --kind tree --preset oak --voxels
 ```
 
 ### Parameter files

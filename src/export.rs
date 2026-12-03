@@ -52,6 +52,8 @@ pub struct ExportOptions {
     /// Draw the small branches of the last two levels as cards, see
     /// [`Lod::levels_with`].
     pub cards: bool,
+    /// Draw the small branches of the last level as voxels, see [`Lod::levels_for`].
+    pub voxels: bool,
     /// Also write the plant's parameters next to the model, as `name.json`. Only
     /// [`write_glb`] looks at this.
     pub params_file: bool,
@@ -65,6 +67,7 @@ impl Default for ExportOptions {
             lods: 4,
             lod_files: false,
             cards: false,
+            voxels: false,
             params_file: false,
         }
     }
@@ -158,7 +161,7 @@ fn png(rgba: &[u8], size: u32) -> io::Result<Vec<u8>> {
 /// The plant as the bytes of a `.glb` file, with [`ExportOptions::lods`] levels of
 /// detail in it. `plant` has to be the full plant.
 pub fn glb(plant: &Plant, options: &ExportOptions) -> io::Result<Vec<u8>> {
-    let levels: Vec<(Lod, Plant)> = Lod::levels_with(options.lods, options.cards)
+    let levels: Vec<(Lod, Plant)> = Lod::levels_for(options.lods, options.cards, options.voxels)
         .into_iter()
         .map(|lod| (lod, plant.at_lod(&lod)))
         .collect();
@@ -382,6 +385,7 @@ pub fn glb_levels(levels: &[(Lod, Plant)], options: &ExportOptions) -> io::Resul
             "screen_height": lod.screen_height,
             "simplify": lod.simplify,
             "cards": lod.cards,
+            "voxels": lod.voxels,
         }));
     }
 
@@ -478,7 +482,7 @@ pub fn write_glb(plant: &Plant, path: &Path, options: &ExportOptions) -> io::Res
     let mut written = Vec::new();
     if options.lod_files {
         let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-        for (index, lod) in Lod::levels_with(options.lods, options.cards)
+        for (index, lod) in Lod::levels_for(options.lods, options.cards, options.voxels)
             .into_iter()
             .enumerate()
         {

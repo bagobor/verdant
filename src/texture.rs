@@ -6,7 +6,7 @@ use bevy::math::Vec2;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    plant::CardAtlas,
+    plant::{CardAtlas, VoxelPalette},
     rng::{fbm, noise},
 };
 
@@ -168,6 +168,10 @@ pub enum TextureSpec {
     /// see [`CardAtlas`]. It is made while the plant grows and never stored.
     #[serde(skip)]
     Cards(CardAtlas),
+    /// The colours of the voxels of a far level of detail: see [`VoxelPalette`]. Made
+    /// while the plant grows and never stored.
+    #[serde(skip)]
+    Voxels(VoxelPalette),
 }
 
 impl TextureSpec {
@@ -193,6 +197,7 @@ impl TextureSpec {
             | TextureSpec::Centre { color } => color,
             TextureSpec::Blade { base, tip, .. } => mix3(base, tip, 0.5),
             TextureSpec::Cards(ref atlas) => atlas.main_color(),
+            TextureSpec::Voxels(ref palette) => palette.main_color(),
         }
     }
 
@@ -211,6 +216,7 @@ impl TextureSpec {
             TextureSpec::Fruit { .. } => "fruit",
             TextureSpec::Centre { .. } => "centre",
             TextureSpec::Cards(_) => "cards",
+            TextureSpec::Voxels(_) => "voxels",
         }
     }
 }
@@ -302,6 +308,10 @@ pub fn render_with(spec: &TextureSpec, paint: &Paint, size: u32) -> TextureData 
     if let TextureSpec::Cards(atlas) = spec {
         return atlas.render((size * 4).clamp(512, 2048));
     }
+    // A palette is a square of each colour, as large as they need.
+    if let TextureSpec::Voxels(palette) = spec {
+        return palette.render();
+    }
     let size = size.clamp(16, 2048);
     let n = (size * size) as usize;
     let mut rgba = vec![0u8; n * 4];
@@ -390,7 +400,7 @@ fn far_end(spec: &TextureSpec, uv: Vec2) -> Option<(f32, Rgb)> {
     let rim = |reach: f32| ((uv - Vec2::splat(0.5)).length() / reach).min(1.0);
     match *spec {
         // The cards' picture has its gradients drawn in already.
-        TextureSpec::Bark { .. } | TextureSpec::Cards(_) => None,
+        TextureSpec::Bark { .. } | TextureSpec::Cards(_) | TextureSpec::Voxels(_) => None,
         TextureSpec::Leaf { color, .. } => Some((1.0 - uv.y, color)),
         TextureSpec::Blade { base, tip, .. } => {
             let t = 1.0 - uv.y;
@@ -428,6 +438,11 @@ fn shade_plain(spec: &TextureSpec, cells: f32, uv: Vec2, texel: f32) -> Texel {
         // Drawn by `CardAtlas::render`; this is only its colour.
         TextureSpec::Cards(ref atlas) => Texel {
             color: atlas.main_color(),
+            alpha: 1.0,
+            height: 0.5,
+        },
+        TextureSpec::Voxels(ref palette) => Texel {
+            color: palette.main_color(),
             alpha: 1.0,
             height: 0.5,
         },
@@ -1073,7 +1088,7 @@ fn glow_at(spec: &TextureSpec, cells: f32, pattern: GlowPattern, uv: Vec2, texel
     use GlowPattern::*;
     match *spec {
         // Cards don't glow.
-        TextureSpec::Cards(_) => 0.0,
+        TextureSpec::Cards(_) | TextureSpec::Voxels(_) => 0.0,
         TextureSpec::Bark { style, color, seed } => match pattern {
             Spots => dots(uv, 7, seed + 53),
             _ => {

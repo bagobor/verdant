@@ -26,7 +26,7 @@ use std::{
 
 use bevy::math::{Quat, Vec2, Vec3};
 
-use super::{Builder, Lod, MaterialSpec, PlantSpec, build};
+use super::{Builder, Lod, MaterialSpec, Part, PlantSpec, build};
 use crate::{
     meshdata::{Anchor, MeshData, TubePoint, Wind},
     rng::Rng,
@@ -77,14 +77,14 @@ pub(crate) fn cluster_level(depth: u32, levels: u32) -> Option<u32> {
 /// What the recording pass noted about one cluster.
 pub(crate) struct Recorded {
     /// The joints of the branch the cluster grows from, with their wind.
-    joints: Vec<TubePoint>,
-    phase: f32,
+    pub(super) joints: Vec<TubePoint>,
+    pub(super) phase: f32,
     /// The middle of the crown: cards face away from it.
     crown: Vec3,
     /// How many indices every part had when the cluster began.
     starts: Vec<usize>,
     /// The triangles the cluster built: part, first index, end.
-    ranges: Vec<(usize, usize, usize)>,
+    pub(super) ranges: Vec<(usize, usize, usize)>,
     /// Shed, or left out: nothing of it was built.
     muted: bool,
 }
@@ -92,7 +92,7 @@ pub(crate) struct Recorded {
 /// Turned on in a [`Builder`] to note the triangles of every cluster.
 pub(crate) struct Recording {
     depth: u32,
-    clusters: Vec<Recorded>,
+    pub(super) clusters: Vec<Recorded>,
 }
 
 /// The cards of a level: the atlas they share and the cards of every cluster, in the
@@ -232,6 +232,10 @@ impl Builder {
             });
             return false;
         }
+        // Voxels for the whole plant are added once it is grown.
+        if self.voxels {
+            return true;
+        }
         let Some(plan) = self.cards.clone() else {
             return false;
         };
@@ -278,9 +282,9 @@ fn material(atlas: CardAtlas) -> MaterialSpec {
     }
 }
 
-/// Grows the full plant of `spec` once more, noting what every cluster of the order
-/// `depth` cards stand for builds, and lays the cards over them.
-pub(crate) fn plan(spec: &PlantSpec, depth: u32) -> Option<Arc<Plan>> {
+/// The full plant grown once more, noting the triangles of every cluster of the order
+/// `depth` picks: what each cluster built, and the parts it built them into.
+pub(crate) fn record(spec: &PlantSpec, depth: u32) -> Option<(Recording, Vec<Part>)> {
     let mut builder = Builder {
         lod: Lod::FULL,
         look: *spec.params.look(),
@@ -293,7 +297,14 @@ pub(crate) fn plan(spec: &PlantSpec, depth: u32) -> Option<Arc<Plan>> {
     let mut rng = Rng::new(spec.seed as u64 ^ ((spec.kind() as u64) << 40));
     build(spec, &mut rng, &mut builder);
     let recording = builder.recording.take()?;
-    let parts = &builder.parts;
+    Some((recording, std::mem::take(&mut builder.parts)))
+}
+
+/// Grows the full plant of `spec` once more, noting what every cluster of the order
+/// `depth` cards stand for builds, and lays the cards over them.
+pub(crate) fn plan(spec: &PlantSpec, depth: u32) -> Option<Arc<Plan>> {
+    let (recording, parts) = record(spec, depth)?;
+    let parts = &parts;
     let height = parts
         .iter()
         .flat_map(|p| p.mesh.positions.iter().map(|p| p[1]))
@@ -876,7 +887,7 @@ fn pack(sizes: &[Vec2]) -> Vec<(Vec2, Vec2)> {
     }
 }
 
-fn linear(c: f32) -> f32 {
+pub(super) fn linear(c: f32) -> f32 {
     if c <= 0.04045 {
         c / 12.92
     } else {
@@ -884,7 +895,7 @@ fn linear(c: f32) -> f32 {
     }
 }
 
-fn srgb(c: f32) -> f32 {
+pub(super) fn srgb(c: f32) -> f32 {
     let c = c.clamp(0.0, 1.0);
     if c <= 0.003_130_8 {
         c * 12.92
@@ -893,7 +904,7 @@ fn srgb(c: f32) -> f32 {
     }
 }
 
-fn linear3(c: Rgb) -> [f32; 3] {
+pub(super) fn linear3(c: Rgb) -> [f32; 3] {
     c.map(linear)
 }
 
@@ -1069,7 +1080,7 @@ pub fn render(atlas: &CardAtlas, size: u32) -> TextureData {
 
 /// The texel of `image` at `uv`, blended from the four nearest, repeating where the
 /// image tiles.
-fn sample(image: &TextureData, uv: Vec2) -> [u8; 4] {
+pub(super) fn sample(image: &TextureData, uv: Vec2) -> [u8; 4] {
     let s = image.size as i32;
     let fx = uv.x * s as f32 - 0.5;
     let fy = uv.y * s as f32 - 0.5;

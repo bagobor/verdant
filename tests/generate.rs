@@ -2820,6 +2820,131 @@ fn cards_are_the_same_plant_with_less() {
 }
 
 #[test]
+fn voxels_are_the_same_plant_with_less() {
+    // Only on the last level, as many orders up as cards would go there.
+    assert_eq!(Lod::levels_for(4, true, false), Lod::levels_with(4, true));
+    let levels = |count, cards| -> Vec<(u32, bool)> {
+        Lod::levels_for(count, cards, true)
+            .iter()
+            .map(|l| (l.cards, l.voxels))
+            .collect()
+    };
+    assert_eq!(
+        levels(4, false),
+        [(0, false), (0, false), (0, false), (2, true)]
+    );
+    assert_eq!(
+        levels(4, true),
+        [(0, false), (0, false), (1, false), (2, true)]
+    );
+    assert_eq!(levels(2, false), [(0, false), (1, true)]);
+    assert_eq!(levels(1, false), [(0, false)]);
+    // A level stored before voxels existed has none.
+    let old: Lod =
+        serde_json::from_str(r#"{"mesh":0.5,"keep":0.3,"screen_height":0.1,"cards":2}"#).unwrap();
+    assert!(!old.voxels);
+
+    let mut failures = Vec::new();
+    let count = lod_count().clamp(2, 6);
+    for (name, full) in all_plants(1.0) {
+        let woody = matches!(full.spec.kind(), PlantKind::Tree | PlantKind::Bush);
+        let plain = Lod::levels(count);
+        let lod = Lod::levels_for(count, false, true)[count - 1];
+        let without = full.at_lod(&plain[count - 1]);
+        let with = full.at_lod(&lod);
+        let voxels = with.parts.iter().find(|p| p.name == "voxels");
+        if !woody {
+            if !same(&with, &without) {
+                failures.push(format!("{name}: changed without voxels"));
+            }
+            continue;
+        }
+        if with.parts.iter().any(|p| p.name == "cards") {
+            failures.push(format!("{name}: cards beside the voxels"));
+        }
+        // A plant without leaves, or one whose voxels would cost more than they
+        // save, keeps the plain level.
+        let Some(voxels) = voxels else {
+            if !same(&with, &without) {
+                failures.push(format!("{name}: no voxels, and not the plain level"));
+            }
+            continue;
+        };
+        if with.triangle_count() >= without.triangle_count() {
+            failures.push(format!(
+                "{name}: {} triangles with voxels, {} without",
+                with.triangle_count(),
+                without.triangle_count()
+            ));
+        }
+        if !same(&with, &full.at_lod(&lod)) {
+            failures.push(format!("{name}: not the same twice"));
+        }
+        if (with.height, with.radius, with.mass) != (full.height, full.radius, full.mass) {
+            failures.push(format!("{name}: size or weight differs"));
+        }
+        let (_, hi) = voxels.mesh.bounds().unwrap();
+        if hi.y > full.height * 1.25 + 0.05 {
+            failures.push(format!(
+                "{name}: voxels reach {} m on a {} m plant",
+                hi.y, full.height
+            ));
+        }
+        if !voxels
+            .mesh
+            .wind
+            .iter()
+            .flatten()
+            .all(|w| (0.0..=1.0).contains(w))
+        {
+            failures.push(format!("{name}: wind weights out of range"));
+        }
+        // Solid: the palette has no holes in it.
+        let image =
+            verdant::texture::render_with(&voxels.material.texture, &voxels.material.paint(), 64);
+        if image.rgba.chunks_exact(4).any(|p| p[3] != 255) {
+            failures.push(format!("{name}: the voxels' colours are not opaque"));
+        }
+        for (strength, time) in [(0.0, 0.0), (2.5, 1.7), (2.5, 4.3)] {
+            let floating = floating_parts(&with, strength, time);
+            if !floating.is_empty() {
+                failures.push(format!("{name}, wind {strength} at {time} s: {floating:?}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "voxels:\n{}", failures.join("\n"));
+}
+
+#[test]
+fn glb_holds_the_voxels_of_the_last_level() {
+    let full = generate(&PlantSpec::preset(PlantKind::Tree, 0, 1));
+    let options = ExportOptions {
+        voxels: true,
+        ..ExportOptions::default()
+    };
+    let json = glb_json(&glb(&full, &options).unwrap());
+    let plain = glb_json(&glb(&full, &ExportOptions::default()).unwrap());
+    let materials = json["materials"].as_array().unwrap();
+    let before = plain["materials"].as_array().unwrap().len();
+    assert_eq!(materials.len(), before + 1, "{}", json["materials"]);
+    // Solid: no alpha test, drawn from one side.
+    let voxels = materials
+        .iter()
+        .find(|m| m["name"].as_str().is_some_and(|n| n.contains("voxels")))
+        .unwrap_or_else(|| panic!("no voxel material in {}", json["materials"]));
+    assert_ne!(voxels["alphaMode"], "MASK");
+    assert_ne!(voxels["doubleSided"], true);
+    let lods = &json["nodes"][0]["extras"]["verdant"]["lods"];
+    let flags: Vec<bool> = lods
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["voxels"].as_bool().unwrap())
+        .collect();
+    assert_eq!(flags, [false, false, false, true]);
+}
+
+#[test]
 fn glb_holds_the_cards_of_each_level() {
     let full = generate(&PlantSpec::preset(PlantKind::Tree, 0, 1));
     let options = ExportOptions {

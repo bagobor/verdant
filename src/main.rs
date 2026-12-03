@@ -51,6 +51,8 @@ OPTIONS
   --lods <n>             levels of detail, 1 to 6 (4); 1 is the full plant only
   --cards                draw the small branches of trees and bushes in the last two
                          levels as cards with a picture of them
+  --voxels               draw the small branches of trees and bushes in the last level
+                         as solid voxels (instead of cards there)
   --texture-size <n>     texture width and height in pixels (512)
 
   wood of trees, bushes, conifers and palms (the preset's values by default)
@@ -145,6 +147,7 @@ struct Args {
     lod: usize,
     lod_files: bool,
     cards: bool,
+    voxels: bool,
     save_params: bool,
 }
 
@@ -238,6 +241,7 @@ fn parse_args() -> Result<Args, String> {
         lod: 0,
         lod_files: false,
         cards: false,
+        voxels: false,
         save_params: false,
     };
     let mut preset: Option<String> = None;
@@ -311,6 +315,7 @@ fn parse_args() -> Result<Args, String> {
             "--lod" => args.lod = number("--lod", value("--lod")?)?,
             "--lod-files" => args.lod_files = true,
             "--cards" => args.cards = true,
+            "--voxels" => args.voxels = true,
             "--save-params" => args.save_params = true,
             other => return Err(format!("unknown argument '{other}' (try --help)")),
         }
@@ -401,6 +406,7 @@ fn export(args: &Args) -> std::io::Result<()> {
         lods: args.lods,
         lod_files: args.lod_files,
         cards: args.cards,
+        voxels: args.voxels,
         params_file: args.save_params,
     };
     let mut jobs: Vec<(PlantKind, usize)> = Vec::new();
@@ -438,7 +444,7 @@ fn export(args: &Args) -> std::io::Result<()> {
             plant.height,
             weight_summary(&plant.mass, ", ")
         );
-        for (i, lod) in Lod::levels_with(options.lods, options.cards)
+        for (i, lod) in Lod::levels_for(options.lods, options.cards, options.voxels)
             .iter()
             .enumerate()
         {
@@ -491,6 +497,8 @@ struct Viewer {
     lod_files: bool,
     /// Cards in the last two levels, see [`Lod::levels_with`].
     cards: bool,
+    /// Voxels in the last level, see [`Lod::levels_for`].
+    voxels: bool,
     save_params: bool,
     /// Parameter file to save to and load from.
     params_path: String,
@@ -734,6 +742,7 @@ fn view(args: Args) {
         lod: args.lod.min(args.lods - 1),
         lod_files: args.lod_files,
         cards: args.cards,
+        voxels: args.voxels,
         save_params: args.save_params,
         params_path: match &args.params {
             Some(path) => path.display().to_string(),
@@ -906,8 +915,8 @@ fn regenerate(
     }
 
     let full = generate(&viewer.spec);
-    let level =
-        Lod::levels_with(viewer.lods, viewer.cards)[viewer.lod.min(viewer.lods.clamp(1, 6) - 1)];
+    let level = Lod::levels_for(viewer.lods, viewer.cards, viewer.voxels)
+        [viewer.lod.min(viewer.lods.clamp(1, 6) - 1)];
     let plant = full.at_lod(&level);
     let transforms = instances(&viewer, &plant);
     // Wind weights are stored as vertex colours, which an unlit plain material shows as they are.
@@ -2010,8 +2019,14 @@ fn controls(
                 &mut cards,
                 "cards for small branches in the last two levels",
             );
-            if (lods, lod, cards) != (viewer.lods, viewer.lod, viewer.cards) {
-                (viewer.lods, viewer.lod, viewer.cards) = (lods, lod, cards);
+            let mut voxels = viewer.voxels;
+            ui.checkbox(
+                &mut voxels,
+                "solid voxels for small branches in the last level",
+            );
+            if (lods, lod, cards, voxels) != (viewer.lods, viewer.lod, viewer.cards, viewer.voxels)
+            {
+                (viewer.lods, viewer.lod, viewer.cards, viewer.voxels) = (lods, lod, cards, voxels);
                 viewer.dirty = true;
             }
             ui.checkbox(
@@ -2032,6 +2047,7 @@ fn controls(
                     lods: viewer.lods,
                     lod_files: viewer.lod_files,
                     cards: viewer.cards,
+                    voxels: viewer.voxels,
                     params_file: viewer.save_params,
                 };
                 viewer.message = match write_glb(plant, &path, &options) {

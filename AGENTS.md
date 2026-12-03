@@ -331,6 +331,37 @@ simplifier, and on wood-heavy plants it is modest (about 5% over levels 1 to 3).
   `glb_holds_the_cards_of_each_level` hold the rules; presets without `--cards` are
   unchanged (the stored hashes pass untouched).
 
+### Voxels
+
+`Lod.voxels` (serde default false) draws what `Lod.cards` picks as solid voxels
+instead; `Lod::levels_for(n, cards, voxels)` puts it on the last level only
+(`src/plant/voxels.rs`).
+
+- `grow` on a voxel level grows three times: the plain level, the level with the
+  clusters left out (`Builder.voxels` makes `begin_cluster` return true), and, if
+  `voxels::plan` fits in 3/4 of the difference, the level again with the voxel part
+  added after `build`. Otherwise it returns the plain level.
+- `voxels::plan` uses `cards::record` (the full plant regrown with cluster triangle
+  ranges), samples every cluster triangle at n² sub-triangle centroids (no further
+  apart than half a cell) into a global grid of `CELLS` cells up the plant, fills the
+  densest cells until `FULLNESS` of the hidden leaf area, keeps 26-connected groups
+  that touch a root cell (a cell the cluster's branch joints run through) or reach
+  one by BFS through bark cells, and emits only exposed faces. A coarser grid (×0.8,
+  down to `COARSEST`) is tried while the budget isn't met.
+- Colours are quantised (`& 0xfc`) into `VoxelPalette`, a `#[serde(skip)]`
+  `TextureSpec::Voxels` drawn as 8-pixel squares. Bark-only connector cells take
+  their kept leafy neighbours' colour, or the whole plant's leaf average: a brown
+  cube is many times thicker than the twig in it and stands out.
+- **Traps.** Voxels render darker than the leaves at the same albedo: they are
+  opaque and thick, so Bevy's diffuse transmission does nothing for them, and the
+  shadowed side is lit like bark. Normals leaning out of the crown
+  (`CROWN_NORMAL`) help a little. Voxels skip `simplify` (it would round the cubes
+  off). The first version filled every cell a twig ran through and came out a solid
+  blob; bark is a connector only. Before the budget, the berry bush's 28-cell grid
+  left 32 triangles of cubes floating in `voxels_are_the_same_plant_with_less`
+  (lantern-berry 12, in wind only); the coarser grids the budget picks pass for every
+  preset, so a new preset that floats may need wider root cells.
+
 ## Glow
 
 `PlantGlow` (in `src/plant/mod.rs`) sits on every parameter struct: a `Glow` for each of

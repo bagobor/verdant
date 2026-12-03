@@ -19,10 +19,12 @@ mod frond;
 mod grass;
 mod light;
 mod organs;
+mod voxels;
 mod woody;
 
 pub use cards::CardAtlas;
 pub use organs::{Beard, Flesh, Fringe, OrganKind, Organs, Strands, Thorns, TipOrgan};
+pub use voxels::VoxelPalette;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum PlantKind {
@@ -2749,9 +2751,10 @@ impl MaterialSpec {
         self.look.paint(&self.texture)
     }
 
-    /// How much light it lets through from behind.
+    /// How much light it lets through from behind. Voxels stand for leaves, and let
+    /// light through as they do.
     pub fn translucency(&self) -> f32 {
-        if self.thin {
+        if self.thin || matches!(self.texture, TextureSpec::Voxels(_)) {
             self.look.translucency.clamp(0.0, 1.0)
         } else {
             0.0
@@ -2851,6 +2854,9 @@ pub(crate) struct Builder {
     /// The cards that stand in for whole small branches at this level, see
     /// [`cards`].
     cards: Option<std::sync::Arc<cards::Plan>>,
+    /// Whether voxels stand in for the same at this level, see [`voxels`]: the
+    /// clusters are left out, and the voxels added once the plant is grown.
+    voxels: bool,
     /// While set, the triangles of every cluster are noted for the cards.
     recording: Option<cards::Recording>,
     /// Clusters begun so far, see [`Builder::begin_cluster`].
@@ -2984,6 +2990,9 @@ pub struct Lod {
     /// bushes only.
     #[serde(default)]
     pub cards: u32,
+    /// Draws what `cards` picks as solid voxels on a grid instead of cards.
+    #[serde(default)]
+    pub voxels: bool,
 }
 
 impl Default for Lod {
@@ -3003,6 +3012,7 @@ impl Lod {
         screen_height: 0.0,
         simplify: 0.0,
         cards: 0,
+        voxels: false,
     };
 
     /// `count` levels (1 to 6) from the full plant down to one with about an eighth of
@@ -3032,6 +3042,7 @@ impl Lod {
                         SIMPLIFY_SCREEN_SHARE / (0.5 * 0.4f32.powi(i as i32 - 1))
                     },
                     cards: 0,
+                    voxels: false,
                 }
             })
             .collect()
@@ -3042,11 +3053,22 @@ impl Lod {
     /// carry twigs, the last one bigger branches, as virtual geometry draws ever larger
     /// clusters further away.
     pub fn levels_with(count: usize, cards: bool) -> Vec<Lod> {
+        Self::levels_for(count, cards, false)
+    }
+
+    /// [`Lod::levels_with`], with the last level drawing the small branches of trees
+    /// and bushes as voxels when `voxels` is set, as many orders up as cards would.
+    /// With one level only, there is nothing to put voxels in.
+    pub fn levels_for(count: usize, cards: bool, voxels: bool) -> Vec<Lod> {
         let mut levels = Self::levels(count);
-        if cards {
-            let count = levels.len();
-            for (i, lod) in levels.iter_mut().enumerate().skip(1) {
-                lod.cards = ((i + 3).saturating_sub(count)).min(2).min(i) as u32;
+        let count = levels.len();
+        for (i, lod) in levels.iter_mut().enumerate().skip(1) {
+            let depth = ((i + 3).saturating_sub(count)).min(2).min(i) as u32;
+            if voxels && i + 1 == count {
+                lod.cards = depth.max(1);
+                lod.voxels = true;
+            } else if cards {
+                lod.cards = depth;
             }
         }
         levels
@@ -3118,6 +3140,42 @@ fn build(spec: &PlantSpec, rng: &mut Rng, builder: &mut Builder) -> WindResponse
 }
 
 fn grow(spec: &PlantSpec, lod: &Lod, full_height: Option<f32>) -> Plant {
+    let woody = matches!(spec.params, PlantParams::Bush(_) | PlantParams::Tree(_));
+    if !(woody && lod.cards > 0 && lod.voxels) {
+        return grow_with(spec, lod, full_height, None);
+    }
+    // The voxels stand in for the clusters' branches and leaves, so they may take
+    // most of the triangles those take at this level, and no more.
+    let plain = grow_with(
+        spec,
+        &Lod {
+            cards: 0,
+            voxels: false,
+            ..*lod
+        },
+        full_height,
+        None,
+    );
+    let without = grow_with(spec, lod, full_height, Some(None));
+    let budget = plain
+        .triangle_count()
+        .saturating_sub(without.triangle_count())
+        * 3
+        / 4;
+    match voxels::plan(spec, lod.cards, budget) {
+        Some(plan) => grow_with(spec, lod, full_height, Some(Some(plan))),
+        None => plain,
+    }
+}
+
+/// [`grow`]: with `voxels`, leaving out the clusters' branches and leaves, and
+/// drawing the voxels given instead, if any.
+fn grow_with(
+    spec: &PlantSpec,
+    lod: &Lod,
+    full_height: Option<f32>,
+    voxels: Option<Option<std::sync::Arc<voxels::Plan>>>,
+) -> Plant {
     let mut rng = Rng::new(spec.seed as u64 ^ ((spec.kind() as u64) << 40));
     let woody = matches!(spec.params, PlantParams::Bush(_) | PlantParams::Tree(_));
     let mut builder = Builder {
@@ -3127,12 +3185,22 @@ fn grow(spec: &PlantSpec, lod: &Lod, full_height: Option<f32>) -> Plant {
             (PlantParams::Tree(_), Some(height)) => Some(height * LONGEST_LEAF),
             _ => None,
         },
-        cards: (woody && lod.cards > 0)
+        cards: (woody && lod.cards > 0 && !lod.voxels)
             .then(|| cards::plan(spec, lod.cards))
             .flatten(),
+        voxels: voxels.is_some(),
         ..Builder::default()
     };
     let wind = build(spec, &mut rng, &mut builder);
+    if let Some(Some(plan)) = voxels {
+        let mut mesh = MeshData::default();
+        plan.emit(&mut mesh);
+        builder.parts.push(Part {
+            name: voxels::PART,
+            mesh,
+            material: voxels::material(plan.palette.clone()),
+        });
+    }
     let mut parts: Vec<Part> = builder
         .parts
         .into_iter()
@@ -3170,7 +3238,8 @@ fn grow(spec: &PlantSpec, lod: &Lod, full_height: Option<f32>) -> Plant {
         // A lower level loses the triangles that can't be told apart at its distance.
         // Leaves and petals are a few triangles under a picture each; taking any out
         // would change their outline.
-        if !part.material.thin {
+        // Voxels are as coarse as they are meant to be already.
+        if !part.material.thin && part.name != voxels::PART {
             part.mesh.simplify(lod.simplify * height, &anchors);
         }
         // Every level is reordered for the graphics card once its vertices are final.
@@ -3178,6 +3247,9 @@ fn grow(spec: &PlantSpec, lod: &Lod, full_height: Option<f32>) -> Plant {
         part.material.glow = spec.params.glow().of(part.name);
         part.mesh.glow = part.material.glow.along(&part.mesh, height);
         part.material.look = spec.params.look().of(part.name);
+        if part.name == voxels::PART {
+            part.material.look.translucency = spec.params.look().of("leaves").translucency;
+        }
         part.mesh.tint = part
             .material
             .look
@@ -3219,7 +3291,7 @@ fn grow(spec: &PlantSpec, lod: &Lod, full_height: Option<f32>) -> Plant {
             }
             TextureSpec::Fruit { .. } => mass.fruits += volume * FRUIT_KG_PER_M3,
             // What cards show is weighed with the full plant, see `Plant::at_lod`.
-            TextureSpec::Cards(_) => {}
+            TextureSpec::Cards(_) | TextureSpec::Voxels(_) => {}
         }
     }
     Plant {
