@@ -10,7 +10,7 @@ use bevy::{
     camera::Hdr,
     core_pipeline::tonemapping::Tonemapping,
     input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit},
-    light::CascadeShadowConfigBuilder,
+    light::{CascadeShadowConfigBuilder, NotShadowReceiver},
     post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter},
     prelude::*,
     render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
@@ -88,6 +88,8 @@ OPTIONS
   --weights              show the wind weights instead of the textures
   --no-ui                hide the control panel
   --screenshot <file>    save a 1600x900 PNG of the view after --frames frames and quit
+  --headless             with --screenshot: open no window at all, so the picture is the
+                         same whether or not the desktop shows it (or there is one)
   --frames <n>           frames to wait before the screenshot (120)
   --ui                   draw the control panel into the screenshot
   --input <steps>        work the panel before the screenshot, as a pointer would. Steps
@@ -124,6 +126,8 @@ struct Args {
     weights: bool,
     no_ui: bool,
     screenshot: Option<PathBuf>,
+    /// The screenshot is rendered with no window: no event loop, no desktop needed.
+    headless: bool,
     frames: u32,
     /// The panel is drawn into the screenshot, and worked by these steps first.
     ui: bool,
@@ -229,6 +233,7 @@ fn parse_args() -> Result<Args, String> {
         weights: false,
         no_ui: false,
         screenshot: None,
+        headless: false,
         frames: 120,
         ui: false,
         input: Vec::new(),
@@ -299,6 +304,7 @@ fn parse_args() -> Result<Args, String> {
             "--look" => args.look = number("--look", value("--look")?)?,
             "--frames" => args.frames = number("--frames", value("--frames")?)?,
             "--screenshot" => args.screenshot = Some(value("--screenshot")?.into()),
+            "--headless" => args.headless = true,
             "--out" => args.out = Some(value("--out")?.into()),
             "--patch" => args.patch = true,
             "--weights" => args.weights = true,
@@ -319,6 +325,9 @@ fn parse_args() -> Result<Args, String> {
             "--save-params" => args.save_params = true,
             other => return Err(format!("unknown argument '{other}' (try --help)")),
         }
+    }
+    if args.headless && args.screenshot.is_none() {
+        return Err("--headless only takes a --screenshot: there is no window to look at".into());
     }
     if let Some(path) = &args.params {
         let spec = PlantSpec::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -749,15 +758,33 @@ fn view(args: Args) {
             None => "exports/plant.json".into(),
         },
     };
-    App::new()
-        .insert_resource(ClearColor(Color::srgb(0.6, 0.74, 0.9)))
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
+    let mut app = App::new();
+    if args.headless {
+        // No window and no winit event loop: Bevy's own runner drives the frames, and the
+        // camera draws into the screenshot's image only. A window the desktop hides or
+        // never shows slows down or stops drawing; this doesn't.
+        app.add_plugins(
+            DefaultPlugins
+                .set(WindowPlugin {
+                    primary_window: None,
+                    exit_condition: bevy::window::ExitCondition::DontExit,
+                    ..default()
+                })
+                .disable::<bevy::winit::WinitPlugin>(),
+        )
+        .add_plugins(bevy::app::ScheduleRunnerPlugin::run_loop(
+            std::time::Duration::from_secs_f64(1.0 / 60.0),
+        ));
+    } else {
+        app.add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
                 title: "Verdant".into(),
                 ..default()
             }),
             ..default()
-        }))
+        }));
+    }
+    app.insert_resource(ClearColor(Color::srgb(0.6, 0.74, 0.9)))
         .add_plugins(EguiPlugin::default())
         .add_plugins(WindPlugin)
         .insert_resource(viewer)
@@ -822,8 +849,8 @@ fn setup(
     if viewer.screenshot.is_some() {
         // Screenshots are rendered off screen, so they don't depend on the window being visible.
         let target = images.add(Image::new_target_texture(
-            1600,
-            900,
+            SHOT_SIZE.x,
+            SHOT_SIZE.y,
             bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
             None,
         ));
@@ -946,6 +973,7 @@ fn regenerate(
                 viewer.texture_size,
                 &mut images,
             );
+            let voxels = matches!(part.material.texture, TextureSpec::Voxels(_));
             let glow = part.material.glow;
             let glow_map = glow.is_on().then(|| {
                 cache.glow(
@@ -963,12 +991,19 @@ fn regenerate(
                     .with_look(&part.material),
             });
             for transform in &transforms {
-                commands.spawn((
+                let mut entity = commands.spawn((
                     Mesh3d(mesh.clone()),
                     MeshMaterial3d(material.clone()),
                     *transform,
                     PlantPart,
                 ));
+                // A voxel crown would shadow itself: the far side of every cube lies in the
+                // shadow of its own near side, light through the leaves is lost, and the
+                // crown comes out a third darker than the leaves it stands for. It still
+                // casts its shadow on the ground and the wood.
+                if voxels {
+                    entity.insert(NotShadowReceiver);
+                }
             }
         }
     }
@@ -1000,13 +1035,13 @@ fn orbit_input(
     buttons: Res<ButtonInput<MouseButton>>,
     motion: Res<AccumulatedMouseMotion>,
     scroll: Res<AccumulatedMouseScroll>,
-    window: Single<&Window, With<PrimaryWindow>>,
+    window: Option<Single<&Window, With<PrimaryWindow>>>,
     viewer: Res<Viewer>,
     mut orbit: ResMut<Orbit>,
 ) {
-    // The panel covers the left of the window.
+    // The panel covers the left of the window. Without a window nothing moves the view.
     if window
-        .cursor_position()
+        .and_then(|w| w.cursor_position())
         .is_none_or(|p| p.x < viewer.panel_width)
     {
         return;
@@ -1031,18 +1066,25 @@ fn orbit_input(
 fn place_camera(
     orbit: Res<Orbit>,
     viewer: Res<Viewer>,
-    window: Single<&Window, With<PrimaryWindow>>,
+    window: Option<Single<&Window, With<PrimaryWindow>>>,
     mut camera: Single<&mut Transform, With<MainCamera>>,
 ) {
     let rotation = Quat::from_euler(EulerRot::YXZ, orbit.yaw, -orbit.pitch, 0.0);
+    // A screenshot is framed in its own picture, whatever size the window is.
+    let (width, height) = match window {
+        Some(window) if viewer.screenshot.is_none() => (window.width(), window.height()),
+        _ => (SHOT_SIZE.x as f32, SHOT_SIZE.y as f32),
+    };
     // Shift the view so the plant sits in the middle of what the panel leaves free.
-    let covered = (viewer.panel_width / window.width().max(1.0)).clamp(0.0, 0.9);
-    let half_width =
-        orbit.distance * (FRAC_PI_4 * 0.5).tan() * window.width() / window.height().max(1.0);
+    let covered = (viewer.panel_width / width.max(1.0)).clamp(0.0, 0.9);
+    let half_width = orbit.distance * (FRAC_PI_4 * 0.5).tan() * width / height.max(1.0);
     let shift = rotation * Vec3::X * half_width * covered;
     camera.translation = orbit.target + rotation * Vec3::Z * orbit.distance - shift;
     camera.rotation = rotation;
 }
+
+/// Width and height of a `--screenshot`, pixels.
+const SHOT_SIZE: UVec2 = UVec2::new(1600, 900);
 
 /// Progress of the `--screenshot` capture.
 #[derive(Resource, Default)]

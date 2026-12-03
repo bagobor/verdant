@@ -21,6 +21,7 @@ Run everything from the repository root; shaders load from `assets/`.
 | Accept changed plants | `VERDANT_BLESS=1 cargo test --release -- presets_are` (see below) |
 | See every texture | `SWATCHES=/some/folder cargo test --release -- --ignored swatches --nocapture` |
 | The panel in a picture | `--ui --screenshot file.png`, worked first with `--input "click 75 509"` (see below) |
+| A picture with no window | `--headless --screenshot file.png` (also with `--ui` and `--input`) |
 | Format | `cargo fmt` |
 
 - Running `target/release/verdant` directly shows no plants unless
@@ -56,6 +57,14 @@ Run everything from the repository root; shaders load from `assets/`.
 
 `--screenshot <file>` renders 1600×900 off screen and quits. It exists because a window
 opened from an agent session is often never shown by macOS.
+
+- `--headless` renders that picture with no window and no winit event loop: Bevy's
+  `ScheduleRunnerPlugin` drives the frames at 60 a second. Use it for every scripted
+  picture. It needs no desktop, the window can't slow down or stop drawing, and it is
+  faster (5 s against 7 for the oak). Its pictures, with and without `--ui` and a
+  script, were checked equal to the windowed ones pixel for pixel. Systems that read
+  the window take `Option<Single<&Window, With<PrimaryWindow>>>`; the camera frames
+  the screenshot from `SHOT_SIZE`, not from the window, in either mode.
 
 - Render one screenshot at a time. The first one after a build can be framed wrongly;
   render it again. (A "before" picture taken as that first render cost an hour once:
@@ -352,15 +361,22 @@ instead; `Lod::levels_for(n, cards, voxels)` puts it on the last level only
   `TextureSpec::Voxels` drawn as 8-pixel squares. Bark-only connector cells take
   their kept leafy neighbours' colour, or the whole plant's leaf average: a brown
   cube is many times thicker than the twig in it and stands out.
-- **Traps.** Voxels render darker than the leaves at the same albedo: they are
-  opaque and thick, so Bevy's diffuse transmission does nothing for them, and the
-  shadowed side is lit like bark. Normals leaning out of the crown
-  (`CROWN_NORMAL`) help a little. Voxels skip `simplify` (it would round the cubes
-  off). The first version filled every cell a twig ran through and came out a solid
-  blob; bark is a connector only. Before the budget, the berry bush's 28-cell grid
-  left 32 triangles of cubes floating in `voxels_are_the_same_plant_with_less`
-  (lantern-berry 12, in wind only); the coarser grids the budget picks pass for every
-  preset, so a new preset that floats may need wider root cells.
+- **Traps.** Voxels shadowed themselves: the far side of a cube lies in its near
+  side's shadow, so the light Bevy's diffuse transmission lets through leaves was
+  lost and the oak's crown came out at 0.66 of the full plant's mean brightness
+  (berry 0.75, birch and willow 0.88). The viewer now spawns the voxel part with
+  `NotShadowReceiver` (oak 0.95, berry 0.92, thorn 1.08, birch 1.14, willow 1.26;
+  crown pixels against the sky at yaw 34 and 214, `--pitch 0 --look 0.75 --zoom
+  1.3`). The rest is coverage: solid cubes hide the dark wood and shade an open crown
+  shows. Normals leaning out of the crown (`CROWN_NORMAL`) matter little either way
+  (the oak's median with self-shadow: 27 with fully outward normals, 48 with face
+  normals, against 104). A glTF file can't carry the flag. Voxels skip `simplify` (it
+  would round the cubes off). The first version filled every cell a twig ran through and
+  came out a solid blob; bark is a connector only. Before the budget, the berry bush's
+  28-cell grid left 32 triangles of cubes floating in
+  `voxels_are_the_same_plant_with_less` (lantern-berry 12, in wind only); the coarser
+  grids the budget picks pass for every preset, so a new preset that floats may need
+  wider root cells.
 
 ## Glow
 

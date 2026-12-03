@@ -67,6 +67,14 @@ Drag to orbit, right-drag to pan, scroll to zoom. The panel on the left has:
 
 The panel also shows the plant's triangle count, size and estimated weight.
 
+`--screenshot file.png` saves a 1600×900 picture of the view and quits; add
+`--headless` to render it with no window at all, on a machine without a desktop or
+from a script whose window would never be shown. The picture is the same either way.
+
+```bash
+cargo run --release -- --kind tree --preset oak --headless --screenshot oak.png
+```
+
 ### Plant kinds
 
 | Kind | Presets | Optional parts |
@@ -300,6 +308,15 @@ at a distance. With `--cards` as well, the level before the last keeps its cards
 - In the file the voxels are one more part (`voxels`), opaque and single-sided, with
   a small texture of colour squares; `extras.verdant.lods` gives each level's
   `voxels` (true or false).
+- The viewer draws the voxels without shadows falling on them; they still cast theirs.
+  A cube's far side lies in the shadow of its near side, so with shadows the crown
+  loses the light that shines through leaves and comes out a third darker on the side
+  away from the sun. Without them a crown is within a few per cent of the full plant
+  for the oak, thorn-moss tree and berry bush (mean brightness against the sky, from
+  both sides), and 14% and 26% brighter for the birch and the willow, whose open
+  crowns show dark wood and shade between their leaves where the cubes are solid. A
+  glTF file cannot say this, so an engine should leave the `voxels` part out of
+  receiving shadows itself.
 
 ```bash
 cargo run --release -- export --kind tree --preset oak --voxels
