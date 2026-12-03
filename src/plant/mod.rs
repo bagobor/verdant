@@ -3162,7 +3162,7 @@ fn grow(spec: &PlantSpec, lod: &Lod, full_height: Option<f32>) -> Plant {
         .saturating_sub(without.triangle_count())
         * 3
         / 4;
-    match voxels::plan(spec, lod.cards, budget) {
+    match voxels::plan(spec, lod.cards, budget, &without) {
         Some(plan) => grow_with(spec, lod, full_height, Some(Some(plan))),
         None => plain,
     }

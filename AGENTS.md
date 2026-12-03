@@ -354,25 +354,33 @@ instead; `Lod::levels_for(n, cards, voxels)` puts it on the last level only
   ranges), samples every cluster triangle at n² sub-triangle centroids (no further
   apart than half a cell) into a global grid of `CELLS` cells up the plant, fills the
   densest cells until `FULLNESS` of the hidden leaf area, keeps 26-connected groups
-  that touch a root cell (a cell the cluster's branch joints run through) or reach
-  one by BFS through bark cells, and emits only exposed faces. A coarser grid (×0.8,
-  ending at exactly `COARSEST`) is tried while the budget isn't met or a grid comes
-  out empty.
-- Wind: every kept cell gets a phase by BFS (26-neighbours) from the root cells, each
-  root carrying its cluster's phase (first cluster wins). Cells of one phase share
-  corners; a face is built between cells of different phases too, so each phase is a
-  closed shell. A corner takes the wind of the nearest point on a branch stretch of
-  its phase, sway and `Limb` blended between the two joints (offset is linear in
-  both, so it moves like the bark centre line). Before, one shared skin with
-  nearest-joint corners drew bush cubes out by p95 0.2, max 1.6 at strength 2.5
-  (stems have ~30 phases); now p95 ≤ 0.06, max ≤ 0.21 for the presets, guarded in
-  `voxels_are_the_same_plant_with_less` (max 0.4: seeds 27–29 reach 0.35).
-- **Known gap.** With `VERDANT_SEEDS=1-30`, 4 bush cases leave one or two cubes
-  floating in wind (flowering 27/30, berry 28, lantern-berry 17; the single skin had
-  9). The root's cluster branch seems not to be drawn at that level (simplification drops
-  it, as far as a probe showed: the nearest drawn bark is 8–13 cm off and of other
-  phases), so its shell follows wood that isn't there. The fix would seed phases only
-  from roots on bark the level keeps, which `voxels::plan` doesn't see yet.
+  that touch a root cell or reach one by BFS through bark cells, and emits only
+  exposed faces. A coarser grid (×0.8, ending at exactly `COARSEST`) is tried while
+  the budget isn't met or a grid comes out empty.
+- Root cells come from the bark the level still draws (`plan` gets the level without
+  clusters, `voxels::Wood`): bark triangles are sampled 0.2 cell apart, a sample
+  counts only `DEEP` (0.2 cell) or more inside its cell, and a cell takes the phase
+  with the most bark area in it. Roots used to be the cells the clusters' own branch
+  joints ran through; simplification often drops those branches at the last level, so
+  a shell hung on wood that wasn't drawn (9 floating cases on seeds 1–30, 4 after the
+  shells below). Bark that only grazes a cell left 5 cases floating: the contact held
+  at rest and was lost in wind.
+- Wind: every kept cell gets a phase by BFS (26-neighbours) from the root cells.
+  Cells of one phase share corners; a face is built between cells of different
+  phases too, so each phase is a closed shell. A corner takes a blend of the drawn
+  bark of its phase around it (`Wood::wind_at`): every bark triangle at its closest
+  point, sway and `Limb` interpolated there, weighted `1/(d² + s²)²` with s = 1.5
+  cells (offset is linear in both, so a blend of one phase is a valid wind).
+  One shared skin with nearest-joint corners drew bush cubes out by p95 0.2, max 1.6
+  at strength 2.5 (stems have ~30 phases). Seeds 1–60: no floats, worst max 0.28
+  (thorn-moss), bushes ≤ 0.23, other trees ≤ 0.08; guarded in
+  `voxels_are_the_same_plant_with_less` (p95 0.1, max 0.4).
+- Tried and dropped for the corner wind: the nearest point of the clusters' own
+  branch stretches (the branches aren't drawn, so dozens of shells float off the
+  drawn bark); the nearest point of the drawn bark alone, or s = 0.5 cell (thorn-moss
+  and lantern trees stretch to 0.45–0.85 where neighbouring triangles' limbs
+  differ); s = 2.5 cells (thorn-moss seed 26 floats: far bark outweighs the bark the
+  cube holds on to). s = 1 cell passes too, with less margin (max 0.37).
 - Colours are quantised (`& 0xfc`) into `VoxelPalette`, a `#[serde(skip)]`
   `TextureSpec::Voxels` drawn as 8-pixel squares. Bark-only connector cells take
   their kept leafy neighbours' colour, or the whole plant's leaf average: a brown

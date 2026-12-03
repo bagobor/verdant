@@ -13,11 +13,13 @@
 //! or wood runs through it, and takes the average colour of what lies in it, gradient
 //! and all. Only the faces between a filled cell and an empty one are built.
 //!
-//! Every cell sways with the branch of the nearest joint. The cells of one wind phase
-//! share their corners, each corner taking the wind of the nearest joint of that phase,
-//! so they bend as one piece and stay on the wood; stems of other phases (the stems of
-//! a bush) are shells of their own that may pass through one another, as their leaves
-//! do. A group of cells is only kept when wood runs through one of them.
+//! Every cell sways with the bark the level still draws. A cell that bark runs well
+//! inside takes its wind phase, and the phase spreads to the cells around. The cells of
+//! one phase share their corners, each corner taking a blend of the wind of the bark of
+//! that phase around it, so they bend as one piece and stay on the wood; stems of other
+//! phases (the stems of a bush) are shells of their own that may pass through one
+//! another, as their leaves do. A group of cells is only kept when drawn bark runs
+//! through one of them, or the cluster's bark leads to one.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -28,11 +30,11 @@ use std::{
 use bevy::math::{IVec3, Vec2, Vec3};
 
 use super::{
-    MaterialSpec, Part, PlantSpec,
+    MaterialSpec, Part, Plant, PlantSpec,
     cards::{self, linear, linear3, sample, srgb},
 };
 use crate::{
-    meshdata::{MeshData, TubePoint, Wind},
+    meshdata::{Limb, MeshData, Wind},
     texture::{self, Rgb, TextureData},
 };
 
@@ -51,6 +53,8 @@ const FULLNESS: f32 = 0.6;
 
 /// How much bark counts towards a cell's colour, against leaves of the same area.
 const BARK_COLOUR: f32 = 0.1;
+/// How far inside a cell (in cells) drawn bark has to run to hold the cube on it.
+const DEEP: f32 = 0.2;
 
 /// How much a corner is lit as if it faced away from the middle of the crown, as the
 /// normals of foliage are often made: a crown is then lit as one rounded mass, not as
@@ -206,11 +210,147 @@ struct Source {
     bark: bool,
 }
 
+/// The bark drawn beside the voxels, a triangle at a time with its wind.
+struct Wood {
+    triangles: Vec<WoodTriangle>,
+    /// The triangles of each phase.
+    of_phase: HashMap<u32, Vec<usize>>,
+}
+
+struct WoodTriangle {
+    p: [Vec3; 3],
+    sway: [f32; 3],
+    limb: [Limb; 3],
+    phase: u32,
+}
+
+impl Wood {
+    fn of(plant: &Plant) -> Self {
+        let mut triangles = Vec::new();
+        for part in &plant.parts {
+            if !matches!(part.material.texture, texture::TextureSpec::Bark { .. }) {
+                continue;
+            }
+            let m = &part.mesh;
+            for t in m.indices.as_chunks::<3>().0 {
+                let i = t.map(|i| i as usize);
+                triangles.push(WoodTriangle {
+                    p: i.map(|i| Vec3::from_array(m.positions[i])),
+                    sway: i.map(|i| m.wind[i][1]),
+                    limb: i.map(|i| Limb(m.limb[i])),
+                    phase: m.wind[i[0]][3].to_bits(),
+                });
+            }
+        }
+        let mut of_phase: HashMap<u32, Vec<usize>> = HashMap::new();
+        for (k, t) in triangles.iter().enumerate() {
+            of_phase.entry(t.phase).or_default().push(k);
+        }
+        Self {
+            triangles,
+            of_phase,
+        }
+    }
+
+    /// The wind at `pos` of the bark (of `phase`, if given): the winds of the nearest
+    /// points of its triangles, weighted by distance so that the nearest bark leads and
+    /// the wind changes smoothly from one corner to the next. `soft` is the distance
+    /// within which bark counts alike.
+    fn wind_at(&self, pos: Vec3, phase: Option<u32>, soft: f32) -> Option<Wind> {
+        let all: Vec<usize>;
+        let ks: &[usize] = match phase {
+            Some(phase) => self.of_phase.get(&phase)?,
+            None => {
+                all = (0..self.triangles.len()).collect();
+                &all
+            }
+        };
+        let mut total = 0.0f64;
+        let mut sway = 0.0f64;
+        let mut limb = [0.0f64; 6];
+        let mut phase_of_nearest = (f32::MAX, 0u32);
+        for &k in ks {
+            let t = &self.triangles[k];
+            let w = closest_on_triangle(pos, t.p);
+            let at = t.p[0] * w[0] + t.p[1] * w[1] + t.p[2] * w[2];
+            let d2 = at.distance_squared(pos);
+            if d2 < phase_of_nearest.0 {
+                phase_of_nearest = (d2, t.phase);
+            }
+            if phase.is_none() {
+                continue;
+            }
+            let weight = 1.0 / ((d2 + soft * soft) as f64).powi(2);
+            total += weight;
+            sway += weight * (t.sway[0] * w[0] + t.sway[1] * w[1] + t.sway[2] * w[2]) as f64;
+            for (i, l) in limb.iter_mut().enumerate() {
+                *l += weight
+                    * (t.limb[0].0[i] * w[0] + t.limb[1].0[i] * w[1] + t.limb[2].0[i] * w[2])
+                        as f64;
+            }
+        }
+        match phase {
+            // Only the phase is asked for: that of the nearest bark.
+            None => {
+                (!ks.is_empty()).then(|| Wind::new(0.0, 0.0, f32::from_bits(phase_of_nearest.1)))
+            }
+            Some(phase) => (total > 0.0).then(|| {
+                Wind::new((sway / total) as f32, 0.0, f32::from_bits(phase))
+                    .with_limb(Limb(limb.map(|l| (l / total) as f32)))
+            }),
+        }
+    }
+}
+
+/// The weights of the corners of `t` at the point of it nearest `p` (Ericson, Real-Time
+/// Collision Detection, 5.1.5).
+fn closest_on_triangle(p: Vec3, t: [Vec3; 3]) -> [f32; 3] {
+    let [a, b, c] = t;
+    let (ab, ac, ap) = (b - a, c - a, p - a);
+    let (d1, d2) = (ab.dot(ap), ac.dot(ap));
+    if d1 <= 0.0 && d2 <= 0.0 {
+        return [1.0, 0.0, 0.0];
+    }
+    let bp = p - b;
+    let (d3, d4) = (ab.dot(bp), ac.dot(bp));
+    if d3 >= 0.0 && d4 <= d3 {
+        return [0.0, 1.0, 0.0];
+    }
+    let vc = d1 * d4 - d3 * d2;
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
+        let v = d1 / (d1 - d3);
+        return [1.0 - v, v, 0.0];
+    }
+    let cp = p - c;
+    let (d5, d6) = (ab.dot(cp), ac.dot(cp));
+    if d6 >= 0.0 && d5 <= d6 {
+        return [0.0, 0.0, 1.0];
+    }
+    let vb = d5 * d2 - d1 * d6;
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
+        let w = d2 / (d2 - d6);
+        return [1.0 - w, 0.0, w];
+    }
+    let va = d3 * d6 - d5 * d4;
+    if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 {
+        let w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+        return [0.0, 1.0 - w, w];
+    }
+    let denom = 1.0 / (va + vb + vc).max(1e-20);
+    let (v, w) = (vb * denom, vc * denom);
+    [1.0 - v - w, v, w]
+}
+
 /// The voxels for the clusters `depth` orders up from the twigs, in no more than
 /// `budget` triangles: on a grid of [`CELLS`] cells up the plant, or a coarser one
 /// where that takes more. `None` where even the coarsest takes more, or there is
 /// nothing to draw.
-pub(crate) fn plan(spec: &PlantSpec, depth: u32, budget: usize) -> Option<Arc<Plan>> {
+pub(crate) fn plan(
+    spec: &PlantSpec,
+    depth: u32,
+    budget: usize,
+    drawn: &Plant,
+) -> Option<Arc<Plan>> {
     let (recording, parts) = cards::record(spec, depth)?;
     let height = parts
         .iter()
@@ -250,9 +390,10 @@ pub(crate) fn plan(spec: &PlantSpec, depth: u32, budget: usize) -> Option<Arc<Pl
     }
     // A grid with nothing on it may still have something on a coarser one: more leaves
     // fall in each cell. The last grid tried is exactly [`COARSEST`].
+    let wood = Wood::of(drawn);
     let mut cells = CELLS;
     loop {
-        if let Some(plan) = voxelize(&recording, &parts, &sources, height / cells)
+        if let Some(plan) = voxelize(&recording, &parts, &sources, &wood, height / cells)
             && plan.indices.len() / 3 <= budget
         {
             return Some(Arc::new(plan));
@@ -269,38 +410,56 @@ fn voxelize(
     recording: &cards::Recording,
     parts: &[Part],
     sources: &[Source],
+    wood: &Wood,
     cell: f32,
 ) -> Option<Plan> {
     let cell_of = |p: Vec3| (p / cell).floor().as_ivec3();
 
     // Sample every triangle of every cluster into the grid, a few points a cell.
     let mut grid: HashMap<IVec3, Fill> = HashMap::new();
-    // The stretches of the clusters' branches, from joint to joint, with their wind.
-    let mut joints: Vec<(Vec3, Vec3, Wind, Wind)> = Vec::new();
-    // The cells a cluster's branch runs through, with the phase it sways in.
+    // The cells the wood drawn at this level runs through, with the phase that has the
+    // most bark in each.
     let mut roots: HashMap<IVec3, u32> = HashMap::new();
+    {
+        let mut bark: HashMap<IVec3, HashMap<u32, f32>> = HashMap::new();
+        for t in &wood.triangles {
+            let longest = (t.p[1] - t.p[0])
+                .length()
+                .max((t.p[2] - t.p[1]).length())
+                .max((t.p[0] - t.p[2]).length());
+            let n = ((longest / (0.2 * cell)).ceil() as usize).clamp(1, 128);
+            let area = 0.5 * (t.p[1] - t.p[0]).cross(t.p[2] - t.p[0]).length() + 1e-9;
+            for i in 0..=n {
+                for j in 0..=n - i {
+                    let (a, b) = (i as f32 / n as f32, j as f32 / n as f32);
+                    let at = t.p[0] * (1.0 - a - b) + t.p[1] * a + t.p[2] * b;
+                    // Only bark well inside a cell holds it: bark grazing a cell's side
+                    // parts from the cube in the wind.
+                    let inside = at / cell - (at / cell).floor();
+                    if inside.min_element() < DEEP || inside.max_element() > 1.0 - DEEP {
+                        continue;
+                    }
+                    *bark
+                        .entry(cell_of(at))
+                        .or_default()
+                        .entry(t.phase)
+                        .or_default() += area;
+                }
+            }
+        }
+        for (c, phases) in bark {
+            let phase = phases
+                .into_iter()
+                .max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0)))
+                .map(|(phase, _)| phase);
+            if let Some(phase) = phase {
+                roots.insert(c, phase);
+            }
+        }
+    }
     for cluster in &recording.clusters {
         if cluster.ranges.is_empty() {
             continue;
-        }
-        for pair in cluster.joints.windows(2) {
-            // The branch of the cluster: a cell it runs through holds wood.
-            let (a, b) = (pair[0].pos, pair[1].pos);
-            let steps = ((b - a).length() / (0.4 * cell)).ceil().max(1.0) as usize;
-            for k in 0..=steps {
-                roots
-                    .entry(cell_of(a.lerp(b, k as f32 / steps as f32)))
-                    .or_insert(cluster.phase.to_bits());
-            }
-        }
-        let wind = |j: &TubePoint| Wind::new(j.sway, 0.0, cluster.phase).with_limb(j.limb);
-        match cluster.joints.as_slice() {
-            [only] => joints.push((only.pos, only.pos, wind(only), wind(only))),
-            many => {
-                for pair in many.windows(2) {
-                    joints.push((pair[0].pos, pair[1].pos, wind(&pair[0]), wind(&pair[1])));
-                }
-            }
         }
         for &(part, start, end) in &cluster.ranges {
             let mesh = &parts[part].mesh;
@@ -364,7 +523,7 @@ fn voxelize(
             }
         }
     }
-    if grid.is_empty() || joints.is_empty() {
+    if grid.is_empty() || wood.triangles.is_empty() {
         return None;
     }
 
@@ -390,8 +549,9 @@ fn voxelize(
         covered += face;
     }
 
-    // Every group of touching cells has to hang on the plant: on a branch that is
-    // still drawn, or through a chain of cells the cluster's bark runs through.
+    // Every group of touching cells has to hang on the plant: on a cell a branch that
+    // is still drawn runs well inside, or through a chain of cells the cluster's bark
+    // runs through.
     let neighbours = |c: IVec3| {
         (-1..=1).flat_map(move |dx| {
             (-1..=1).flat_map(move |dy| (-1..=1).map(move |dz| c + IVec3::new(dx, dy, dz)))
@@ -523,28 +683,17 @@ fn voxelize(
         id: hasher.finish(),
     }));
 
-    // Every cell sways with the nearest joint's branch. Stems that swing apart (the
+    // Every cell sways with the drawn bark it hangs on. Stems that swing apart (the
     // stems of a bush each have a phase of their own) would draw out the cubes between
     // them, so each phase is a shell of its own: cells share corners only within one,
     // and a face is built where a cell meets another phase as well as where it meets
     // the air.
-    // The wind of the nearest point on a branch (of `phase`): the bark between two
-    // joints moves as a blend of them, and so does a corner beside it.
-    let nearest = |pos: Vec3, phase: Option<u32>| {
-        joints
-            .iter()
-            .filter(|j| phase.is_none_or(|p| j.2.phase.to_bits() == p))
-            .map(|&(a, b, wa, wb)| {
-                let ab = b - a;
-                let k = ((pos - a).dot(ab) / ab.length_squared().max(1e-12)).clamp(0.0, 1.0);
-                let wind = Wind::new(wa.sway + (wb.sway - wa.sway) * k, 0.0, wa.phase)
-                    .with_limb(wa.limb.lerp(wb.limb, k));
-                ((a + ab * k).distance_squared(pos), wind)
-            })
-            .min_by(|a, b| a.0.total_cmp(&b.0))
-            .map(|j| j.1)
-    };
-    // A phase spreads from the cells its branch runs through to the cells nearest
+    // The wind of the drawn bark (of `phase`) around a corner: it moves with the wood
+    // beside it. Blended over a cell and a half: nearer, neighbouring bark triangles
+    // with limbs that differ draw the cubes out; much further, far bark outweighs the
+    // bark a cube holds on to and it parts from it.
+    let nearest = |pos: Vec3, phase: Option<u32>| wood.wind_at(pos, phase, 1.5 * cell);
+    // A phase spreads from the cells its bark runs through to the cells nearest
     // them, so every shell holds on to wood of its own.
     let mut phase_of: HashMap<IVec3, u32> = HashMap::new();
     let mut queue: std::collections::VecDeque<IVec3> = std::collections::VecDeque::new();
