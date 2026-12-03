@@ -12,7 +12,8 @@ Run everything from the repository root; shaders load from `assets/`.
 |---|---|
 | Viewer | `cargo run --release -- --kind tree --preset oak` |
 | Export every preset | `cargo run --release -- export --all` |
-| List kinds and presets | `cargo run --release -- list` |
+| List kinds and presets | `cargo run --release -- list` (`--json` for a program) |
+| Every parameter of a plant | `cargo run --release -- describe --kind tree --preset oak` (see below) |
 | Tests | `cargo test --release` (about a minute; a debug run takes four) |
 | One test | `cargo test --release -- nothing_floats` |
 | More seeds, more levels | `VERDANT_SEEDS=1-100 VERDANT_LODS=6 cargo test --release` (see below) |
@@ -56,6 +57,22 @@ Run everything from the repository root; shaders load from `assets/`.
   plant. A new preset is a new line and needs the same. The hashes hold bit for bit on
   one machine; another processor or maths library may round differently, so on a fresh
   machine with untouched code, write the file again there.
+- `describe` prints every value of a parameter file as JSON: path, type, value, the
+  note above the field, the names of an enum, and the label and range of its slider.
+  Nothing of this is written down a second time. The notes and names are read from
+  the source text, built into the library (`src/describe.rs`), which leans on one
+  field or variant to a line as `cargo fmt` leaves them; a serialised type in a file
+  not yet in its `SOURCES` shows as `undescribed` and fails
+  `every_parameter_is_described`. The ranges come from the panel: `describe` goes
+  through `plant_controls` with the controls not drawn, has one control at a time
+  change its value (`probed` in `src/main.rs`), and the one value that then differs is
+  the one that control sets. So a new control must go through the `Editor` methods
+  (`f`, `u`, `cm`, `check`, `color`, `pick`) to be described; a slider added to `ui`
+  directly is drawn but has no range in `describe`. Hidden controls are reached by
+  moving the ones that bring them out, two moves deep.
+- A parameter file with a name the plant does not have is refused
+  (`PlantSpec::from_json`): the file is compared with the spec written out again, so
+  a field that is not serialised (`skip_serializing`) would make its own name unknown.
 - There is no CI. Run `cargo fmt` and `cargo test --release` before a commit.
 - `cargo clippy` reports two warnings in `src/export.rs` and `src/meshdata.rs` that
   predate the current work.
