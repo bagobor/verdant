@@ -379,7 +379,9 @@ instead; `Lod::levels_for(n, cards, voxels)` puts it on the last level only
   One shared skin with nearest-joint corners drew bush cubes out by p95 0.2, max 1.6
   at strength 2.5 (stems have ~30 phases). Seeds 1–60: no floats, worst max 0.30
   (thorn-moss), lantern 0.26, bushes ≤ 0.24, other trees ≤ 0.13; guarded in
-  `voxels_are_the_same_plant_with_less` (p95 0.1, max 0.4).
+  `voxels_are_the_same_plant_with_less` (p95 0.1, max 0.4), which counts edges pushed
+  shorter as well (`out_of_shape`; worst 0.31 both ways). `drawn_out` alone counts
+  only lengthening, since a bending limb's chord shortens.
 - Tried and dropped for the corner wind: the nearest point of the clusters' own
   branch stretches (the branches aren't drawn, so dozens of shells float off the
   drawn bark); the nearest point of the drawn bark alone, or s = 0.5 cell (thorn-moss
@@ -404,7 +406,10 @@ instead; `Lod::levels_for(n, cards, voxels)` puts it on the last level only
   came out a solid blob; bark is a connector only. Before the budget, the berry bush's
   28-cell grid left 32 triangles of cubes floating in
   `voxels_are_the_same_plant_with_less` (lantern-berry 12, in wind only); the coarser
-  grids the budget picks pass for every preset. A new preset that floats: look at its
+  grids the budget picks pass for every preset. Voxels drop glow, iridescence and
+  pulse as cards do (the part is `voxels`, in no glow group, and `glow_at` is 0 for
+  `TextureSpec::Voxels`): a glowing plant's far voxel level is dark at night. A new
+  preset that floats: look at its
   root cells (`DEEP`) and the corner wind's blend (`soft`, `REACH`) before anything
   else, and at the approaches above that were dropped.
 

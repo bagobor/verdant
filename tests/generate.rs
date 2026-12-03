@@ -1524,6 +1524,12 @@ fn palm_fronds_show_every_age() {
 /// How far the edges of a part of `plant` are drawn out by the sway of its limbs in
 /// strong, gusty wind, as shares of their length: the 95th percentile and the most.
 fn drawn_out(plant: &Plant, mesh: &verdant::meshdata::MeshData) -> (f32, f32) {
+    out_of_shape(plant, mesh, false)
+}
+
+/// [`drawn_out`], counting edges pushed shorter as well as drawn out when `both_ways`
+/// (a cube's edges should keep their length; a bending limb's chord shortens).
+fn out_of_shape(plant: &Plant, mesh: &verdant::meshdata::MeshData, both_ways: bool) -> (f32, f32) {
     let mut stretch = Vec::new();
     for time in [0.3f32, 1.1, 1.7, 2.9, 4.3, 5.2] {
         // Without the trembling of leaf edges, which is meant to move them.
@@ -1552,7 +1558,8 @@ fn drawn_out(plant: &Plant, mesh: &verdant::meshdata::MeshData) -> (f32, f32) {
                 let rest = dot(rest, rest).sqrt();
                 if rest > 0.02 {
                     let now = sub(moved[a], moved[b]);
-                    stretch.push(dot(now, now).sqrt() / rest - 1.0);
+                    let change = dot(now, now).sqrt() / rest - 1.0;
+                    stretch.push(if both_ways { change.abs() } else { change });
                 }
             }
         }
@@ -2918,11 +2925,11 @@ fn voxels_are_the_same_plant_with_less() {
             }
         }
         // The stems of a bush swing apart; cubes shared between them were drawn out to
-        // more than twice their size.
-        let (usual, most) = drawn_out(&with, &voxels.mesh);
+        // more than twice their size. Cubes pushed smaller count as well.
+        let (usual, most) = out_of_shape(&with, &voxels.mesh, true);
         if usual > 0.1 || most > 0.4 {
             failures.push(format!(
-                "{name}: voxels drawn out by {usual:.3} usually, {most:.3} at most"
+                "{name}: voxels out of shape by {usual:.3} usually, {most:.3} at most"
             ));
         }
     }

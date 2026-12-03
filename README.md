@@ -897,6 +897,9 @@ The rules above come from these works:
   another. Conifers and palms don't compete for light at all.
 - A tree has three or four orders of branches where a real one has six or more, so a
   twig here stands for a small branch with its side shoots, and is as thick as one.
+- Cards and voxels (`--cards`, `--voxels`) don't glow, shimmer or pulse: a glowing
+  plant's far levels drawn with them are dark at night, so keep its plain levels to a
+  greater distance there. A glTF file can't ask for the cards' edge-on fade either.
 - Sagging is the bending of a finished branch under its whole weight, less what its
   reaction wood holds. A real branch corrects its posture year by year as it grows;
   here that is one stress for the whole plant.
