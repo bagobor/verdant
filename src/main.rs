@@ -23,10 +23,10 @@ use bevy_egui::{
 use verdant::{
     export::{ExportOptions, write_glb},
     plant::{
-        Along, ConiferHabit, ConiferParams, FernParams, FlowerParams, GlowGroup, GlowPlace,
-        GrassFlower, GrassParams, Lod, Mass, OrganKind, Organs, PalmParams, Phyllotaxis, Plant,
-        PlantGlow, PlantKind, PlantLook, PlantParams, PlantSpec, SeedHead, Wood, WoodyParams,
-        generate,
+        Along, Attach, AxisRule, ConiferHabit, ConiferParams, FernParams, FlowerParams, GlowGroup,
+        GlowPlace, GrassFlower, GrassParams, Grows, LeafRule, Lod, Mass, OrganKind, Organs,
+        PalmParams, Phyllotaxis, Place, Plant, PlantGlow, PlantKind, PlantLook, PlantParams,
+        PlantSpec, RecipeParams, SeedHead, TipOrgan, Wood, WoodyParams, generate,
     },
     render,
     rng::Rng,
@@ -185,6 +185,7 @@ impl Args {
             PlantParams::Bush(p) | PlantParams::Tree(p) => &mut p.wood,
             PlantParams::Conifer(p) => &mut p.wood,
             PlantParams::Palm(p) => &mut p.wood,
+            PlantParams::Recipe(p) => &mut p.wood,
             _ => return spec,
         };
         let [
@@ -1624,30 +1625,7 @@ fn organ_controls(e: &mut Editor, o: &mut Organs) {
             }
             e.under(|e| {
                 e.f("share of twigs", &mut tip.share, 0.0..=1.0);
-                e.f("size (m)", &mut tip.size, 0.03..=1.5);
-                match tip.kind {
-                    OrganKind::Curl => {
-                        e.f("thickness", &mut tip.width, 0.2..=2.0);
-                        e.f("turns", &mut tip.turns, 0.5..=4.0);
-                    }
-                    OrganKind::Blossom => {
-                        e.u("petals", &mut tip.petals, 3..=16);
-                        e.u("petal rings", &mut tip.petal_layers, 1..=5);
-                        e.f("cup", &mut tip.cup, 0.0..=1.0);
-                        e.color("petal", &mut tip.color);
-                        e.color("petal base", &mut tip.blush);
-                        e.color("centre", &mut tip.centre);
-                    }
-                    _ => {
-                        e.f("width", &mut tip.width, 0.1..=1.5);
-                        e.u("ribs", &mut tip.ribs, 0..=14);
-                        e.f("rib depth", &mut tip.rib_depth, 0.0..=0.6);
-                        e.f("bend", &mut tip.bend, 0.0..=1.0);
-                        e.f("hang (m)", &mut tip.hang, 0.0..=1.5);
-                        e.color("far end", &mut tip.color);
-                        e.color("at the twig", &mut tip.blush);
-                    }
-                }
+                organ_shape_controls(e, tip);
             });
         });
         e.scope("beard", |e| {
@@ -1710,6 +1688,264 @@ fn organ_controls(e: &mut Editor, o: &mut Organs) {
             });
         }
     });
+}
+
+/// The shape and colours of an organ.
+fn organ_shape_controls(e: &mut Editor, tip: &mut TipOrgan) {
+    e.f("size (m)", &mut tip.size, 0.03..=1.5);
+    match tip.kind {
+        OrganKind::Curl => {
+            e.f("thickness", &mut tip.width, 0.2..=2.0);
+            e.f("turns", &mut tip.turns, 0.5..=4.0);
+        }
+        OrganKind::Blossom => {
+            e.u("petals", &mut tip.petals, 3..=16);
+            e.u("petal rings", &mut tip.petal_layers, 1..=5);
+            e.f("cup", &mut tip.cup, 0.0..=1.0);
+            e.color("petal", &mut tip.color);
+            e.color("petal base", &mut tip.blush);
+            e.color("centre", &mut tip.centre);
+        }
+        _ => {
+            e.f("width", &mut tip.width, 0.1..=1.5);
+            e.u("ribs", &mut tip.ribs, 0..=14);
+            e.f("rib depth", &mut tip.rib_depth, 0.0..=0.6);
+            e.f("bend", &mut tip.bend, 0.0..=1.0);
+            e.f("hang (m)", &mut tip.hang, 0.0..=1.5);
+            e.color("far end", &mut tip.color);
+            e.color("at the twig", &mut tip.blush);
+        }
+    }
+}
+
+/// A plant from a recipe: the stems, then every axis rule with what grows on it.
+fn recipe_controls(e: &mut Editor, p: &mut RecipeParams) {
+    e.section("Recipe", |e| {
+        e.u("stems", &mut p.stems, 1..=64);
+        e.f("ground patch (m)", &mut p.patch, 0.0..=1.5);
+        e.f("stem spread (°)", &mut p.spread, 0.0..=60.0);
+        if e.ui.button("random recipe").clicked() {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(1, |d| d.as_nanos() as u64);
+            let glow = p.glow;
+            let look = p.look;
+            *p = RecipeParams::random(&mut Rng::new(nanos));
+            p.glow = glow;
+            p.look = look;
+            e.changed = true;
+        }
+    });
+    wood_controls(e, &mut p.wood);
+    if p.rules.is_empty() {
+        p.rules.push(AxisRule::default());
+        e.changed = true;
+    }
+    let count = p.rules.len();
+    let mut remove = None;
+    for (i, rule) in p.rules.iter_mut().enumerate() {
+        let title = if i == 0 {
+            "Axis 0 (stems)".to_string()
+        } else {
+            format!("Axis {i}")
+        };
+        e.scope(&title, |e| {
+            e.section(&title, |e| {
+                axis_controls(e, rule, count);
+                if i > 0 && e.ui.button("remove this axis rule").clicked() {
+                    remove = Some(i);
+                }
+            });
+        });
+    }
+    if let Some(gone) = remove {
+        p.rules.remove(gone);
+        // What grew by the rule goes with it; later rules move down one place.
+        for rule in &mut p.rules {
+            rule.grows.retain(|a| a.grows != Grows::Axis(gone));
+            for a in &mut rule.grows {
+                if let Grows::Axis(i) = &mut a.grows
+                    && *i > gone
+                {
+                    *i -= 1;
+                }
+            }
+        }
+        e.changed = true;
+    }
+    if p.rules.len() < verdant::plant::recipe::MOST_RULES
+        && e.ui.button("add an axis rule").clicked()
+    {
+        p.rules.push(AxisRule {
+            length: 0.4,
+            radius: 0.008,
+            ..AxisRule::default()
+        });
+        e.changed = true;
+    }
+}
+
+fn axis_controls(e: &mut Editor, rule: &mut AxisRule, rules: usize) {
+    e.f("length (m)", &mut rule.length, 0.02..=6.0);
+    e.f("length variation", &mut rule.vary, 0.0..=0.9);
+    e.cm("radius (cm)", &mut rule.radius, 0.1..=25.0);
+    e.f("tip / foot", &mut rule.tip, 0.02..=1.5);
+    e.u("joints", &mut rule.segments, 2..=24);
+    e.f("upward / hanging", &mut rule.upward, -3.0..=3.0);
+    e.f("curve", &mut rule.curve, -6.0..=6.0);
+    e.f("twist", &mut rule.twist, -3.0..=3.0);
+    e.f("wander", &mut rule.wander, 0.0..=2.0);
+    e.pick("skin", &mut rule.bark, &BarkStyle::ALL, BarkStyle::label);
+    e.color("skin colour", &mut rule.color);
+    e.f("swollen base", &mut rule.flesh.base, 0.0..=2.0);
+    e.f("belly", &mut rule.flesh.belly, 0.0..=2.0);
+    if rule.flesh.belly > 0.0 {
+        e.under(|e| e.f("belly height", &mut rule.flesh.belly_at, 0.05..=0.9));
+    }
+    e.f("club end", &mut rule.flesh.club, 0.0..=3.0);
+    e.u("strands", &mut rule.strands.count, 0..=9);
+    if rule.strands.count > 0 {
+        e.under(|e| {
+            e.f("twist", &mut rule.strands.twist, 0.0..=2.0);
+            e.f("root flare", &mut rule.strands.roots, 0.0..=1.5);
+        });
+    }
+    e.scope("thorns", |e| {
+        let thorns = &mut rule.thorns;
+        e.f("thorns (per m)", &mut thorns.density, 0.0..=40.0);
+        if thorns.density > 0.0 {
+            e.under(|e| {
+                e.cm("length (cm)", &mut thorns.length, 1.0..=40.0);
+                e.cm("width (cm)", &mut thorns.width, 0.3..=8.0);
+                e.color("thorn", &mut thorns.color);
+            });
+        }
+    });
+    e.scope("fringe", |e| {
+        let fringe = &mut rule.fringe;
+        e.f("hairs (per m)", &mut fringe.density, 0.0..=400.0);
+        if fringe.density > 0.0 {
+            e.under(|e| {
+                e.cm("length (cm)", &mut fringe.length, 1.0..=60.0);
+                e.cm("width (cm)", &mut fringe.width, 0.2..=6.0);
+                e.color("hair base", &mut fringe.base);
+                e.color("hair tip", &mut fringe.tip);
+            });
+        }
+    });
+    e.scope("beard", |e| {
+        let beard = &mut rule.beard;
+        e.f("beards (per m)", &mut beard.density, 0.0..=6.0);
+        if beard.density > 0.0 {
+            e.under(|e| {
+                e.f("length (m)", &mut beard.length, 0.1..=4.0);
+                e.cm("thickness (cm)", &mut beard.thickness, 0.1..=3.0);
+                e.color("string", &mut beard.color);
+                e.u("beads", &mut beard.beads, 0..=12);
+                e.cm("bead size (cm)", &mut beard.bead_size, 0.5..=20.0);
+                e.color("bead", &mut beard.bead_color);
+                e.u("moss tufts", &mut beard.fuzz, 0..=12);
+                e.cm("tuft size (cm)", &mut beard.fuzz_size, 1.0..=30.0);
+                e.color("moss", &mut beard.fuzz_color);
+            });
+        }
+    });
+    e.ui.label("grows on it:");
+    let mut remove = None;
+    for (j, attach) in rule.grows.iter_mut().enumerate() {
+        e.scope(&format!("attach {j}"), |e| {
+            e.ui.separator();
+            attach_controls(e, attach, rules);
+            if e.ui.button("remove").clicked() {
+                remove = Some(j);
+            }
+        });
+    }
+    if let Some(j) = remove {
+        rule.grows.remove(j);
+        e.changed = true;
+    }
+    if rule.grows.len() < verdant::plant::recipe::MOST_ATTACHMENTS
+        && e.ui.button("add what grows").clicked()
+    {
+        rule.grows.push(Attach::default());
+        e.changed = true;
+    }
+}
+
+fn attach_controls(e: &mut Editor, a: &mut Attach, rules: usize) {
+    let mut what = a.grows.label();
+    egui::ComboBox::from_label("grows")
+        .selected_text(what)
+        .show_ui(e.ui, |ui| {
+            for option in ["Leaf", "Organ", "Axis"] {
+                ui.selectable_value(&mut what, option, option);
+            }
+        });
+    if what != a.grows.label() {
+        a.grows = match what {
+            "Axis" => Grows::Axis(rules.min(2) - 1),
+            "Organ" => Grows::Organ(TipOrgan {
+                kind: OrganKind::Orb,
+                size: 0.1,
+                ..TipOrgan::default()
+            }),
+            _ => Grows::Leaf(LeafRule::default()),
+        };
+        e.changed = true;
+    }
+    match &mut a.grows {
+        Grows::Axis(i) => {
+            let mut rule = *i as u32;
+            e.u("by axis rule", &mut rule, 0..=rules as u32 - 1);
+            *i = rule as usize;
+        }
+        Grows::Organ(organ) => {
+            let mut kinds = OrganKind::ALL;
+            kinds.rotate_left(1);
+            e.pick(
+                "organ",
+                &mut organ.kind,
+                &kinds[..kinds.len() - 1],
+                OrganKind::label,
+            );
+            e.under(|e| organ_shape_controls(e, organ));
+        }
+        Grows::Leaf(leaf) => {
+            e.pick(
+                "leaf shape",
+                &mut leaf.shape,
+                &LeafShape::BROAD,
+                LeafShape::label,
+            );
+            e.u("leaves per card", &mut leaf.spray, 1..=9);
+            e.f("size (m)", &mut leaf.size, 0.02..=1.5);
+            e.f("droop", &mut leaf.droop, -1.0..=1.5);
+            e.color("leaf", &mut leaf.color);
+            e.color("leaf edge", &mut leaf.accent);
+        }
+    }
+    e.pick("where", &mut a.place, &Place::ALL, Place::label);
+    e.u(
+        if a.place == Place::Rings {
+            "rings"
+        } else {
+            "how many"
+        },
+        &mut a.count,
+        0..=32,
+    );
+    if a.place == Place::Rings {
+        e.u("in each ring", &mut a.per_ring, 1..=12);
+    }
+    if matches!(a.place, Place::Along | Place::Rings) {
+        e.f("from", &mut a.from, 0.0..=1.0);
+        e.f("to", &mut a.to, 0.0..=1.0);
+        e.f("shrink further out", &mut a.shrink, 0.0..=1.0);
+    }
+    e.f("angle (°)", &mut a.angle, 0.0..=180.0);
+    e.f("size", &mut a.scale, 0.1..=1.5);
+    e.f("chance", &mut a.share, 0.0..=1.0);
 }
 
 fn conifer_controls(e: &mut Editor, p: &mut ConiferParams) {
@@ -1938,6 +2174,7 @@ fn plant_controls(ui: &mut egui::Ui, params: &mut PlantParams, groups: &[GlowGro
         PlantParams::Conifer(p) => conifer_controls(&mut editor, p),
         PlantParams::Palm(p) => palm_controls(&mut editor, p),
         PlantParams::Fern(p) => fern_controls(&mut editor, p),
+        PlantParams::Recipe(p) => recipe_controls(&mut editor, p),
     }
     look_controls(&mut editor, params.look_mut(), groups);
     glow_controls(&mut editor, params.glow_mut(), groups);

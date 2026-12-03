@@ -18,6 +18,8 @@ Run everything from the repository root; shaders load from `assets/`.
 | More seeds, more levels | `VERDANT_SEEDS=1-100 VERDANT_LODS=6 cargo test --release` (see below) |
 | Only some presets | `VERDANT_PRESETS=lantern,finger cargo test --release` (see below) |
 | Look at one failing plant | `PROBE="conifer 2 10 1.0 3 2.5 1.7" cargo test --release -- --ignored probe --nocapture` |
+| More random recipes | `VERDANT_RECIPES=60 cargo test --release --test generate -- random_recipes` (see Recipes) |
+| One random recipe as a file | `RECIPE=50 cargo test --release --test generate -- --ignored recipe_dump --nocapture` |
 | Accept changed plants | `VERDANT_BLESS=1 cargo test --release -- presets_are` (see below) |
 | See every texture | `SWATCHES=/some/folder cargo test --release -- --ignored swatches --nocapture` |
 | The panel in a picture | `--ui --screenshot file.png`, worked first with `--input "click 75 509"` (see below) |
@@ -44,6 +46,12 @@ Run everything from the repository root; shaders load from `assets/`.
 - `probe` takes kind, preset, seed, detail, level (of `VERDANT_LODS`), wind strength and
   time. The preset is its number, not a word (`tree 9 94 1 0 2.5 1.7`). It prints every vertex that came loose and the vertices still on the plant
   near the first of them, which usually shows what the loose part should be touching.
+  `random K` in place of kind and preset takes random recipe number K
+  (`random 50 50 1 0 0 0`), as `random_recipes_hold_together` grows it.
+- The float check (`floating_triangles`) sorts triangles into grids of several cell
+  sizes, each triangle into the one whose cells are about its size, and tests it
+  against its own grid and every coarser one. One grid of one cell size made a long
+  stem span thousands of cells, and a random recipe took hours to check.
 - `cargo run` started from a script (`/usr/bin/python3`) and from the shell have
   different environments, and each rebuilds the viewer after the other (two minutes).
   In scripts run `BEVY_ASSET_ROOT=$PWD target/release/verdant` instead.
@@ -147,6 +155,8 @@ default camera unless flags say otherwise.
 | `organs-lantern`, `organs-finger`, `organs-thorn` | `--kind tree --preset lantern --scene dusk`, `--kind tree --preset finger --scene night --zoom 1.3 --look 0.6`, `--kind tree --preset thorn` |
 | `organs-strands`, `organs-hairs`, `organs-thorns` | `--kind tree --preset lantern --zoom 3 --look 0.12`, `--kind tree --preset finger --zoom 2.4 --look 0.25`, `--kind tree --preset thorn --zoom 2.6 --look 0.3` |
 | `organs-tips` | the Finger tree's parameter file (`export --save-params`) with `organs.tip.kind` set to `Orb`, `Bulb`, `Pod`, `Cap`, `Bell`, `Blossom` (size 0.5 to 0.6, width 0.8 to 1.0, `organs.fringe.density` 0), each `--params file.json --glow 0 --zoom 2.0 --look 0.72` |
+| `recipes` | `--kind recipe --preset 0` to `7`, each cropped to columns 320–1280, shrunk to 480×450, laid out 4×2 with its name under it: 1600×750 |
+| `recipes-night` | `--kind recipe --preset 0`, `1`, `5`, `7` with `--scene night`, the same crop, one row of four shrunk to 1600×375 |
 
 - The first eight and the first four glow pictures stay at 1600×900. The wood, bark,
   grass, light, posture, glow fern, look and organ pictures are shrunk to 800×450.
@@ -656,6 +666,63 @@ and the two ways of drawing wood other than as one tube, flesh and strands.
   them) and holds each to the float test, in still air and wind, at every level;
   `organs_weigh_on_their_branches`;
   `files_from_before_organs_grow_what_they_did`.
+
+## Recipes
+
+`src/plant/recipe.rs`: the eighth kind, a plant described by data. A recipe is a list
+of `AxisRule`s; each says how one stem grows and holds `Attach` rules for what grows on
+it (a further axis rule, a leaf or an organ), where and how many. The first rule is the
+stems'. A rule may name itself.
+
+- **Its own grower.** It borrows `Load`, `Weight`, the wind and drag constants, organs,
+  bark, flesh and strands from `woody.rs` and `organs.rs`, which made a few of their
+  items `pub(super)`, and runs three passes (weights, swing, final). Nothing in
+  `woody.rs` changed what it does.
+- **Limits.** Counts are capped (`MOST_RULES`, `MOST_ATTACHMENTS`, `DEEPEST`,
+  `MOST_STEMS`, `MOST_AXES`, `MOST_MEMBERS`, `MOST_AT_A_POINT`), and on top of them one
+  budget, `MOST_COST`, about triangles at full detail. Axes, leaves, organs and skins
+  (hairs, thorns, beards) draw on it in the order they are grown, at full detail's
+  numbers whatever the level, so every level leaves out the same things. Skin density is
+  cut to what is left. Without the budget, recipes with hairs on hundreds of twigs made
+  millions of triangles and the random test ran for over ten hours.
+- **One part name, several materials.** Each axis rule has its own bark colour.
+  `Builder::split` (on for recipes only) keeps parts of one name and different
+  materials apart, and the export finds a material by name and material. Off, a name
+  keeps the material it was first given, as before.
+- **Rules the float test forced:**
+  - A leaf or organ whose far end stays inside the wood it grows from is not grown
+    (`shows`, with `outer` and `ahead`).
+  - No stretch between two joints is longer than `LONGEST_STEP` (0.1 m). The wind's
+    lean depends on a vertex's height, so a part fixed between two far-apart joints
+    drifted off them by about the square of the stretch.
+  - A joint swings no further than its height above the ground (`GROUND_HOLD`). A
+    runner heading into the ground trails along it, with the slope set on a unit
+    heading: normalizing after setting the slope made the step steeper again.
+  - A twig that stays wholly inside the wood it leaves, padded by how far what it
+    carries reaches (`carried_reach`), is grown muted. Each child gets the parent's
+    wood as an `Around` (rings of joint and radius, with balls at the joints and the
+    cap cone), and `Around::holds` tests the child's path against it. The twigs around
+    it held it at full detail; a lower level left them out and it hung inside the wood
+    touching nothing. A twig with a skin or axes of its own is never sealed.
+  - A bead is at least 3.5 times as wide as its string is thick
+    (`organs.rs`, beards). A 3 cm string hid 3 cm beads, and the float test's `buried`
+    rule only counts bark.
+- **A glow needs a pattern.** `Glow::default()` has `pattern: Off`, so a colour and a
+  strength alone light nothing. `lit()` in the presets sets `Whole`; the first four
+  glowing recipe presets were dark at night until it did.
+- **A crease in a turned shape is a point given twice** in its outline
+  (`MeshData::lathe` draws no triangles between two equal rows). The cap's rim was
+  smoothed over, and its sides' normals pointed down the stalk
+  (`solid_parts_face_outwards`). No organ of an old preset has a repeated point.
+- **Random recipes** (`RecipeParams::random`, also the panel's "random recipe" button)
+  are drawn from the panel's ranges. `random_recipes_hold_together` grows 20 of them
+  (about 40 s) at two details, four levels, still air and two moments of wind.
+  `VERDANT_RECIPES=n` grows more: 60 pass in 2.3 minutes. A failure names the recipe
+  number; `probe` with `random K` shows it and `recipe_dump` with `RECIPE=K` writes it
+  as a parameter file for `view --params`.
+- **Tests**: `recipe_files_load_and_grow` (a hand-written file, its round trip, the
+  float test), `random_recipes_hold_together`, and the eight presets in every test that
+  goes through `all_plants` and in the stored hashes.
 
 ## Shaders
 

@@ -1196,6 +1196,11 @@ impl MeshData {
         }
         for i in 0..rows - 1 {
             let (near, far) = (profile[i as usize].1, profile[i as usize + 1].1);
+            // A point given twice is a crease: two rings with the normals of either side,
+            // and nothing between them.
+            if profile[i as usize] == profile[i as usize + 1] {
+                continue;
+            }
             for s in 0..sectors {
                 let a = first + i * ring + s;
                 // Where the outline meets the axis the ring is one point.
