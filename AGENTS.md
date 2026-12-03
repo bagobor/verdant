@@ -68,8 +68,11 @@ Run everything from the repository root; shaders load from `assets/`.
   change its value (`probed` in `src/main.rs`), and the one value that then differs is
   the one that control sets. So a new control must go through the `Editor` methods
   (`f`, `u`, `cm`, `check`, `color`, `pick`) to be described; a slider added to `ui`
-  directly is drawn but has no range in `describe`. Hidden controls are reached by
-  moving the ones that bring them out, two moves deep.
+  directly is drawn but has no range in `describe`. What is not a control goes through
+  `Editor` as well (`button`, `note`, `separator`, `indent`), which leaves it out of
+  the thousands of passes `describe` makes. Hidden controls are reached by moving the
+  ones that bring them out, two moves deep. An enum variant the reading cannot make
+  out shows as `undescribed` too.
 - A parameter file with a name the plant does not have is refused
   (`PlantSpec::from_json`): the file is compared with the spec written out again, so
   a field that is not serialised (`skip_serializing`) would make its own name unknown.

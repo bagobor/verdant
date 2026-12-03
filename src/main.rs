@@ -47,7 +47,7 @@ USAGE
                                slider and the names an enum can take
 
 OPTIONS
-  --kind <name>          grass, flower, bush, tree, conifer, palm or fern
+  --kind <name>          grass, flower, bush, tree, conifer, palm, fern or recipe
   --preset <n|name>      preset number (from 0) or part of its name
   --seed <n>             random seed
   --detail <f>           mesh detail, 1 by default
@@ -453,7 +453,16 @@ fn export(args: &Args) -> std::io::Result<()> {
             Some(dir) => dir.join(name),
             None => PathBuf::from("exports").join(name),
         };
-        let written = write_glb(&plant, &path, &options)?;
+        let written = match write_glb(&plant, &path, &options) {
+            Ok(written) => written,
+            Err(error) => {
+                // The files written before this one are still told.
+                if args.json {
+                    println!("{}", serde_json::Value::Array(report));
+                }
+                return Err(error);
+            }
+        };
         if args.json {
             let levels: Vec<_> = Lod::levels(options.lods)
                 .iter()
@@ -467,15 +476,21 @@ fn export(args: &Args) -> std::io::Result<()> {
                     })
                 })
                 .collect();
-            report.push(serde_json::json!({
-                "files": written,
+            // A path need not be text, and one that is not would not go into JSON as it is.
+            let files: Vec<_> = written.iter().map(|f| f.to_string_lossy()).collect();
+            let mut entry = serde_json::json!({
+                "files": files,
                 "kind": kind.slug(),
                 "seed": spec.seed,
                 "parts": plant.parts.len(),
                 "height_m": plain(&plant.height),
                 "mass_kg": plain(&plant.mass),
                 "lods": levels,
-            }));
+            });
+            if args.loaded.is_none() {
+                entry["preset"] = kind.presets()[preset % kind.presets().len()].into();
+            }
+            report.push(entry);
             continue;
         }
         println!(
@@ -556,6 +571,11 @@ fn probed(label: &str, range: Option<(f32, f32)>, options: usize) -> Option<Opti
     })
 }
 
+/// True while `describe` goes through the panel.
+fn probing() -> bool {
+    PROBE.with_borrow(Option::is_some)
+}
+
 /// Goes through the panel once with one control moved. The control, if there is one of
 /// that number, how many controls the panel had, and its shape.
 fn probe(
@@ -606,9 +626,11 @@ fn label_fields(ui: &mut egui::Ui, spec: &PlantSpec, fields: &mut [verdant::desc
     let mut states = std::collections::VecDeque::from([(spec.params.clone(), 0)]);
     let mut shapes = std::collections::HashSet::new();
     shapes.insert(probe(ui, &mut spec.params.clone(), usize::MAX, 0).2);
-    while let Some((state, depth)) = states.pop_front() {
+    while let Some((mut state, depth)) = states.pop_front() {
+        // The panel may set a plant right as it is gone through (a recipe without a rule
+        // gets one), so a move is told from what an unmoved pass leaves.
+        let (_, controls, _) = probe(ui, &mut state, usize::MAX, 0);
         let before = serde_json::to_value(&state).unwrap();
-        let (_, controls, _) = probe(ui, &mut state.clone(), usize::MAX, 0);
         for target in 0..controls {
             let mut option = 0;
             loop {
@@ -646,8 +668,12 @@ fn describe(args: &Args) -> serde_json::Value {
     let kind = args.kind.unwrap_or(PlantKind::Tree);
     let spec = args.spec(kind, args.preset);
     let (mut fields, lost) = verdant::describe::fields(&spec);
+    let mut labelled = false;
     let _ = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
-        label_fields(ui, &spec, &mut fields);
+        // egui may ask for the pass again; the panel is gone through once.
+        if !std::mem::replace(&mut labelled, true) {
+            label_fields(ui, &spec, &mut fields);
+        }
     });
     let mut out = serde_json::json!({
         "kind": kind.slug(),
@@ -1559,7 +1585,7 @@ impl Editor<'_> {
 
     /// Controls under an id of their own, for a group that appears several times.
     fn scope(&mut self, id: &str, body: impl FnOnce(&mut Editor)) {
-        if PROBE.with_borrow(Option::is_some) {
+        if probing() {
             return body(self);
         }
         let changed = self
@@ -1575,12 +1601,16 @@ impl Editor<'_> {
 
     /// Controls that belong to the one above them, set in from it.
     fn under(&mut self, body: impl FnOnce(&mut Editor)) {
-        if PROBE.with_borrow(Option::is_some) {
+        self.indent("under", body);
+    }
+
+    fn indent(&mut self, id: &str, body: impl FnOnce(&mut Editor)) {
+        if probing() {
             return body(self);
         }
         let changed = self
             .ui
-            .indent("under", |ui| {
+            .indent(id, |ui| {
                 let mut inner = Editor { ui, changed: false };
                 body(&mut inner);
                 inner.changed
@@ -1589,8 +1619,27 @@ impl Editor<'_> {
         self.changed |= changed;
     }
 
+    /// A button: true when it was pressed. What is not a control is left out while
+    /// `describe` goes through the panel, which makes it thousands of times.
+    fn button(&mut self, label: &str) -> bool {
+        !probing() && self.ui.button(label).clicked()
+    }
+
+    /// A line of text between the controls.
+    fn note(&mut self, text: &str) {
+        if !probing() {
+            self.ui.label(text);
+        }
+    }
+
+    fn separator(&mut self) {
+        if !probing() {
+            self.ui.separator();
+        }
+    }
+
     fn section(&mut self, title: &str, body: impl FnOnce(&mut Editor)) {
-        if PROBE.with_borrow(Option::is_some) {
+        if probing() {
             return body(self);
         }
         let changed = egui::CollapsingHeader::new(title)
@@ -1908,7 +1957,7 @@ fn recipe_controls(e: &mut Editor, p: &mut RecipeParams) {
         e.u("stems", &mut p.stems, 1..=64);
         e.f("ground patch (m)", &mut p.patch, 0.0..=1.5);
         e.f("stem spread (°)", &mut p.spread, 0.0..=60.0);
-        if e.ui.button("random recipe").clicked() {
+        if e.button("random recipe") {
             let nanos = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(1, |d| d.as_nanos() as u64);
@@ -1936,7 +1985,7 @@ fn recipe_controls(e: &mut Editor, p: &mut RecipeParams) {
         e.scope(&title, |e| {
             e.section(&title, |e| {
                 axis_controls(e, rule, count);
-                if i > 0 && e.ui.button("remove this axis rule").clicked() {
+                if i > 0 && e.button("remove this axis rule") {
                     remove = Some(i);
                 }
             });
@@ -1957,9 +2006,7 @@ fn recipe_controls(e: &mut Editor, p: &mut RecipeParams) {
         }
         e.changed = true;
     }
-    if p.rules.len() < verdant::plant::recipe::MOST_RULES
-        && e.ui.button("add an axis rule").clicked()
-    {
+    if p.rules.len() < verdant::plant::recipe::MOST_RULES && e.button("add an axis rule") {
         p.rules.push(AxisRule {
             length: 0.4,
             radius: 0.008,
@@ -2034,13 +2081,13 @@ fn axis_controls(e: &mut Editor, rule: &mut AxisRule, rules: usize) {
             });
         }
     });
-    e.ui.label("grows on it:");
+    e.note("grows on it:");
     let mut remove = None;
     for (j, attach) in rule.grows.iter_mut().enumerate() {
         e.scope(&format!("attach {j}"), |e| {
-            e.ui.separator();
+            e.separator();
             attach_controls(e, attach, rules);
-            if e.ui.button("remove").clicked() {
+            if e.button("remove") {
                 remove = Some(j);
             }
         });
@@ -2049,9 +2096,7 @@ fn axis_controls(e: &mut Editor, rule: &mut AxisRule, rules: usize) {
         rule.grows.remove(j);
         e.changed = true;
     }
-    if rule.grows.len() < verdant::plant::recipe::MOST_ATTACHMENTS
-        && e.ui.button("add what grows").clicked()
-    {
+    if rule.grows.len() < verdant::plant::recipe::MOST_ATTACHMENTS && e.button("add what grows") {
         rule.grows.push(Attach::default());
         e.changed = true;
     }
@@ -2059,13 +2104,7 @@ fn axis_controls(e: &mut Editor, rule: &mut AxisRule, rules: usize) {
 
 fn attach_controls(e: &mut Editor, a: &mut Attach, rules: usize) {
     let mut what = a.grows.label();
-    egui::ComboBox::from_label("grows")
-        .selected_text(what)
-        .show_ui(e.ui, |ui| {
-            for option in ["Leaf", "Organ", "Axis"] {
-                ui.selectable_value(&mut what, option, option);
-            }
-        });
+    e.pick("grows", &mut what, &["Leaf", "Organ", "Axis"], |name| name);
     if what != a.grows.label() {
         a.grows = match what {
             "Axis" => Grows::Axis(rules.min(2) - 1),
@@ -2210,8 +2249,7 @@ fn glow_controls(e: &mut Editor, glow: &mut PlantGlow, groups: &[GlowGroup]) {
                 if part.pattern == GlowPattern::Off {
                     return;
                 }
-                e.ui.indent("glow", |ui| {
-                    let mut e = Editor { ui, changed: false };
+                e.indent("glow", |e| {
                     e.color("colour", &mut part.color);
                     e.f("strength", &mut part.strength, 0.0..=20.0);
                     e.pick(
@@ -2223,14 +2261,11 @@ fn glow_controls(e: &mut Editor, glow: &mut PlantGlow, groups: &[GlowGroup]) {
                     if part.place != GlowPlace::Even {
                         e.f("reach", &mut part.reach, 0.05..=1.0);
                     }
-                    e.changed
-                })
-                .inner
-                .then(|| e.changed = true);
+                });
             });
         }
         if glow.is_on() {
-            e.ui.label("Pulse");
+            e.note("Pulse");
             e.f("depth", &mut glow.pulse.depth, 0.0..=1.0);
             e.f("breaths per second", &mut glow.pulse.rate, 0.0..=3.0);
             e.f("waves up the plant", &mut glow.pulse.travel, 0.0..=6.0);
@@ -2246,10 +2281,9 @@ fn look_controls(e: &mut Editor, look: &mut PlantLook, groups: &[GlowGroup]) {
         for group in groups {
             let part = look.group_mut(*group);
             let thin = matches!(group, GlowGroup::Leaves | GlowGroup::Flowers);
-            e.ui.label(group.label());
+            e.note(group.label());
             e.scope(group.label(), |e| {
-                e.ui.indent("look", |ui| {
-                    let mut e = Editor { ui, changed: false };
+                e.indent("look", |e| {
                     e.f("gradient", &mut part.gradient.amount, 0.0..=1.0);
                     if part.gradient.is_on() {
                         e.color("towards", &mut part.gradient.color);
@@ -2275,10 +2309,7 @@ fn look_controls(e: &mut Editor, look: &mut PlantLook, groups: &[GlowGroup]) {
                             e.u("columns (0: as needed)", &mut part.form.columns, 0..=16);
                         }
                     }
-                    e.changed
-                })
-                .inner
-                .then(|| e.changed = true);
+                });
             });
         }
     });
@@ -2685,6 +2716,26 @@ mod tests {
         assert!(labelled * 5 > values * 4, "{labelled} of {values}");
         // Going through the panel left no probe behind to silence the real one.
         assert!(PROBE.with_borrow(Option::is_none));
+    }
+
+    #[test]
+    fn describe_labels_a_recipe_the_panel_completes() {
+        // A recipe without a rule gets one as its panel is gone through. That is not
+        // taken for the doing of whichever control was moved.
+        let mut spec = PlantSpec::preset(PlantKind::Recipe, 0, 1);
+        let PlantParams::Recipe(recipe) = &mut spec.params else {
+            unreachable!("a recipe was asked for");
+        };
+        recipe.rules.clear();
+        let (mut fields, _) = verdant::describe::fields(&spec);
+        let _ = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
+            label_fields(ui, &spec, &mut fields);
+        });
+        let field = |path: &str| fields.iter().find(|f| f.path == path).expect(path);
+        let stems = field("params.Recipe.stems");
+        assert_eq!(stems.label.as_deref(), Some("stems"));
+        assert_eq!((stems.min, stems.max), (Some(1.0), Some(64.0)));
+        assert_eq!(field("params.Recipe.rules").label, None);
     }
 
     #[test]

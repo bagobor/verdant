@@ -1035,6 +1035,14 @@ fn parameter_files_load_what_was_saved() {
         "{error}"
     );
     assert!(PlantSpec::from_json(r#"{ "sed": 1, "params": { "Fern": {} } }"#).is_err());
+    // A short name far from every parameter is refused without a guess.
+    let error = PlantSpec::from_json(r#"{ "set": 1, "params": { "Fern": {} } }"#)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("'set'") && !error.contains("did you mean"),
+        "{error}"
+    );
     let rule = r#"{ "params": { "Recipe": { "rules": [{ "lenght": 1.0 }] } } }"#;
     let error = PlantSpec::from_json(rule).unwrap_err().to_string();
     assert!(error.contains("'params.Recipe.rules[0].lenght'"), "{error}");

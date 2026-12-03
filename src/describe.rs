@@ -69,11 +69,20 @@ enum Decl {
     Enum(Vec<(String, Option<String>, String)>),
 }
 
-/// Every struct and enum the sources declare, by name.
-fn declarations() -> &'static HashMap<String, Decl> {
-    static DECLARATIONS: OnceLock<HashMap<String, Decl>> = OnceLock::new();
-    DECLARATIONS.get_or_init(|| {
-        let mut found = HashMap::new();
+/// What the sources declare.
+#[derive(Default)]
+struct Declared {
+    /// Every struct and enum, by name.
+    types: HashMap<String, Decl>,
+    /// Variants that could not be read, as `Enum::line`. An enum that lost one would
+    /// be described with a name too few and nothing to show for it.
+    unread: Vec<String>,
+}
+
+fn declared() -> &'static Declared {
+    static DECLARED: OnceLock<Declared> = OnceLock::new();
+    DECLARED.get_or_init(|| {
+        let mut found = Declared::default();
         for source in SOURCES {
             read(source, &mut found);
         }
@@ -81,7 +90,12 @@ fn declarations() -> &'static HashMap<String, Decl> {
     })
 }
 
-fn read(source: &str, found: &mut HashMap<String, Decl>) {
+/// Every struct and enum the sources declare, by name.
+fn declarations() -> &'static HashMap<String, Decl> {
+    &declared().types
+}
+
+fn read(source: &str, found: &mut Declared) {
     let mut doc = String::new();
     let mut open: Option<(String, Decl)> = None;
     for line in source.lines() {
@@ -98,7 +112,7 @@ fn read(source: &str, found: &mut HashMap<String, Decl>) {
         }
         if line == "}" {
             if let Some((name, decl)) = open.take() {
-                found.insert(name, decl);
+                found.types.insert(name, decl);
             }
         } else if let Some(name) = line.strip_prefix("pub struct ") {
             if let Some(name) = name.strip_suffix(" {") {
@@ -109,7 +123,9 @@ fn read(source: &str, found: &mut HashMap<String, Decl>) {
                 open = Some((name.to_string(), Decl::Enum(Vec::new())));
             }
         } else if let Some(member) = line.strip_prefix("    ").filter(|m| !m.starts_with(' ')) {
-            let member = member.trim_end_matches(',');
+            // Without a comment after it, the comma, or the brace of named fields.
+            let member = member.split(" //").next().unwrap_or(member).trim_end();
+            let member = member.trim_end_matches(',').trim_end_matches(" {");
             match &mut open {
                 Some((_, Decl::Struct(fields))) => {
                     if let Some((name, ty)) =
@@ -118,13 +134,17 @@ fn read(source: &str, found: &mut HashMap<String, Decl>) {
                         fields.push((name.to_string(), ty.to_string(), doc.clone()));
                     }
                 }
-                Some((_, Decl::Enum(variants))) => {
+                Some((of, Decl::Enum(variants))) => {
+                    // `Name = 1` is written `"Name"` all the same.
+                    let member = member.split(" = ").next().unwrap_or(member);
                     let (name, holds) = match member.split_once('(') {
                         Some((name, ty)) => (name, Some(ty.trim_end_matches(')').to_string())),
                         None => (member, None),
                     };
                     if name.chars().all(char::is_alphanumeric) && !name.is_empty() {
                         variants.push((name.to_string(), holds, doc.clone()));
+                    } else if member != "}" {
+                        found.unread.push(format!("{of}::{member}"));
                     }
                 }
                 None => {}
@@ -235,7 +255,7 @@ fn walk(
 pub fn fields(spec: &PlantSpec) -> (Vec<Field>, Vec<String>) {
     // Through text: a value made straight from an `f32` holds 0.24 as 0.23999999463558197.
     let value: Value = serde_json::from_str(&spec.to_json()).expect("a spec is plain data");
-    let (mut out, mut lost) = (Vec::new(), Vec::new());
+    let (mut out, mut lost) = (Vec::new(), declared().unread.clone());
     let Some(Decl::Struct(top)) = declarations().get("PlantSpec") else {
         return (out, vec!["PlantSpec".into()]);
     };
@@ -245,4 +265,35 @@ pub fn fields(spec: &PlantSpec) -> (Vec<Field>, Vec<String>) {
         }
     }
     (out, lost)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn variants_are_read_in_every_form() {
+        let source = "\
+pub enum Shape {
+    /// Round.
+    Ball,
+    Rod = 2, // long
+    Stack(u32),
+    Coil {
+        turns: f32,
+    },
+    Odd<T>,
+}
+";
+        let mut found = Declared::default();
+        read(source, &mut found);
+        let Some(Decl::Enum(variants)) = found.types.get("Shape") else {
+            panic!("the enum was not read");
+        };
+        let names: Vec<_> = variants.iter().map(|(name, ..)| name.as_str()).collect();
+        assert_eq!(names, ["Ball", "Rod", "Stack", "Coil"]);
+        assert_eq!(variants[0].2, "Round.");
+        assert_eq!(variants[2].1.as_deref(), Some("u32"));
+        assert_eq!(found.unread, ["Shape::Odd<T>"]);
+    }
 }

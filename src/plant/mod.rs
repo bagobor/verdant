@@ -331,7 +331,7 @@ fn unknown_keys(
                         let near = known
                             .keys()
                             .map(|k| (edit_distance(key, k), k))
-                            .filter(|(d, k)| *d <= 1 + k.len().max(key.len()) / 3)
+                            .filter(|(d, k)| *d <= (k.len().max(key.len()) / 3).max(1))
                             .min();
                         out.push(match near {
                             Some((_, near)) => format!("'{here}' (did you mean '{near}'?)"),
