@@ -518,8 +518,8 @@ pub(crate) fn plan(spec: &PlantSpec, depth: u32) -> Option<Arc<Plan>> {
             }
         }
         let mut members: Vec<Vec<usize>> = vec![Vec::new(); faces.len()];
-        for i in 0..faces.len() {
-            if faces[i].thin {
+        for (i, face) in faces.iter().enumerate() {
+            if face.thin {
                 let r = find(&mut root, i);
                 members[r].push(i);
             }
@@ -1111,6 +1111,15 @@ pub(super) fn sample(image: &TextureData, uv: Vec2) -> [u8; 4] {
     out
 }
 
+/// The root of `i` in a union of sets, flattening the path on the way.
+fn find(root: &mut [usize], mut i: usize) -> usize {
+    while root[i] != i {
+        root[i] = root[root[i]];
+        i = root[i];
+    }
+    i
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1152,13 +1161,4 @@ mod tests {
             }
         }
     }
-}
-
-/// The root of `i` in a union of sets, flattening the path on the way.
-fn find(root: &mut [usize], mut i: usize) -> usize {
-    while root[i] != i {
-        root[i] = root[root[i]];
-        i = root[i];
-    }
-    i
 }

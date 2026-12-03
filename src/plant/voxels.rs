@@ -55,6 +55,9 @@ const FULLNESS: f32 = 0.6;
 const BARK_COLOUR: f32 = 0.1;
 /// How far inside a cell (in cells) drawn bark has to run to hold the cube on it.
 const DEEP: f32 = 0.2;
+/// How many times the blend distance of a corner's wind its bark may lie away and
+/// still count (see `Wood::wind_at`).
+const REACH: f32 = 8.0;
 
 /// How much a corner is lit as if it faced away from the middle of the crown, as the
 /// normals of foliage are often made: a crown is then lit as one rounded mass, not as
@@ -200,8 +203,6 @@ struct Fill {
     wood: bool,
 }
 
-/// Grows the full plant of `spec` once more, noting what every cluster of the order
-/// `depth` stands for, and fills a grid with it.
 /// The pictures of the parts as `grow` paints them, and their gradients.
 struct Source {
     image: TextureData,
@@ -255,7 +256,9 @@ impl Wood {
     /// The wind at `pos` of the bark (of `phase`, if given): the winds of the nearest
     /// points of its triangles, weighted by distance so that the nearest bark leads and
     /// the wind changes smoothly from one corner to the next. `soft` is the distance
-    /// within which bark counts alike.
+    /// within which bark counts alike; bark beyond [`REACH`] times it counts not at all,
+    /// so that much far bark cannot outweigh the bark beside `pos`. With none that near,
+    /// the wind is that of the nearest bark.
     fn wind_at(&self, pos: Vec3, phase: Option<u32>, soft: f32) -> Option<Wind> {
         let all: Vec<usize>;
         let ks: &[usize] = match phase {
@@ -269,6 +272,8 @@ impl Wood {
         let mut sway = 0.0f64;
         let mut limb = [0.0f64; 6];
         let mut phase_of_nearest = (f32::MAX, 0u32);
+        let mut nearest = (f32::MAX, 0.0f32, [0.0f32; 6]);
+        let reach2 = (REACH * soft) * (REACH * soft);
         for &k in ks {
             let t = &self.triangles[k];
             let w = closest_on_triangle(pos, t.p);
@@ -280,13 +285,22 @@ impl Wood {
             if phase.is_none() {
                 continue;
             }
-            let weight = 1.0 / ((d2 + soft * soft) as f64).powi(2);
+            let sway_here = t.sway[0] * w[0] + t.sway[1] * w[1] + t.sway[2] * w[2];
+            let limb_here: [f32; 6] = std::array::from_fn(|i| {
+                t.limb[0].0[i] * w[0] + t.limb[1].0[i] * w[1] + t.limb[2].0[i] * w[2]
+            });
+            if d2 < nearest.0 {
+                nearest = (d2, sway_here, limb_here);
+            }
+            if d2 >= reach2 {
+                continue;
+            }
+            let taper = (1.0 - (d2 / reach2) as f64).powi(2);
+            let weight = taper / ((d2 + soft * soft) as f64).powi(2);
             total += weight;
-            sway += weight * (t.sway[0] * w[0] + t.sway[1] * w[1] + t.sway[2] * w[2]) as f64;
-            for (i, l) in limb.iter_mut().enumerate() {
-                *l += weight
-                    * (t.limb[0].0[i] * w[0] + t.limb[1].0[i] * w[1] + t.limb[2].0[i] * w[2])
-                        as f64;
+            sway += weight * sway_here as f64;
+            for (l, here) in limb.iter_mut().zip(limb_here) {
+                *l += weight * here as f64;
             }
         }
         match phase {
@@ -294,9 +308,12 @@ impl Wood {
             None => {
                 (!ks.is_empty()).then(|| Wind::new(0.0, 0.0, f32::from_bits(phase_of_nearest.1)))
             }
-            Some(phase) => (total > 0.0).then(|| {
+            Some(phase) if total > 0.0 => Some(
                 Wind::new((sway / total) as f32, 0.0, f32::from_bits(phase))
-                    .with_limb(Limb(limb.map(|l| (l / total) as f32)))
+                    .with_limb(Limb(limb.map(|l| (l / total) as f32))),
+            ),
+            Some(phase) => (!ks.is_empty()).then(|| {
+                Wind::new(nearest.1, 0.0, f32::from_bits(phase)).with_limb(Limb(nearest.2))
             }),
         }
     }
@@ -393,9 +410,7 @@ pub(crate) fn plan(
     let wood = Wood::of(drawn);
     let mut cells = CELLS;
     loop {
-        if let Some(plan) = voxelize(&recording, &parts, &sources, &wood, height / cells)
-            && plan.indices.len() / 3 <= budget
-        {
+        if let Some(plan) = voxelize(&recording, &parts, &sources, &wood, height / cells, budget) {
             return Some(Arc::new(plan));
         }
         if cells <= COARSEST {
@@ -405,13 +420,15 @@ pub(crate) fn plan(
     }
 }
 
-/// The voxels on a grid of cubes `cell` metres across.
+/// The voxels on a grid of cubes `cell` metres across, `None` where they take more than
+/// `budget` triangles.
 fn voxelize(
     recording: &cards::Recording,
     parts: &[Part],
     sources: &[Source],
     wood: &Wood,
     cell: f32,
+    budget: usize,
 ) -> Option<Plan> {
     let cell_of = |p: Vec3| (p / cell).floor().as_ivec3();
 
@@ -428,7 +445,9 @@ fn voxelize(
                 .max((t.p[2] - t.p[1]).length())
                 .max((t.p[0] - t.p[2]).length());
             let n = ((longest / (0.2 * cell)).ceil() as usize).clamp(1, 128);
-            let area = 0.5 * (t.p[1] - t.p[0]).cross(t.p[2] - t.p[0]).length() + 1e-9;
+            // The bark area each of the (n + 1)(n + 2) / 2 samples stands for.
+            let area = (0.5 * (t.p[1] - t.p[0]).cross(t.p[2] - t.p[0]).length() + 1e-9)
+                / ((n + 1) * (n + 2) / 2) as f32;
             for i in 0..=n {
                 for j in 0..=n - i {
                     let (a, b) = (i as f32 / n as f32, j as f32 / n as f32);
@@ -738,6 +757,10 @@ fn voxelize(
             }
         }
     }
+    // Two triangles a face: over the budget, the winds need not be worked out.
+    if faces.len() * 2 > budget {
+        return None;
+    }
     let mut corner_normal: HashMap<(IVec3, u32), Vec3> = HashMap::new();
     for (c, out, corners) in &faces {
         for corner in corners {
@@ -773,4 +796,58 @@ fn voxelize(
         vertices,
         indices,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The nearest point found by sampling `t` finely, as the distance to `p`.
+    fn nearest_by_sampling(p: Vec3, t: [Vec3; 3]) -> f32 {
+        let n = 400;
+        let mut best = f32::MAX;
+        for i in 0..=n {
+            for j in 0..=n - i {
+                let (a, b) = (i as f32 / n as f32, j as f32 / n as f32);
+                let at = t[0] * (1.0 - a - b) + t[1] * a + t[2] * b;
+                best = best.min(at.distance(p));
+            }
+        }
+        best
+    }
+
+    #[test]
+    fn closest_on_triangle_finds_the_nearest_point() {
+        // A small fixed generator: the test needs varied points, not a plant's dice.
+        let mut state = 0x2545_f491_4f6c_dd1du64;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 40) as f32 / (1u64 << 24) as f32 * 4.0 - 2.0
+        };
+        let mut triangles: Vec<[Vec3; 3]> = vec![
+            // Degenerate: a line, and a point.
+            [Vec3::ZERO, Vec3::X, Vec3::X * 2.0],
+            [Vec3::ONE; 3],
+        ];
+        for _ in 0..40 {
+            triangles.push(std::array::from_fn(|_| Vec3::new(next(), next(), next())));
+        }
+        for t in triangles {
+            for _ in 0..25 {
+                let p = Vec3::new(next(), next(), next()) * 1.5;
+                let w = closest_on_triangle(p, t);
+                assert!(w.iter().all(|w| (-1e-4..=1.0 + 1e-4).contains(w)), "{w:?}");
+                assert!((w.iter().sum::<f32>() - 1.0).abs() < 1e-4, "{w:?}");
+                let at = t[0] * w[0] + t[1] * w[1] + t[2] * w[2];
+                let sampled = nearest_by_sampling(p, t);
+                assert!(
+                    at.distance(p) <= sampled + 1e-3,
+                    "{p} on {t:?}: {} against {sampled}",
+                    at.distance(p)
+                );
+            }
+        }
+    }
 }

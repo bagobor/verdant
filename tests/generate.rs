@@ -2799,7 +2799,13 @@ fn cards_are_the_same_plant_with_less() {
                 &carded.material.paint(),
                 256,
             );
-            let covered = image.rgba.chunks_exact(4).filter(|p| p[3] > 127).count() as f32
+            let covered = image
+                .rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|p| p[3] > 127)
+                .count() as f32
                 / (image.size * image.size) as f32;
             if !(0.005..0.9).contains(&covered) {
                 failures.push(format!(
@@ -2902,7 +2908,7 @@ fn voxels_are_the_same_plant_with_less() {
         // Solid: the palette has no holes in it.
         let image =
             verdant::texture::render_with(&voxels.material.texture, &voxels.material.paint(), 64);
-        if image.rgba.chunks_exact(4).any(|p| p[3] != 255) {
+        if image.rgba.as_chunks::<4>().0.iter().any(|p| p[3] != 255) {
             failures.push(format!("{name}: the voxels' colours are not opaque"));
         }
         for (strength, time) in [(0.0, 0.0), (2.5, 1.7), (2.5, 4.3)] {

@@ -50,8 +50,9 @@ Run everything from the repository root; shaders load from `assets/`.
   one machine; another processor or maths library may round differently, so on a fresh
   machine with untouched code, write the file again there.
 - There is no CI. Run `cargo fmt` and `cargo test --release` before a commit.
-- `cargo clippy` reports three warnings, one in `src/export.rs` and two in
-  `src/meshdata.rs`, that predate the current work.
+- `cargo clippy --all-targets` reports three warnings in the library, one in
+  `src/export.rs` and two in `src/meshdata.rs`, and six `chunks_exact` ones in
+  `tests/generate.rs`, all older than the LOD work; keep new code free of them.
 
 ## Checking a change by eye
 
@@ -359,8 +360,8 @@ instead; `Lod::levels_for(n, cards, voxels)` puts it on the last level only
   the budget isn't met or a grid comes out empty.
 - Root cells come from the bark the level still draws (`plan` gets the level without
   clusters, `voxels::Wood`): bark triangles are sampled 0.2 cell apart, a sample
-  counts only `DEEP` (0.2 cell) or more inside its cell, and a cell takes the phase
-  with the most bark area in it. Roots used to be the cells the clusters' own branch
+  counts only `DEEP` (0.2 cell) or more inside its cell and stands for its share of
+  the triangle's area, and a cell takes the phase with the most bark area in it. Roots used to be the cells the clusters' own branch
   joints ran through; simplification often drops those branches at the last level, so
   a shell hung on wood that wasn't drawn (9 floating cases on seeds 1–30, 4 after the
   shells below). Bark that only grazes a cell left 5 cases floating: the contact held
@@ -369,11 +370,15 @@ instead; `Lod::levels_for(n, cards, voxels)` puts it on the last level only
   Cells of one phase share corners; a face is built between cells of different
   phases too, so each phase is a closed shell. A corner takes a blend of the drawn
   bark of its phase around it (`Wood::wind_at`): every bark triangle at its closest
-  point, sway and `Limb` interpolated there, weighted `1/(d² + s²)²` with s = 1.5
-  cells (offset is linear in both, so a blend of one phase is a valid wind).
+  point, sway and `Limb` interpolated there, weighted `(1 − d²/R²)²/(d² + s²)²` with
+  s = 1.5 cells and R = `REACH`·s = 12 cells (offset is linear in both, so a blend of
+  one phase is a valid wind). Bark beyond R counts not at all, so a dense trunk far
+  off can't outweigh the bark beside a cube; with none within R a corner takes the
+  nearest bark's wind. R = 4·s stretched lantern seed 16 to 0.71; R = 8·s and 12·s
+  pass.
   One shared skin with nearest-joint corners drew bush cubes out by p95 0.2, max 1.6
-  at strength 2.5 (stems have ~30 phases). Seeds 1–60: no floats, worst max 0.28
-  (thorn-moss), bushes ≤ 0.23, other trees ≤ 0.08; guarded in
+  at strength 2.5 (stems have ~30 phases). Seeds 1–60: no floats, worst max 0.30
+  (thorn-moss), lantern 0.26, bushes ≤ 0.24, other trees ≤ 0.13; guarded in
   `voxels_are_the_same_plant_with_less` (p95 0.1, max 0.4).
 - Tried and dropped for the corner wind: the nearest point of the clusters' own
   branch stretches (the branches aren't drawn, so dozens of shells float off the
@@ -399,8 +404,9 @@ instead; `Lod::levels_for(n, cards, voxels)` puts it on the last level only
   came out a solid blob; bark is a connector only. Before the budget, the berry bush's
   28-cell grid left 32 triangles of cubes floating in
   `voxels_are_the_same_plant_with_less` (lantern-berry 12, in wind only); the coarser
-  grids the budget picks pass for every preset, so a new preset that floats may need
-  wider root cells.
+  grids the budget picks pass for every preset. A new preset that floats: look at its
+  root cells (`DEEP`) and the corner wind's blend (`soft`, `REACH`) before anything
+  else, and at the approaches above that were dropped.
 
 ## Glow
 
