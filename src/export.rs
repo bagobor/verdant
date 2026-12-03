@@ -33,7 +33,7 @@ use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
 use serde_json::{Value, json};
 
 use crate::{
-    plant::{Lod, Look, Plant},
+    plant::{Lod, Look, MaterialSpec, Plant},
     texture::{self, GlowPattern, Paint, TextureSpec},
 };
 
@@ -175,8 +175,9 @@ pub fn glb_levels(levels: &[(Lod, Plant)], options: &ExportOptions) -> io::Resul
     let mut textures = Vec::new();
     let mut materials: Vec<Value> = Vec::new();
     // Levels share the material of a part, and parts with the same texture share its
-    // images: (spec, colour texture, normal texture).
-    let mut material_of: Vec<(&str, usize)> = Vec::new();
+    // images: (spec, colour texture, normal texture). A recipe plant may have several
+    // parts of one name with different materials (bark of two colours).
+    let mut material_of: Vec<(&str, &MaterialSpec, usize)> = Vec::new();
     let mut rendered: Vec<(&TextureSpec, Paint, usize, usize)> = Vec::new();
     // Glow maps, shared the same way: (spec, pattern, texture).
     let mut glow_maps: Vec<(&TextureSpec, Paint, GlowPattern, usize)> = Vec::new();
@@ -195,8 +196,11 @@ pub fn glb_levels(levels: &[(Lod, Plant)], options: &ExportOptions) -> io::Resul
     for (index, (lod, level)) in levels.iter().enumerate() {
         let mut primitives = Vec::new();
         for part in &level.parts {
-            let material = match material_of.iter().find(|(n, _)| *n == part.name) {
-                Some(&(_, material)) => material,
+            let material = match material_of
+                .iter()
+                .find(|(n, m, _)| *n == part.name && **m == part.material)
+            {
+                Some(&(.., material)) => material,
                 None => {
                     let spec = &part.material.texture;
                     let paint = part.material.paint();
@@ -322,7 +326,7 @@ pub fn glb_levels(levels: &[(Lod, Plant)], options: &ExportOptions) -> io::Resul
                         } } });
                     }
                     materials.push(material);
-                    material_of.push((part.name, materials.len() - 1));
+                    material_of.push((part.name, &part.material, materials.len() - 1));
                     materials.len() - 1
                 }
             };

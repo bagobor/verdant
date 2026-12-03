@@ -178,7 +178,7 @@ As built:
   ground; 2 has thorns, hanging moss and curls, and no rose on the trunk (a blossom
   sits at twig ends only); 3 has the bristly trunk and the lit finger ends.
 
-### 4. Plants from recipes (L)
+### 4. Plants from recipes (L) — built
 
 A new kind whose plant is data, not code: a small tree of rules.
 
@@ -200,6 +200,47 @@ their physics (light, pipe model, posture) is what makes them believable.
 Check: every recipe preset through the full test suite; a parameter file round trip;
 random recipes within the panel's ranges through the float test, since a recipe can
 describe plants nobody tried.
+
+As built:
+
+- The recipe kind has a grower of its own (`src/plant/recipe.rs`), not the joint walker
+  taken out of `woody.rs`. That walker is bound up with light, the pipe model and
+  posture, and taking it out would have risked every woody plant's hash. The recipe
+  grower borrows what can be shared (`Load`, `Weight`, the wind and drag constants, the
+  organs, bark, flesh and strands) and runs three passes, as `woody.rs` does: weights,
+  swing, final.
+- A rule may name any rule, itself included. Limits keep any recipe buildable: 12
+  rules, 8 attachments a rule, 6 orders deep, 64 stems, 400 axes, 256 members of one
+  attachment on one axis, 16 at a tip or foot. On top of these sits one budget
+  (`MOST_COST`, 80,000, about triangles at full detail) that every axis, leaf, organ
+  and skin draws on in the order they are grown. Counts alone let a random recipe with
+  hairs on a few hundred twigs make millions of triangles, and the random-recipe test
+  ran for hours.
+- Recipe axes may each have a bark of their own, so one part name can carry several
+  materials. The builder keeps such parts apart (`Builder::split`, on for recipes
+  only), and the export keys its materials by name and material. Old plants have one
+  material per name and export as before.
+- What the float test over random recipes found, and the rules that came of it:
+  - A leaf or organ that would sit inside the wood it grows from is not grown
+    (`shows`); at a lower level the wood thinned and left it hanging.
+  - No stretch of an axis is longer than `LONGEST_STEP` (0.1 m). The wind's lean
+    depends on height, so a part fixed between two far-apart joints drifted off them by
+    about the square of the stretch.
+  - A joint swings no further than its height above the ground (`GROUND_HOLD`), and a
+    runner that heads into the ground trails along it instead.
+  - A twig that stays wholly inside the wood it leaves (a stem much thicker than it is
+    long) is grown muted (`Around::holds`). The twigs around it held it at full detail;
+    a lower level left those out and it hung in there touching nothing.
+  - A bead is at least 3.5 times as wide as its string is thick, or a thick string hid
+    it. No old preset is near that limit.
+- Eight presets, all data: Glowcap mushrooms, Orb stalks, Pod plant, Tendril berry,
+  Giant rose trunk, Flame bush, Feather plume, Tipped stalks. The hash file gained their
+  lines and changed none.
+- The panel edits the rule tree: add and remove axis rules and attachments, pick what
+  grows (an axis rule, a leaf, an organ) and where, and a "random recipe" button that
+  makes what the test makes.
+- `random_recipes_hold_together` grows 20 random recipes by default (about 40 s);
+  `VERDANT_RECIPES=n` grows more. 60 pass (2.3 minutes).
 
 ### 5. Garden and gallery (S–M)
 

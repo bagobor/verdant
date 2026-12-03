@@ -23,30 +23,30 @@ const GOLDEN_ANGLE: f32 = 2.399_963;
 const TIP_SHARE: f32 = 0.03;
 
 #[derive(Clone, Default)]
-struct Load {
+pub(super) struct Load {
     /// Weight, kg.
-    mass: f32,
+    pub(super) mass: f32,
     /// Distance from the foot of the branch to the centre of that weight, metres.
-    arm: f32,
+    pub(super) arm: f32,
     /// The horizontal part of `arm`: the lever the weight pulls on.
-    reach: f32,
+    pub(super) reach: f32,
     /// The length of leafy twig the branch feeds, metres. The pipe model takes the
     /// cross-section of a branch to be in proportion to the foliage it supplies.
-    pipes: f32,
+    pub(super) pipes: f32,
     /// Where along the branch (0 at the foot, 1 at the tip) its child branches leave it,
     /// and the `pipes` of each.
-    forks: Vec<(f32, f32)>,
+    pub(super) forks: Vec<(f32, f32)>,
     /// What the wind gets hold of: the area of everything carried, each part times its
     /// drag coefficient, m².
-    drag: f32,
+    pub(super) drag: f32,
     /// Distance from the foot of the branch to where the wind pushes on all that.
-    lever: f32,
+    pub(super) lever: f32,
 }
 
 /// The part of a twig, from its foot, that carries no leaves.
 const TWIG_BARE: f32 = 0.25;
 /// Share of a leaf card that is leaf: the rest of it is see-through.
-const LEAF_COVER: f32 = 0.6;
+pub(super) const LEAF_COVER: f32 = 0.6;
 /// How far a branch in half shade turns towards the light with every joint.
 const PHOTOTROPISM: f32 = 1.0;
 /// The shortest and the longest a branch grows for the light it gets, next to one that
@@ -70,7 +70,7 @@ pub(crate) const FRUIT_DRAG: f32 = 0.5;
 /// The furthest the wind turns a branch out of its place, radians.
 pub(crate) const FURTHEST: f32 = 0.25;
 /// How far the tip of a leaf swings on its stalk, as a share of its length.
-const LEAF_SWING: f32 = 0.15;
+pub(super) const LEAF_SWING: f32 = 0.15;
 /// How fast the wind itself rises and falls where plants stand, Hz. A plant whose own
 /// frequency is higher follows the wind; one that is slower swings at its own pace.
 pub(crate) const WIND_HZ: f32 = 0.3;
@@ -115,14 +115,14 @@ struct Grown {
 
 /// A weight and the sum of weight × position, from which the centre of mass follows.
 #[derive(Clone, Copy, Default)]
-struct Weight(f32, Vec3);
+pub(super) struct Weight(pub(super) f32, pub(super) Vec3);
 
 impl Weight {
-    fn add(&mut self, mass: f32, pos: Vec3) {
+    pub(super) fn add(&mut self, mass: f32, pos: Vec3) {
         self.0 += mass;
         self.1 += pos * mass;
     }
-    fn merge(&mut self, other: Weight) {
+    pub(super) fn merge(&mut self, other: Weight) {
         self.0 += other.0;
         self.1 += other.1;
     }
@@ -1053,7 +1053,7 @@ fn turn_base(parent: Vec3, spin: f32, level: bool) -> (f32, Vec3) {
 
 /// The load a branch that starts at `foot` carries, from the weight on it and from what
 /// the wind gets hold of.
-fn load_of(weight: Weight, drag: Weight, foot: Vec3) -> Load {
+pub(super) fn load_of(weight: Weight, drag: Weight, foot: Vec3) -> Load {
     if weight.0 <= 0.0 {
         return Load::default();
     }
