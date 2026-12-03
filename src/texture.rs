@@ -306,7 +306,7 @@ pub fn render(spec: &TextureSpec, size: u32) -> TextureData {
 pub fn render_with(spec: &TextureSpec, paint: &Paint, size: u32) -> TextureData {
     // An atlas holds many pictures, so it is drawn larger than a single one.
     if let TextureSpec::Cards(atlas) = spec {
-        return atlas.render((size * 4).clamp(512, 2048));
+        return atlas.render((size.min(512) * 4).max(512));
     }
     // A palette is a square of each colour, as large as they need.
     if let TextureSpec::Voxels(palette) = spec {

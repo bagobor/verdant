@@ -316,7 +316,11 @@ pub fn glb_levels(levels: &[(Lod, Plant)], options: &ExportOptions) -> io::Resul
                             "iridescenceThicknessMaximum": look.film,
                         });
                     }
-                    if part.material.thin && look.translucency != Look::LEAF_TRANSLUCENCY {
+                    // Voxels are solid but stand in for leaves, and let light through
+                    // as they do.
+                    let leafy = part.material.thin
+                        || matches!(part.material.texture, TextureSpec::Voxels(_));
+                    if leafy && look.translucency != Look::LEAF_TRANSLUCENCY {
                         translucent = true;
                         material["extensions"]["KHR_materials_diffuse_transmission"] = json!({
                             "diffuseTransmissionFactor": part.material.translucency(),
@@ -377,18 +381,24 @@ pub fn glb_levels(levels: &[(Lod, Plant)], options: &ExportOptions) -> io::Resul
         };
         meshes.push(json!({ "name": level_name, "primitives": primitives }));
         nodes.push(json!({ "name": level_name, "mesh": index }));
-        summary.push(json!({
+        let mut entry = json!({
             "node": index,
             "triangles": level.triangle_count(),
             "mesh": lod.mesh,
             "keep": lod.keep,
             "screen_height": lod.screen_height,
             "simplify": lod.simplify,
-            // What was built: a level falls back to plain branches where cards or
-            // voxels would draw nothing or cost more.
-            "cards": if level.parts.iter().any(|p| p.name == cards::PART) { lod.cards } else { 0 },
-            "voxels": lod.voxels && level.parts.iter().any(|p| p.name == voxels::PART),
-        }));
+        });
+        // What was built: a level falls back to plain branches where cards or voxels
+        // would draw nothing or cost more. Written only when there are any, so that a
+        // file without them is what it was before they existed.
+        if level.parts.iter().any(|p| p.name == cards::PART) {
+            entry["cards"] = json!(lod.cards);
+        }
+        if level.parts.iter().any(|p| p.name == voxels::PART) {
+            entry["voxels"] = json!(true);
+        }
+        summary.push(entry);
     }
 
     nodes[0]["extras"] = json!({ "verdant": {

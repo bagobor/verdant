@@ -2383,6 +2383,12 @@ impl Glow {
     /// it needs nothing from the builders and is the same function of the plant at
     /// every level of detail.
     pub fn along(&self, mesh: &MeshData, height: f32) -> Vec<f32> {
+        self.along_to(mesh, height, furthest_sway(mesh))
+    }
+
+    /// [`Glow::along`], with the tips measured against `furthest`, the furthest the
+    /// part swings on the plain level (see [`furthest_sway`]).
+    pub fn along_to(&self, mesh: &MeshData, height: f32, furthest: f32) -> Vec<f32> {
         if !self.is_on() || self.place == GlowPlace::Even {
             return Vec::new();
         }
@@ -2391,7 +2397,6 @@ impl Glow {
             let t = ((x - from) / (to - from)).clamp(0.0, 1.0);
             t * t * (3.0 - 2.0 * t)
         };
-        let furthest = mesh.wind.iter().map(|w| w[1]).fold(0.0f32, f32::max);
         mesh.positions
             .iter()
             .zip(&mesh.wind)
@@ -2653,6 +2658,18 @@ impl Look {
     ///
     /// Like [`Glow::along`] it is read off the finished vertices.
     pub fn tint(&self, mesh: &MeshData, height: f32, texture: &TextureSpec) -> Vec<f32> {
+        self.tint_to(mesh, height, texture, furthest_sway(mesh))
+    }
+
+    /// [`Look::tint`], with the tips measured against `furthest`, the furthest the part
+    /// swings on the plain level (see [`furthest_sway`]).
+    pub fn tint_to(
+        &self,
+        mesh: &MeshData,
+        height: f32,
+        texture: &TextureSpec,
+        furthest: f32,
+    ) -> Vec<f32> {
         let bark = matches!(texture, TextureSpec::Bark { .. });
         let along = match self.gradient.along {
             _ if !self.gradient.is_on() => return Vec::new(),
@@ -2665,7 +2682,6 @@ impl Look {
             let t = ((x - from) / (to - from)).clamp(0.0, 1.0);
             t * t * (3.0 - 2.0 * t)
         };
-        let furthest = mesh.wind.iter().map(|w| w[1]).fold(0.0f32, f32::max);
         mesh.positions
             .iter()
             .zip(&mesh.wind)
@@ -2936,6 +2952,12 @@ impl Builder {
     }
 }
 
+/// The furthest any vertex of `mesh` swings: what glow and gradients towards the tips
+/// measure against.
+pub fn furthest_sway(mesh: &MeshData) -> f32 {
+    mesh.wind.iter().map(|w| w[1]).fold(0.0f32, f32::max)
+}
+
 pub(crate) fn bark_material(style: BarkStyle, color: Rgb, seed: u32) -> MaterialSpec {
     MaterialSpec {
         texture: TextureSpec::Bark { style, color, seed },
@@ -3051,7 +3073,8 @@ impl Lod {
     /// [`Lod::levels`], with the last two levels drawing the small branches of trees
     /// and bushes as cards when `cards` is set: the one before the last those that
     /// carry twigs, the last one bigger branches, as virtual geometry draws ever larger
-    /// clusters further away.
+    /// clusters further away. The first level is always the full plant, so with two
+    /// levels only the last has cards, of the branches that carry twigs.
     pub fn levels_with(count: usize, cards: bool) -> Vec<Lod> {
         Self::levels_for(count, cards, false)
     }
@@ -3141,11 +3164,12 @@ fn build(spec: &PlantSpec, rng: &mut Rng, builder: &mut Builder) -> WindResponse
 
 fn grow(spec: &PlantSpec, lod: &Lod, full_height: Option<f32>) -> Plant {
     let woody = matches!(spec.params, PlantParams::Bush(_) | PlantParams::Tree(_));
-    if !(woody && lod.cards > 0 && lod.voxels) {
-        return grow_with(spec, lod, full_height, None);
+    if !(woody && lod.cards > 0) {
+        return grow_with(spec, lod, full_height, None, None);
     }
-    // The voxels stand in for the clusters' branches and leaves, so they may take
-    // most of the triangles those take at this level, and no more.
+    // The level as it would be without cards or voxels. What stays of the branches is
+    // drawn as there, with its glow and gradient towards the tips measured against
+    // the twigs the cards or voxels take the place of.
     let plain = grow_with(
         spec,
         &Lod {
@@ -3155,26 +3179,34 @@ fn grow(spec: &PlantSpec, lod: &Lod, full_height: Option<f32>) -> Plant {
         },
         full_height,
         None,
+        None,
     );
-    let without = grow_with(spec, lod, full_height, Some(None));
+    if !lod.voxels {
+        return grow_with(spec, lod, full_height, None, Some(&plain));
+    }
+    // The voxels stand in for the clusters' branches and leaves, so they may take
+    // most of the triangles those take at this level, and no more.
+    let without = grow_with(spec, lod, full_height, Some(None), None);
     let budget = plain
         .triangle_count()
         .saturating_sub(without.triangle_count())
         * 3
         / 4;
     match voxels::plan(spec, lod.cards, budget, &without) {
-        Some(plan) => grow_with(spec, lod, full_height, Some(Some(plan))),
+        Some(plan) => grow_with(spec, lod, full_height, Some(Some(plan)), Some(&plain)),
         None => plain,
     }
 }
 
 /// [`grow`]: with `voxels`, leaving out the clusters' branches and leaves, and
-/// drawing the voxels given instead, if any.
+/// drawing the voxels given instead, if any; with `plain`, measuring glow and
+/// gradients towards the tips against that level's parts.
 fn grow_with(
     spec: &PlantSpec,
     lod: &Lod,
     full_height: Option<f32>,
     voxels: Option<Option<std::sync::Arc<voxels::Plan>>>,
+    plain: Option<&Plant>,
 ) -> Plant {
     let mut rng = Rng::new(spec.seed as u64 ^ ((spec.kind() as u64) << 40));
     let woody = matches!(spec.params, PlantParams::Bush(_) | PlantParams::Tree(_));
@@ -3244,16 +3276,20 @@ fn grow_with(
         }
         // Every level is reordered for the graphics card once its vertices are final.
         part.mesh.optimize();
+        let furthest = plain
+            .and_then(|plain| plain.parts.iter().find(|p| p.name == part.name))
+            .map_or_else(|| furthest_sway(&part.mesh), |p| furthest_sway(&p.mesh));
         part.material.glow = spec.params.glow().of(part.name);
-        part.mesh.glow = part.material.glow.along(&part.mesh, height);
+        part.mesh.glow = part.material.glow.along_to(&part.mesh, height, furthest);
         part.material.look = spec.params.look().of(part.name);
-        if part.name == voxels::PART {
+        // Cards and voxels stand in for leaves, and let as much light through.
+        if part.name == voxels::PART || part.name == cards::PART {
             part.material.look.translucency = spec.params.look().of("leaves").translucency;
         }
-        part.mesh.tint = part
-            .material
-            .look
-            .tint(&part.mesh, height, &part.material.texture);
+        part.mesh.tint =
+            part.material
+                .look
+                .tint_to(&part.mesh, height, &part.material.texture, furthest);
     }
     let wood_density = match &spec.params {
         PlantParams::Bush(p) | PlantParams::Tree(p) => p.wood.density,

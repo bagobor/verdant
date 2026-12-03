@@ -15,8 +15,9 @@
 //! its plane, so every leaf is drawn once and near where it is. Each card shows only
 //! its own cluster, so a level with cards is still the same plant with less.
 //!
-//! Every card goes through a joint of the branch it stands for and takes that joint's
-//! wind, so it is fixed to the wood and moves with it: nothing floats.
+//! Every card goes through a joint of the branch it stands for, and that point takes
+//! the joint's wind, so it is fixed to the wood and moves with it: nothing floats.
+//! Each corner takes the wind of the joint nearest to it, with a little flutter.
 
 use std::{
     collections::HashMap,
@@ -49,7 +50,9 @@ const CARD_DEPTH: f32 = 0.08;
 /// The most cards one cluster is drawn with.
 const MOST_CARDS: usize = 6;
 
-/// A further card is laid only for at least this share of the cluster's area.
+/// A further card is laid only while the best plane left scores at least this share of
+/// the cluster's area. The score is weighted (a leaf by how much of it the plane shows,
+/// wood less), so leftovers seen edge-on, or wood alone, need more area than this.
 const LEAST_SHARE: f32 = 0.03;
 
 /// How many joints of a cluster's branch are tried as the point a card goes through.
@@ -329,7 +332,7 @@ pub(crate) fn plan(spec: &PlantSpec, depth: u32) -> Option<Arc<Plan>> {
         tints.push(look.tint(&part.mesh, height, &part.material.texture));
         let index = sources
             .iter()
-            .position(|s| s.spec == part.material.texture && s.paint == paint)
+            .position(|s| s.spec == part.material.texture && s.paint == paint && s.gradient == gradient)
             .unwrap_or_else(|| {
                 sources.push(Source {
                     spec: part.material.texture.clone(),

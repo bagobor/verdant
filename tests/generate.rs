@@ -940,6 +940,8 @@ fn same(a: &Plant, b: &Plant) -> bool {
                 && x.mesh.indices == y.mesh.indices
                 && x.mesh.wind == y.mesh.wind
                 && x.mesh.glow == y.mesh.glow
+                // Atlases and palettes compare by a hash of what they draw.
+                && x.material.texture == y.material.texture
         })
 }
 
@@ -2912,11 +2914,39 @@ fn voxels_are_the_same_plant_with_less() {
         {
             failures.push(format!("{name}: wind weights out of range"));
         }
-        // Solid: the palette has no holes in it.
+        // Every cube's corners look up the middle of one square of the palette. A cell
+        // shut in on every side draws no face, so its colour may go unused.
+        let verdant::texture::TextureSpec::Voxels(palette) = &voxels.material.texture else {
+            failures.push(format!("{name}: the voxels have no palette"));
+            continue;
+        };
         let image =
             verdant::texture::render_with(&voxels.material.texture, &voxels.material.paint(), 64);
-        if image.rgba.as_chunks::<4>().0.iter().any(|p| p[3] != 255) {
-            failures.push(format!("{name}: the voxels' colours are not opaque"));
+        let size = image.size as i64;
+        let pixel = |uv: [f32; 2], dx: i64, dy: i64| {
+            let x = ((uv[0] * size as f32) as i64 + dx).clamp(0, size - 1);
+            let y = ((uv[1] * size as f32) as i64 + dy).clamp(0, size - 1);
+            let at = ((y * size + x) * 4) as usize;
+            [image.rgba[at], image.rgba[at + 1], image.rgba[at + 2]]
+        };
+        let mut seen = std::collections::HashSet::new();
+        for &uv in &voxels.mesh.uvs {
+            let middle = pixel(uv, 0, 0);
+            if [(-2, -2), (2, -2), (-2, 2), (2, 2)]
+                .iter()
+                .any(|&(dx, dy)| pixel(uv, dx, dy) != middle)
+            {
+                failures.push(format!("{name}: a cube's uv {uv:?} is not in a square's middle"));
+                break;
+            }
+            seen.insert(middle);
+        }
+        if seen.is_empty() || seen.len() > palette.len() {
+            failures.push(format!(
+                "{name}: the cubes use {} colours of a palette of {}",
+                seen.len(),
+                palette.len()
+            ));
         }
         for (strength, time) in [(0.0, 0.0), (2.5, 1.7), (2.5, 4.3)] {
             let floating = floating_parts(&with, strength, time);
@@ -2960,9 +2990,14 @@ fn glb_holds_the_voxels_of_the_last_level() {
         .as_array()
         .unwrap()
         .iter()
-        .map(|l| l["voxels"].as_bool().unwrap())
+        .map(|l| l["voxels"].as_bool().unwrap_or(false))
         .collect();
     assert_eq!(flags, [false, false, false, true]);
+    // A file without cards or voxels is what it was before they existed.
+    for level in plain["nodes"][0]["extras"]["verdant"]["lods"].as_array().unwrap() {
+        let level = level.as_object().unwrap();
+        assert!(!level.contains_key("cards") && !level.contains_key("voxels"), "{level:?}");
+    }
 }
 
 #[test]
@@ -2983,7 +3018,7 @@ fn glb_holds_the_cards_of_each_level() {
         .as_array()
         .unwrap()
         .iter()
-        .map(|l| l["cards"].as_u64().unwrap())
+        .map(|l| l["cards"].as_u64().unwrap_or(0))
         .collect();
     assert_eq!(cards, [0, 0, 1, 2]);
 }

@@ -297,7 +297,8 @@ simplifier, and on wood-heavy plants it is modest (about 5% over levels 1 to 3).
 ### Cards
 
 `Lod.cards` (0 = none) says how many orders up from the twigs a level draws as cards;
-`Lod::levels_with(n, true)` gives the last level 2 and the one before it 1.
+`Lod::levels_with(n, true)` gives the last level 2 and the one before it 1 for three
+levels or more; with two it gives `[0, 1]` (level 0 is always the full plant).
 `cluster_level` turns that into the branch order, never the trunk. Only woody plants
 (trees, bushes) read it.
 
@@ -309,7 +310,9 @@ simplifier, and on wood-heavy plants it is modest (about 5% over levels 1 to 3).
 - The cloud: planes through up to `JOINTS_TRIED` joints (past the foot), facing the
   three principal axes or 40 hemisphere directions, are scored by the unclaimed area
   that fits within `CARD_DEPTH` of the cluster's size; the best is laid, its faces
-  claimed, until `MOST_CARDS` or less than `LEAST_SHARE` of the area is left. The rest
+  claimed, until `MOST_CARDS` or the best plane's score is under `LEAST_SHARE` of the
+  cluster's area. The score is weighted (leaves × (0.2 + 0.8|cos|), wood × 0.4), so
+  edge-on or wood-only leftovers need up to 15% or 7.5% of the area for a card. The rest
   go to the nearest card that also faces them. A leaf (thin triangles sharing
   corners) then goes whole to its largest triangle's card and is turned about its
   middle until the card shows `LEAST_SHOWN` of it; pieces over `TURNED_SIZE` of the
@@ -322,9 +325,10 @@ simplifier, and on wood-heavy plants it is modest (about 5% over levels 1 to 3).
 - At the level itself `begin_cluster` emits the cards into part `"cards"` and returns
   true; the grower then mutes the builder for the subtree (the `muted` counter, so it
   nests with shed twigs) and still grows it, so the random numbers stay in step.
-- The card mesh is a fan around the anchor vertex. Wind weights (sway, limb, phase)
-  come from the anchor joint; the corners take `CARD_FLUTTER`, the anchor none. That
-  is what keeps cards on the plant in `nothing_floats`-style checks.
+- The card mesh is a fan around the anchor vertex. Every vertex takes sway and limb
+  from the cluster joint nearest to it (the anchor lies on its joint), and the
+  cluster's phase; the corners add `CARD_FLUTTER`, the anchor none. The anchor on the
+  wood is what keeps cards on the plant in `nothing_floats`-style checks.
 - `TextureSpec::Cards` is `#[serde(skip)]`: it lives only in a grown plant, never in a
   parameter file. Export matches materials on name and texture, because two carded
   levels have two different atlases under one name.
@@ -335,7 +339,10 @@ simplifier, and on wood-heavy plants it is modest (about 5% over levels 1 to 3).
   material). It drops pixels in a fixed screen pattern; a band from 0.12 to 0.4 left
   edge-on cards as dotted lines. Shadows don't fade (the default prepass fragment), and
   a glTF file carries no fade: an engine has to do its own. Cards drop glow,
-  iridescence and pulse; the gradient is baked in. The
+  iridescence and pulse; the gradient is baked in. Cards and voxels take the leaves'
+  translucency (`look.translucency` of `"leaves"`), and glow and gradients on the parts
+  a carded or voxel level still draws measure the tips against the plain level's
+  furthest sway, so they don't change when the clusters leave. The
   tests' atlas coverage floor is 0.5% because the thorn-moss tree's hanging strands
   cover under 2% of their tiles. `cards_are_the_same_plant_with_less` and
   `glb_holds_the_cards_of_each_level` hold the rules; presets without `--cards` are
@@ -355,11 +362,13 @@ instead; `Lod::levels_for(n, cards, voxels)` puts it on the last level only
   ranges), samples every cluster triangle at n² sub-triangle centroids (no further
   apart than half a cell) into a global grid of `CELLS` cells up the plant, fills the
   densest cells until `FULLNESS` of the hidden leaf area, keeps 26-connected groups
-  that touch a root cell or reach one by BFS through bark cells, and emits only
+  that touch a root cell or reach one by BFS through bark cells (a group an earlier
+  group's path ran through is kept whole: it hangs on that path), and emits only
   exposed faces. A coarser grid (×0.8, ending at exactly `COARSEST`) is tried while
   the budget isn't met or a grid comes out empty.
 - Root cells come from the bark the level still draws (`plan` gets the level without
-  clusters, `voxels::Wood`): bark triangles are sampled 0.2 cell apart, a sample
+  clusters, `voxels::Wood`): bark triangles (not `beards`: they hang from the wood and swing with the strand) are
+  sampled 0.2 cell apart, a sample
   counts only `DEEP` (0.2 cell) or more inside its cell and stands for its share of
   the triangle's area, and a cell takes the phase with the most bark area in it. Roots used to be the cells the clusters' own branch
   joints ran through; simplification often drops those branches at the last level, so
@@ -377,20 +386,25 @@ instead; `Lod::levels_for(n, cards, voxels)` puts it on the last level only
   nearest bark's wind. R = 4·s stretched lantern seed 16 to 0.71; R = 8·s and 12·s
   pass.
   One shared skin with nearest-joint corners drew bush cubes out by p95 0.2, max 1.6
-  at strength 2.5 (stems have ~30 phases). Seeds 1–60: no floats, worst max 0.30
-  (thorn-moss), lantern 0.26, bushes ≤ 0.24, other trees ≤ 0.13; guarded in
-  `voxels_are_the_same_plant_with_less` (p95 0.1, max 0.4), which counts edges pushed
-  shorter as well (`out_of_shape`; worst 0.31 both ways). `drawn_out` alone counts
+  at strength 2.5 (stems have ~30 phases). Seeds 1–60: no floats; counting edges
+  pushed shorter as well (`out_of_shape`), worst max 0.24 (flowering bush), bushes ≤
+  0.24, willows 0.13, other trees ≤ 0.08; guarded in
+  `voxels_are_the_same_plant_with_less` (p95 0.1, max 0.4). Thorn-moss was at 0.31
+  and lantern 0.26 while the beards counted as wood: cubes rooted on a strand swung
+  with it, away from the crown. Without them both are under 0.01. `drawn_out` alone counts
   only lengthening, since a bending limb's chord shortens.
 - Tried and dropped for the corner wind: the nearest point of the clusters' own
   branch stretches (the branches aren't drawn, so dozens of shells float off the
   drawn bark); the nearest point of the drawn bark alone, or s = 0.5 cell (thorn-moss
   and lantern trees stretch to 0.45–0.85 where neighbouring triangles' limbs
   differ); s = 2.5 cells (thorn-moss seed 26 floats: far bark outweighs the bark the
-  cube holds on to). s = 1 cell passes too, with less margin (max 0.37).
+  cube holds on to). s = 1 cell passes too, with less margin (max 0.37). These were
+  measured while the beards still counted as wood.
 - Colours are quantised (`& 0xfc`) into `VoxelPalette`, a `#[serde(skip)]`
   `TextureSpec::Voxels` drawn as 8-pixel squares. Bark-only connector cells take
-  their kept leafy neighbours' colour, or the whole plant's leaf average: a brown
+  their kept leafy neighbours' colour, or the whole plant's leaf average (summed in
+  the dense cells' fixed order: a float sum over a `HashMap` changed with its order,
+  and the same seed gave other colours): a brown
   cube is many times thicker than the twig in it and stands out.
 - **Traps.** Voxels shadowed themselves: the far side of a cube lies in its near
   side's shadow, so the light Bevy's diffuse transmission lets through leaves was
@@ -504,8 +518,10 @@ of it: `Builder::part()` sets `MeshData.form`, which `leaf()` reads.
   of the surface as cracks for the glow (`every_skin_has_relief_and_cracks_to_light`).
 - **Export.** `KHR_materials_iridescence` with minimum and maximum thickness both set
   to `film` (without a thickness texture a viewer takes the maximum).
-  `KHR_materials_diffuse_transmission` only for a thin part whose translucency is not
-  `Look::LEAF_TRANSLUCENCY` (0.3). `_TINT` only on primitives with a per-vertex
+  `KHR_materials_diffuse_transmission` only for a thin part or the voxels whose
+  translucency is not `Look::LEAF_TRANSLUCENCY` (0.3). The `lods` summary in the
+  scene's extras names `cards` and `voxels` only on levels that have them, so an old
+  plant's file is what it was. `_TINT` only on primitives with a per-vertex
   gradient, with colour and amount in the material's `extras.verdant.tint`. A plant's
   stored parameters name every look setting, so a test that searches the whole file
   for "iridescence" finds it in a plain oak: search `materials` and `meshes`.

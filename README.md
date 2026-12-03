@@ -227,7 +227,8 @@ cache misses (0.90 to 0.88 per triangle).
 
 #### Cards for the far levels
 
-Trees and bushes can draw their small branches as cards at the last two levels
+Trees and bushes can draw their small branches as cards at the last two levels (the
+last one only, with two levels)
 (`--cards`, the "cards" box in the panel, or `Lod::levels_with(n, true)`): the idea of
 Nanite's clusters, done once at export time. Every branch of a chosen order is a
 cluster. The level draws a few flat cards in its place (a billboard cloud, up to six
@@ -254,9 +255,10 @@ distance, as Nanite's do. Trunk and limbs stay meshes.
   thin line of leaves; the other cards of its cluster face other ways and show it
   there. A glTF file has no way to say this, so an engine drawing the cards should
   fade them by view angle too.
-- Each card is fixed at the branch joint it goes through and takes that joint's wind
-  weights, so it sways with its branch; its corners flutter a little, the joint does
-  not. Nothing comes off at any level, as before.
+- Each card is fixed at the branch joint it goes through and that point takes the
+  joint's wind weights, so it sways with its branch; each corner takes the wind of
+  the joint nearest to it and flutters a little. Cards let light through as the
+  leaves do. Nothing comes off at any level, as before.
 - The atlas is drawn on the processor (`src/plant/cards.rs`): the full plant is grown
   a second time, recording which triangles belong to which cluster, and each cluster
   is rasterized with a depth test into its tile, with a normal map in the card's own
@@ -286,9 +288,9 @@ at a distance. With `--cards` as well, the level before the last keeps its cards
 |---|---|---|---|
 | oak | 3279 | 524 | 1440 |
 | birch | 4637 | 616 | 800 |
-| willow | 4148 | 524 | 2848 |
+| willow | 4148 | 524 | 2856 |
 | berry bush | 5933 | 2380 | 4172 |
-| thorn-moss tree | 3508 | 1173 | 1365 |
+| thorn-moss tree | 3508 | 1173 | 1393 |
 
 - The clusters' twigs, leaves, flowers and fruits are sampled into a grid of 28 cells
   up the plant, each cell keeping the area of leaves in it and their colour as drawn

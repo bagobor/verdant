@@ -554,6 +554,18 @@ impl TextureCache {
         }
         let (color, normal) = render::images(&texture::render_with(spec, paint, size));
         let handles = (images.add(color), images.add(normal));
+        // Card atlases and voxel palettes are pictures of one plant, so a changed plant
+        // never asks for them again, and an atlas is many times a texture's size: only
+        // the last few are kept.
+        let stand_in = |s: &TextureSpec| matches!(s, TextureSpec::Cards(_) | TextureSpec::Voxels(_));
+        if stand_in(spec) {
+            let kept: Vec<usize> = (0..self.surfaces.len())
+                .filter(|&i| stand_in(&self.surfaces[i].0))
+                .collect();
+            if kept.len() >= 4 {
+                self.surfaces.remove(kept[0]);
+            }
+        }
         if self.surfaces.len() >= 48 {
             self.surfaces.remove(0);
         }
@@ -1265,6 +1277,13 @@ fn screenshot(
         let Some(target) = shot.target.clone() else {
             return;
         };
+        // The exit status tells whether this run saved the picture, not an earlier one.
+        if let Err(error) = std::fs::remove_file(&path)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            error!("can't replace {}: {error}", path.display());
+            std::process::exit(1);
+        }
         commands.spawn(Screenshot::image(target)).observe(
             move |captured: On<ScreenshotCaptured>, mut shot: ResMut<Shot>| {
                 // Nothing drawn yet: try again.

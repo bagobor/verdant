@@ -229,7 +229,11 @@ impl Wood {
     fn of(plant: &Plant) -> Self {
         let mut triangles = Vec::new();
         for part in &plant.parts {
-            if !matches!(part.material.texture, texture::TextureSpec::Bark { .. }) {
+            // Beards hang from the wood and swing further down the strand: cubes rooted
+            // on them would swing with the strand, not with the crown around them.
+            if !matches!(part.material.texture, texture::TextureSpec::Bark { .. })
+                || part.name == "beards"
+            {
                 continue;
             }
             let m = &part.mesh;
@@ -602,10 +606,11 @@ fn voxelize(
             loose.push(group);
         }
     }
-    // The loose groups, nearest the wood first, find their way along the bark to a
-    // branch or a group that already hangs on one.
+    // The loose groups, in order, find their way along the bark to a branch or a group
+    // that already hangs on one. A group an earlier one's way ran through hangs on it.
     for group in loose {
         if group.iter().any(|c| kept.contains(c)) {
+            kept.extend(group);
             continue;
         }
         let mut from: HashMap<IVec3, IVec3> = group.iter().map(|&c| (c, c)).collect();
@@ -657,7 +662,9 @@ fn voxelize(
     // the leaves around it: from far away it is part of the crown, not a block of wood.
     let leafy = |c: &IVec3| grid.get(c).filter(|f| f.area > 0.0);
     let mut everything = Fill::default();
-    for f in grid.values().filter(|f| f.area > 0.0) {
+    // In a fixed order: the sum of floats depends on it, and the same seed has to give
+    // the same colours.
+    for f in dense.iter().map(|(c, _)| &grid[c]) {
         everything.weight += f.weight;
         for i in 0..3 {
             everything.colour[i] += f.colour[i];
