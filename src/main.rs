@@ -530,9 +530,9 @@ struct Probe {
     target: usize,
     /// Which of its options a list is to take.
     option: usize,
-    seen: usize,
-    /// A number made of the labels of the controls, to tell two panels apart.
-    shape: u64,
+    /// The labels of the controls so far, each as a number: the shape of the panel,
+    /// which tells two panels apart.
+    labels: Vec<u64>,
     hit: Option<Hit>,
 }
 
@@ -555,11 +555,10 @@ thread_local! {
 fn probed(label: &str, range: Option<(f32, f32)>, options: usize) -> Option<Option<usize>> {
     PROBE.with_borrow_mut(|probe| {
         let probe = probe.as_mut()?;
-        probe.seen += 1;
         let mut hasher = std::hash::DefaultHasher::new();
-        std::hash::Hash::hash(&(probe.shape, label), &mut hasher);
-        probe.shape = std::hash::Hasher::finish(&hasher);
-        if probe.seen - 1 != probe.target {
+        std::hash::Hash::hash(label, &mut hasher);
+        probe.labels.push(std::hash::Hasher::finish(&hasher));
+        if probe.labels.len() - 1 != probe.target {
             return Some(None);
         }
         probe.hit = Some(Hit {
@@ -577,23 +576,35 @@ fn probing() -> bool {
 }
 
 /// Goes through the panel once with one control moved. The control, if there is one of
-/// that number, how many controls the panel had, and its shape.
+/// that number, and the shape of the panel: the label of every control it had.
 fn probe(
     ui: &mut egui::Ui,
     params: &mut PlantParams,
     target: usize,
     option: usize,
-) -> (Option<Hit>, usize, u64) {
+) -> (Option<Hit>, Vec<u64>) {
     PROBE.set(Some(Probe {
         target,
         option,
-        seen: 0,
-        shape: 0,
+        labels: Vec::new(),
         hit: None,
     }));
     plant_controls(ui, params, &GlowGroup::ALL);
     let probe = PROBE.take().expect("set above");
-    (probe.hit, probe.seen, probe.shape)
+    (probe.hit, probe.labels)
+}
+
+/// The labels one shape has more of than another, and how many more (fewer, below
+/// nought): what a move brought out and what it hid.
+fn brought_out(before: &[u64], after: &[u64]) -> Vec<(u64, i32)> {
+    let mut counts = std::collections::BTreeMap::new();
+    for label in after {
+        *counts.entry(*label).or_insert(0) += 1;
+    }
+    for label in before {
+        *counts.entry(*label).or_insert(0) -= 1;
+    }
+    counts.into_iter().filter(|(_, n)| *n != 0).collect()
 }
 
 /// The values at which two sets of parameters differ, as their paths. A list of plain
@@ -603,12 +614,13 @@ fn changes(path: &str, a: &serde_json::Value, b: &serde_json::Value, out: &mut V
     let nested = |items: &[Value]| items.iter().any(|v| v.is_object() || v.is_array());
     match (a, b) {
         (Value::Object(a), Value::Object(b)) if a.keys().eq(b.keys()) => {
-            for (key, value) in a {
+            // A path is only written out for what differs: this is done for every move.
+            for (key, value) in a.iter().filter(|(key, value)| **value != b[*key]) {
                 changes(&format!("{path}.{key}"), value, &b[key], out);
             }
         }
         (Value::Array(a), Value::Array(b)) if a.len() == b.len() && nested(a) => {
-            for (i, (a, b)) in a.iter().zip(b).enumerate() {
+            for (i, (a, b)) in a.iter().zip(b).enumerate().filter(|(_, (a, b))| a != b) {
                 changes(&format!("{path}[{i}]"), a, b, out);
             }
         }
@@ -619,23 +631,33 @@ fn changes(path: &str, a: &serde_json::Value, b: &serde_json::Value, out: &mut V
 
 /// Gives each field the label and range of the control that sets it in the panel. The
 /// panel hides the controls of what is switched off, so wherever moving a control
-/// brings others out, those are gone through as well, two moves deep. Each set of
-/// controls is gone through once, however many moves bring it out.
+/// brings others out, those are gone through as well, two moves deep.
+///
+/// Every pair of switches gives a panel of its own, and going through all of them takes
+/// minutes for a recipe of a few rules. Two things keep it to the panels that can show
+/// something new. The panel is read from the top, so what a control brings out stands
+/// below it: in the panel a move made, only the controls below the moved one are moved,
+/// and a pair is tried in one order. And a control that brings out in this panel just
+/// what it brought out in another has nothing new behind it here.
 fn label_fields(ui: &mut egui::Ui, spec: &PlantSpec, fields: &mut [verdant::describe::Field]) {
     const DEPTH: usize = 2;
-    let mut states = std::collections::VecDeque::from([(spec.params.clone(), 0)]);
+    // The parameters, the moves that made them, and the first control still to move.
+    let mut states = std::collections::VecDeque::from([(spec.params.clone(), 0, 0)]);
     let mut shapes = std::collections::HashSet::new();
-    shapes.insert(probe(ui, &mut spec.params.clone(), usize::MAX, 0).2);
-    while let Some((mut state, depth)) = states.pop_front() {
+    shapes.insert(probe(ui, &mut spec.params.clone(), usize::MAX, 0).1);
+    // What a control brought out the first time it did: by its label, the option it
+    // took and the values it changed.
+    let mut moves = std::collections::HashMap::new();
+    while let Some((mut state, depth, first)) = states.pop_front() {
         // The panel may set a plant right as it is gone through (a recipe without a rule
         // gets one), so a move is told from what an unmoved pass leaves.
-        let (_, controls, _) = probe(ui, &mut state, usize::MAX, 0);
+        let (_, shape) = probe(ui, &mut state, usize::MAX, 0);
         let before = serde_json::to_value(&state).unwrap();
-        for target in 0..controls {
+        for target in first..shape.len() {
             let mut option = 0;
             loop {
                 let mut params = state.clone();
-                let (Some(hit), _, shape) = probe(ui, &mut params, target, option) else {
+                let (Some(hit), moved) = probe(ui, &mut params, target, option) else {
                     break;
                 };
                 let mut changed = Vec::new();
@@ -646,12 +668,30 @@ fn label_fields(ui: &mut egui::Ui, spec: &PlantSpec, fields: &mut [verdant::desc
                     && let Some(field) = fields.iter_mut().find(|f| f.path == *path)
                     && field.label.is_none()
                 {
-                    field.label = Some(hit.label);
-                    field.min = hit.range.and_then(|(min, _)| plain(&min).as_f64());
-                    field.max = hit.range.and_then(|(_, max)| plain(&max).as_f64());
+                    // The ends of a whole number are whole, as a parameter file wants it.
+                    let whole = !matches!(field.ty.as_str(), "f32" | "f64");
+                    let end = |end: f32| match whole {
+                        true => serde_json::Value::from(end as i64),
+                        false => plain(&end),
+                    };
+                    field.label = Some(hit.label.clone());
+                    field.min = hit.range.map(|(min, _)| end(min));
+                    field.max = hit.range.map(|(_, max)| end(max));
                 }
-                if depth < DEPTH && shapes.insert(shape) {
-                    states.push_back((params, depth + 1));
+                if depth < DEPTH && moved != shape {
+                    let brought = brought_out(&shape, &moved);
+                    let new = match moves.entry((hit.label, option, changed)) {
+                        std::collections::hash_map::Entry::Vacant(first) => {
+                            first.insert(brought);
+                            true
+                        }
+                        std::collections::hash_map::Entry::Occupied(known) => {
+                            *known.get() != brought
+                        }
+                    };
+                    if new && shapes.insert(moved) {
+                        states.push_back((params, depth + 1, target + 1));
+                    }
                 }
                 option += 1;
                 if option >= hit.options {
@@ -2593,6 +2633,7 @@ fn controls(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     /// The values at which two parameter sets differ, as `path: before -> after`.
     fn differences(
@@ -2703,14 +2744,15 @@ mod tests {
         let field = |path: &str| fields.iter().find(|f| f.path == path).expect(path);
         let height = field("params.Palm.height");
         assert_eq!(height.label.as_deref(), Some("height (m)"));
-        assert_eq!((height.min, height.max), (Some(0.2), Some(20.0)));
+        let ends = |f: &verdant::describe::Field| (f.min.clone().unwrap(), f.max.clone().unwrap());
+        assert_eq!(ends(height), (json!(0.2), json!(20.0)));
         // A slider in centimetres is told in the metres of the file.
         let bark = field("params.Palm.wood.bark_base");
         assert_eq!(bark.label.as_deref(), Some("bark at the ground (m)"));
-        assert_eq!((bark.min, bark.max), (Some(0.0), Some(0.12)));
+        assert_eq!(ends(bark), (json!(0.0), json!(0.12)));
         // The palm does not glow, and the controls of a glow are hidden: the reach
         // comes out two moves deep, with the glow on and its place not even.
-        assert_eq!(field("params.Palm.glow.leaves.reach").max, Some(1.0));
+        assert_eq!(field("params.Palm.glow.leaves.reach").max, Some(json!(1.0)));
         let labelled = fields.iter().filter(|f| f.label.is_some()).count();
         let values = fields.iter().filter(|f| f.value.is_some()).count();
         assert!(labelled * 5 > values * 4, "{labelled} of {values}");
@@ -2734,7 +2776,11 @@ mod tests {
         let field = |path: &str| fields.iter().find(|f| f.path == path).expect(path);
         let stems = field("params.Recipe.stems");
         assert_eq!(stems.label.as_deref(), Some("stems"));
-        assert_eq!((stems.min, stems.max), (Some(1.0), Some(64.0)));
+        // The ends of a whole number are whole: 64.0 in a file would not be read as one.
+        assert_eq!(
+            (&stems.min, &stems.max),
+            (&Some(json!(1)), &Some(json!(64)))
+        );
         assert_eq!(field("params.Recipe.rules").label, None);
     }
 

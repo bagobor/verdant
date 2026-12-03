@@ -46,12 +46,12 @@ pub struct Field {
     /// The name of its control in the viewer's panel.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
-    /// The ends of that control. Values beyond them are not refused, but nobody has
-    /// looked at the plants they give.
+    /// The ends of that control, whole numbers for a whole number. Values beyond them
+    /// are not refused, but nobody has looked at the plants they give.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub min: Option<f64>,
+    pub min: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub max: Option<f64>,
+    pub max: Option<Value>,
 }
 
 /// One name an enum can take.
@@ -141,9 +141,12 @@ fn read(source: &str, found: &mut Declared) {
                         Some((name, ty)) => (name, Some(ty.trim_end_matches(')').to_string())),
                         None => (member, None),
                     };
-                    if name.chars().all(char::is_alphanumeric) && !name.is_empty() {
+                    // A variant starts with a capital. A comment, the end of an attribute
+                    // over several lines or the brace that closes named fields does not.
+                    let variant = name.starts_with(char::is_uppercase);
+                    if variant && name.chars().all(char::is_alphanumeric) {
                         variants.push((name.to_string(), holds, doc.clone()));
-                    } else if member != "}" {
+                    } else if variant {
                         found.unread.push(format!("{of}::{member}"));
                     }
                 }
@@ -277,7 +280,12 @@ mod tests {
 pub enum Shape {
     /// Round.
     Ball,
+    // Not a variant, and not one that could not be read.
     Rod = 2, // long
+    #[cfg_attr(
+        test,
+        allow(dead_code)
+    )]
     Stack(u32),
     Coil {
         turns: f32,
