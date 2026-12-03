@@ -619,8 +619,15 @@ fn outline(kind: OrganKind, rows: u32) -> (Vec<(f32, f32)>, f32) {
         }
         OrganKind::Cap => {
             // From the middle of the underside out to the rim, and over the top back
-            // to the axis.
-            let mut points = vec![(0.3, 0.0), (0.26, 0.45), (0.12, 0.88), (0.0, 1.0)];
+            // to the axis. The rim is a crease, given twice: smoothed over it, the
+            // normals of the side of the cap pointed down its stalk.
+            let mut points = vec![
+                (0.3, 0.0),
+                (0.26, 0.45),
+                (0.12, 0.88),
+                (0.0, 1.0),
+                (0.0, 1.0),
+            ];
             let top = rows.max(4);
             for i in 1..=top {
                 let phi = i as f32 / top as f32 * FRAC_PI_2;
@@ -1012,7 +1019,8 @@ pub(crate) fn beards(
         for k in 0..o.beads {
             let j = ((k + 1) as f32 / o.beads as f32 * joints as f32).round() as usize;
             let point = path[(j + 1).min(path.len() - 1)];
-            let size = o.bead_size * r.range(0.8, 1.15);
+            // A bead stands out of its string: one thinner than the string would hide in it.
+            let size = (o.bead_size * r.range(0.8, 1.15)).max(thick * 3.5);
             carried.add(
                 PI / 6.0 * size.powi(3) * super::FRUIT_KG_PER_M3,
                 PI * 0.25 * size * size * POD_DRAG,

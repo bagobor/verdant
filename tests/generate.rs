@@ -528,33 +528,68 @@ fn floating_triangles(plant: &Plant, strength: f32, time: f32) -> Vec<(usize, us
         }
     }
 
-    // The rest have to touch or pass through one another.
-    let cell = (plant.height / 60.0).clamp(0.004, 0.25);
-    let mut grid: HashMap<[i32; 3], Vec<u32>> = HashMap::new();
-    for (i, t) in triangles.iter().enumerate() {
-        let mut lo = [i32::MAX; 3];
-        let mut hi = [i32::MIN; 3];
-        for p in t {
-            for k in 0..3 {
-                lo[k] = lo[k].min(((p[k] - tolerance) / cell).floor() as i32);
-                hi[k] = hi[k].max(((p[k] + tolerance) / cell).floor() as i32);
+    // The rest have to touch or pass through one another. Each triangle goes into a
+    // grid whose cells are about its own size, so a long one spans a few cells and not
+    // thousands, and is tested against those of its own grid and of every coarser one.
+    // Two triangles touch only if their boxes, grown by the tolerance, overlap; any such
+    // pair meets in a cell of the coarser grid of the two.
+    let boxes: Vec<(V3, V3)> = triangles
+        .iter()
+        .map(|t| {
+            let lo = [0, 1, 2].map(|k| t.iter().map(|p| p[k]).fold(f32::MAX, f32::min) - tolerance);
+            let hi = [0, 1, 2].map(|k| t.iter().map(|p| p[k]).fold(f32::MIN, f32::max) + tolerance);
+            (lo, hi)
+        })
+        .collect();
+    let finest = (plant.height / 60.0).clamp(0.004, 0.25);
+    let level: Vec<usize> = boxes
+        .iter()
+        .map(|(lo, hi)| {
+            let extent = (0..3).map(|k| hi[k] - lo[k]).fold(0.0, f32::max);
+            let mut l = 0;
+            while finest * ((1u32 << l) as f32) < extent && l < 24 {
+                l += 1;
             }
-        }
-        for x in lo[0]..=hi[0] {
-            for y in lo[1]..=hi[1] {
-                for z in lo[2]..=hi[2] {
-                    grid.entry([x, y, z]).or_default().push(i as u32);
-                }
-            }
+            l
+        })
+        .collect();
+    let levels = level.iter().max().map_or(0, |l| l + 1);
+    let cells_of = |i: usize, l: usize| {
+        let cell = finest * (1u32 << l) as f32;
+        let (lo, hi) = boxes[i];
+        let lo = lo.map(|v| (v / cell).floor() as i32);
+        let hi = hi.map(|v| (v / cell).floor() as i32);
+        (lo[0]..=hi[0]).flat_map(move |x| {
+            (lo[1]..=hi[1]).flat_map(move |y| (lo[2]..=hi[2]).map(move |z| [x, y, z]))
+        })
+    };
+    let mut grids: Vec<HashMap<[i32; 3], Vec<u32>>> = vec![HashMap::new(); levels];
+    for i in 0..n as usize {
+        for c in cells_of(i, level[i]) {
+            grids[level[i]].entry(c).or_default().push(i as u32);
         }
     }
-    for members in grid.values() {
-        for (k, &a) in members.iter().enumerate() {
-            for &b in &members[k + 1..] {
-                if find(&mut parent, a) != find(&mut parent, b)
-                    && triangles_touch(triangles[a as usize], triangles[b as usize], tolerance)
-                {
-                    union(&mut parent, a, b);
+    let overlap = |a: usize, b: usize| {
+        let ((alo, ahi), (blo, bhi)) = (boxes[a], boxes[b]);
+        (0..3).all(|k| alo[k] <= bhi[k] && blo[k] <= ahi[k])
+    };
+    for a in 0..n as usize {
+        for (l, grid) in grids.iter().enumerate().skip(level[a]) {
+            for c in cells_of(a, l) {
+                let Some(members) = grid.get(&c) else {
+                    continue;
+                };
+                for &b in members {
+                    let b = b as usize;
+                    // A pair in one grid is met from both sides; test it once.
+                    if (l == level[a] && b <= a) || !overlap(a, b) {
+                        continue;
+                    }
+                    if find(&mut parent, a as u32) != find(&mut parent, b as u32)
+                        && triangles_touch(triangles[a], triangles[b], tolerance)
+                    {
+                        union(&mut parent, a as u32, b as u32);
+                    }
                 }
             }
         }
@@ -587,11 +622,24 @@ fn probe() {
     use std::collections::HashSet;
     let probe = std::env::var("PROBE").expect("PROBE");
     let f: Vec<&str> = probe.split_whitespace().collect();
-    let kind = PlantKind::ALL
-        .into_iter()
-        .find(|k| k.label().to_lowercase() == f[0])
-        .expect("kind");
-    let mut spec = PlantSpec::preset(kind, f[1].parse().unwrap(), f[2].parse().unwrap());
+    // `random` in place of a kind takes the random recipe of that number (see
+    // `random_recipes_hold_together`) at that seed.
+    let mut spec = if f[0] == "random" {
+        let k: u64 = f[1].parse().unwrap();
+        PlantSpec {
+            seed: f[2].parse().unwrap(),
+            detail: 1.0,
+            params: PlantParams::Recipe(verdant::plant::RecipeParams::random(
+                &mut verdant::rng::Rng::new(k * 7919 + 13),
+            )),
+        }
+    } else {
+        let kind = PlantKind::ALL
+            .into_iter()
+            .find(|k| k.label().to_lowercase() == f[0])
+            .expect("kind");
+        PlantSpec::preset(kind, f[1].parse().unwrap(), f[2].parse().unwrap())
+    };
     spec.detail = f[3].parse().unwrap();
     let level: usize = f[4].parse().unwrap();
     let plant = generate_lods(&spec, lod_count()).swap_remove(level).1;
@@ -635,7 +683,8 @@ fn probe() {
     };
     show(part, foot, "foot");
     let at = plant.parts[part].mesh.positions[foot];
-    let near = plant.height * 0.06;
+    // An eighth field widens the search, in metres.
+    let near = f.get(7).map_or(plant.height * 0.06, |m| m.parse().unwrap());
     for (index, other) in plant.parts.iter().enumerate() {
         let mut seen = HashSet::new();
         for &i in &other.mesh.indices {
@@ -1802,7 +1851,7 @@ fn glb_json(bytes: &[u8]) -> serde_json::Value {
 fn plants_glow_only_when_asked_to() {
     // No plant from before glow existed gives off light, in its meshes or materials.
     let glowing = glowing_presets();
-    assert_eq!(glowing.len(), 9, "{glowing:?}");
+    assert_eq!(glowing.len(), 13, "{glowing:?}");
     for kind in PlantKind::ALL {
         for preset in 0..kind.presets().len() {
             if glowing.iter().any(|&(k, i, _)| k == kind && i == preset) {
@@ -1821,8 +1870,11 @@ fn plants_glow_only_when_asked_to() {
         }
     }
     // A parameter file written before glow existed has no `glow` in it: it loads, and
-    // grows the plant it always did.
+    // grows the plant it always did. Recipes came after glow.
     for kind in PlantKind::ALL {
+        if kind == PlantKind::Recipe {
+            continue;
+        }
         let spec = PlantSpec::preset(kind, 0, 7);
         let mut json: serde_json::Value = serde_json::from_str(&spec.to_json()).unwrap();
         let params = json["params"].as_object_mut().unwrap();
@@ -2840,4 +2892,131 @@ fn glb_holds_the_cards_of_each_level() {
         .map(|l| l["cards"].as_u64().unwrap())
         .collect();
     assert_eq!(cards, [0, 0, 1, 2]);
+}
+
+/// A recipe file written by hand: what it leaves out keeps its default, and a rule may
+/// name itself, which the limits on depth and counts end.
+#[test]
+fn recipe_files_load_and_grow() {
+    use verdant::plant::{Grows, Place, RecipeParams};
+    let json = r#"{ "params": { "Recipe": {
+        "stems": 3,
+        "rules": [
+            { "length": 1.2, "grows": [
+                { "grows": { "Axis": 0 }, "place": "Along", "count": 4, "scale": 0.7 },
+                { "grows": { "Leaf": { "size": 0.1 } }, "place": "Rings", "count": 3 },
+                { "grows": { "Organ": { "kind": "Orb", "size": 0.08 } }, "place": "Tip" }
+            ] }
+        ]
+    } } }"#;
+    let spec = PlantSpec::from_json(json).unwrap();
+    let PlantParams::Recipe(recipe) = &spec.params else {
+        panic!("a recipe was asked for");
+    };
+    assert_eq!(recipe.stems, 3);
+    assert_eq!(recipe.rules[0].grows[0].grows, Grows::Axis(0));
+    assert_eq!(recipe.rules[0].grows[1].place, Place::Rings);
+    assert_eq!(
+        recipe.rules[0].radius,
+        RecipeParams::default().rules[0].radius
+    );
+    assert_eq!(PlantSpec::from_json(&spec.to_json()).unwrap(), spec);
+    let plant = generate(&spec);
+    assert!(plant.triangle_count() > 0);
+    assert!(plant.parts.iter().any(|p| p.name == "leaves"));
+    assert!(plant.parts.iter().any(|p| p.name == "pods"));
+    for (strength, time) in [(0.0, 0.0), (2.5, 1.7)] {
+        let floating = floating_parts(&plant, strength, time);
+        assert!(floating.is_empty(), "wind {strength}: {floating:?}");
+    }
+    // An empty recipe is one plain stem, not a panic.
+    let empty = PlantSpec::from_json(r#"{ "params": { "Recipe": { "rules": [] } } }"#).unwrap();
+    assert!(generate(&empty).triangle_count() > 0);
+}
+
+/// Recipes nobody tried, drawn from the ranges the panel offers: each must build, the
+/// same twice, stay joined in still air and wind at full detail, at less detail and at
+/// the lowest level, and keep within the limits.
+#[test]
+fn random_recipes_hold_together() {
+    use verdant::{plant::RecipeParams, rng::Rng};
+    let count: u64 = std::env::var("VERDANT_RECIPES")
+        .ok()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(20);
+    let mut failures = Vec::new();
+    for k in 0..count {
+        let params = RecipeParams::random(&mut Rng::new(k * 7919 + 13));
+        for detail in [1.0, 0.4] {
+            let spec = PlantSpec {
+                seed: k as u32,
+                detail,
+                params: PlantParams::Recipe(params.clone()),
+            };
+            let started = std::time::Instant::now();
+            let lods = generate_lods(&spec, 4);
+            let took = started.elapsed().as_secs_f32();
+            let full = &lods[0].1;
+            if took > 20.0 {
+                failures.push(format!("recipe {k}, detail {detail}: took {took:.1} s"));
+            }
+            if !same(full, &generate(&spec)) {
+                failures.push(format!("recipe {k}, detail {detail}: grown differently"));
+            }
+            if full.triangle_count() > 3_000_000 {
+                failures.push(format!("recipe {k}: {} triangles", full.triangle_count()));
+            }
+            for (index, (_, plant)) in lods.iter().enumerate() {
+                if index != 0 && index != lods.len() - 1 {
+                    continue;
+                }
+                for part in &plant.parts {
+                    if !part.mesh.positions.iter().flatten().all(|v| v.is_finite()) {
+                        failures.push(format!(
+                            "recipe {k}: {} has a vertex at infinity",
+                            part.name
+                        ));
+                    }
+                    if !part
+                        .mesh
+                        .wind
+                        .iter()
+                        .flatten()
+                        .all(|w| (0.0..=1.0).contains(w))
+                    {
+                        failures.push(format!("recipe {k}: wind weights out of range"));
+                    }
+                }
+                for (strength, time) in [(0.0, 0.0), (2.5, 1.7), (2.5, 4.3)] {
+                    let floating = floating_parts(plant, strength, time);
+                    if !floating.is_empty() {
+                        failures.push(format!(
+                            "recipe {k}, detail {detail}, level {index}, wind {strength} at \
+                             {time} s: {floating:?}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "random recipes:\n{}",
+        failures.join("\n")
+    );
+}
+
+/// Prints random recipe `RECIPE` (see `random_recipes_hold_together`) as a parameter
+/// file, for `--params` in the viewer.
+#[test]
+#[ignore]
+fn recipe_dump() {
+    use verdant::{plant::RecipeParams, rng::Rng};
+    let k: u64 = std::env::var("RECIPE").expect("RECIPE").parse().unwrap();
+    let spec = PlantSpec {
+        seed: k as u32,
+        detail: 1.0,
+        params: PlantParams::Recipe(RecipeParams::random(&mut Rng::new(k * 7919 + 13))),
+    };
+    println!("{}", serde_json::to_string_pretty(&spec).unwrap());
 }

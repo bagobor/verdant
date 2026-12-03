@@ -19,10 +19,12 @@ mod frond;
 mod grass;
 mod light;
 mod organs;
+pub mod recipe;
 mod woody;
 
 pub use cards::CardAtlas;
 pub use organs::{Beard, Flesh, Fringe, OrganKind, Organs, Strands, Thorns, TipOrgan};
+pub use recipe::{Attach, AxisRule, Grows, LeafRule, Place, RecipeParams};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum PlantKind {
@@ -33,10 +35,12 @@ pub enum PlantKind {
     Conifer,
     Palm,
     Fern,
+    /// A plant described by a recipe of axis rules; see [`RecipeParams`].
+    Recipe,
 }
 
 impl PlantKind {
-    pub const ALL: [PlantKind; 7] = [
+    pub const ALL: [PlantKind; 8] = [
         PlantKind::Grass,
         PlantKind::Flower,
         PlantKind::Bush,
@@ -44,6 +48,7 @@ impl PlantKind {
         PlantKind::Conifer,
         PlantKind::Palm,
         PlantKind::Fern,
+        PlantKind::Recipe,
     ];
 
     pub fn label(self) -> &'static str {
@@ -55,6 +60,7 @@ impl PlantKind {
             PlantKind::Conifer => "Conifer",
             PlantKind::Palm => "Palm",
             PlantKind::Fern => "Fern",
+            PlantKind::Recipe => "Recipe",
         }
     }
 
@@ -67,6 +73,7 @@ impl PlantKind {
             PlantKind::Conifer => "conifer",
             PlantKind::Palm => "palm",
             PlantKind::Fern => "fern",
+            PlantKind::Recipe => "recipe",
         }
     }
 
@@ -127,6 +134,16 @@ impl PlantKind {
             PlantKind::Conifer => &["Spruce", "Pine", "Cypress", "Crystal spruce"],
             PlantKind::Palm => &["Coconut palm", "Date palm", "Young palm", "Sunset palm"],
             PlantKind::Fern => &["Forest fern", "Bracken", "Ember fern", "Flame fern"],
+            PlantKind::Recipe => &[
+                "Glowcap mushrooms",
+                "Orb stalks",
+                "Pod plant",
+                "Tendril berry",
+                "Giant rose trunk",
+                "Flame bush",
+                "Feather plume",
+                "Tipped stalks",
+            ],
         }
     }
 
@@ -141,6 +158,7 @@ impl PlantKind {
             PlantKind::Conifer => PlantParams::Conifer(ConiferParams::preset(i)),
             PlantKind::Palm => PlantParams::Palm(PalmParams::preset(i)),
             PlantKind::Fern => PlantParams::Fern(FernParams::preset(i)),
+            PlantKind::Recipe => PlantParams::Recipe(RecipeParams::preset(i)),
         }
     }
 }
@@ -154,6 +172,7 @@ pub enum PlantParams {
     Conifer(ConiferParams),
     Palm(PalmParams),
     Fern(FernParams),
+    Recipe(RecipeParams),
 }
 
 impl PlantParams {
@@ -166,6 +185,7 @@ impl PlantParams {
             PlantParams::Conifer(_) => PlantKind::Conifer,
             PlantParams::Palm(_) => PlantKind::Palm,
             PlantParams::Fern(_) => PlantKind::Fern,
+            PlantParams::Recipe(_) => PlantKind::Recipe,
         }
     }
 
@@ -178,6 +198,7 @@ impl PlantParams {
             PlantParams::Conifer(p) => &p.glow,
             PlantParams::Palm(p) => &p.glow,
             PlantParams::Fern(p) => &p.glow,
+            PlantParams::Recipe(p) => &p.glow,
         }
     }
 
@@ -189,6 +210,7 @@ impl PlantParams {
             PlantParams::Conifer(p) => &mut p.glow,
             PlantParams::Palm(p) => &mut p.glow,
             PlantParams::Fern(p) => &mut p.glow,
+            PlantParams::Recipe(p) => &mut p.glow,
         }
     }
 
@@ -201,6 +223,7 @@ impl PlantParams {
             PlantParams::Conifer(p) => &p.look,
             PlantParams::Palm(p) => &p.look,
             PlantParams::Fern(p) => &p.look,
+            PlantParams::Recipe(p) => &p.look,
         }
     }
 
@@ -212,6 +235,7 @@ impl PlantParams {
             PlantParams::Conifer(p) => &mut p.look,
             PlantParams::Palm(p) => &mut p.look,
             PlantParams::Fern(p) => &mut p.look,
+            PlantParams::Recipe(p) => &mut p.look,
         }
     }
 }
@@ -2855,6 +2879,9 @@ pub(crate) struct Builder {
     recording: Option<cards::Recording>,
     /// Clusters begun so far, see [`Builder::begin_cluster`].
     clusters: u32,
+    /// Parts of one name with different materials are kept apart (a recipe's axes may
+    /// each have a bark of their own). Off, a name has the material it was first given.
+    split: bool,
 }
 
 /// The longest a leaf of a tree is grown to for a lower level of detail, as a share of
@@ -2874,26 +2901,40 @@ impl Builder {
         if self.muted {
             return &mut self.scrap;
         }
-        let index = match self.parts.iter().position(|p| p.name == name) {
-            Some(i) => i,
-            None => {
-                let mut thinning = self.lod.thinning(name, self.twigs > 0);
-                if let Some(longest) = self.longest_leaf {
-                    thinning.longest = longest;
-                }
-                self.parts.push(Part {
-                    name,
-                    mesh: MeshData {
-                        thinning,
-                        form: self.look.of(name).form,
-                        ..MeshData::default()
-                    },
-                    material: material(),
-                });
-                self.parts.len() - 1
+        let found = if self.split {
+            let wanted = material();
+            match self
+                .parts
+                .iter()
+                .position(|p| p.name == name && p.material == wanted)
+            {
+                Some(i) => i,
+                None => self.new_part(name, wanted),
+            }
+        } else {
+            match self.parts.iter().position(|p| p.name == name) {
+                Some(i) => i,
+                None => self.new_part(name, material()),
             }
         };
-        &mut self.parts[index].mesh
+        &mut self.parts[found].mesh
+    }
+
+    fn new_part(&mut self, name: &'static str, material: MaterialSpec) -> usize {
+        let mut thinning = self.lod.thinning(name, self.twigs > 0);
+        if let Some(longest) = self.longest_leaf {
+            thinning.longest = longest;
+        }
+        self.parts.push(Part {
+            name,
+            mesh: MeshData {
+                thinning,
+                form: self.look.of(name).form,
+                ..MeshData::default()
+            },
+            material,
+        });
+        self.parts.len() - 1
     }
 
     /// Whether the next fruit or stalk of grass is built at this level of detail.
@@ -3114,6 +3155,7 @@ fn build(spec: &PlantSpec, rng: &mut Rng, builder: &mut Builder) -> WindResponse
         PlantParams::Conifer(p) => conifer::build(p, detail, spec.seed, rng, builder),
         PlantParams::Palm(p) => frond::build_palm(p, detail, spec.seed, rng, builder),
         PlantParams::Fern(p) => frond::build_fern(p, detail, rng, builder),
+        PlantParams::Recipe(p) => recipe::build(p, detail, spec.seed, rng, builder),
     }
 }
 
@@ -3124,12 +3166,15 @@ fn grow(spec: &PlantSpec, lod: &Lod, full_height: Option<f32>) -> Plant {
         lod: *lod,
         look: *spec.params.look(),
         longest_leaf: match (&spec.params, full_height) {
-            (PlantParams::Tree(_), Some(height)) => Some(height * LONGEST_LEAF),
+            (PlantParams::Tree(_) | PlantParams::Recipe(_), Some(height)) => {
+                Some(height * LONGEST_LEAF)
+            }
             _ => None,
         },
         cards: (woody && lod.cards > 0)
             .then(|| cards::plan(spec, lod.cards))
             .flatten(),
+        split: matches!(spec.params, PlantParams::Recipe(_)),
         ..Builder::default()
     };
     let wind = build(spec, &mut rng, &mut builder);
@@ -3151,9 +3196,9 @@ fn grow(spec: &PlantSpec, lod: &Lod, full_height: Option<f32>) -> Plant {
     let mut wind = wind;
     if matches!(
         spec.params,
-        PlantParams::Bush(_) | PlantParams::Tree(_) | PlantParams::Palm(_)
+        PlantParams::Bush(_) | PlantParams::Tree(_) | PlantParams::Palm(_) | PlantParams::Recipe(_)
     ) {
-        // Trees, bushes and palms work out in metres how far the wind moves them.
+        // Trees, bushes, palms and recipe plants work out in metres how far the wind moves them.
         wind.bend /= height;
         wind.sway /= height;
     }
@@ -3187,6 +3232,7 @@ fn grow(spec: &PlantSpec, lod: &Lod, full_height: Option<f32>) -> Plant {
         PlantParams::Bush(p) | PlantParams::Tree(p) => p.wood.density,
         PlantParams::Conifer(p) => p.wood.density,
         PlantParams::Palm(p) => p.wood.density,
+        PlantParams::Recipe(p) => p.wood.density,
         _ => GREEN_KG_PER_M3,
     };
     let leaf_kg_per_m2 = match &spec.params {

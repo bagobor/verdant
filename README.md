@@ -9,7 +9,8 @@ can [glow](#glow) and take [colours and surfaces](#colour-and-surface) no Earth 
 has: gradients, iridescence, leaves like stained glass, skins that are not bark. Trees
 and bushes can carry [organs](#organs): lanterns and pods at their twig ends, strings of
 beads, hanging moss, thorns, bristles, bottle trunks and trunks of twisting strands.
-Plants are edited in a viewer and exported as `.glb` files.
+A [recipe](#recipes) describes a plant as data: rules for how its stems grow and what
+grows on them. Plants are edited in a viewer and exported as `.glb` files.
 
 | | | | |
 |---|---|---|---|
@@ -78,6 +79,7 @@ The panel also shows the plant's triangle count, size and estimated weight.
 | conifer | Spruce, Pine, Cypress, Crystal spruce | cones |
 | palm | Coconut palm, Date palm, Young palm, Sunset palm | coconuts or dates |
 | fern | Forest fern, Bracken, Ember fern, Flame fern | |
+| recipe | Glowcap mushrooms, Orb stalks, Pod plant, Tendril berry, Giant rose trunk, Flame bush, Feather plume, Tipped stalks | whatever its rules grow |
 
 ### Seed heads and flowers of grass
 
@@ -773,18 +775,76 @@ fringe, thorns) and "Trunk shape" (flesh and strands).
 
 This is the third step of [FANTASY_PLAN.md](FANTASY_PLAN.md).
 
+## Recipes
+
+![The eight recipe presets](docs/recipes.png)
+
+![Glowcap mushrooms, Orb stalks, Flame bush and Tipped stalks at night](docs/recipes-night.png)
+
+The recipe kind has no shape of its own. Its plant is a short list of axis rules:
+
+- An **axis rule** says how one stem grows: length, how much lengths vary, radius at the
+  foot and the tip, joints, how it turns towards the sky, curves, spirals and wanders,
+  its bark and colour, and the flesh, strands, thorns, fringe and beard the organs of
+  trees have.
+- Each axis rule has **attachment rules** for what grows on it: a further axis (by the
+  number of its rule), a leaf or an organ (orb, bulb, pod, cap, bell, club, curl,
+  blossom); where (spread along it, at its tip, at its foot, or in rings); how many;
+  at what angle; how large; and the chance that each one grows.
+
+The first rule is that of the stems, `stems` of which rise from a patch of ground. A
+rule may name itself, so a recipe can describe a fractal. The axes are grown like the
+branches of a tree: joint by joint, sagging under what they carry and swinging in the
+wind about what they grow from, with levels of detail that leave parts out and never
+move one. What a tree adds on top (light, the pipe model, posture) is not used: a recipe
+sets its thicknesses itself.
+
+A recipe is a parameter file like any other:
+
+```json
+{ "seed": 1, "params": { "Recipe": {
+  "stems": 3,
+  "rules": [
+    { "length": 1.2, "grows": [
+      { "grows": { "Axis": 0 }, "place": "Along", "count": 4, "scale": 0.7 },
+      { "grows": { "Leaf": { "size": 0.1 } }, "place": "Rings", "count": 3 },
+      { "grows": { "Organ": { "kind": "Orb", "size": 0.08 } }, "place": "Tip" }
+    ] }
+  ]
+} } }
+```
+
+```bash
+cargo run --release -- view --params recipe.json
+```
+
+```bash
+cargo run --release -- --kind recipe --preset glowcap --scene night
+```
+
+Anything left out takes its default. In the viewer the Recipe section edits the rules:
+add and remove axis rules and what grows on them, and "random recipe" makes a new one
+from the panel's ranges.
+
+Limits keep any recipe buildable: 12 rules, 8 attachments on a rule, 6 orders of axes,
+64 stems, 400 axes in all, and one budget of about 80,000 triangles at full detail that
+axes, leaves, organs and skins draw on in the order they grow. What comes after the
+budget is spent is left out.
+
+This is the fourth step of [FANTASY_PLAN.md](FANTASY_PLAN.md).
+
 ## Layout
 
 | Path | Contents |
 |---|---|
-| `src/plant/` | parameters, presets and the generators for each kind; `light.rs` is the light inside a crown, `organs.rs` what a woody plant carries besides leaves and fruits |
+| `src/plant/` | parameters, presets and the generators for each kind; `light.rs` is the light inside a crown, `organs.rs` what a woody plant carries besides leaves and fruits, `recipe.rs` plants from recipes |
 | `src/meshdata.rs` | mesh building blocks: tubes, leaves, cards, ellipsoids, turned shapes; the simplifier and mesh optimizer passes |
 | `src/texture.rs` | procedural bark, skin, leaf, petal, blossom and fruit textures, their gradients and cells, and their glow maps |
 | `src/export.rs` | the `.glb` writer |
 | `src/wind.rs`, `assets/shaders/` | the wind material and its shaders, which also scale and pulse the glow and draw gradients and iridescence |
 | `src/render.rs` | conversion to Bevy meshes, images and materials |
 | `src/main.rs` | the viewer and the command line |
-| `tests/generate.rs` | checks every preset: sound meshes, bounds, determinism, glTF round trip, parameter files, levels of detail, the simplifier and optimizer passes, glow, looks, organs, that no part comes off the plant, in still air or in wind, and that every preset is still the plant stored in `tests/presets.snapshot` |
+| `tests/generate.rs` | checks every preset: sound meshes, bounds, determinism, glTF round trip, parameter files, levels of detail, the simplifier and optimizer passes, glow, looks, organs, recipes (the presets and random ones), that no part comes off the plant, in still air or in wind, and that every preset is still the plant stored in `tests/presets.snapshot` |
 
 ## Sources
 
@@ -875,6 +935,10 @@ The rules above come from these works:
   and one another, so from afar a strand trunk reads as a deeply ridged trunk with
   roots more than as separate stems. A string hangs straight down and swings; it does
   not drape over what is under it.
+- A recipe's axes are not shaded by one another and do not avoid one another, and their
+  thickness is what the rule says, not what they carry. A recipe that asks for more
+  than the budget is cut off where the budget runs out, which can leave one side of a
+  plant fuller than the other.
 - Textures are stylised and generated per plant, not shared in an atlas.
 - The viewer loads parameter files, not `.glb` files; the parameters in a `.glb`
   (`extras.verdant.spec`) are the same data.
