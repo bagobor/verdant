@@ -261,9 +261,24 @@ impl PlantSpec {
     }
 
     /// Reads the text of a parameter file. Parameters the file leaves out keep their
-    /// default values, so files written by older versions still load.
+    /// default values, so files written by older versions still load. A parameter the
+    /// file names and the plant does not have is an error: left alone it would be
+    /// dropped, and a misspelt name would give the default plant without a word.
     pub fn from_json(text: &str) -> Result<Self, serde_json::Error> {
-        serde_json::from_str(text)
+        let spec: Self = serde_json::from_str(text)?;
+        let given: serde_json::Value = serde_json::from_str(text)?;
+        let known = serde_json::to_value(&spec).expect("a plant spec is plain data");
+        let mut unknown = Vec::new();
+        unknown_keys(&given, &known, "", &mut unknown);
+        if unknown.is_empty() {
+            Ok(spec)
+        } else {
+            Err(serde::de::Error::custom(format!(
+                "unknown parameter{} {}",
+                if unknown.len() > 1 { "s" } else { "" },
+                unknown.join(", ")
+            )))
+        }
     }
 
     /// Writes the spec to a parameter file, creating the folder if needed.
@@ -291,6 +306,64 @@ impl PlantSpec {
     pub fn kind(&self) -> PlantKind {
         self.params.kind()
     }
+}
+
+/// The keys of `given` that `known`, the same spec written out again, does not have,
+/// each with its path and the nearest name that exists.
+fn unknown_keys(
+    given: &serde_json::Value,
+    known: &serde_json::Value,
+    path: &str,
+    out: &mut Vec<String>,
+) {
+    use serde_json::Value;
+    match (given, known) {
+        (Value::Object(given), Value::Object(known)) => {
+            for (key, value) in given {
+                let here = if path.is_empty() {
+                    key.clone()
+                } else {
+                    format!("{path}.{key}")
+                };
+                match known.get(key) {
+                    Some(known) => unknown_keys(value, known, &here, out),
+                    None => {
+                        let near = known
+                            .keys()
+                            .map(|k| (edit_distance(key, k), k))
+                            .filter(|(d, k)| *d <= (k.len().max(key.len()) / 3).max(1))
+                            .min();
+                        out.push(match near {
+                            Some((_, near)) => format!("'{here}' (did you mean '{near}'?)"),
+                            None => format!("'{here}'"),
+                        });
+                    }
+                }
+            }
+        }
+        (Value::Array(given), Value::Array(known)) => {
+            for (i, (given, known)) in given.iter().zip(known).enumerate() {
+                unknown_keys(given, known, &format!("{path}[{i}]"), out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// How many letters must be added, dropped or changed to make one word of the other.
+fn edit_distance(a: &str, b: &str) -> usize {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, x) in a.iter().enumerate() {
+        let mut before = row[0];
+        row[0] = i + 1;
+        for (j, y) in b.iter().enumerate() {
+            let swap = before + usize::from(x != y);
+            before = row[j + 1];
+            row[j + 1] = swap.min(before + 1).min(row[j] + 1);
+        }
+    }
+    row[b.len()]
 }
 
 // ---------------------------------------------------------------------------------------

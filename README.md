@@ -40,6 +40,10 @@ cargo run --release -- export --all --out exports
 cargo run --release -- list
 ```
 
+```bash
+cargo run --release -- describe --kind tree --preset oak
+```
+
 `cargo run -- --help` lists every option. The first build compiles Bevy and takes a few
 minutes.
 
@@ -244,6 +248,35 @@ to be edited by hand: a parameter that is left out keeps its default value.
 ```json
 { "seed": 7, "detail": 1.0, "params": { "Fern": { "fronds": 14, "frond_length": 0.9 } } }
 ```
+
+A name the plant does not have is an error that says where it is and what was likely
+meant (`unknown parameter 'params.Fern.frond' (did you mean 'fronds'?)`), so a misspelt
+file does not quietly grow the default plant.
+
+`describe` prints what a file can hold, as JSON, for a preset (`--kind`, `--preset`) or
+a file (`--params`): `spec`, the complete parameter file of that plant, and `fields`,
+one entry for every value in it:
+
+```json
+{
+  "path": "params.Tree.branch_start",
+  "type": "f32",
+  "value": 0.3,
+  "doc": "Fraction of the trunk that stays bare.",
+  "label": "bare trunk",
+  "min": 0.02,
+  "max": 0.8
+}
+```
+
+`doc` is the note above the field in the source; `label`, `min` and `max` are those of
+its slider in the viewer, in the unit of the file; an enum has `options`, the names it
+can take. Values beyond a slider's ends are not refused, but nobody has looked at the
+plants they give. This is the way in for a script or an AI agent that writes plants:
+`describe`, change values of `spec`, then `export --params file.json --json`, which
+prints the files written, the height, the weight and the triangles of every level, and
+`--params file.json --screenshot file.png` to look at the result. `list --json` gives
+the kinds and presets.
 
 In code:
 

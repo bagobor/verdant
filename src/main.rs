@@ -3,8 +3,9 @@
 //! `verdant`          opens the viewer.
 //! `verdant export`   writes `.glb` files without opening a window.
 //! `verdant list`     prints the plant kinds and their presets.
+//! `verdant describe` prints every parameter of a plant, for writing parameter files.
 
-use std::{f32::consts::FRAC_PI_4, path::PathBuf, process::ExitCode};
+use std::{cell::RefCell, f32::consts::FRAC_PI_4, path::PathBuf, process::ExitCode};
 
 use bevy::{
     camera::Hdr,
@@ -41,9 +42,12 @@ USAGE
   verdant [OPTIONS]            open the viewer
   verdant export [OPTIONS]     write .glb files without a window
   verdant list                 print the plant kinds and presets
+  verdant describe [OPTIONS]   print every parameter of a plant as JSON: its path in a
+                               parameter file, type, value, meaning, the range of its
+                               slider and the names an enum can take
 
 OPTIONS
-  --kind <name>          grass, flower, bush, tree, conifer, palm or fern
+  --kind <name>          grass, flower, bush, tree, conifer, palm, fern or recipe
   --preset <n|name>      preset number (from 0) or part of its name
   --seed <n>             random seed
   --detail <f>           mesh detail, 1 by default
@@ -51,6 +55,7 @@ OPTIONS
                          preset; --kind, --preset, --seed and --detail are ignored
   --lods <n>             levels of detail, 1 to 6 (4); 1 is the full plant only
   --texture-size <n>     texture width and height in pixels (512)
+  --json                 list and export print JSON instead of text
 
   wood of trees, bushes, conifers and palms (the preset's values by default)
   --density <kg/m3>      density of the wood
@@ -144,6 +149,7 @@ struct Args {
     lod: usize,
     lod_files: bool,
     save_params: bool,
+    json: bool,
 }
 
 impl Args {
@@ -237,6 +243,7 @@ fn parse_args() -> Result<Args, String> {
         lod: 0,
         lod_files: false,
         save_params: false,
+        json: false,
     };
     let mut preset: Option<String> = None;
     let mut it = std::env::args().skip(1);
@@ -247,7 +254,7 @@ fn parse_args() -> Result<Args, String> {
                 .map_err(|_| format!("{name}: '{text}' is not a valid number"))
         }
         match arg.as_str() {
-            "export" | "list" | "view" => args.command = arg,
+            "export" | "list" | "view" | "describe" => args.command = arg,
             "-h" | "--help" | "help" => args.command = "help".into(),
             "--kind" => {
                 let v = value("--kind")?;
@@ -309,6 +316,7 @@ fn parse_args() -> Result<Args, String> {
             "--lod" => args.lod = number("--lod", value("--lod")?)?,
             "--lod-files" => args.lod_files = true,
             "--save-params" => args.save_params = true,
+            "--json" => args.json = true,
             other => return Err(format!("unknown argument '{other}' (try --help)")),
         }
     }
@@ -345,6 +353,17 @@ fn main() -> ExitCode {
     };
     match args.command.as_str() {
         "help" => print!("{HELP}"),
+        "list" if args.json => {
+            let kinds: Vec<_> = PlantKind::ALL
+                .iter()
+                .map(|kind| serde_json::json!({ "kind": kind.slug(), "presets": kind.presets() }))
+                .collect();
+            println!("{}", serde_json::Value::Array(kinds));
+        }
+        "describe" => {
+            let text = serde_json::to_string_pretty(&describe(&args));
+            println!("{}", text.expect("a description is plain data"));
+        }
         "list" => {
             for kind in PlantKind::ALL {
                 println!("{}", kind.slug());
@@ -381,6 +400,13 @@ fn slug(name: &str) -> String {
         .join("_")
 }
 
+/// A value as JSON, by way of its text: made straight from an `f32`, 0.24 would be
+/// written 0.23999999463558197.
+fn plain<T: serde::Serialize>(value: &T) -> serde_json::Value {
+    let text = serde_json::to_string(value).expect("plain data");
+    serde_json::from_str(&text).expect("JSON just written")
+}
+
 fn export_name(spec: &PlantSpec, preset: usize) -> String {
     let kind = spec.kind();
     format!(
@@ -410,6 +436,7 @@ fn export(args: &Args) -> std::io::Result<()> {
         jobs.push((args.kind.unwrap_or(PlantKind::Tree), args.preset));
     }
     let many = jobs.len() > 1 || (args.all && args.loaded.is_none());
+    let mut report = Vec::new();
     for (kind, preset) in jobs {
         let spec = args.spec(kind, preset);
         let plant = generate(&spec);
@@ -426,7 +453,46 @@ fn export(args: &Args) -> std::io::Result<()> {
             Some(dir) => dir.join(name),
             None => PathBuf::from("exports").join(name),
         };
-        let written = write_glb(&plant, &path, &options)?;
+        let written = match write_glb(&plant, &path, &options) {
+            Ok(written) => written,
+            Err(error) => {
+                // The files written before this one are still told.
+                if args.json {
+                    println!("{}", serde_json::Value::Array(report));
+                }
+                return Err(error);
+            }
+        };
+        if args.json {
+            let levels: Vec<_> = Lod::levels(options.lods)
+                .iter()
+                .map(|lod| {
+                    let level = plant.at_lod(lod);
+                    serde_json::json!({
+                        "triangles": level.triangle_count(),
+                        "vertices": level.vertex_count(),
+                        "leaves_kept": plain(&lod.keep),
+                        "screen_height": plain(&lod.screen_height),
+                    })
+                })
+                .collect();
+            // A path need not be text, and one that is not would not go into JSON as it is.
+            let files: Vec<_> = written.iter().map(|f| f.to_string_lossy()).collect();
+            let mut entry = serde_json::json!({
+                "files": files,
+                "kind": kind.slug(),
+                "seed": spec.seed,
+                "parts": plant.parts.len(),
+                "height_m": plain(&plant.height),
+                "mass_kg": plain(&plant.mass),
+                "lods": levels,
+            });
+            if args.loaded.is_none() {
+                entry["preset"] = kind.presets()[preset % kind.presets().len()].into();
+            }
+            report.push(entry);
+            continue;
+        }
         println!(
             "{}  {} parts, {:.2} m tall, {}",
             path.display(),
@@ -448,7 +514,225 @@ fn export(args: &Args) -> std::io::Result<()> {
             println!("  + {}", file.display());
         }
     }
+    if args.json {
+        println!("{}", serde_json::Value::Array(report));
+    }
     Ok(())
+}
+
+// ---------------------------------------------------------------------------------------
+// Describe
+// ---------------------------------------------------------------------------------------
+
+/// While `describe` goes through the panel: the control it wants moved, and what that
+/// control said of itself.
+struct Probe {
+    target: usize,
+    /// Which of its options a list is to take.
+    option: usize,
+    /// The labels of the controls so far, each as a number: the shape of the panel,
+    /// which tells two panels apart.
+    labels: Vec<u64>,
+    hit: Option<Hit>,
+}
+
+struct Hit {
+    label: String,
+    /// The ends of a slider.
+    range: Option<(f32, f32)>,
+    /// How many options a list has.
+    options: usize,
+}
+
+thread_local! {
+    static PROBE: RefCell<Option<Probe>> = const { RefCell::new(None) };
+}
+
+/// Nothing unless `describe` is going through the panel, and then the control is not
+/// drawn. For the one control `describe` wants moved it is the option to take: the
+/// control changes its value, and the value that changed in the parameters is the one
+/// it sets. So the ranges are told where the sliders are made and nowhere else.
+fn probed(label: &str, range: Option<(f32, f32)>, options: usize) -> Option<Option<usize>> {
+    PROBE.with_borrow_mut(|probe| {
+        let probe = probe.as_mut()?;
+        let mut hasher = std::hash::DefaultHasher::new();
+        std::hash::Hash::hash(label, &mut hasher);
+        probe.labels.push(std::hash::Hasher::finish(&hasher));
+        if probe.labels.len() - 1 != probe.target {
+            return Some(None);
+        }
+        probe.hit = Some(Hit {
+            label: label.to_string(),
+            range,
+            options,
+        });
+        Some(Some(probe.option))
+    })
+}
+
+/// True while `describe` goes through the panel.
+fn probing() -> bool {
+    PROBE.with_borrow(Option::is_some)
+}
+
+/// Goes through the panel once with one control moved. The control, if there is one of
+/// that number, and the shape of the panel: the label of every control it had.
+fn probe(
+    ui: &mut egui::Ui,
+    params: &mut PlantParams,
+    target: usize,
+    option: usize,
+) -> (Option<Hit>, Vec<u64>) {
+    PROBE.set(Some(Probe {
+        target,
+        option,
+        labels: Vec::new(),
+        hit: None,
+    }));
+    plant_controls(ui, params, &GlowGroup::ALL);
+    let probe = PROBE.take().expect("set above");
+    (probe.hit, probe.labels)
+}
+
+/// The labels one shape has more of than another, and how many more (fewer, below
+/// nought): what a move brought out and what it hid.
+fn brought_out(before: &[u64], after: &[u64]) -> Vec<(u64, i32)> {
+    let mut counts = std::collections::BTreeMap::new();
+    for label in after {
+        *counts.entry(*label).or_insert(0) += 1;
+    }
+    for label in before {
+        *counts.entry(*label).or_insert(0) -= 1;
+    }
+    counts.into_iter().filter(|(_, n)| *n != 0).collect()
+}
+
+/// The values at which two sets of parameters differ, as their paths. A list of plain
+/// numbers (a colour) is one value, and so is an enum that became another variant.
+fn changes(path: &str, a: &serde_json::Value, b: &serde_json::Value, out: &mut Vec<String>) {
+    use serde_json::Value;
+    let nested = |items: &[Value]| items.iter().any(|v| v.is_object() || v.is_array());
+    match (a, b) {
+        (Value::Object(a), Value::Object(b)) if a.keys().eq(b.keys()) => {
+            // A path is only written out for what differs: this is done for every move.
+            for (key, value) in a.iter().filter(|(key, value)| **value != b[*key]) {
+                changes(&format!("{path}.{key}"), value, &b[key], out);
+            }
+        }
+        (Value::Array(a), Value::Array(b)) if a.len() == b.len() && nested(a) => {
+            for (i, (a, b)) in a.iter().zip(b).enumerate().filter(|(_, (a, b))| a != b) {
+                changes(&format!("{path}[{i}]"), a, b, out);
+            }
+        }
+        _ if a != b => out.push(path.to_string()),
+        _ => {}
+    }
+}
+
+/// Gives each field the label and range of the control that sets it in the panel. The
+/// panel hides the controls of what is switched off, so wherever moving a control
+/// brings others out, those are gone through as well, two moves deep.
+///
+/// Every pair of switches gives a panel of its own, and going through all of them takes
+/// minutes for a recipe of a few rules. Two things keep it to the panels that can show
+/// something new. The panel is read from the top, so what a control brings out stands
+/// below it: in the panel a move made, only the controls below the moved one are moved,
+/// and a pair is tried in one order. And a control that brings out in this panel just
+/// what it brought out in another has nothing new behind it here.
+fn label_fields(ui: &mut egui::Ui, spec: &PlantSpec, fields: &mut [verdant::describe::Field]) {
+    const DEPTH: usize = 2;
+    // The parameters, the moves that made them, and the first control still to move.
+    let mut states = std::collections::VecDeque::from([(spec.params.clone(), 0, 0)]);
+    let mut shapes = std::collections::HashSet::new();
+    shapes.insert(probe(ui, &mut spec.params.clone(), usize::MAX, 0).1);
+    // What a control brought out the first time it did: by its label, the option it
+    // took and the values it changed.
+    let mut moves = std::collections::HashMap::new();
+    while let Some((mut state, depth, first)) = states.pop_front() {
+        // The panel may set a plant right as it is gone through (a recipe without a rule
+        // gets one), so a move is told from what an unmoved pass leaves.
+        let (_, shape) = probe(ui, &mut state, usize::MAX, 0);
+        let before = serde_json::to_value(&state).unwrap();
+        for target in first..shape.len() {
+            let mut option = 0;
+            loop {
+                let mut params = state.clone();
+                let (Some(hit), moved) = probe(ui, &mut params, target, option) else {
+                    break;
+                };
+                let mut changed = Vec::new();
+                let after = serde_json::to_value(&params).unwrap();
+                changes("params", &before, &after, &mut changed);
+                // A control that moves several values (or none) is not the slider of one.
+                if let [path] = &changed[..]
+                    && let Some(field) = fields.iter_mut().find(|f| f.path == *path)
+                    && field.label.is_none()
+                {
+                    // The ends of a whole number are whole, as a parameter file wants it.
+                    let whole = !matches!(field.ty.as_str(), "f32" | "f64");
+                    let end = |end: f32| match whole {
+                        true => serde_json::Value::from(end as i64),
+                        false => plain(&end),
+                    };
+                    field.label = Some(hit.label.clone());
+                    field.min = hit.range.map(|(min, _)| end(min));
+                    field.max = hit.range.map(|(_, max)| end(max));
+                }
+                if depth < DEPTH && moved != shape {
+                    let brought = brought_out(&shape, &moved);
+                    let new = match moves.entry((hit.label, option, changed)) {
+                        std::collections::hash_map::Entry::Vacant(first) => {
+                            first.insert(brought);
+                            true
+                        }
+                        std::collections::hash_map::Entry::Occupied(known) => {
+                            *known.get() != brought
+                        }
+                    };
+                    if new && shapes.insert(moved) {
+                        states.push_back((params, depth + 1, target + 1));
+                    }
+                }
+                option += 1;
+                if option >= hit.options {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+/// Every parameter of the plant the command line names, with the label and range of
+/// the control that sets it in the panel.
+fn describe(args: &Args) -> serde_json::Value {
+    let kind = args.kind.unwrap_or(PlantKind::Tree);
+    let spec = args.spec(kind, args.preset);
+    let (mut fields, lost) = verdant::describe::fields(&spec);
+    let mut labelled = false;
+    let _ = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
+        // egui may ask for the pass again; the panel is gone through once.
+        if !std::mem::replace(&mut labelled, true) {
+            label_fields(ui, &spec, &mut fields);
+        }
+    });
+    let mut out = serde_json::json!({
+        "kind": kind.slug(),
+        "about": "spec is a complete parameter file for this plant. fields lists its \
+                  values in order: path in the file, type, value, doc (the note in the \
+                  source), options (the names an enum takes), and label, min and max of \
+                  the value's slider in the viewer; values beyond a slider's ends are \
+                  not refused, but untried. A parameter file may leave values out; they \
+                  then take the defaults of the kind, which are not those of this preset.",
+        "spec": plain(&spec),
+        "fields": fields,
+    });
+    if args.loaded.is_none() {
+        out["preset"] = kind.presets()[args.preset % kind.presets().len()].into();
+    }
+    if !lost.is_empty() {
+        out["undescribed"] = lost.into();
+    }
+    out
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1250,18 +1534,46 @@ fn slider<'a, N: egui::emath::Numeric>(
 
 impl Editor<'_> {
     fn f(&mut self, label: &str, value: &mut f32, range: std::ops::RangeInclusive<f32>) {
+        let (min, max) = (*range.start(), *range.end());
+        if let Some(moved) = probed(label, Some((min, max)), 1) {
+            if moved.is_some() {
+                *value = if *value == max { min } else { max };
+            }
+            return;
+        }
         self.changed |= self.ui.add(slider(value, range, label)).changed();
     }
 
     fn u(&mut self, label: &str, value: &mut u32, range: std::ops::RangeInclusive<u32>) {
+        let (min, max) = (*range.start(), *range.end());
+        if let Some(moved) = probed(label, Some((min as f32, max as f32)), 1) {
+            if moved.is_some() {
+                *value = if *value == max { min } else { max };
+            }
+            return;
+        }
         self.changed |= self.ui.add(slider(value, range, label)).changed();
     }
 
     fn check(&mut self, label: &str, value: &mut bool) {
+        if let Some(moved) = probed(label, None, 1) {
+            *value ^= moved.is_some();
+            return;
+        }
         self.changed |= self.ui.checkbox(value, label).changed();
     }
 
     fn color(&mut self, label: &str, value: &mut Rgb) {
+        if let Some(moved) = probed(label, None, 1) {
+            if moved.is_some() {
+                *value = if *value == [0.0; 3] {
+                    [1.0; 3]
+                } else {
+                    [0.0; 3]
+                };
+            }
+            return;
+        }
         let mut srgb = value.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
         self.ui.horizontal(|ui| {
             if ui.color_edit_button_srgb(&mut srgb).changed() {
@@ -1279,6 +1591,12 @@ impl Editor<'_> {
         options: &[T],
         name: fn(T) -> &'static str,
     ) {
+        if let Some(moved) = probed(label, None, options.len()) {
+            if let Some(option) = moved.and_then(|i| options.get(i)) {
+                *value = *option;
+            }
+            return;
+        }
         egui::ComboBox::from_label(label)
             .selected_text(name(*value))
             .show_ui(self.ui, |ui| {
@@ -1290,6 +1608,14 @@ impl Editor<'_> {
 
     /// A slider in centimetres for a value kept in metres.
     fn cm(&mut self, label: &str, metres: &mut f32, range: std::ops::RangeInclusive<f32>) {
+        // `describe` gives ranges in the unit of the file, which is metres.
+        let (min, max) = (*range.start() / 100.0, *range.end() / 100.0);
+        if let Some(moved) = probed(&label.replace("(cm)", "(m)"), Some((min, max)), 1) {
+            if moved.is_some() {
+                *metres = if *metres == max { min } else { max };
+            }
+            return;
+        }
         let mut cm = *metres * 100.0;
         if self.ui.add(slider(&mut cm, range, label)).changed() {
             *metres = cm / 100.0;
@@ -1299,6 +1625,9 @@ impl Editor<'_> {
 
     /// Controls under an id of their own, for a group that appears several times.
     fn scope(&mut self, id: &str, body: impl FnOnce(&mut Editor)) {
+        if probing() {
+            return body(self);
+        }
         let changed = self
             .ui
             .push_id(id, |ui| {
@@ -1312,9 +1641,16 @@ impl Editor<'_> {
 
     /// Controls that belong to the one above them, set in from it.
     fn under(&mut self, body: impl FnOnce(&mut Editor)) {
+        self.indent("under", body);
+    }
+
+    fn indent(&mut self, id: &str, body: impl FnOnce(&mut Editor)) {
+        if probing() {
+            return body(self);
+        }
         let changed = self
             .ui
-            .indent("under", |ui| {
+            .indent(id, |ui| {
                 let mut inner = Editor { ui, changed: false };
                 body(&mut inner);
                 inner.changed
@@ -1323,7 +1659,29 @@ impl Editor<'_> {
         self.changed |= changed;
     }
 
+    /// A button: true when it was pressed. What is not a control is left out while
+    /// `describe` goes through the panel, which makes it thousands of times.
+    fn button(&mut self, label: &str) -> bool {
+        !probing() && self.ui.button(label).clicked()
+    }
+
+    /// A line of text between the controls.
+    fn note(&mut self, text: &str) {
+        if !probing() {
+            self.ui.label(text);
+        }
+    }
+
+    fn separator(&mut self) {
+        if !probing() {
+            self.ui.separator();
+        }
+    }
+
     fn section(&mut self, title: &str, body: impl FnOnce(&mut Editor)) {
+        if probing() {
+            return body(self);
+        }
         let changed = egui::CollapsingHeader::new(title)
             .default_open(true)
             .show(self.ui, |ui| {
@@ -1639,7 +1997,7 @@ fn recipe_controls(e: &mut Editor, p: &mut RecipeParams) {
         e.u("stems", &mut p.stems, 1..=64);
         e.f("ground patch (m)", &mut p.patch, 0.0..=1.5);
         e.f("stem spread (°)", &mut p.spread, 0.0..=60.0);
-        if e.ui.button("random recipe").clicked() {
+        if e.button("random recipe") {
             let nanos = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(1, |d| d.as_nanos() as u64);
@@ -1667,7 +2025,7 @@ fn recipe_controls(e: &mut Editor, p: &mut RecipeParams) {
         e.scope(&title, |e| {
             e.section(&title, |e| {
                 axis_controls(e, rule, count);
-                if i > 0 && e.ui.button("remove this axis rule").clicked() {
+                if i > 0 && e.button("remove this axis rule") {
                     remove = Some(i);
                 }
             });
@@ -1688,9 +2046,7 @@ fn recipe_controls(e: &mut Editor, p: &mut RecipeParams) {
         }
         e.changed = true;
     }
-    if p.rules.len() < verdant::plant::recipe::MOST_RULES
-        && e.ui.button("add an axis rule").clicked()
-    {
+    if p.rules.len() < verdant::plant::recipe::MOST_RULES && e.button("add an axis rule") {
         p.rules.push(AxisRule {
             length: 0.4,
             radius: 0.008,
@@ -1765,13 +2121,13 @@ fn axis_controls(e: &mut Editor, rule: &mut AxisRule, rules: usize) {
             });
         }
     });
-    e.ui.label("grows on it:");
+    e.note("grows on it:");
     let mut remove = None;
     for (j, attach) in rule.grows.iter_mut().enumerate() {
         e.scope(&format!("attach {j}"), |e| {
-            e.ui.separator();
+            e.separator();
             attach_controls(e, attach, rules);
-            if e.ui.button("remove").clicked() {
+            if e.button("remove") {
                 remove = Some(j);
             }
         });
@@ -1780,9 +2136,7 @@ fn axis_controls(e: &mut Editor, rule: &mut AxisRule, rules: usize) {
         rule.grows.remove(j);
         e.changed = true;
     }
-    if rule.grows.len() < verdant::plant::recipe::MOST_ATTACHMENTS
-        && e.ui.button("add what grows").clicked()
-    {
+    if rule.grows.len() < verdant::plant::recipe::MOST_ATTACHMENTS && e.button("add what grows") {
         rule.grows.push(Attach::default());
         e.changed = true;
     }
@@ -1790,13 +2144,7 @@ fn axis_controls(e: &mut Editor, rule: &mut AxisRule, rules: usize) {
 
 fn attach_controls(e: &mut Editor, a: &mut Attach, rules: usize) {
     let mut what = a.grows.label();
-    egui::ComboBox::from_label("grows")
-        .selected_text(what)
-        .show_ui(e.ui, |ui| {
-            for option in ["Leaf", "Organ", "Axis"] {
-                ui.selectable_value(&mut what, option, option);
-            }
-        });
+    e.pick("grows", &mut what, &["Leaf", "Organ", "Axis"], |name| name);
     if what != a.grows.label() {
         a.grows = match what {
             "Axis" => Grows::Axis(rules.min(2) - 1),
@@ -1941,8 +2289,7 @@ fn glow_controls(e: &mut Editor, glow: &mut PlantGlow, groups: &[GlowGroup]) {
                 if part.pattern == GlowPattern::Off {
                     return;
                 }
-                e.ui.indent("glow", |ui| {
-                    let mut e = Editor { ui, changed: false };
+                e.indent("glow", |e| {
                     e.color("colour", &mut part.color);
                     e.f("strength", &mut part.strength, 0.0..=20.0);
                     e.pick(
@@ -1954,14 +2301,11 @@ fn glow_controls(e: &mut Editor, glow: &mut PlantGlow, groups: &[GlowGroup]) {
                     if part.place != GlowPlace::Even {
                         e.f("reach", &mut part.reach, 0.05..=1.0);
                     }
-                    e.changed
-                })
-                .inner
-                .then(|| e.changed = true);
+                });
             });
         }
         if glow.is_on() {
-            e.ui.label("Pulse");
+            e.note("Pulse");
             e.f("depth", &mut glow.pulse.depth, 0.0..=1.0);
             e.f("breaths per second", &mut glow.pulse.rate, 0.0..=3.0);
             e.f("waves up the plant", &mut glow.pulse.travel, 0.0..=6.0);
@@ -1977,10 +2321,9 @@ fn look_controls(e: &mut Editor, look: &mut PlantLook, groups: &[GlowGroup]) {
         for group in groups {
             let part = look.group_mut(*group);
             let thin = matches!(group, GlowGroup::Leaves | GlowGroup::Flowers);
-            e.ui.label(group.label());
+            e.note(group.label());
             e.scope(group.label(), |e| {
-                e.ui.indent("look", |ui| {
-                    let mut e = Editor { ui, changed: false };
+                e.indent("look", |e| {
                     e.f("gradient", &mut part.gradient.amount, 0.0..=1.0);
                     if part.gradient.is_on() {
                         e.color("towards", &mut part.gradient.color);
@@ -2006,10 +2349,7 @@ fn look_controls(e: &mut Editor, look: &mut PlantLook, groups: &[GlowGroup]) {
                             e.u("columns (0: as needed)", &mut part.form.columns, 0..=16);
                         }
                     }
-                    e.changed
-                })
-                .inner
-                .then(|| e.changed = true);
+                });
             });
         }
     });
@@ -2293,6 +2633,7 @@ fn controls(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     /// The values at which two parameter sets differ, as `path: before -> after`.
     fn differences(
@@ -2387,6 +2728,60 @@ mod tests {
             "the panel changed:\n{}",
             changed.join("\n")
         );
+    }
+
+    /// `describe` learns the ranges from the panel: of the controls it shows and of
+    /// those that only come out when something is switched on.
+    #[test]
+    fn describe_tells_the_ranges_of_the_panel() {
+        // A palm: its panel is gone through in a fraction of the time a tree's takes.
+        let spec = PlantSpec::preset(PlantKind::Palm, 0, 1);
+        let (mut fields, lost) = verdant::describe::fields(&spec);
+        assert_eq!(lost, Vec::<String>::new());
+        let _ = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
+            label_fields(ui, &spec, &mut fields);
+        });
+        let field = |path: &str| fields.iter().find(|f| f.path == path).expect(path);
+        let height = field("params.Palm.height");
+        assert_eq!(height.label.as_deref(), Some("height (m)"));
+        let ends = |f: &verdant::describe::Field| (f.min.clone().unwrap(), f.max.clone().unwrap());
+        assert_eq!(ends(height), (json!(0.2), json!(20.0)));
+        // A slider in centimetres is told in the metres of the file.
+        let bark = field("params.Palm.wood.bark_base");
+        assert_eq!(bark.label.as_deref(), Some("bark at the ground (m)"));
+        assert_eq!(ends(bark), (json!(0.0), json!(0.12)));
+        // The palm does not glow, and the controls of a glow are hidden: the reach
+        // comes out two moves deep, with the glow on and its place not even.
+        assert_eq!(field("params.Palm.glow.leaves.reach").max, Some(json!(1.0)));
+        let labelled = fields.iter().filter(|f| f.label.is_some()).count();
+        let values = fields.iter().filter(|f| f.value.is_some()).count();
+        assert!(labelled * 5 > values * 4, "{labelled} of {values}");
+        // Going through the panel left no probe behind to silence the real one.
+        assert!(PROBE.with_borrow(Option::is_none));
+    }
+
+    #[test]
+    fn describe_labels_a_recipe_the_panel_completes() {
+        // A recipe without a rule gets one as its panel is gone through. That is not
+        // taken for the doing of whichever control was moved.
+        let mut spec = PlantSpec::preset(PlantKind::Recipe, 0, 1);
+        let PlantParams::Recipe(recipe) = &mut spec.params else {
+            unreachable!("a recipe was asked for");
+        };
+        recipe.rules.clear();
+        let (mut fields, _) = verdant::describe::fields(&spec);
+        let _ = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
+            label_fields(ui, &spec, &mut fields);
+        });
+        let field = |path: &str| fields.iter().find(|f| f.path == path).expect(path);
+        let stems = field("params.Recipe.stems");
+        assert_eq!(stems.label.as_deref(), Some("stems"));
+        // The ends of a whole number are whole: 64.0 in a file would not be read as one.
+        assert_eq!(
+            (&stems.min, &stems.max),
+            (&Some(json!(1)), &Some(json!(64)))
+        );
+        assert_eq!(field("params.Recipe.rules").label, None);
     }
 
     #[test]

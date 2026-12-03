@@ -1021,6 +1021,31 @@ fn parameter_files_load_what_was_saved() {
     };
     assert_eq!(fern.fronds, 5);
     assert!(fern.frond_length > 0.0);
+    // A name the plant does not have is an error that says where it is and what was
+    // likely meant: dropped in silence, a misspelt file would grow the default plant.
+    let misspelt =
+        r#"{ "params": { "Fern": { "frond": 5, "glow": { "leaves": { "strenght": 1 } } } } }"#;
+    let error = PlantSpec::from_json(misspelt).unwrap_err().to_string();
+    assert!(
+        error.contains("'params.Fern.frond' (did you mean 'fronds'?)"),
+        "{error}"
+    );
+    assert!(
+        error.contains("'params.Fern.glow.leaves.strenght' (did you mean 'strength'?)"),
+        "{error}"
+    );
+    assert!(PlantSpec::from_json(r#"{ "sed": 1, "params": { "Fern": {} } }"#).is_err());
+    // A short name far from every parameter is refused without a guess.
+    let error = PlantSpec::from_json(r#"{ "set": 1, "params": { "Fern": {} } }"#)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("'set'") && !error.contains("did you mean"),
+        "{error}"
+    );
+    let rule = r#"{ "params": { "Recipe": { "rules": [{ "lenght": 1.0 }] } } }"#;
+    let error = PlantSpec::from_json(rule).unwrap_err().to_string();
+    assert!(error.contains("'params.Recipe.rules[0].lenght'"), "{error}");
     // A broken file is an error, not a panic or a default plant.
     assert!(PlantSpec::from_json("{ \"params\": { \"Shrub\": {} } }").is_err());
     std::fs::write(dir.join("broken.json"), "not json").unwrap();
@@ -2894,4 +2919,43 @@ fn recipe_dump() {
         params: PlantParams::Recipe(RecipeParams::random(&mut Rng::new(k * 7919 + 13))),
     };
     println!("{}", serde_json::to_string_pretty(&spec).unwrap());
+}
+
+/// `describe` reads the notes and the names of the parameters from the source. A
+/// declaration it cannot read shows as a value without one.
+#[test]
+fn every_parameter_is_described() {
+    for kind in PlantKind::ALL {
+        for preset in 0..kind.presets().len() {
+            let spec = PlantSpec::preset(kind, preset, 1);
+            let (fields, lost) = verdant::describe::fields(&spec);
+            assert_eq!(lost, Vec::<String>::new(), "{} {preset}", kind.slug());
+            // Every value of the file is there, at the path it has in the file.
+            let file: serde_json::Value = serde_json::from_str(&spec.to_json()).unwrap();
+            for field in fields.iter().filter(|f| f.value.is_some()) {
+                let mut at = &file;
+                for step in field.path.split(['.', '[']) {
+                    at = match step.strip_suffix(']') {
+                        Some(index) => &at[index.parse::<usize>().unwrap()],
+                        None => &at[step],
+                    };
+                }
+                let value = field.value.as_ref().unwrap();
+                // An enum that holds a value is told by its name alone.
+                let same = at == value || at.get(value.as_str().unwrap_or("")).is_some();
+                assert!(same, "{}: {value} is not {at}", field.path);
+            }
+        }
+    }
+    let spec = PlantSpec::preset(PlantKind::Grass, 0, 1);
+    let (fields, _) = verdant::describe::fields(&spec);
+    let field = |path: &str| fields.iter().find(|f| f.path == path).expect(path);
+    assert_eq!(field("params.Grass.height").doc, "Metres.");
+    assert_eq!(field("params.Grass.height").ty, "f32");
+    let heads = field("params.Grass.seed_head");
+    let names: Vec<&str> = heads.options.iter().map(|o| o.name.as_str()).collect();
+    for head in verdant::plant::SeedHead::ALL {
+        assert!(names.contains(&format!("{head:?}").as_str()), "{head:?}");
+    }
+    assert_eq!(names.len(), verdant::plant::SeedHead::ALL.len());
 }
