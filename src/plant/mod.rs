@@ -139,6 +139,12 @@ impl PlantKind {
         }
     }
 
+    /// Whether far levels of this kind can draw its small branches as cards or voxels
+    /// (see [`Lod::cards`]): trees, bushes and conifers.
+    pub fn has_cards(self) -> bool {
+        matches!(self, PlantKind::Bush | PlantKind::Tree | PlantKind::Conifer)
+    }
+
     /// The parameters of preset `index` (wraps around).
     pub fn preset(self, index: usize) -> PlantParams {
         let i = index % self.presets().len();
@@ -3132,8 +3138,8 @@ pub struct Lod {
     pub simplify: f32,
     /// How many orders of branches up from the twigs are drawn as cards: 0 draws the
     /// plant as built, 1 draws every branch that carries twigs as its wood with a card
-    /// or two showing all it carries, 2 does so one order further down. Trees and
-    /// bushes only.
+    /// or two showing all it carries, 2 does so one order further down. Trees, bushes
+    /// and conifers only (a conifer's branches off the trunk, whatever the depth).
     #[serde(default)]
     pub cards: u32,
     /// Draws what `cards` picks as solid voxels on a grid instead of cards.
@@ -3194,8 +3200,8 @@ impl Lod {
             .collect()
     }
 
-    /// [`Lod::levels`], with the last two levels drawing the small branches of trees
-    /// and bushes as cards when `cards` is set: the one before the last those that
+    /// [`Lod::levels`], with the last two levels drawing the small branches of trees,
+    /// bushes and conifers as cards when `cards` is set: the one before the last those that
     /// carry twigs, the last one bigger branches, as virtual geometry draws ever larger
     /// clusters further away. The first level is always the full plant, so with two
     /// levels only the last has cards, of the branches that carry twigs.
@@ -3203,9 +3209,9 @@ impl Lod {
         Self::levels_for(count, cards, false)
     }
 
-    /// [`Lod::levels_with`], with the last level drawing the small branches of trees
-    /// and bushes as voxels when `voxels` is set, as many orders up as cards would.
-    /// With one level only, there is nothing to put voxels in.
+    /// [`Lod::levels_with`], with the last level drawing the small branches of trees,
+    /// bushes and conifers as voxels when `voxels` is set, as many orders up as cards
+    /// would. With one level only, there is nothing to put voxels in.
     pub fn levels_for(count: usize, cards: bool, voxels: bool) -> Vec<Lod> {
         let mut levels = Self::levels(count);
         let count = levels.len();
@@ -3287,8 +3293,7 @@ fn build(spec: &PlantSpec, rng: &mut Rng, builder: &mut Builder) -> WindResponse
 }
 
 fn grow(spec: &PlantSpec, lod: &Lod, full_height: Option<f32>) -> Plant {
-    let woody = matches!(spec.params, PlantParams::Bush(_) | PlantParams::Tree(_));
-    if !(woody && lod.cards > 0) {
+    if !(spec.kind().has_cards() && lod.cards > 0) {
         return grow_with(spec, lod, full_height, None, None);
     }
     // The level as it would be without cards or voxels. What stays of the branches is
@@ -3333,7 +3338,6 @@ fn grow_with(
     plain: Option<&Plant>,
 ) -> Plant {
     let mut rng = Rng::new(spec.seed as u64 ^ ((spec.kind() as u64) << 40));
-    let woody = matches!(spec.params, PlantParams::Bush(_) | PlantParams::Tree(_));
     let mut builder = Builder {
         lod: *lod,
         look: *spec.params.look(),
@@ -3341,7 +3345,7 @@ fn grow_with(
             (PlantParams::Tree(_), Some(height)) => Some(height * LONGEST_LEAF),
             _ => None,
         },
-        cards: (woody && lod.cards > 0 && !lod.voxels)
+        cards: (spec.kind().has_cards() && lod.cards > 0 && !lod.voxels)
             .then(|| cards::plan(spec, lod.cards))
             .flatten(),
         voxels: voxels.is_some(),

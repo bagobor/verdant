@@ -91,12 +91,18 @@ ready. Keeping all three kinds of levels loaded needs about 3 GB of meshes and 2
 of textures. `--count`, `--kinds bushes` or `--kinds woody`, `--lods` and `--spacing`
 change the forest; `--help` lists every option.
 
+Up to 2000 trees each grow from their own seed. A bigger forest grows 128 of them and
+plants turned and scaled copies everywhere, sharing meshes and materials
+(`--archetypes N` sets how many), so 500 000 trees grow in about 9 seconds. Plants are
+streamed in as the camera moves, each with only the levels it can show from there.
+The sun's shadows are off unless `--shadows` is given: they double the frame time.
+
 Right-drag looks around, WASD and Q/E move, Shift moves faster and the wheel changes
 the speed. Tab cycles through full detail, plain levels, cards and voxels. 1 to 6 show
 only that level and 0 goes back to switching by distance. T tints each plant by the
 level it is drawn with (green, blue, yellow, red, from the nearest). Holding Space
-shows full detail. K turns off the culling past the last level, and `[` and `]` scale
-every switch distance. The panel shows the frame time, the plants drawn at each level
+shows full detail. K turns off the culling past the last level, F the far forest's
+columns, and `[` and `]` scale every switch distance. The panel shows the frame time, the plants drawn at each level
 and the triangles in view against full detail.
 
 Two runs print numbers and quit:
@@ -106,25 +112,36 @@ Two runs print numbers and quit:
   from full detail, and prints how far each is off: the brightness against full detail,
   the mean difference of 8×8-pixel blocks, and the share of blocks more than 16 levels
   off.
-- `--profile` flies the same path through the forest once for each way of drawing and
-  prints the frames per second, the 50th, 95th and 99th percentile frame times and the
-  triangles in view. Add `--headless` for no window, `--still` to stop the wind, and
-  `--no-shadows` to leave out the sun's shadows.
+- `--profile` flies the same path into the forest (at most 600 m) once for each way of
+  drawing and prints the frames per second, the 50th, 95th and 99th percentile frame
+  times, the triangles and meshes in view, the far forest's memory, and the plants and
+  triangles in view at each level. Add `--headless` for no window, `--still` to stop
+  the wind, `--modes plain,voxels` to fly only some ways of drawing and `--seconds` to
+  change the length of a flight.
 
 `--scene taiga` grows a dense conifer forest instead: about 1000 Norway spruces and
 Scots pines (a quarter of them pines), 4.5 m apart with ferns, shrubs and boulders under them, haze, a sky, and forested
 hills that carry the canopy to the horizon. It starts above the treetops looking over
 the hills; `--at 0,2,100 --look-at 0,24,55` looks up the trunks from the ground.
-Conifers, ferns and shrubs have one plain set of levels shared by every way of
-drawing, so it is a scene to look at more than one to compare cards and voxels with.
-It grows 1500 plants in about 40 seconds and needs about 4.6 GB of meshes and 1.8 GB of
-textures.
+Conifers draw their branches as cards and voxels too; ferns and shrubs keep their plain
+levels. Plants are drawn as far as the haze lets anything show (1800 m). Past 600 m
+(`--far`, 0 turns it off) the forest is drawn tile by tile as columns, each 2 m across
+(4 m past 1200 m), as high as the trees standing in it and coloured like their
+crowns; near the horizon they match the voxel trees they replace to within a few
+levels of brightness.
 
-On an M5 MacBook Air the clearing runs at about 4 frames per second with the wind on,
-whatever the level: the wind rewrites every plant's material each frame. With
-`--still` it runs at about 13, held back by the sun's shadows. With `--still
---no-shadows` full detail runs at 34 frames per second, plain levels at 50 and cards
-and voxels at 65.
+On an M5 MacBook Air (24 GB) at 1920×1080, with no shadows:
+
+| Forest | plain | cards | voxels | Peak memory |
+|---|---|---|---|---|
+| Taiga, 20 000 trees | 10.8 fps | 14.8 fps | 17.5 fps | 7.4 GB |
+| Taiga, 500 000 trees | 10.6 fps | 13.3 fps | 13.8 fps | 10.0 GB |
+| Clearing, 500 000 trees | 31.2 fps | 33.5 fps | 33.9 fps | 7.2 GB |
+
+Before the far forest, 500 000 taiga trees ran at 1.5 to 1.9 fps and peaked at 13.6
+GB. About 3.5 GB of the memory is fixed graphics memory that appears once the forest
+has more than about 800 plants. The near trees are most of the time left:
+alpha-tested needles drawn up close. `NANITE_PLAN.md` says how to close the gap.
 
 ### Plant kinds
 
@@ -1004,8 +1021,8 @@ The rules above come from these works:
   2.5, most edges by under 7%, old palm fronds by up to 11%, the most by 15%.
 - The wind is a vertex shader effect; plants don't collide with anything or react to
   characters walking through them.
-- `update_wind` writes the wind into every plant material each frame. That is fine for
-  tens of materials; a game with many should move the wind into a global uniform.
+- The shaders read the wind's clock from Bevy's `globals.time`, so materials only change
+  when a wind setting does. That clock wraps after an hour, and the wind jumps then.
 - The levels of detail are meshes, with optional branch cards on the last two (trees
   and bushes only); the billboard (impostor) of the whole plant that SpeedTree puts
   behind its last mesh level is not generated. Cards show no glow, iridescence or

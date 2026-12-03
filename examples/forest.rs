@@ -67,8 +67,11 @@ USAGE: cargo run --release --example forest -- [options]
   --bias F             multiplies every switch distance (default 1)
   --no-fade            switch levels at once instead of crossfading
   --no-cull            keep the last level at any distance
-  --no-shadows         no sun shadows
-  --still              no wind: no material changes every frame
+  --shadows            sun shadows (off by default: they double the frame time)
+  --archetypes N       grow N plants and plant copies of them everywhere, turned and
+                       scaled at random, sharing meshes and materials (default: every
+                       plant its own up to 2000 plants, 128 past that)
+  --still              no wind
   --threads N          generation threads (default: all cores but one)
   --size WxH           off-screen picture size (default 1920x1080)
   --frames N           frames to wait after the last plant (default 90)
@@ -76,17 +79,23 @@ USAGE: cargo run --release --example forest -- [options]
   --compare DIR        render full, plain, cards, voxels and the level tint off
                        screen from the same place, save them and their
                        difference from full, print how far each is off, quit
-  --profile            fly the same path once per way of drawing, print frame
-                       times and triangles, quit (add --headless for no window)
+  --profile            fly the same path once per way of drawing (into the forest
+                       from its edge, at most 600 m), print frame times and
+                       triangles, quit (add --headless for no window)
   --seconds S          length of each profiling flight (default 8)
+  --modes LIST         the ways of drawing --profile flies, comma separated
+                       (default plain,cards,voxels,full)
   --headless           no window
+  --far M              draw the forest wholly past M metres as columns of its
+                       plants' last level, tile by tile (default: taiga 600,
+                       clearing 0 = off)
   --at X,Y,Z           camera position
   --look-at X,Y,Z      point the camera looks at
 
 KEYS: right mouse drag looks, WASD moves, Q/E down/up, Shift faster, wheel
 changes speed; Tab next way of drawing, 1-6 show only that level, 0 back to
 automatic, T tints plants by level, Space (held) shows full detail, K culling,
-[ and ] bias.
+F the far forest's columns, [ and ] bias.
 ";
 
 /// The vertical field of view: the switch distances follow from it.
@@ -172,6 +181,8 @@ struct Args {
     seed: u32,
     lods: usize,
     mode: Mode,
+    /// The modes `--profile` flies, in order.
+    modes: Vec<Mode>,
     spacing: f32,
     texture_size: u32,
     atlas_size: u32,
@@ -179,6 +190,7 @@ struct Args {
     fade: bool,
     cull: bool,
     shadows: bool,
+    archetypes: Option<usize>,
     still: bool,
     threads: usize,
     size: UVec2,
@@ -190,6 +202,7 @@ struct Args {
     headless: bool,
     at: Option<Vec3>,
     look_at: Option<Vec3>,
+    far: Option<f32>,
 }
 
 impl Args {
@@ -201,13 +214,17 @@ impl Args {
             seed: 1,
             lods: 4,
             mode: Mode::Voxels,
+            // Full last: at full detail a big forest leaves buffers behind that slow the
+            // flights after it.
+            modes: vec![Mode::Plain, Mode::Cards, Mode::Voxels, Mode::Full],
             spacing: 0.0,
             texture_size: 256,
             atlas_size: 256,
             bias: 1.0,
             fade: true,
             cull: true,
-            shadows: true,
+            shadows: false,
+            archetypes: None,
             still: false,
             threads: std::thread::available_parallelism()
                 .map(|n| n.get().saturating_sub(1).max(1))
@@ -221,6 +238,7 @@ impl Args {
             headless: false,
             at: None,
             look_at: None,
+            far: None,
         };
         let mut it = std::env::args().skip(1);
         fn value<T: std::str::FromStr>(
@@ -269,6 +287,18 @@ impl Args {
                         .find(|m| m.label() == name)
                         .ok_or_else(|| format!("unknown mode {name}"))?;
                 }
+                "--modes" => {
+                    let names: String = value(&mut it, &flag)?;
+                    args.modes = names
+                        .split(',')
+                        .map(|name| {
+                            Mode::ALL
+                                .into_iter()
+                                .find(|m| m.label() == name)
+                                .ok_or_else(|| format!("unknown mode {name}"))
+                        })
+                        .collect::<Result<_, _>>()?;
+                }
                 "--spacing" => args.spacing = value::<f32>(&mut it, &flag)?.max(1.0),
                 "--texture-size" => {
                     args.texture_size = value::<u32>(&mut it, &flag)?.clamp(32, 2048)
@@ -277,7 +307,9 @@ impl Args {
                 "--bias" => args.bias = value::<f32>(&mut it, &flag)?.max(0.05),
                 "--no-fade" => args.fade = false,
                 "--no-cull" => args.cull = false,
+                "--shadows" => args.shadows = true,
                 "--no-shadows" => args.shadows = false,
+                "--archetypes" => args.archetypes = Some(value::<usize>(&mut it, &flag)?.max(1)),
                 "--still" => args.still = true,
                 "--threads" => args.threads = value::<usize>(&mut it, &flag)?.max(1),
                 "--size" => {
@@ -296,6 +328,7 @@ impl Args {
                 "--headless" => args.headless = true,
                 "--at" => args.at = Some(vec3(&mut it, &flag)?),
                 "--look-at" => args.look_at = Some(vec3(&mut it, &flag)?),
+                "--far" => args.far = Some(value::<f32>(&mut it, &flag)?.max(0.0)),
                 "-h" | "--help" => {
                     print!("{HELP}");
                     std::process::exit(0);
@@ -327,13 +360,54 @@ struct Spot {
     position: Vec3,
     yaw: f32,
     scale: f32,
-    spec: PlantSpec,
+    /// What to grow; dropped from copies, which draw their source's plant.
+    spec: Option<PlantSpec>,
+    /// What sort of plant it is (a preset, or a role in the scene): copies are only
+    /// planted where a plant of the same class would stand.
+    class: u32,
+    /// The spot whose plant is drawn here; its own index unless it holds a copy.
+    source: usize,
 }
 
 fn spots(args: &Args) -> Vec<Spot> {
-    match args.scene {
+    let mut spots = match args.scene {
         Scene::Clearing => clearing(args),
         Scene::Taiga => taiga(args),
+    };
+    let archetypes = args
+        .archetypes
+        .unwrap_or(if spots.len() > 2000 { 128 } else { spots.len() });
+    share(&mut spots, archetypes, args.seed);
+    spots
+}
+
+/// Grows only about `archetypes` plants: each class keeps its share of them, in
+/// proportion to how many spots it has (at least one), and every other spot of the class
+/// draws one of them, picked at random.
+fn share(spots: &mut [Spot], archetypes: usize, seed: u32) {
+    for (i, spot) in spots.iter_mut().enumerate() {
+        spot.source = i;
+    }
+    if archetypes >= spots.len() {
+        return;
+    }
+    let mut classes: HashMap<u32, Vec<usize>> = HashMap::new();
+    for (i, spot) in spots.iter().enumerate() {
+        classes.entry(spot.class).or_default().push(i);
+    }
+    let total = spots.len();
+    let mut rng = Rng::new(u64::from(seed) * 0x2545_F491 + 7);
+    let mut keys: Vec<u32> = classes.keys().copied().collect();
+    keys.sort_unstable();
+    for key in keys {
+        let members = &classes[&key];
+        let grown = (archetypes * members.len())
+            .div_ceil(total)
+            .clamp(1, members.len());
+        for &i in &members[grown..] {
+            spots[i].source = members[(rng.next_u64() % grown as u64) as usize];
+            spots[i].spec = None;
+        }
     }
 }
 
@@ -356,7 +430,13 @@ fn clearing(args: &Args) -> Vec<Spot> {
                 ),
                 yaw: rng.range(0.0, std::f32::consts::TAU),
                 scale: rng.range(0.85, 1.15),
-                spec: PlantSpec::preset(kind, preset, args.seed.wrapping_add(i as u32)),
+                spec: Some(PlantSpec::preset(
+                    kind,
+                    preset,
+                    args.seed.wrapping_add(i as u32),
+                )),
+                class: kind as u32 * 64 + preset as u32,
+                source: i,
             }
         })
         .collect()
@@ -440,7 +520,9 @@ fn taiga(args: &Args) -> Vec<Spot> {
             position,
             yaw: rng.range(0.0, std::f32::consts::TAU),
             scale: 1.0,
-            spec,
+            spec: Some(spec),
+            class: u32::from(pine),
+            source: 0,
         });
     }
     let reach = half + args.spacing;
@@ -452,6 +534,7 @@ fn taiga(args: &Args) -> Vec<Spot> {
             rng.range(0.0, 1.0),
             rng.range(0.0, 1.0),
         );
+        let class = 2 + u32::from(pick >= 0.4) + u32::from(pick >= 0.8);
         let (spec, scale) = if pick < 0.4 {
             let spec = conifer(5, seed, &mut |p| {
                 p.height = 1.5 + 4.0 * a;
@@ -475,7 +558,9 @@ fn taiga(args: &Args) -> Vec<Spot> {
             position,
             yaw: rng.range(0.0, std::f32::consts::TAU),
             scale,
-            spec,
+            spec: Some(spec),
+            class,
+            source: 0,
         });
     }
     spots
@@ -508,6 +593,7 @@ struct Built {
     texture_bytes: usize,
     materials: Vec<PlantMaterial>,
     variants: Vec<Variant>,
+    profile: Profile,
     seconds: f32,
 }
 
@@ -534,15 +620,14 @@ impl Grower {
 
     fn grow(&self, index: usize, spot: &Spot) -> Built {
         let started = Instant::now();
-        let spec = &spot.spec;
+        let spec = spot.spec.as_ref().expect("a grown spot keeps its spec");
         let full = generate(spec);
         let pulse = spec.params.glow().pulse;
 
         // Every level each mode draws; one variant for the levels modes share.
-        // Only trees and bushes have cards and voxels; the others draw their plain
-        // levels in every mode.
-        let woody = matches!(spec.params, PlantParams::Tree(_) | PlantParams::Bush(_));
-        let modes = if woody {
+        // Only trees, bushes and conifers have cards and voxels; the others draw
+        // their plain levels in every mode.
+        let modes = if spec.kind().has_cards() {
             vec![
                 (Mode::Plain.bit(), Lod::levels(self.lods)),
                 (Mode::Cards.bit(), Lod::levels_for(self.lods, true, false)),
@@ -566,12 +651,16 @@ impl Grower {
         let mut materials: Vec<PlantMaterial> = Vec::new();
         let mut material_keys: Vec<String> = Vec::new();
         let mut variants = Vec::new();
+        let mut profile = Profile::default();
         for (vi, (level, lod, bits)) in levels.into_iter().enumerate() {
             let plant = if level == 0 && lod.is_full() {
                 full.clone()
             } else {
                 full.at_lod(&lod)
             };
+            if level + 1 == self.lods && bits & Mode::Plain.bit() != 0 {
+                profile = Profile::of(&plant);
+            }
             let mut parts = Vec::new();
             for (pi, part) in plant.parts.iter().enumerate() {
                 let spec = &part.material;
@@ -691,6 +780,7 @@ impl Grower {
             images,
             materials,
             variants,
+            profile,
             seconds: started.elapsed().as_secs_f32(),
         }
     }
@@ -714,16 +804,24 @@ fn start_growing(
         handles: images.get_handle_provider(),
         shared: Mutex::default(),
     });
-    let spots = Arc::new(forest.spots.clone());
+    let spots = forest.spots.clone();
+    // Only the spots that hold their own plant are grown.
+    let sources: Arc<Vec<usize>> = Arc::new(forest.copies.keys().copied().collect());
     let next = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let (send, receive) = mpsc::channel();
     for _ in 0..config.threads {
-        let (grower, spots, next, send) =
-            (grower.clone(), spots.clone(), next.clone(), send.clone());
+        let (grower, spots, sources, next, send) = (
+            grower.clone(),
+            spots.clone(),
+            sources.clone(),
+            next.clone(),
+            send.clone(),
+        );
         std::thread::spawn(move || {
             loop {
-                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let Some(spot) = spots.get(i) else { break };
+                let n = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(&i) = sources.get(n) else { break };
+                let spot = &spots[i];
                 if send.send(grower.grow(i, spot)).is_err() {
                     break;
                 }
@@ -751,26 +849,69 @@ struct Config {
 /// One plant as the level choice sees it.
 struct Planted {
     position: Vec3,
-    /// Height after scaling.
+    /// Height after scaling, rounded to 1/32 of an octave (about 2%): copies of one plant
+    /// at different scales then share their visibility ranges. Bevy keeps at most 65,535
+    /// distinct ranges, and past that it culls other meshes (the ground) wrongly.
     height: f32,
     radius: f32,
-    /// (level, modes, triangles) of each variant.
-    variants: Vec<(usize, u8, usize)>,
+    /// Index into [`Forest::prototypes`].
+    prototype: u32,
+    /// Index into [`Forest::tiles`].
+    tile: u32,
 }
 
-impl Planted {
+fn rounded(height: f32) -> f32 {
+    ((height.max(1e-3).log2() * 32.0).round() / 32.0).exp2()
+}
+
+/// A grown plant: meshes and materials shared by every spot drawing it.
+struct Prototype {
+    variants: Vec<ProtoVariant>,
+    profile: Profile,
+}
+
+struct ProtoVariant {
+    level: usize,
+    modes: u8,
+    triangles: usize,
+    parts: Vec<ProtoPart>,
+}
+
+struct ProtoPart {
+    mesh: Handle<Mesh>,
+    aabb: Aabb,
+    material: Handle<PlantMaterial>,
+    voxels: bool,
+}
+
+impl Prototype {
     fn triangles(&self, level: usize, mode: Mode) -> usize {
         self.variants
             .iter()
-            .find(|(l, m, _)| *l == level && m & mode.bit() != 0)
-            .map_or(0, |v| v.2)
+            .find(|v| v.level == level && v.modes & mode.bit() != 0)
+            .map_or(0, |v| v.triangles)
     }
+}
+
+/// What of a plant is in the world. Plants are streamed by distance: a plant gets the
+/// levels it may show before it is streamed again (one, or two where it crossfades
+/// between them, switched by visibility ranges), and nothing past its last level.
+#[derive(Default)]
+struct Streamed {
+    /// One bit for each level spawned.
+    levels: u8,
+    /// The parts of those levels.
+    entities: Vec<Entity>,
 }
 
 #[derive(Resource)]
 struct Forest {
-    spots: Vec<Spot>,
+    spots: Arc<Vec<Spot>>,
+    /// Every spot that holds its own plant, with the spots drawing it (itself first).
+    copies: std::collections::BTreeMap<usize, Vec<usize>>,
     plants: Vec<Option<Planted>>,
+    prototypes: Vec<Prototype>,
+    streamed: Vec<Streamed>,
     planted: usize,
     started: Instant,
     /// Seconds from the start until the last plant was in.
@@ -785,6 +926,16 @@ struct Forest {
     screen_heights: Vec<f32>,
     /// Tinted copies of materials: (level, material) → copy.
     tinted: HashMap<(usize, AssetId<PlantMaterial>), Handle<PlantMaterial>>,
+    /// How far a plant can be seen at all: past this the haze hides it, and it is not
+    /// drawn, whatever its level.
+    reach: f32,
+    /// Where the far forest starts: the tiles wholly further away than this are drawn
+    /// as columns instead of their plants. 0 draws every plant.
+    far: f32,
+    tiles: Vec<FarTile>,
+    /// The tile of each spot.
+    tile_of: Vec<u32>,
+    far_material: Option<Handle<StandardMaterial>>,
 }
 
 /// How the forest is drawn.
@@ -798,6 +949,8 @@ struct Settings {
     fade: bool,
     cull: bool,
     tint: bool,
+    /// The far forest drawn as columns (when the forest has one).
+    far: bool,
     /// Space held: full detail for a moment.
     hold_full: bool,
 }
@@ -855,20 +1008,9 @@ impl Settings {
     }
 }
 
-#[derive(Component)]
-struct PlantRoot;
-
-/// A variant of a plant: shown or hidden with its mode.
-#[derive(Component)]
-struct VariantOf {
-    level: usize,
-    modes: u8,
-}
-
-/// A mesh of a variant.
+/// A mesh of a level of a plant.
 #[derive(Component)]
 struct PartOf {
-    plant: usize,
     level: usize,
     material: Handle<PlantMaterial>,
 }
@@ -882,10 +1024,8 @@ struct FlyCamera {
 
 /// Puts in the plants the workers have finished, a few a frame.
 fn plant(
-    mut commands: Commands,
     incoming: Option<Res<Incoming>>,
     mut forest: ResMut<Forest>,
-    settings: Res<Settings>,
     mut images: ResMut<Assets<Image>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<PlantMaterial>>,
@@ -908,71 +1048,45 @@ fn plant(
             .into_iter()
             .map(|m| materials.add(m))
             .collect();
-        let spot = forest.spots[built.index].clone();
-        let height = built.height * spot.scale;
-        let screen_heights = forest.screen_heights.clone();
-        let (bit, forced) = settings.drawn();
-        commands
-            .spawn((
-                PlantRoot,
-                Transform::from_translation(spot.position)
-                    .with_rotation(Quat::from_rotation_y(spot.yaw))
-                    .with_scale(Vec3::splat(spot.scale)),
-                Visibility::Inherited,
-            ))
-            .with_children(|root| {
-                for variant in &built.variants {
-                    let shown =
-                        variant.modes & bit != 0 && forced.is_none_or(|l| l == variant.level);
-                    root.spawn((
-                        VariantOf {
-                            level: variant.level,
-                            modes: variant.modes,
-                        },
-                        Transform::IDENTITY,
-                        if shown {
-                            Visibility::Inherited
-                        } else {
-                            Visibility::Hidden
-                        },
-                    ))
-                    .with_children(|parent| {
-                        for part in &variant.parts {
-                            let material = handles[part.material].clone();
-                            let mut entity = parent.spawn((
-                                Mesh3d(meshes.add(part.mesh.clone())),
-                                MeshMaterial3d(material.clone()),
-                                part.aabb,
-                                PartOf {
-                                    plant: built.index,
-                                    level: variant.level,
-                                    material,
-                                },
-                            ));
-                            if let Some(range) =
-                                settings.range(&screen_heights, height, variant.level)
-                            {
-                                entity.insert(range);
-                            }
-                            // As in the viewer: a voxel crown would shadow itself.
-                            if part.voxels {
-                                entity.insert(NotShadowReceiver);
-                            }
-                        }
-                    });
-                }
-            });
-        forest.plants[built.index] = Some(Planted {
-            position: spot.position,
-            height,
-            radius: built.radius * spot.scale,
+        // One mesh per part, shared by every spot drawing this plant.
+        let prototype = Prototype {
             variants: built
                 .variants
-                .iter()
-                .map(|v| (v.level, v.modes, v.triangles))
+                .into_iter()
+                .map(|v| ProtoVariant {
+                    level: v.level,
+                    modes: v.modes,
+                    triangles: v.triangles,
+                    parts: v
+                        .parts
+                        .into_iter()
+                        .map(|p| ProtoPart {
+                            mesh: meshes.add(p.mesh),
+                            aabb: p.aabb,
+                            material: handles[p.material].clone(),
+                            voxels: p.voxels,
+                        })
+                        .collect(),
+                })
                 .collect(),
-        });
-        forest.planted += 1;
+            profile: built.profile,
+        };
+        let index = forest.prototypes.len() as u32;
+        forest.prototypes.push(prototype);
+        let copies = forest.copies[&built.index].clone();
+        for &i in &copies {
+            let spot = &forest.spots[i];
+            let tile = forest.tile_of[i];
+            forest.plants[i] = Some(Planted {
+                position: spot.position,
+                height: rounded(built.height * spot.scale),
+                radius: built.radius * spot.scale,
+                prototype: index,
+                tile,
+            });
+            forest.tiles[tile as usize].planted += 1;
+        }
+        forest.planted += copies.len();
         forest.work += built.seconds;
         forest.mesh_bytes += built.mesh_bytes;
         forest.texture_bytes += built.texture_bytes;
@@ -981,9 +1095,10 @@ fn plant(
             let seconds = forest.started.elapsed().as_secs_f32();
             forest.grown_in = Some(seconds);
             info!(
-                "{} plants in {seconds:.1} s ({:.2} s of work each); meshes {:.0} MB, textures {:.0} MB",
+                "{} plants ({} grown) in {seconds:.1} s ({:.2} s of work each); meshes {:.0} MB, textures {:.0} MB",
                 forest.planted,
-                forest.work / forest.planted as f32,
+                forest.copies.len(),
+                forest.work / forest.copies.len() as f32,
                 forest.mesh_bytes as f64 / 1e6,
                 forest.texture_bytes as f64 / 1e6,
             );
@@ -991,68 +1106,544 @@ fn plant(
     }
 }
 
-/// Shows the variants and sets the ranges and tint for the current settings.
+/// Cells the camera crosses before the plants are streamed again.
+const CELL: f32 = 32.0;
+
+/// Distance at which the taiga's haze leaves 5% of a plant's contrast.
+const FOG_VISIBILITY: f32 = 900.0;
+/// How many times [`FOG_VISIBILITY`] plants are drawn to in the taiga: there the haze
+/// leaves about 0.25% of their contrast, less than a step of an 8-bit colour.
+const FOG_REACH: f32 = 2.0;
+/// Where the taiga's far forest starts: a tree of 20 m is about 40 pixels tall on a
+/// 1080 pixel screen there, and the haze has taken 85% of its contrast.
+const FAR: f32 = 600.0;
+
+#[derive(Default)]
+struct StreamState {
+    /// What the plants were last streamed for: the camera's cell, the number of plants
+    /// in, and the settings that pick what is spawned.
+    cell: Option<IVec2>,
+    planted: usize,
+    settings: Option<Settings>,
+}
+
+/// Spawns and despawns plants as the camera moves: each plant gets the levels of the
+/// mode drawn whose visibility ranges reach within two cells of where it is seen from,
+/// and nothing past its last level or the haze. Between re-streams the camera moves
+/// less than that, so the visibility ranges still switch levels exactly.
+fn stream(
+    mut commands: Commands,
+    mut forest: ResMut<Forest>,
+    settings: Res<Settings>,
+    mut materials: ResMut<Assets<PlantMaterial>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut standard: ResMut<Assets<StandardMaterial>>,
+    camera: Single<&GlobalTransform, With<Camera3d>>,
+    mut state: Local<StreamState>,
+) {
+    let eye = camera.translation();
+    let cell = (eye.xz() / CELL).floor().as_ivec2();
+    // Settings that change which levels are spawned, or their ranges, re-stream
+    // everything; the tint is kept up by `apply_settings`.
+    let respawn = state.settings.is_none_or(|old| {
+        old.drawn() != settings.drawn()
+            || old.bias != settings.bias
+            || old.cull != settings.cull
+            || old.fade != settings.fade
+            || old.far != settings.far
+    });
+    if !respawn && state.cell == Some(cell) && state.planted == forest.planted {
+        return;
+    }
+    state.cell = Some(cell);
+    state.planted = forest.planted;
+    state.settings = Some(*settings);
+    let forest = &mut *forest;
+    let (bit, forced) = settings.drawn();
+    let last = forest.screen_heights.len() - 1;
+    let margin = 2.0 * CELL;
+    // Visibility ranges reach 10% past a switch when they crossfade.
+    let fade = if settings.fade { 1.1 } else { 1.0 };
+    let columns = far_tiles(
+        forest,
+        eye,
+        *settings,
+        &mut commands,
+        &mut meshes,
+        &mut standard,
+    );
+    for (i, planted) in forest.plants.iter().enumerate() {
+        let Some(planted) = planted else { continue };
+        let streamed = &mut forest.streamed[i];
+        let distance = planted.position.distance(eye);
+        // The levels whose ranges reach within a margin of here: what the plant may
+        // show until the camera has crossed two more cells.
+        let wanted: u8 = if distance > forest.reach || columns[planted.tile as usize] {
+            0
+        } else if let Some(level) = forced {
+            1 << level
+        } else {
+            let near = distance - margin;
+            let far = distance + margin;
+            (0..=last)
+                .filter(|&level| {
+                    let starts = if level == 0 {
+                        0.0
+                    } else {
+                        settings.switch(&forest.screen_heights, planted.height, level - 1)
+                            * (2.0 - fade)
+                    };
+                    let ends = if level == last && !settings.cull {
+                        f32::INFINITY
+                    } else {
+                        settings.switch(&forest.screen_heights, planted.height, level) * fade
+                    };
+                    starts < far && ends > near
+                })
+                .fold(0, |mask, level| mask | 1 << level)
+        };
+        if wanted == streamed.levels && !respawn {
+            continue;
+        }
+        for entity in streamed.entities.drain(..) {
+            commands.entity(entity).despawn();
+        }
+        streamed.levels = wanted;
+        let prototype = &forest.prototypes[planted.prototype as usize];
+        let spot = &forest.spots[i];
+        let transform = Transform::from_translation(spot.position)
+            .with_rotation(Quat::from_rotation_y(spot.yaw))
+            .with_scale(Vec3::splat(spot.scale));
+        for variant in &prototype.variants {
+            if wanted & 1 << variant.level == 0 || variant.modes & bit == 0 {
+                continue;
+            }
+            for p in &variant.parts {
+                let material = if settings.tint {
+                    tinted(
+                        &mut forest.tinted,
+                        &mut materials,
+                        variant.level,
+                        &p.material,
+                    )
+                } else {
+                    p.material.clone()
+                };
+                let mut entity = commands.spawn((
+                    transform,
+                    Visibility::Inherited,
+                    Mesh3d(p.mesh.clone()),
+                    MeshMaterial3d(material),
+                    p.aabb,
+                    PartOf {
+                        level: variant.level,
+                        material: p.material.clone(),
+                    },
+                ));
+                if let Some(range) =
+                    settings.range(&forest.screen_heights, planted.height, variant.level)
+                {
+                    entity.insert(range);
+                }
+                // As in the viewer: a voxel crown would shadow itself.
+                if p.voxels {
+                    entity.insert(NotShadowReceiver);
+                }
+                streamed.entities.push(entity.id());
+            }
+        }
+    }
+}
+
+/// Spawns the tiles of the far forest seen from `eye` and despawns the others; returns
+/// which tiles are drawn as columns (or are too far to draw), so their plants are not.
+/// A tile is drawn as columns once all its plants are in.
+fn far_tiles(
+    forest: &mut Forest,
+    eye: Vec3,
+    settings: Settings,
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    standard: &mut Assets<StandardMaterial>,
+) -> Vec<bool> {
+    let on = forest.far > 0.0 && settings.far && settings.drawn().1.is_none();
+    let material = forest
+        .far_material
+        .get_or_insert_with(|| {
+            standard.add(StandardMaterial {
+                perceptual_roughness: 1.0,
+                reflectance: 0.1,
+                ..default()
+            })
+        })
+        .clone();
+    let mut columns = vec![false; forest.tiles.len()];
+    for t in 0..forest.tiles.len() {
+        let tile = &forest.tiles[t];
+        let distance = tile.distance(eye);
+        columns[t] = on && distance > forest.far && tile.planted == tile.plants.len();
+        let drawn = columns[t] && distance < forest.reach;
+        let cell = if distance < 2.0 * forest.far {
+            FAR_CELL
+        } else {
+            2.0 * FAR_CELL
+        };
+        let stale = !drawn || tile.mesh.as_ref().is_some_and(|m| m.cell != cell);
+        let tile = &mut forest.tiles[t];
+        if stale {
+            if let Some(entity) = tile.entity.take() {
+                commands.entity(entity).despawn();
+            }
+            // Dropped, not kept: the whole far forest's columns are hundreds of
+            // megabytes, and they take milliseconds to build again.
+            tile.mesh = None;
+        }
+        if !drawn {
+            continue;
+        }
+        if tile.mesh.is_none() {
+            let (mesh, triangles, bytes) = far_mesh(forest, &forest.tiles[t], cell);
+            forest.tiles[t].mesh = Some(FarMesh {
+                handle: meshes.add(mesh),
+                cell,
+                triangles,
+                bytes,
+            });
+        }
+        let tile = &mut forest.tiles[t];
+        if tile.entity.is_none()
+            && let Some(mesh) = &tile.mesh
+        {
+            tile.entity = Some(
+                commands
+                    .spawn((
+                        Mesh3d(mesh.handle.clone()),
+                        MeshMaterial3d(material.clone()),
+                        Transform::IDENTITY,
+                        NotShadowCaster,
+                        FarPart,
+                    ))
+                    .id(),
+            );
+        }
+    }
+    columns
+}
+
+/// A copy of `material` tinted by `level`, made once.
+fn tinted(
+    cache: &mut HashMap<(usize, AssetId<PlantMaterial>), Handle<PlantMaterial>>,
+    materials: &mut Assets<PlantMaterial>,
+    level: usize,
+    material: &Handle<PlantMaterial>,
+) -> Handle<PlantMaterial> {
+    cache
+        .entry((level, material.id()))
+        .or_insert_with(|| {
+            let mut copy = materials.get(material).cloned().unwrap_or_default();
+            let tint = level_color(level);
+            copy.base.base_color = tint;
+            // Enough to read through the bark and leaf colours, below what blooms.
+            copy.base.emissive = tint.to_linear() * 0.6;
+            materials.add(copy)
+        })
+        .clone()
+}
+
+/// Tints the parts by level, or not, as the settings say. Everything else a setting
+/// changes is spawned again by `stream`.
+// ---------------------------------------------------------------------------------------
+// The far forest
+// ---------------------------------------------------------------------------------------
+
+/// Side of a tile of the far forest, metres.
+const TILE: f32 = 64.0;
+/// Bins of a plant's profile, metres.
+const PROFILE_BIN: f32 = 1.0;
+/// Columns of the far forest, metres across; twice as wide from twice the far distance.
+const FAR_CELL: f32 = 2.0;
+/// How far crowns reach out of their tile, metres.
+const SPILL: f32 = 8.0;
+/// A crown seen from far off against the colour of its needles or leaves: the shade
+/// inside it and between the twigs darkens it.
+const CROWN_SHADE: f32 = 0.55;
+/// The side of a column against its top.
+const SIDE_SHADE: f32 = 0.8;
+
+/// A plant as the far forest draws it: the top of its last plain level over bins
+/// [`PROFILE_BIN`] across around its foot, with the colour of what is highest there.
+#[derive(Default)]
+struct Profile {
+    bins: Vec<ProfileBin>,
+}
+
+struct ProfileBin {
+    /// Middle of the bin, from the foot.
+    at: Vec2,
+    top: f32,
+    /// Linear.
+    color: Vec3,
+}
+
+impl Profile {
+    fn of(plant: &verdant::plant::Plant) -> Profile {
+        let mut tops: HashMap<IVec2, (f32, Vec3)> = HashMap::new();
+        for part in &plant.parts {
+            let [r, g, b] = part.material.texture.main_color();
+            let color = Vec3::from_array(Color::srgb(r, g, b).to_linear().to_f32_array_no_alpha());
+            for p in &part.mesh.positions {
+                let bin = (Vec2::new(p[0], p[2]) / PROFILE_BIN).floor().as_ivec2();
+                let top = tops.entry(bin).or_insert((f32::MIN, color));
+                if p[1] > top.0 {
+                    *top = (p[1], color);
+                }
+            }
+        }
+        let mut bins: Vec<(IVec2, (f32, Vec3))> = tops.into_iter().collect();
+        bins.sort_by_key(|(bin, _)| (bin.y, bin.x));
+        Profile {
+            bins: bins
+                .into_iter()
+                .map(|(bin, (top, color))| ProfileBin {
+                    at: (bin.as_vec2() + 0.5) * PROFILE_BIN,
+                    top,
+                    color,
+                })
+                .collect(),
+        }
+    }
+}
+
+/// A square of the forest [`TILE`] metres across.
+#[derive(Default)]
+struct FarTile {
+    key: IVec2,
+    /// The spots in it.
+    plants: Vec<u32>,
+    /// How many of them are in.
+    planted: usize,
+    /// The columns, once built.
+    mesh: Option<FarMesh>,
+    /// Drawn now.
+    entity: Option<Entity>,
+}
+
+impl FarTile {
+    fn key(position: Vec3) -> IVec2 {
+        (position.xz() / TILE).floor().as_ivec2()
+    }
+
+    /// Distance from `eye` to the nearest point of the tile, across the ground.
+    fn distance(&self, eye: Vec3) -> f32 {
+        let lo = self.key.as_vec2() * TILE;
+        let nearest = eye.xz().clamp(lo, lo + TILE);
+        nearest.distance(eye.xz())
+    }
+}
+
+/// The columns of a tile.
+struct FarMesh {
+    handle: Handle<Mesh>,
+    /// Width of a column, metres.
+    cell: f32,
+    triangles: usize,
+    /// Of vertices and indices.
+    bytes: usize,
+}
+
+/// Marks the entity of a tile of the far forest.
+#[derive(Component)]
+struct FarPart;
+
+/// The columns of a tile, `cell` metres across: every plant's profile, turned and
+/// scaled as it stands, splatted onto a grid that keeps the mean top in each cell and
+/// the colour of the highest.
+/// A column stands from the ground to that top; its sides show where a neighbour is
+/// lower.
+fn far_mesh(forest: &Forest, tile: &FarTile, cell: f32) -> (Mesh, usize, usize) {
+    let origin = tile.key.as_vec2() * TILE - SPILL;
+    let n = ((TILE + 2.0 * SPILL) / cell).round() as usize;
+    let mut tops = vec![0.0f32; n * n];
+    let mut colors = vec![Vec3::ZERO; n * n];
+    let mut sums = vec![0.0f32; n * n];
+    let mut counts = vec![0u32; n * n];
+    for &i in &tile.plants {
+        let Some(planted) = &forest.plants[i as usize] else {
+            continue;
+        };
+        let spot = &forest.spots[i as usize];
+        let profile = &forest.prototypes[planted.prototype as usize].profile;
+        let (sin, cos) = spot.yaw.sin_cos();
+        for bin in &profile.bins {
+            // As `Quat::from_rotation_y(yaw)` turns it.
+            let local = bin.at * spot.scale;
+            let x = spot.position.x + cos * local.x + sin * local.y;
+            let z = spot.position.z - sin * local.x + cos * local.y;
+            let c = ((Vec2::new(x, z) - origin) / cell).floor();
+            if c.x < 0.0 || c.y < 0.0 || c.x >= n as f32 || c.y >= n as f32 {
+                continue;
+            }
+            let k = c.y as usize * n + c.x as usize;
+            let top = spot.position.y + bin.top * spot.scale;
+            sums[k] += top;
+            counts[k] += 1;
+            if top > tops[k] {
+                tops[k] = top;
+                colors[k] = bin.color;
+            }
+        }
+    }
+    // The mean top, not the highest: crowns taper and stand apart, and a column as
+    // tall as the highest of them walls off the haze that shows between them.
+    for (top, (&sum, &count)) in tops.iter_mut().zip(sums.iter().zip(&counts)) {
+        if count > 0 {
+            *top = sum / count as f32;
+        }
+    }
+    let mut positions: Vec<[f32; 3]> = Vec::new();
+    let mut normals: Vec<[f32; 3]> = Vec::new();
+    let mut vertex_colors: Vec<[f32; 4]> = Vec::new();
+    let mut quad = |corners: [Vec3; 4], normal: Vec3, color: Vec3| {
+        for c in corners {
+            positions.push(c.to_array());
+            normals.push(normal.to_array());
+            vertex_colors.push([color.x, color.y, color.z, 1.0]);
+        }
+    };
+    let top_at = |x: isize, z: isize| {
+        if x < 0 || z < 0 || x >= n as isize || z >= n as isize {
+            0.0
+        } else {
+            tops[z as usize * n + x as usize]
+        }
+    };
+    for z in 0..n {
+        for x in 0..n {
+            let top = tops[z * n + x];
+            if top <= 0.0 {
+                continue;
+            }
+            let color = colors[z * n + x] * CROWN_SHADE;
+            let (x0, z0) = (origin.x + x as f32 * cell, origin.y + z as f32 * cell);
+            let (x1, z1) = (x0 + cell, z0 + cell);
+            // Counter-clockwise seen from outside.
+            quad(
+                [
+                    Vec3::new(x0, top, z0),
+                    Vec3::new(x0, top, z1),
+                    Vec3::new(x1, top, z1),
+                    Vec3::new(x1, top, z0),
+                ],
+                Vec3::Y,
+                color,
+            );
+            let side = color * SIDE_SHADE;
+            let (xi, zi) = (x as isize, z as isize);
+            for (dx, dz) in [(1isize, 0isize), (-1, 0), (0, 1), (0, -1)] {
+                let low = top_at(xi + dx, zi + dz);
+                if low >= top {
+                    continue;
+                }
+                let normal = Vec3::new(dx as f32, 0.0, dz as f32);
+                let corners = match (dx, dz) {
+                    (1, _) => [(x1, z1), (x1, z0)],
+                    (-1, _) => [(x0, z0), (x0, z1)],
+                    (_, 1) => [(x0, z1), (x1, z1)],
+                    _ => [(x1, z0), (x0, z0)],
+                };
+                let [(ax, az), (bx, bz)] = corners;
+                quad(
+                    [
+                        Vec3::new(ax, low, az),
+                        Vec3::new(bx, low, bz),
+                        Vec3::new(bx, top, bz),
+                        Vec3::new(ax, top, az),
+                    ],
+                    normal,
+                    side,
+                );
+            }
+        }
+    }
+    let quads = positions.len() / 4;
+    let bytes = positions.len() * (12 + 12 + 16) + quads * 6 * 4;
+    let indices: Vec<u32> = (0..quads as u32)
+        .flat_map(|q| {
+            let v = q * 4;
+            [v, v + 1, v + 2, v, v + 2, v + 3]
+        })
+        .collect();
+    let mut mesh = Mesh::new(
+        bevy::mesh::PrimitiveTopology::TriangleList,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, vertex_colors);
+    mesh.insert_indices(bevy::mesh::Indices::U32(indices));
+    (mesh, quads * 2, bytes)
+}
+
+/// The tiles of `spots`, and the tile of each spot.
+fn tiles(spots: &[Spot]) -> (Vec<FarTile>, Vec<u32>) {
+    let mut index: HashMap<IVec2, u32> = HashMap::new();
+    let mut tiles: Vec<FarTile> = Vec::new();
+    let tile_of = spots
+        .iter()
+        .enumerate()
+        .map(|(i, spot)| {
+            let key = FarTile::key(spot.position);
+            let t = *index.entry(key).or_insert_with(|| {
+                tiles.push(FarTile { key, ..default() });
+                tiles.len() as u32 - 1
+            });
+            tiles[t as usize].plants.push(i as u32);
+            t
+        })
+        .collect();
+    (tiles, tile_of)
+}
+
 fn apply_settings(
     settings: Res<Settings>,
     mut last: Local<Option<Settings>>,
     mut forest: ResMut<Forest>,
     mut commands: Commands,
-    mut variants: Query<(&VariantOf, &mut Visibility)>,
     parts: Query<(Entity, &PartOf, &MeshMaterial3d<PlantMaterial>)>,
     mut materials: ResMut<Assets<PlantMaterial>>,
+    mut standard: ResMut<Assets<StandardMaterial>>,
 ) {
-    if *last == Some(*settings) {
-        return;
-    }
     let before = last.replace(*settings);
-    let (bit, forced) = settings.drawn();
-    for (variant, mut visibility) in &mut variants {
-        let shown = variant.modes & bit != 0 && forced.is_none_or(|l| l == variant.level);
-        visibility.set_if_neq(if shown {
-            Visibility::Inherited
-        } else {
-            Visibility::Hidden
-        });
-    }
-    let ranges_changed = before.is_none_or(|b| {
-        b.drawn().1 != forced
-            || b.bias != settings.bias
-            || b.fade != settings.fade
-            || b.cull != settings.cull
-    });
-    let tint_changed = before.is_none_or(|b| b.tint != settings.tint);
-    if !ranges_changed && !tint_changed {
+    if before.is_none_or(|b| b.tint == settings.tint) {
         return;
     }
-    let screen_heights = forest.screen_heights.clone();
+    // The columns as the level after the last.
+    if let Some(mut far) = forest
+        .far_material
+        .as_ref()
+        .and_then(|m| standard.get_mut(m))
+    {
+        let tint = level_color(forest.screen_heights.len());
+        far.base_color = if settings.tint { tint } else { Color::WHITE };
+        far.emissive = if settings.tint {
+            tint.to_linear() * 0.6
+        } else {
+            LinearRgba::BLACK
+        };
+    }
     for (entity, part, current) in &parts {
-        if ranges_changed {
-            let height = forest.plants[part.plant].as_ref().map_or(1.0, |p| p.height);
-            match settings.range(&screen_heights, height, part.level) {
-                Some(range) => commands.entity(entity).insert(range),
-                None => commands.entity(entity).remove::<VisibilityRange>(),
-            };
-        }
-        if tint_changed {
-            let wanted = if settings.tint {
-                forest
-                    .tinted
-                    .entry((part.level, part.material.id()))
-                    .or_insert_with(|| {
-                        let mut copy = materials.get(&part.material).cloned().unwrap_or_default();
-                        let tint = level_color(part.level);
-                        copy.base.base_color = tint;
-                        // Enough to read through the bark and leaf colours, below what blooms.
-                        copy.base.emissive = tint.to_linear() * 0.6;
-                        materials.add(copy)
-                    })
-                    .clone()
-            } else {
-                part.material.clone()
-            };
-            if current.0 != wanted {
-                commands.entity(entity).insert(MeshMaterial3d(wanted));
-            }
+        let wanted = if settings.tint {
+            tinted(
+                &mut forest.tinted,
+                &mut materials,
+                part.level,
+                &part.material,
+            )
+        } else {
+            part.material.clone()
+        };
+        if current.0 != wanted {
+            commands.entity(entity).insert(MeshMaterial3d(wanted));
         }
     }
 }
@@ -1116,7 +1707,7 @@ fn setup(
             directional_light_color: Color::linear_rgba(1.0, 0.78, 0.5, 0.5),
             directional_light_exponent: 10.0,
             falloff: FogFalloff::from_visibility_colors(
-                900.0,
+                FOG_VISIBILITY,
                 Color::linear_rgb(0.32, 0.44, 0.58),
                 Color::linear_rgb(0.62, 0.68, 0.75),
             ),
@@ -1472,6 +2063,9 @@ fn keys(keys: Res<ButtonInput<KeyCode>>, mut settings: ResMut<Settings>, config:
     if keys.just_pressed(KeyCode::KeyK) {
         next.cull = !next.cull;
     }
+    if keys.just_pressed(KeyCode::KeyF) {
+        next.far = !next.far;
+    }
     if keys.just_pressed(KeyCode::BracketLeft) {
         next.bias = (next.bias / 1.25).max(0.05);
     }
@@ -1492,6 +2086,11 @@ struct Stats {
     frames: std::collections::VecDeque<f32>,
     /// Plants in view at each level, and culled ones.
     per_level: Vec<usize>,
+    /// Their triangles.
+    level_triangles: Vec<usize>,
+    /// Plants in view drawn by the far forest's columns, and the columns' triangles.
+    far: usize,
+    far_triangles: usize,
     culled: usize,
     in_view: usize,
     triangles: usize,
@@ -1533,7 +2132,20 @@ fn tally(
         settings.mode
     };
     let mut per_level = vec![0; forest.screen_heights.len()];
-    let (mut culled, mut in_view, mut triangles, mut full) = (0, 0, 0, 0);
+    let mut level_triangles = vec![0; forest.screen_heights.len()];
+    let (mut culled, mut in_view, mut triangles, mut full, mut far) = (0, 0, 0, 0, 0);
+    for tile in &forest.tiles {
+        if let (Some(_), Some(mesh)) = (tile.entity, &tile.mesh) {
+            let center = (tile.key.as_vec2() + 0.5) * TILE;
+            let sphere = Sphere {
+                center: Vec3::new(center.x, 15.0, center.y).into(),
+                radius: (TILE * 0.5 + SPILL) * std::f32::consts::SQRT_2 + 15.0,
+            };
+            if frustum.intersects_sphere(&sphere, false) {
+                triangles += mesh.triangles;
+            }
+        }
+    }
     for plant in forest.plants.iter().flatten() {
         let center = plant.position + Vec3::Y * plant.height * 0.5;
         let sphere = Sphere {
@@ -1544,23 +2156,33 @@ fn tally(
             continue;
         }
         in_view += 1;
-        full += plant.triangles(0, Mode::Plain);
-        match settings.level_at(
-            &forest.screen_heights,
-            plant.height,
-            plant.position.distance(eye),
-        ) {
+        let prototype = &forest.prototypes[plant.prototype as usize];
+        full += prototype.triangles(0, Mode::Plain);
+        let distance = plant.position.distance(eye);
+        if forest.tiles[plant.tile as usize].entity.is_some() {
+            far += 1;
+            continue;
+        }
+        let level = if distance > forest.reach {
+            None
+        } else {
+            settings.level_at(&forest.screen_heights, plant.height, distance)
+        };
+        match level {
             Some(level) => {
                 per_level[level] += 1;
-                triangles += plant.triangles(level, mode);
+                level_triangles[level] += prototype.triangles(level, mode);
             }
             None => culled += 1,
         }
     }
+    stats.far_triangles = triangles;
+    stats.triangles = triangles + level_triangles.iter().sum::<usize>();
     stats.per_level = per_level;
+    stats.level_triangles = level_triangles;
+    stats.far = far;
     stats.culled = culled;
     stats.in_view = in_view;
-    stats.triangles = triangles;
     stats.full_triangles = full;
 }
 
@@ -1587,8 +2209,9 @@ fn ui(
             let n = forest.plants.len();
             match forest.grown_in {
                 Some(s) => ui.label(format!(
-                    "{n} plants grown in {s:.1} s ({:.2} s of work each)",
-                    forest.work / n as f32
+                    "{n} plants ({} grown) in {s:.1} s ({:.2} s of work each)",
+                    forest.copies.len(),
+                    forest.work / forest.copies.len() as f32
                 )),
                 None => ui.label(format!(
                     "growing {} / {n} … {:.0} s",
@@ -1618,7 +2241,12 @@ fn ui(
                 .enumerate()
                 .map(|(l, c)| format!("L{l} {c}"))
                 .collect();
-            ui.label(format!("{}   culled {}", levels.join("   "), stats.culled));
+            ui.label(format!(
+                "{}   columns {}   culled {}",
+                levels.join("   "),
+                stats.far,
+                stats.culled
+            ));
             ui.label(format!(
                 "{} mesh entities, {} plant materials, meshes {:.0} MB, textures {:.0} MB",
                 meshes.iter().count(),
@@ -1648,6 +2276,9 @@ fn ui(
                 ui.checkbox(&mut next.fade, "crossfade");
                 ui.checkbox(&mut next.cull, "cull far");
                 ui.checkbox(&mut next.tint, "tint by level");
+                if forest.far > 0.0 {
+                    ui.checkbox(&mut next.far, format!("columns past {:.0} m", forest.far));
+                }
             });
             if let Some(mut wind) = wind {
                 let mut strength = wind.strength;
@@ -1659,7 +2290,8 @@ fn ui(
             ui.separator();
             ui.small(
                 "right drag look · WASD QE move · Shift fast · wheel speed\n\
-                 Tab mode · 1-6 level · 0 auto · T tint · Space full · K cull · [ ] bias",
+                 Tab mode · 1-6 level · 0 auto · T tint · Space full · K cull · F far\n\
+                 [ ] bias",
             );
         });
     next.hold_full = settings.hold_full;
@@ -1682,9 +2314,12 @@ struct Script {
     waiting: bool,
     samples: Vec<f32>,
     triangles: Vec<usize>,
+    /// Plants and triangles at each level, then in the columns, summed over the flight.
+    levels: Vec<[usize; 2]>,
     rows: Vec<String>,
     flight: Option<(Vec3, Vec3)>,
     seconds: f32,
+    modes: Vec<Mode>,
     flown: f32,
 }
 
@@ -1722,6 +2357,7 @@ fn run_script(
     time: Res<Time<Real>>,
     target: Option<Res<Target>>,
     stats: Res<Stats>,
+    parts: Query<(), Or<(With<PartOf>, With<FarPart>)>>,
     mut camera: Single<&mut Transform, With<FlyCamera>>,
 ) {
     if matches!(script.task, Task::None) || forest.grown_in.is_none() || script.waiting {
@@ -1764,11 +2400,11 @@ fn run_script(
             }
         }
         Task::Profile => {
-            if script.step == Mode::ALL.len() {
+            if script.step == script.modes.len() {
                 println!("{}", script.rows.join("\n"));
                 std::process::exit(0);
             }
-            let mode = Mode::ALL[script.step];
+            let mode = script.modes[script.step];
             settings.set_if_neq(Settings { mode, ..*settings });
             let (start, end) = script.flight.unwrap();
             let warm = 30;
@@ -1781,6 +2417,7 @@ fn run_script(
                 );
                 script.samples.clear();
                 script.triangles.clear();
+                script.levels.clear();
                 return;
             }
             script.flown += time.delta_secs();
@@ -1790,6 +2427,17 @@ fn run_script(
             camera.look_at(at + (end - start).with_y(0.0) + Vec3::NEG_Y * 20.0, Vec3::Y);
             script.samples.push(time.delta_secs());
             script.triangles.push(stats.triangles);
+            let now = stats
+                .per_level
+                .iter()
+                .zip(&stats.level_triangles)
+                .map(|(&p, &t)| [p, t])
+                .chain([[stats.far, stats.far_triangles]]);
+            script.levels.resize(stats.per_level.len() + 1, [0, 0]);
+            for (sum, [p, t]) in script.levels.iter_mut().zip(now) {
+                sum[0] += p;
+                sum[1] += t;
+            }
             if t >= 1.0 {
                 let mut s = script.samples.clone();
                 s.sort_by(f32::total_cmp);
@@ -1799,22 +2447,63 @@ fn run_script(
                     / script.triangles.len().max(1) as f64;
                 if script.rows.is_empty() {
                     script.rows.push(format!(
-                        "{:8} {:>7} {:>8} {:>8} {:>8} {:>8} {:>12}",
-                        "mode", "frames", "fps", "p50 ms", "p95 ms", "p99 ms", "M tris/view"
+                        "{:8} {:>7} {:>8} {:>8} {:>8} {:>8} {:>12} {:>8} {:>8}",
+                        "mode",
+                        "frames",
+                        "fps",
+                        "p50 ms",
+                        "p95 ms",
+                        "p99 ms",
+                        "M tris/view",
+                        "k meshes",
+                        "far MB"
                     ));
                 }
                 let row = format!(
-                    "{:8} {:>7} {:>8.1} {:>8.2} {:>8.2} {:>8.2} {:>12.2}",
+                    "{:8} {:>7} {:>8.1} {:>8.2} {:>8.2} {:>8.2} {:>12.2} {:>8.1} {:>8.0}",
                     mode.label(),
                     s.len(),
                     1.0 / mean,
                     p(0.5),
                     p(0.95),
                     p(0.99),
-                    tris / 1e6
+                    tris / 1e6,
+                    // Mesh entities in the world at the end of the flight.
+                    parts.iter().count() as f64 / 1e3,
+                    // The far forest's columns at the end of the flight.
+                    forest
+                        .tiles
+                        .iter()
+                        .filter_map(|t| t.mesh.as_ref())
+                        .map(|m| m.bytes)
+                        .sum::<usize>() as f64
+                        / 1e6
                 );
                 info!("{row}");
                 script.rows.push(row);
+                // Where the triangles go, on average over the flight.
+                let frames = s.len().max(1) as f64;
+                let last = script.levels.len().saturating_sub(1);
+                let levels: Vec<String> = script
+                    .levels
+                    .iter()
+                    .enumerate()
+                    .map(|(l, [p, t])| {
+                        let name = if l == last {
+                            "columns".to_string()
+                        } else {
+                            format!("L{l}")
+                        };
+                        format!(
+                            "{name} {:.0}k/{:.1}M",
+                            *p as f64 / frames / 1e3,
+                            *t as f64 / frames / 1e6
+                        )
+                    })
+                    .collect();
+                script
+                    .rows
+                    .push(format!("{:8} plants/tris: {}", "", levels.join("  ")));
                 script.step += 1;
                 script.step_from = None;
             }
@@ -2041,6 +2730,11 @@ fn main() -> ExitCode {
         Task::None
     };
     let count = spots.len();
+    let (far_tiles, tile_of) = tiles(&spots);
+    let mut copies: std::collections::BTreeMap<usize, Vec<usize>> = Default::default();
+    for (i, spot) in spots.iter().enumerate() {
+        copies.entry(spot.source).or_default().push(i);
+    }
     app.insert_resource(ClearColor(match args.scene {
         Scene::Clearing => Color::srgb(0.6, 0.74, 0.9),
         Scene::Taiga => Color::linear_rgb(0.62, 0.68, 0.75),
@@ -2057,7 +2751,10 @@ fn main() -> ExitCode {
         frames: args.frames,
     })
     .insert_resource(Forest {
-        spots,
+        spots: Arc::new(spots),
+        copies,
+        prototypes: Vec::new(),
+        streamed: (0..count).map(|_| Streamed::default()).collect(),
         plants: (0..count).map(|_| None).collect(),
         planted: 0,
         started: Instant::now(),
@@ -2068,6 +2765,17 @@ fn main() -> ExitCode {
         last_frame: 0,
         screen_heights,
         tinted: HashMap::new(),
+        reach: match args.scene {
+            Scene::Clearing => f32::INFINITY,
+            Scene::Taiga => FOG_VISIBILITY * FOG_REACH,
+        },
+        far: args.far.unwrap_or(match args.scene {
+            Scene::Clearing => 0.0,
+            Scene::Taiga => FAR,
+        }),
+        tiles: far_tiles,
+        tile_of,
+        far_material: None,
     })
     .insert_resource(Settings {
         mode: args.mode,
@@ -2076,22 +2784,29 @@ fn main() -> ExitCode {
         fade: args.fade,
         cull: args.cull,
         tint: false,
+        far: true,
         hold_full: false,
     })
     .insert_resource(StartView { at, look_at })
     .insert_resource(Shadows(args.shadows))
     .insert_resource(Script {
         task,
+        // Into the forest from its edge, at most 600 m: a big forest is flown at the
+        // same speed as a small one, not across in the same time.
         flight: Some((
             Vec3::new(0.0, 14.0, extent + 30.0),
-            Vec3::new(0.0, 14.0, -extent * 0.5),
+            Vec3::new(0.0, 14.0, (-extent * 0.5).max(extent + 30.0 - 600.0)),
         )),
         seconds: args.seconds,
+        modes: args.modes.clone(),
         ..default()
     })
     .init_resource::<Stats>()
     .add_systems(Startup, (setup, start_growing))
-    .add_systems(Update, (plant, apply_settings, tally, run_script).chain())
+    .add_systems(
+        Update,
+        (plant, apply_settings, stream, tally, run_script).chain(),
+    )
     .run();
     ExitCode::SUCCESS
 }

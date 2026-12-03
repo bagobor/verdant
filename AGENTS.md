@@ -26,6 +26,7 @@ Run everything from the repository root; shaders load from `assets/`.
 | Levels against full detail | `cargo run --release --example forest -- --compare /some/folder` |
 | Frame times per way of drawing | `cargo run --release --example forest -- --profile --headless` |
 | Dense conifer forest with haze and sky | `cargo run --release --example forest -- --scene taiga` |
+| 500 000 trees, timed | `cargo run --release --example forest -- --scene taiga --count 500000 --profile --headless --modes plain,cards,voxels` |
 | Format | `cargo fmt` |
 
 - Running `target/release/verdant` directly shows no plants unless
@@ -347,8 +348,8 @@ simplifier, and on wood-heavy plants it is modest (about 5% over levels 1 to 3).
 `Lod.cards` (0 = none) says how many orders up from the twigs a level draws as cards;
 `Lod::levels_with(n, true)` gives the last level 2 and the one before it 1 for three
 levels or more; with two it gives `[0, 1]` (level 0 is always the full plant).
-`cluster_level` turns that into the branch order, never the trunk. Only woody plants
-(trees, bushes) read it.
+`cluster_level` turns that into the branch order, never the trunk. Trees, bushes and
+conifers read it (`PlantKind::has_cards`).
 
 - `cards::plan` grows the full plant again with a `Recording` on the builder, which
   notes the index range of every part between `begin_cluster` and `end_cluster` in
@@ -395,6 +396,20 @@ levels or more; with two it gives `[0, 1]` (level 0 is always the full plant).
   cover under 2% of their tiles. `cards_are_the_same_plant_with_less` and
   `glb_holds_the_cards_of_each_level` hold the rules; presets without `--cards` are
   unchanged (the stored hashes pass untouched).
+
+- **Conifers.** A conifer has one order of branches, so its cluster is every branch
+  off the trunk at either depth (`clustered` in `conifer.rs`: `cluster_level(2) ==
+  Some(1)`), spruce branches and pine limbs alike. A card level thins out branches as
+  the plain level does (`keeps_twig`), and keeps of a carded branch's wood only a
+  3-sided stick from its foot through the joints its cards hang on (`coarse`,
+  `Builder::cluster_anchors`); the cards show the rest. What failed: muting all the
+  wood left one or two cards per plant touching nothing (`nothing_floats` in
+  `cards_are_the_same_plant_with_less`); the full wood under every branch made the
+  small spruce's last level 3862 triangles against 1716 without cards; a straight stick
+  from foot to tip still missed a card on Spruce seed 1. A voxel level keeps every
+  branch (`voxelled`: voxels are made from all clusters of the full plant, and a
+  thinned branch's voxels would float) and draws no wood under them; a stick there
+  stuck out of the cubes as bare spikes.
 
 ### Voxels
 
@@ -672,17 +687,72 @@ and the two ways of drawing wood other than as one tube, flesh and strands.
   most under 0.2 (measured 0.105 and 0.153, date palm dead fronds).
 - WGSL cannot divide a matrix by a scalar; multiply by the reciprocal. Shader errors
   only show at run time: render once after any shader change.
+- The wind's clock is `globals.time`, passed into `wind_offset` and `glow_now`. The
+  forward pass has it as `bevy_pbr::render::mesh_view_bindings::globals` (binding 11);
+  the prepass and shadow passes bind it at group 0 binding 1, which
+  `plant_prepass.wesl` declares itself. `update_wind` must never write materials every
+  frame: Bevy prepares a changed material again, and thousands of them cost more than
+  drawing the plants (the forest ran at 3.6 fps instead of 6.4).
+
+## The forest example
+
+`examples/forest.rs` is one file, built to time levels of detail at scale. What it does
+that isn't obvious:
+
+- **Archetypes.** Up to 2000 plants each grow from their own seed; past that it grows
+  128 (`--archetypes N`), shared out among the classes (`share`), and every other spot
+  places a copy, turned and scaled, sharing meshes and materials. Growing 500 000 trees
+  takes about 9 s.
+- **Streaming.** `stream` re-spawns plants each time the camera crosses a `CELL`
+  (32 m): each plant gets only the levels whose visibility ranges reach within two
+  cells (one, or two while crossfading), and nothing past its last level or the haze
+  (`Forest.reach`: the taiga draws to `FOG_VISIBILITY * FOG_REACH`, 1800 m, where the
+  haze leaves under one 8-bit step of contrast). Bevy keeps at most 65 535 distinct
+  `VisibilityRange`s, so ranges are shared per prototype and level, never per plant.
+- **The far forest** (`--far M`, taiga 600 m by default, F toggles it). The ground is
+  cut into `TILE` (64 m) squares. A tile wholly past `far` whose plants are all
+  planted is drawn as one mesh of columns and its plants get no levels at all. A
+  column is `FAR_CELL` (2 m) across, 4 m past twice `far`; each prototype keeps a
+  `Profile` (1 m bins of the highest point and its colour), and `far_mesh` splats
+  every plant's turned and scaled profile into a grid with `SPILL` (8 m) around the
+  tile. A column's top is the mean of the tops that land in it, its colour that of the
+  highest, times `CROWN_SHADE`; sides only where a neighbour is lower. Lit
+  `StandardMaterial` with vertex colours, no shadows. With the highest top the band of
+  columns near the horizon came out 14–20 levels darker than the voxel forest it
+  replaces: a solid wall hides the bright haze that shows between crowns. Brightening
+  the colour (`CROWN_SHADE` 1.0 or 1.4) changed it by under half a level; the mean top
+  brings it within 4. Compare with `--at 0,45,700 --look-at 0,15,-500 --count 500000
+  --screenshot` against `--far 0`.
+- **Profiling.** `--profile` flies from the forest's edge into it for at most 600 m
+  (`--seconds`, `--modes`). Each row adds `far MB` (the columns' vertex and index
+  bytes) and a line of plants and triangles in view per level and for the columns,
+  averaged over the flight; the `tally` system counts them (about 5% of a frame).
+  Metal gives wgpu no timestamps, so there is no GPU time.
+- **Where the time goes** (taiga, 500 000 trees, voxels, M5 Air): GPU-bound, the
+  render thread waits on Metal's command buffer. The near conifers (levels 0 and 1,
+  alpha-tested needles) are most of it, in fill and triangles: 12.5M of 26.6M
+  triangles come from about 1000 plants. `--bias 0.25` runs at about 20 fps, 320×180
+  at about 38; `--archetypes 16` changes nothing.
+- **Memory traps.** About 3.5 GB of graphics memory is fixed once the forest has more
+  than about 800 plants and doesn't grow to 20 000 (count 10: 0.5 GB, 400: 0.44 GB):
+  `vmmap` shows about 1140 regions of 1 MB plus 768 KB and 26 000 of 32 KB
+  (IOAccelerator), the same at 400 and 2000 plants, resident from about 800. Cause not
+  found; it is Bevy's or wgpu's, not the plants'. What grows with the count is CPU
+  memory (about 2.7 GB of malloc at 500 000, entities in Bevy's main and render
+  worlds) and the columns (about 590 MB). A forest of under 2000 plants shares
+  nothing, so 1000 taiga trees are slower than 20 000.
 
 ## Known gaps
 
-- **Wind costs more than the plants.** `update_wind` in `src/wind.rs` writes every
-  `PlantMaterial` each frame, so 1000 plants in the `forest` example run at about 4
-  frames per second in every way of drawing. Shadows are next (about 13 with
-  `--still`); with `--still --no-shadows` the levels show (full 34, cards 65). A
-  shared wind uniform would remove the per-material writes.
-- **Only woody plants get cards and voxels.** Conifers, ferns, grass, flowers and palms
-  return the plain level (`grow()`, `if !(woody && lod.cards > 0)`), so the `forest`
-  example's taiga scene draws the same levels in every mode.
+- **Near conifers cost the most.** The taiga at 500 000 trees runs at 11–14 fps on the
+  M5 Air at 1920×1080 with shadows off (the default), the clearing at 31–34; peak
+  memory 10 GB and 7.2 GB, a fixed 3.5 GB of it (see the forest example). Shadows
+  double the frame time and are off by default. `NANITE_PLAN.md` is the plan (opaque
+  needles, shared parts, bone wind).
+- **Ferns, grass, flowers and palms get no cards or voxels.** They return the plain
+  level (`grow()`, `PlantKind::has_cards`).
+- **A conifer's card level reads sparser than its plain level**: the cards show
+  full-detail branches with thin needles, the plain level wider sprigs.
 - **Limbs stretch a little in wind.** The limb matrix makes the stretch second order:
   at strength 2.5, 95% of a part's edges stay within about 7% of their length (11%
   for old palm fronds), 15% at most. A true rotation per stretch would remove

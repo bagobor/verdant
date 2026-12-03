@@ -2778,7 +2778,7 @@ fn cards_are_the_same_plant_with_less() {
     let mut failures = Vec::new();
     let count = lod_count().clamp(2, 6);
     for (name, full) in all_plants(1.0) {
-        let woody = matches!(full.spec.kind(), PlantKind::Tree | PlantKind::Bush);
+        let woody = full.spec.kind().has_cards();
         let plain = Lod::levels(count);
         for (index, lod) in Lod::levels_with(count, true).iter().enumerate() {
             if lod.cards == 0 {
@@ -2788,7 +2788,7 @@ fn cards_are_the_same_plant_with_less() {
             let with = full.at_lod(lod);
             let carded = with.parts.iter().find(|p| p.name == "cards");
             if !woody {
-                // Only trees and bushes have cards; the rest is as it was.
+                // Only trees, bushes and conifers have cards; the rest is as it was.
                 if !same(&with, &without) {
                     failures.push(format!("{name}, level {index}: changed without cards"));
                 }
@@ -2888,7 +2888,7 @@ fn voxels_are_the_same_plant_with_less() {
     let mut failures = Vec::new();
     let count = lod_count().clamp(2, 6);
     for (name, full) in all_plants(1.0) {
-        let woody = matches!(full.spec.kind(), PlantKind::Tree | PlantKind::Bush);
+        let woody = full.spec.kind().has_cards();
         let plain = Lod::levels(count);
         let lod = Lod::levels_for(count, false, true)[count - 1];
         let without = full.at_lod(&plain[count - 1]);

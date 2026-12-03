@@ -50,10 +50,10 @@ OPTIONS
   --params <file>        build the plant of a parameter file (.json) instead of a
                          preset; --kind, --preset, --seed and --detail are ignored
   --lods <n>             levels of detail, 1 to 6 (4); 1 is the full plant only
-  --cards                draw the small branches of trees and bushes in the last two
-                         levels as cards with a picture of them
-  --voxels               draw the small branches of trees and bushes in the last level
-                         as solid voxels (instead of cards there)
+  --cards                draw the small branches of trees, bushes and conifers in the
+                         last two levels as cards with a picture of them
+  --voxels               draw the small branches of trees, bushes and conifers in the
+                         last level as solid voxels (instead of cards there)
   --texture-size <n>     texture width and height in pixels (512)
 
   wood of trees, bushes, conifers and palms (the preset's values by default)

@@ -8,7 +8,12 @@ import bevy_pbr::{
         view_transformations::position_world_to_clip,
     },
 };
+import bevy_render::globals::Globals;
 import super::wind::{wind_offset, limb_to_world};
+
+// The prepass and shadow passes bind Bevy's clock here, not where the forward pass has
+// it (`mesh_view_bindings::globals`).
+@group(0) @binding(1) var<uniform> globals: Globals;
 
 @vertex
 fn vertex(
@@ -35,6 +40,7 @@ fn vertex(
         world_normal,
         vertex.color,
         limb_to_world(world_from_local, limb_diagonal, limb_across),
+        globals.time,
     );
     out.world_position = vec4(out.world_position.xyz + offset, out.world_position.w);
 }

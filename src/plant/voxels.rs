@@ -1,5 +1,5 @@
-//! Voxels: at the farthest level of detail, the small branches of a tree or bush with
-//! everything they carry are drawn as solid little cubes on a grid, each the colour of
+//! Voxels: at the farthest level of detail, the small branches of a tree, bush or conifer
+//! with everything they carry are drawn as solid little cubes on a grid, each the colour of
 //! what it holds, instead of as cards with see-through pictures.
 //!
 //! This is the far end of virtual geometry for foliage (Nanite's voxels): a leaf that is

@@ -22,14 +22,16 @@ pub type PlantMaterial = ExtendedMaterial<StandardMaterial, WindExtension>;
 
 #[derive(Clone, Copy, Debug, Default, ShaderType, Reflect)]
 pub struct WindUniform {
-    /// xy: direction on the ground plane (x, z); z: strength; w: time in seconds.
+    /// xy: direction on the ground plane (x, z); z: strength; w: seconds added to the
+    /// clock, the whole moment while the wind is held.
     pub dir_strength: Vec4,
     /// x: bend; y: sway; z: flutter; w: plant height in metres.
     pub params: Vec4,
     /// x: gust amount; y: gust size; z: gust speed; w: how fast the plant sways.
     pub gust: Vec4,
     /// x: 1 for a plant whose branches swing about the limbs they grow from; y: 1 for
-    /// branch cards, which fade out as they turn edge-on to the eye.
+    /// branch cards, which fade out as they turn edge-on to the eye; z: 1 while the
+    /// wind runs with the clock (`globals.time` in the shaders), 0 while it is held.
     pub shape: Vec4,
     /// x: how much brighter or dimmer than set every glow is shown, see [`GlowView`].
     pub glow: Vec4,
@@ -189,24 +191,46 @@ impl Plugin for WindPlugin {
     }
 }
 
+/// Writes the wind into the materials whose wind isn't the current one: new materials,
+/// and every material after the wind or the glow gain changes. The shaders read the
+/// clock themselves, so a running wind changes no material from frame to frame; a
+/// thousand plants rewritten every frame cost more than drawing them.
 fn update_wind(
-    time: Res<Time>,
     wind: Res<Wind>,
     glow: Res<GlowView>,
     mut materials: ResMut<Assets<PlantMaterial>>,
+    mut stale: Local<Vec<AssetId<PlantMaterial>>>,
 ) {
     let dir_strength = Vec4::new(
         wind.direction.cos(),
         wind.direction.sin(),
         wind.strength.max(0.0),
-        wind.moment.unwrap_or_else(|| time.elapsed_secs()),
+        wind.moment.unwrap_or(0.0),
     );
+    let running = if wind.moment.is_some() { 0.0 } else { 1.0 };
     let gust = Vec3::new(wind.gust, wind.gust_scale, wind.gust_speed);
-    for (_, material) in materials.iter_mut() {
-        material.extension.wind.dir_strength = dir_strength;
-        // The fourth value is the plant's own and stays.
-        let rate = material.extension.wind.gust.w;
-        material.extension.wind.gust = gust.extend(rate);
-        material.extension.wind.glow.x = glow.gain.max(0.0);
+    let gain = glow.gain.max(0.0);
+    // The fourth gust value and the other shape values are the plant's own and stay.
+    let current = |w: &WindUniform| {
+        w.dir_strength == dir_strength
+            && w.gust.truncate() == gust
+            && w.shape.z == running
+            && w.glow.x == gain
+    };
+    stale.clear();
+    stale.extend(
+        materials
+            .iter()
+            .filter(|(_, m)| !current(&m.extension.wind))
+            .map(|(id, _)| id),
+    );
+    for id in stale.drain(..) {
+        if let Some(mut material) = materials.get_mut(id) {
+            let w = &mut material.extension.wind;
+            w.dir_strength = dir_strength;
+            w.gust = gust.extend(w.gust.w);
+            w.shape.z = running;
+            w.glow.x = gain;
+        }
     }
 }

@@ -254,6 +254,24 @@ impl Builder {
         true
     }
 
+    /// Whether voxels stand in for the clusters at this level. They are made from the
+    /// full plant, every cluster of it, so a plant thins out none of its clusters then.
+    pub(crate) fn voxel_level(&self) -> bool {
+        self.voxels
+    }
+
+    /// Where the cards of the cluster begun last are fixed to its branch: joints of
+    /// its path. Empty when cards don't draw it.
+    pub(crate) fn cluster_anchors(&self) -> Vec<Vec3> {
+        let (Some(plan), Some(index)) = (&self.cards, self.clusters.checked_sub(1)) else {
+            return Vec::new();
+        };
+        plan.clusters
+            .get(index as usize)
+            .map(|cards| cards.iter().map(|card| card.vertices[4].0).collect())
+            .unwrap_or_default()
+    }
+
     /// Called after everything that grows from a cluster's branch.
     pub(crate) fn end_cluster(&mut self) {
         let Some(recording) = &mut self.recording else {

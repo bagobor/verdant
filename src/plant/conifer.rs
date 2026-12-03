@@ -109,6 +109,7 @@ pub(crate) fn build(
     };
 
     let droop = p.droop.to_radians();
+    let crown = crown_centre(p);
     let mut spin = rng.f32() * TAU;
     for w in 0..whorls {
         let tn = w as f32 / whorls as f32;
@@ -119,8 +120,9 @@ pub(crate) fn build(
         spin += 0.7 + rng.f32();
         for b in 0..per_whorl {
             let mut r = rng.fork();
-            // A lower level of detail leaves out some branches with all they carry.
-            let muted = !out.keeps_twig(false);
+            // A lower level of detail leaves out some branches with all they carry,
+            // unless voxels draw them.
+            let muted = !out.keeps_twig(false) && !voxelled(out);
             out.mute(muted);
             let a = spin + (b as f32 + r.signed() * 0.25) / per_whorl as f32 * TAU;
             let outward = Vec3::new(a.cos(), 0.0, a.sin());
@@ -212,13 +214,22 @@ pub(crate) fn build(
                 }
                 pos += dir * step;
             }
-            out.part("bark", bark).tube(
-                &path,
-                detailed(4.0, detail, 3),
-                Vec2::new(1.0, bark_v),
-                phase,
-                r.f32(),
-            );
+            // Each branch is a cluster, its wood and all it carries: a far level
+            // draws it as voxels, or as cards on a stick of its wood that holds them
+            // to the trunk. What they stand for is grown muted, so that the rest stays
+            // as it was.
+            let cluster = clustered(out);
+            let carded = cluster && out.begin_cluster(&path, phase, crown);
+            let (wood, sides) = if carded {
+                (coarse(&path, &out.cluster_anchors()), 3)
+            } else {
+                (path.clone(), detailed(4.0, detail, 3))
+            };
+            out.part("bark", bark)
+                .tube(&wood, sides, Vec2::new(1.0, bark_v), phase, r.f32());
+            if carded {
+                out.mute(true);
+            }
 
             // Sprigs: pairs to either side of the branch, and one at the tip. A dead
             // branch keeps its wood and loses its needles and cones.
@@ -291,8 +302,11 @@ pub(crate) fn build(
                         );
                 }
             }
-            if dead || lost {
+            if dead || lost || carded {
                 out.mute(muted);
+            }
+            if cluster {
+                out.end_cluster();
             }
         }
     }
@@ -353,6 +367,39 @@ fn strong(
         radius = p.wood.radius_for(moment).clamp(thinnest, thickest);
     }
     (radius, load(radius))
+}
+
+/// Whether the branches off the trunk are drawn as cards or voxels at this level (or
+/// noted for them): a conifer's only order of branches is its cluster.
+fn clustered(out: &Builder) -> bool {
+    out.cluster_level(2) == Some(1)
+}
+
+/// What a far level keeps of a branch's wood under its cards: a stick from its foot
+/// through the joints its cards are fixed to, which holds every card to the trunk. The
+/// cards show the rest; with no cards (voxels) there is no stick.
+fn coarse(path: &[TubePoint], anchors: &[Vec3]) -> Vec<TubePoint> {
+    path.iter()
+        .enumerate()
+        .filter(|&(i, joint)| {
+            i == 0
+                || anchors
+                    .iter()
+                    .any(|a| a.distance_squared(joint.pos) < 1e-10)
+        })
+        .map(|(_, joint)| *joint)
+        .collect()
+}
+
+/// Whether voxels draw the branches off the trunk at this level. Voxels are made from
+/// every branch of the full plant, so none may be thinned out: its voxels would float.
+fn voxelled(out: &Builder) -> bool {
+    clustered(out) && out.voxel_level()
+}
+
+/// The middle of the crown, which cards face away from.
+fn crown_centre(p: &ConiferParams) -> Vec3 {
+    Vec3::Y * p.height * (p.crown_start + 1.0) * 0.5
 }
 
 /// Dead branch stubs on the bare trunk below the crown, short and bare, pointing out
@@ -502,6 +549,7 @@ fn pine(
 
     let rise = (-p.droop).to_radians();
     let tufts = detailed(6.0, detail, 3);
+    let crown = crown_centre(p);
     let mut spin = rng.f32() * TAU;
     for w in 0..whorls {
         let tn = w as f32 / whorls as f32;
@@ -511,7 +559,8 @@ fn pine(
         spin += 2.4 + rng.signed() * 0.5;
         for b in 0..per_whorl {
             let mut r = rng.fork();
-            let muted = !out.keeps_twig(false);
+            // Thinned out at a lower level of detail, unless voxels draw it.
+            let muted = !out.keeps_twig(false) && !voxelled(out);
             // Lost limbs, most of them low down: grown unseen to keep the numbers.
             let lost = r.chance(p.gaps * (0.4 + 0.6 * (1.0 - tn)));
             out.mute(muted || lost);
@@ -573,13 +622,19 @@ fn pine(
                 }
                 pos += dir * step;
             }
-            out.part("bark", bark).tube(
-                &path,
-                detailed(5.0, detail, 3),
-                Vec2::new(1.0, bark_v),
-                phase,
-                r.f32(),
-            );
+            // Each limb is a cluster, as a spruce's branch is.
+            let cluster = clustered(out);
+            let carded = cluster && out.begin_cluster(&path, phase, crown);
+            let (wood, sides) = if carded {
+                (coarse(&path, &out.cluster_anchors()), 3)
+            } else {
+                (path.clone(), detailed(5.0, detail, 3))
+            };
+            out.part("bark", bark)
+                .tube(&wood, sides, Vec2::new(1.0, bark_v), phase, r.f32());
+            // Unseen: thinned out, lost, or drawn by cards or voxels.
+            let unseen = muted || lost || carded;
+            out.mute(unseen);
 
             // Shoots fork off the outer part of the limb, to alternate sides.
             for k in 0..shoots {
@@ -653,7 +708,7 @@ fn pine(
                     &mut r,
                 );
                 if real {
-                    out.mute(muted || lost);
+                    out.mute(unseen);
                     if !(muted || lost) {
                         // The last years' growth forks, a candelabra of twigs.
                         for (y, &j) in YEAR_JOINTS.iter().enumerate() {
@@ -746,7 +801,7 @@ fn pine(
                 &mut r,
             );
             if real {
-                out.mute(muted || lost);
+                out.mute(unseen);
                 if !(muted || lost) {
                     for (j, along) in [(end - 1, 0.6), (end, 1.0)] {
                         brush.whorl(
@@ -761,6 +816,9 @@ fn pine(
                         );
                     }
                 }
+            }
+            if cluster {
+                out.end_cluster();
             }
         }
     }
