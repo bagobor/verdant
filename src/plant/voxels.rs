@@ -246,15 +246,20 @@ pub(crate) fn plan(spec: &PlantSpec, depth: u32, budget: usize) -> Option<Arc<Pl
             bark: matches!(part.material.texture, texture::TextureSpec::Bark { .. }),
         });
     }
+    // A grid with nothing on it may still have something on a coarser one: more leaves
+    // fall in each cell. The last grid tried is exactly [`COARSEST`].
     let mut cells = CELLS;
-    while cells >= COARSEST {
-        let plan = voxelize(&recording, &parts, &sources, height / cells)?;
-        if plan.indices.len() / 3 <= budget {
+    loop {
+        if let Some(plan) = voxelize(&recording, &parts, &sources, height / cells)
+            && plan.indices.len() / 3 <= budget
+        {
             return Some(Arc::new(plan));
         }
-        cells *= 0.8;
+        if cells <= COARSEST {
+            return None;
+        }
+        cells = (cells * 0.8).max(COARSEST);
     }
-    None
 }
 
 /// The voxels on a grid of cubes `cell` metres across.

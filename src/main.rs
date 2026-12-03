@@ -1256,8 +1256,9 @@ fn screenshot(
         if shot.frame >= saved_at + 30 {
             // The picture is on disk. Leaving through `AppExit` can hang for good: the
             // render thread closes the window and waits for the main thread, which is
-            // waiting for the render thread.
-            std::process::exit(0);
+            // waiting for the render thread. A save that failed has logged why; the
+            // status tells scripts.
+            std::process::exit(if path.is_file() { 0 } else { 1 });
         }
     } else if shot.frame >= shot.next.max(viewer.frames) {
         shot.next = u32::MAX;

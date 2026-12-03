@@ -12,14 +12,14 @@ use crate::{
     texture::{BarkStyle, GlowPattern, LeafShape, Paint, Rgb, TextureSpec},
 };
 
-mod cards;
+pub(crate) mod cards;
 mod conifer;
 mod flower;
 mod frond;
 mod grass;
 mod light;
 mod organs;
-mod voxels;
+pub(crate) mod voxels;
 mod woody;
 
 pub use cards::CardAtlas;

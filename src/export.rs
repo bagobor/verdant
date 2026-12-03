@@ -33,7 +33,7 @@ use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
 use serde_json::{Value, json};
 
 use crate::{
-    plant::{Lod, Look, Plant},
+    plant::{Lod, Look, Plant, cards, voxels},
     texture::{self, GlowPattern, Paint, TextureSpec},
 };
 
@@ -384,8 +384,10 @@ pub fn glb_levels(levels: &[(Lod, Plant)], options: &ExportOptions) -> io::Resul
             "keep": lod.keep,
             "screen_height": lod.screen_height,
             "simplify": lod.simplify,
-            "cards": lod.cards,
-            "voxels": lod.voxels,
+            // What was built: a level falls back to plain branches where cards or
+            // voxels would draw nothing or cost more.
+            "cards": if level.parts.iter().any(|p| p.name == cards::PART) { lod.cards } else { 0 },
+            "voxels": lod.voxels && level.parts.iter().any(|p| p.name == voxels::PART),
         }));
     }
 
