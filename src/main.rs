@@ -23,9 +23,10 @@ use bevy_egui::{
 use verdant::{
     export::{ExportOptions, write_glb},
     plant::{
-        Along, ConiferParams, FernParams, FlowerParams, GlowGroup, GlowPlace, GrassFlower,
-        GrassParams, Lod, Mass, OrganKind, Organs, PalmParams, Phyllotaxis, Plant, PlantGlow,
-        PlantKind, PlantLook, PlantParams, PlantSpec, SeedHead, Wood, WoodyParams, generate,
+        Along, ConiferHabit, ConiferParams, FernParams, FlowerParams, GlowGroup, GlowPlace,
+        GrassFlower, GrassParams, Lod, Mass, OrganKind, Organs, PalmParams, Phyllotaxis, Plant,
+        PlantGlow, PlantKind, PlantLook, PlantParams, PlantSpec, SeedHead, Wood, WoodyParams,
+        generate,
     },
     render,
     rng::Rng,
@@ -1713,6 +1714,12 @@ fn organ_controls(e: &mut Editor, o: &mut Organs) {
 
 fn conifer_controls(e: &mut Editor, p: &mut ConiferParams) {
     e.section("Wood", |e| {
+        e.pick(
+            "crown",
+            &mut p.habit,
+            &ConiferHabit::ALL,
+            ConiferHabit::label,
+        );
         e.f("height (m)", &mut p.height, 1.0..=30.0);
         e.f("trunk radius (m)", &mut p.trunk_radius, 0.03..=0.8);
         e.f("bare trunk", &mut p.crown_start, 0.0..=0.8);
@@ -1721,6 +1728,8 @@ fn conifer_controls(e: &mut Editor, p: &mut ConiferParams) {
         e.f("branch length", &mut p.branch_length, 0.04..=0.5);
         e.f("droop (°)", &mut p.droop, -75.0..=45.0);
         e.f("crown shape", &mut p.crown_shape, 0.2..=2.0);
+        e.f("lost and dead branches", &mut p.gaps, 0.0..=1.0);
+        e.u("stubs on the trunk", &mut p.stubs, 0..=30);
         e.pick("bark", &mut p.bark, &BarkStyle::ALL, BarkStyle::label);
         e.color("bark colour", &mut p.bark_color);
     });
@@ -1728,6 +1737,14 @@ fn conifer_controls(e: &mut Editor, p: &mut ConiferParams) {
     e.section("Needles", |e| {
         e.f("sprig size (m)", &mut p.sprig_size, 0.1..=1.5);
         e.f("density (per m)", &mut p.sprig_density, 0.5..=8.0);
+        e.f("hanging", &mut p.hang, 0.0..=1.0);
+        e.pick(
+            "picture",
+            &mut p.needle_shape,
+            &[LeafShape::Needles, LeafShape::Shoot, LeafShape::Tuft],
+            LeafShape::label,
+        );
+        e.check("single needles up close (pines)", &mut p.real_needles);
         e.color("needles", &mut p.needle_color);
         e.color("new growth", &mut p.needle_accent);
     });

@@ -22,6 +22,10 @@ Run everything from the repository root; shaders load from `assets/`.
 | See every texture | `SWATCHES=/some/folder cargo test --release -- --ignored swatches --nocapture` |
 | The panel in a picture | `--ui --screenshot file.png`, worked first with `--input "click 75 509"` (see below) |
 | A picture with no window | `--headless --screenshot file.png` (also with `--ui` and `--input`) |
+| 1000 trees, levels switching | `cargo run --release --example forest` |
+| Levels against full detail | `cargo run --release --example forest -- --compare /some/folder` |
+| Frame times per way of drawing | `cargo run --release --example forest -- --profile --headless` |
+| Dense conifer forest with haze and sky | `cargo run --release --example forest -- --scene taiga` |
 | Format | `cargo fmt` |
 
 - Running `target/release/verdant` directly shows no plants unless
@@ -253,6 +257,50 @@ Conifers (`conifer.rs`) use the same `Taper` with one fork per ring of branches.
 conifer branch swings in proportion to its length (`FULL_SWAY_LENGTH`): with one swing
 in metres for every branch, the short upswept branches of a cypress were thrown through
 the trunk, which counts as floating once the trunk of a low level encloses them.
+
+Pines, gaps, hanging shoots and stubs came later (`ConiferParams::habit`, `gaps`,
+`hang`, `stubs`, `needle_shape`; all off by default):
+
+- `ConiferHabit::Pine` goes to `pine()`, a builder of its own: crooked trunk, limbs
+  that fork into shoots, tufts (`tuft()`) at the shoot joints. Whorled conifers never
+  reach it, so it is free to draw numbers in its own order.
+- Gaps and stubs draw from a second generator (`RAGGED_SEED` xor the seed), not from
+  the branch's, so a tree with them off draws exactly what it did. Hanging draws one
+  more number from the branch's generator per sprig, only when `hang` is above 0.
+- A lost branch is grown muted, a dead one is grown with its sprigs and cones muted;
+  `out.mute(muted)` puts back the level's own muting afterwards.
+- The branch strength sum in `build()` is written out, not a call to `strong()` (which
+  `pine()` uses). Moving it into the function changed the rounding and with it every
+  old conifer's stored hash; the same code compiled in another place is not
+  necessarily the same numbers.
+- The textures are `LeafShape::Shoot` (side twigs with needles leaning forward; a
+  needle counts only where it projects onto its twig, or the ends grow blobs) and
+  `LeafShape::Tuft` (34 needles fanning from one root).
+- `real_needles` (single needles, the Scots pine) gives every shoot 9 joints instead of
+  3 at every level, so all levels are one plant; the joint step and the turn per step
+  are scaled so that 3 joints draw exactly the old numbers. On the full level only
+  (`Builder::is_full`), the tufts are grown muted and `Brush::whorl` sets needles
+  (`LeafShape::Needle`) round joints 3 to 8 of each shoot (bare below), the last two
+  joints of each limb and the leader's top, and grows the candelabra forks (`fork`, one
+  at joint 3 by chance, two at joint 6, `YEAR_JOINTS`) with brushes of their own. The
+  needles and forks draw from `NEEDLE_SEED`, a generator no other level touches; the
+  kink at each year joint draws from the limb's generator at every level, so all levels
+  keep one shoot. The full level is about 200 000 triangles against 9 100 for level 1;
+  the `forest` example's taiga switches the needles off (with them on it ran for more
+  than ten minutes instead of under one).
+- From a distance the full level reads thinner than level 1's tufts (thin blades
+  against a filled card); longer, denser and wider needles (0.56 of the sprig size, 20
+  per joint, aspect 0.045) brought it close.
+- Single-needle shoots and forks are the part `twigs` (`TWIG_COLOR`, scaly grey-brown):
+  in the wood group for glow and mass, but `PlantLook::of` drops the gradient for it,
+  so the Scots pine's orange stays on the limbs and trunk. A darker grey read black
+  under the needles; 0.6 albedo reads as lichen grey.
+- The `LeafShape::Needle` texture holds `NEEDLE_SHADES` (6) needles side by side
+  (fresh, silvery, pale, dark, yellowing, dead); each needle picks one through
+  `Leaf::u_range` (`needle_shade_u`, weights in `needle_shade`, the last two mostly on
+  old wood).
+- The Norway spruce's trunk is 0.36 m at 20 m: at 0.3 it stood only 2.8 times below
+  buckling, and `trunks_stand_well_below_their_buckling_height` wants 3.
 
 Palms (`frond.rs`) plan the crown before the trunk, because the trunk bends under it:
 fronds and coconuts are drawn into `Frond` and `Nut` lists first, in the order the
@@ -627,6 +675,14 @@ and the two ways of drawing wood other than as one tube, flesh and strands.
 
 ## Known gaps
 
+- **Wind costs more than the plants.** `update_wind` in `src/wind.rs` writes every
+  `PlantMaterial` each frame, so 1000 plants in the `forest` example run at about 4
+  frames per second in every way of drawing. Shadows are next (about 13 with
+  `--still`); with `--still --no-shadows` the levels show (full 34, cards 65). A
+  shared wind uniform would remove the per-material writes.
+- **Only woody plants get cards and voxels.** Conifers, ferns, grass, flowers and palms
+  return the plain level (`grow()`, `if !(woody && lod.cards > 0)`), so the `forest`
+  example's taiga scene draws the same levels in every mode.
 - **Limbs stretch a little in wind.** The limb matrix makes the stretch second order:
   at strength 2.5, 95% of a part's edges stay within about 7% of their length (11%
   for old palm fronds), 15% at most. A true rotation per stretch would remove

@@ -126,7 +126,14 @@ impl PlantKind {
                 "Finger tree",
                 "Thorn-moss tree",
             ],
-            PlantKind::Conifer => &["Spruce", "Pine", "Cypress", "Crystal spruce"],
+            PlantKind::Conifer => &[
+                "Spruce",
+                "Pine",
+                "Cypress",
+                "Crystal spruce",
+                "Scots pine",
+                "Norway spruce",
+            ],
             PlantKind::Palm => &["Coconut palm", "Date palm", "Young palm", "Sunset palm"],
             PlantKind::Fern => &["Forest fern", "Bracken", "Ember fern", "Flame fern"],
         }
@@ -1712,6 +1719,44 @@ pub struct ConiferParams {
     /// Colour gradients, iridescence, translucency and leaf shaping; plain unless set.
     #[serde(default)]
     pub look: PlantLook,
+    /// How the crown is built: rings of branches up a leader, or a pine's few long limbs.
+    pub habit: ConiferHabit,
+    /// The share of branches lost or dead, 0 (a whole crown, the default) to 1. Dead
+    /// ones keep their bare wood; the lower crown, in the shade, loses most.
+    pub gaps: f32,
+    /// How far the sprigs hang below their branch, 0 (level, the default) to 1: the
+    /// curtains of a Norway spruce.
+    pub hang: f32,
+    /// Dead branch stubs left on the bare trunk below the crown.
+    pub stubs: u32,
+    /// The picture on each sprig: `Needles` (the default), `Shoot` or `Tuft`.
+    pub needle_shape: LeafShape,
+    /// Pines only: the full level of detail draws every needle of the shoots as a
+    /// blade of its own, as virtual geometry would; the other levels keep the tufts.
+    pub real_needles: bool,
+}
+
+/// How a conifer's crown is built.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ConiferHabit {
+    /// Rings of branches up a straight leader, shortening towards the top: spruce, fir,
+    /// cypress and young pines.
+    #[default]
+    Whorled,
+    /// An old pine: a long bare trunk with a few crooked limbs that rise and spread,
+    /// forking into shoots that end in tufts of long needles.
+    Pine,
+}
+
+impl ConiferHabit {
+    pub const ALL: [ConiferHabit; 2] = [ConiferHabit::Whorled, ConiferHabit::Pine];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ConiferHabit::Whorled => "Rings of branches",
+            ConiferHabit::Pine => "Pine limbs and tufts",
+        }
+    }
 }
 
 impl Default for ConiferParams {
@@ -1747,6 +1792,12 @@ impl Default for ConiferParams {
             cone_density: 0.25,
             cone_size: 0.09,
             cone_color: [0.42, 0.27, 0.14],
+            habit: ConiferHabit::Whorled,
+            gaps: 0.0,
+            hang: 0.0,
+            stubs: 0,
+            needle_shape: LeafShape::Needles,
+            real_needles: false,
         }
     }
 }
@@ -1811,6 +1862,69 @@ impl ConiferParams {
                     },
                     ..PlantLook::default()
                 },
+                ..Self::default()
+            },
+            // Scots pine: grey-brown below, the upper trunk and limbs turning orange.
+            4 => Self {
+                habit: ConiferHabit::Pine,
+                height: 17.0,
+                trunk_radius: 0.27,
+                crown_start: 0.5,
+                whorls: 11,
+                branches_per_whorl: 3,
+                branch_length: 0.3,
+                droop: -34.0,
+                crown_shape: 0.6,
+                gaps: 0.3,
+                stubs: 9,
+                bark_color: [0.34, 0.27, 0.22],
+                sprig_size: 0.95,
+                sprig_density: 2.2,
+                needle_shape: LeafShape::Tuft,
+                real_needles: true,
+                // Blue-green: a Scots pine's needles are lighter and greyer than a spruce's.
+                needle_color: [0.22, 0.34, 0.25],
+                needle_accent: [0.4, 0.48, 0.36],
+                cones: true,
+                cone_density: 0.15,
+                cone_size: 0.06,
+                look: PlantLook {
+                    wood: Look {
+                        gradient: Gradient {
+                            color: [0.72, 0.4, 0.2],
+                            amount: 0.85,
+                            along: Along::Up,
+                            reach: 0.55,
+                        },
+                        ..Look::default()
+                    },
+                    ..PlantLook::default()
+                },
+                ..Self::default()
+            },
+            // Norway spruce: a tall, ragged spire with combs of shoots hanging from
+            // its branches and dead twigs low down.
+            5 => Self {
+                height: 20.0,
+                trunk_radius: 0.36,
+                crown_start: 0.2,
+                whorls: 26,
+                branches_per_whorl: 5,
+                branch_length: 0.2,
+                droop: 12.0,
+                crown_shape: 0.95,
+                gaps: 0.3,
+                hang: 0.7,
+                stubs: 8,
+                bark_color: [0.33, 0.26, 0.21],
+                sprig_size: 0.75,
+                sprig_density: 4.4,
+                needle_shape: LeafShape::Shoot,
+                needle_color: [0.07, 0.19, 0.09],
+                needle_accent: [0.18, 0.29, 0.12],
+                cones: true,
+                cone_density: 0.12,
+                cone_size: 0.12,
                 ..Self::default()
             },
             _ => Self::default(),
@@ -2473,7 +2587,7 @@ impl GlowGroup {
     /// The group of the part called `name`.
     pub fn of(name: &str) -> Option<GlowGroup> {
         match name {
-            "bark" | "stems" | "thorns" | "beards" => Some(GlowGroup::Wood),
+            "bark" | "stems" | "thorns" | "beards" | "twigs" => Some(GlowGroup::Wood),
             "leaves" | "blades" | "fronds" | "needles" | "hairs" | "moss" => {
                 Some(GlowGroup::Leaves)
             }
@@ -2716,7 +2830,12 @@ pub struct PlantLook {
 impl PlantLook {
     /// The look of the part called `name`.
     pub fn of(&self, name: &str) -> Look {
-        GlowGroup::of(name).map_or_else(Look::default, |group| *self.group(group))
+        let mut look = GlowGroup::of(name).map_or_else(Look::default, |group| *self.group(group));
+        // A pine's twigs stay grey where its limbs and trunk turn orange.
+        if name == "twigs" {
+            look.gradient = Gradient::default();
+        }
+        look
     }
 
     pub fn group(&self, group: GlowGroup) -> &Look {
@@ -2946,6 +3065,11 @@ impl Builder {
     /// whole stalk with all that sits on it is left out of a level of detail: it is
     /// still grown, so the random numbers (and with them the rest of the plant) stay
     /// the same.
+    /// Whether this is the full plant, the level nothing is left out of.
+    pub fn is_full(&self) -> bool {
+        self.lod.is_full()
+    }
+
     pub fn mute(&mut self, muted: bool) {
         self.muted = muted;
         self.scrap = MeshData::default();

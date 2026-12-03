@@ -75,6 +75,57 @@ from a script whose window would never be shown. The picture is the same either 
 cargo run --release -- --kind tree --preset oak --headless --screenshot oak.png
 ```
 
+### A forest for comparing levels of detail
+
+The `forest` example grows 1000 trees, each with its own seed, preset, turn and size,
+and draws them with the levels of detail switching as a game would. Each plant is
+grown with every level it can have: plain meshes, branch cards and voxels. All of them
+stay loaded, so switching between them shows the same plants from the same place.
+
+```bash
+cargo run --release --example forest
+```
+
+Growing 1000 trees takes about 40 seconds on all cores; the plants appear as they are
+ready. Keeping all three kinds of levels loaded needs about 3 GB of meshes and 2.5 GB
+of textures. `--count`, `--kinds bushes` or `--kinds woody`, `--lods` and `--spacing`
+change the forest; `--help` lists every option.
+
+Right-drag looks around, WASD and Q/E move, Shift moves faster and the wheel changes
+the speed. Tab cycles through full detail, plain levels, cards and voxels. 1 to 6 show
+only that level and 0 goes back to switching by distance. T tints each plant by the
+level it is drawn with (green, blue, yellow, red, from the nearest). Holding Space
+shows full detail. K turns off the culling past the last level, and `[` and `]` scale
+every switch distance. The panel shows the frame time, the plants drawn at each level
+and the triangles in view against full detail.
+
+Two runs print numbers and quit:
+
+- `--compare DIR` renders full detail, plain, cards, voxels and the level tint from the
+  same place with no window. It saves each picture, plus a heat map of where it differs
+  from full detail, and prints how far each is off: the brightness against full detail,
+  the mean difference of 8×8-pixel blocks, and the share of blocks more than 16 levels
+  off.
+- `--profile` flies the same path through the forest once for each way of drawing and
+  prints the frames per second, the 50th, 95th and 99th percentile frame times and the
+  triangles in view. Add `--headless` for no window, `--still` to stop the wind, and
+  `--no-shadows` to leave out the sun's shadows.
+
+`--scene taiga` grows a dense conifer forest instead: about 1000 Norway spruces and
+Scots pines (a quarter of them pines), 4.5 m apart with ferns, shrubs and boulders under them, haze, a sky, and forested
+hills that carry the canopy to the horizon. It starts above the treetops looking over
+the hills; `--at 0,2,100 --look-at 0,24,55` looks up the trunks from the ground.
+Conifers, ferns and shrubs have one plain set of levels shared by every way of
+drawing, so it is a scene to look at more than one to compare cards and voxels with.
+It grows 1500 plants in about 40 seconds and needs about 4.6 GB of meshes and 1.8 GB of
+textures.
+
+On an M5 MacBook Air the clearing runs at about 4 frames per second with the wind on,
+whatever the level: the wind rewrites every plant's material each frame. With
+`--still` it runs at about 13, held back by the sun's shadows. With `--still
+--no-shadows` full detail runs at 34 frames per second, plain levels at 50 and cards
+and voxels at 65.
+
 ### Plant kinds
 
 | Kind | Presets | Optional parts |
@@ -83,9 +134,47 @@ cargo run --release -- --kind tree --preset oak --headless --screenshot oak.png
 | flower | Daisy, Tulip, Poppy, Sunflower, Bluebell cluster, Neon orchid, Opal lily | stem and ground leaves |
 | bush | Round shrub, Berry bush, Flowering bush, Rose bush, Bare thicket, Lantern-berry bush, Scarab bush | leaves, flowers, berries, organs |
 | tree | Oak, Birch, Apple tree, Cherry blossom, Maple (autumn), Willow, Moon willow, Glassleaf tree, Lantern tree, Finger tree, Thorn-moss tree | leaves, flowers, fruits, organs |
-| conifer | Spruce, Pine, Cypress, Crystal spruce | cones |
+| conifer | Spruce, Pine, Cypress, Crystal spruce, Scots pine, Norway spruce | cones, lost branches, hanging shoots, dead stubs, single needles up close |
 | palm | Coconut palm, Date palm, Young palm, Sunset palm | coconuts or dates |
 | fern | Forest fern, Bracken, Ember fern, Flame fern | |
+
+### Pines and ragged spruces
+
+A conifer's **crown** is either rings of branches (every preset before the Scots pine)
+or pine limbs and tufts. The Scots pine uses the second: a long, slightly crooked bare
+trunk, grey-brown low down and orange higher up (a gradient along the wood), and a few
+limbs in loose rings that rise and then spread, fork into shoots and end in tufts of
+needles, with sky between the clumps.
+
+Three options make any conifer look like one grown in a crowded forest:
+
+- **Lost and dead branches** (`gaps`, 0 to 1): branches missing from the rings, and
+  dead ones that keep their wood and lose their needles, most of them low down in the
+  shade. Branches are also of more uneven length.
+- **Hanging** (`hang`, 0 to 1): side shoots fall from the branches in curtains, more of
+  them lower down, as on an old Norway spruce.
+- **Stubs on the trunk** (`stubs`): short dead branch stubs on the bare trunk below
+  the crown.
+
+The **needle picture** is one of three textures: the old fan of needles, a fine shoot
+(a bottlebrush of side twigs, used by the Norway spruce) or a needle tuft (a pine's
+bundle of long needles). All of these are off in the old presets, which grow what they
+always did.
+
+**Single needles up close** (`real_needles`, pines only, on for the Scots pine) draws
+the full level of detail the way virtual geometry does it: every needle is a blade of
+its own, set round the last two years' growth of each shoot as a bottle brush, leaning
+forward and curving up, longest in the middle of the shoot and drawn to a point at its
+tip. The older wood below is bare. Each year's growth sets off a little askew from the
+last, and forks into a candelabra of grey twigs with needles of their own; the shoots
+and twigs are grey-brown and scaly where the limbs and trunk are orange. No two
+neighbouring needles need be the same green: each takes one of six shades (fresh,
+silvery, pale, dark, yellowing, dead), with the yellowing and dead ones mostly on the
+older wood. The lower levels keep the tufts. The Scots pine's full level is then about
+200 000 triangles (9 100 at the next level), shown only while the tree fills half the
+screen or more. The needles are a blue-green sage, lighter than a spruce's. The
+`forest` example switches them off: a few hundred pines at that size would take minutes
+to build.
 
 ### Seed heads and flowers of grass
 

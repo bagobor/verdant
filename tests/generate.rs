@@ -2003,6 +2003,31 @@ fn glb_carries_the_glow() {
     }
 }
 
+/// A conifer file written before pines, gaps, hanging sprigs, stubs and needle
+/// pictures existed loads and grows the tree it always did.
+#[test]
+fn conifer_files_from_before_pines_grow_what_they_did() {
+    for preset in 0..4 {
+        let spec = PlantSpec::preset(PlantKind::Conifer, preset, 7);
+        let mut json: serde_json::Value = serde_json::from_str(&spec.to_json()).unwrap();
+        let params = json["params"].as_object_mut().unwrap();
+        let params = params.values_mut().next().unwrap().as_object_mut().unwrap();
+        for field in [
+            "habit",
+            "gaps",
+            "hang",
+            "stubs",
+            "needle_shape",
+            "real_needles",
+        ] {
+            assert!(params.remove(field).is_some(), "{field}");
+        }
+        let old = PlantSpec::from_json(&json.to_string()).unwrap();
+        assert_eq!(old, spec, "preset {preset}");
+        assert!(same(&generate(&old), &generate(&spec)), "preset {preset}");
+    }
+}
+
 /// The presets with a look of their own: a gradient, a sheen, a membrane or shaped leaves.
 fn styled_presets() -> Vec<(PlantKind, usize, &'static str)> {
     let mut out = Vec::new();
@@ -2021,7 +2046,8 @@ fn plants_look_as_they_did_unless_asked_to() {
     use verdant::plant::{Along, Gradient, Look};
     // No plant from before the look existed carries any of it.
     let styled = styled_presets();
-    assert_eq!(styled.len(), 8, "{styled:?}");
+    // Eight from when the look came, and the Scots pine's orange upper bark.
+    assert_eq!(styled.len(), 9, "{styled:?}");
     for kind in PlantKind::ALL {
         for preset in 0..kind.presets().len() {
             if styled.iter().any(|&(k, i, _)| k == kind && i == preset) {
