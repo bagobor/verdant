@@ -332,7 +332,9 @@ pub(crate) fn plan(spec: &PlantSpec, depth: u32) -> Option<Arc<Plan>> {
         tints.push(look.tint(&part.mesh, height, &part.material.texture));
         let index = sources
             .iter()
-            .position(|s| s.spec == part.material.texture && s.paint == paint && s.gradient == gradient)
+            .position(|s| {
+                s.spec == part.material.texture && s.paint == paint && s.gradient == gradient
+            })
             .unwrap_or_else(|| {
                 sources.push(Source {
                     spec: part.material.texture.clone(),

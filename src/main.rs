@@ -557,7 +557,8 @@ impl TextureCache {
         // Card atlases and voxel palettes are pictures of one plant, so a changed plant
         // never asks for them again, and an atlas is many times a texture's size: only
         // the last few are kept.
-        let stand_in = |s: &TextureSpec| matches!(s, TextureSpec::Cards(_) | TextureSpec::Voxels(_));
+        let stand_in =
+            |s: &TextureSpec| matches!(s, TextureSpec::Cards(_) | TextureSpec::Voxels(_));
         if stand_in(spec) {
             let kept: Vec<usize> = (0..self.surfaces.len())
                 .filter(|&i| stand_in(&self.surfaces[i].0))
@@ -2183,9 +2184,13 @@ mod tests {
                 let mut after = before.clone();
                 let ctx = egui::Context::default();
                 let mut touched = false;
-                let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+                // The font atlas the frame asks for is never uploaded here: egui asserts that
+                // unapplied texture updates are cleared, not dropped.
+                ctx.run_ui(egui::RawInput::default(), |ui| {
                     touched |= plant_controls(ui, &mut after, &GlowGroup::ALL);
-                });
+                })
+                .textures_delta
+                .clear();
                 if touched || after != before {
                     let (a, b) = (
                         serde_json::to_value(&before).unwrap(),
@@ -2226,9 +2231,13 @@ mod tests {
                     }
                     let mut after = before.clone();
                     let ctx = egui::Context::default();
-                    let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    // The font atlas the frame asks for is never uploaded here: egui asserts that
+                    // unapplied texture updates are cleared, not dropped.
+                    ctx.run_ui(egui::RawInput::default(), |ui| {
                         plant_controls(ui, &mut after, &GlowGroup::ALL);
-                    });
+                    })
+                    .textures_delta
+                    .clear();
                     if after != before {
                         let (a, b) = (
                             serde_json::to_value(&before).unwrap(),

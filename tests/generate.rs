@@ -2936,7 +2936,9 @@ fn voxels_are_the_same_plant_with_less() {
                 .iter()
                 .any(|&(dx, dy)| pixel(uv, dx, dy) != middle)
             {
-                failures.push(format!("{name}: a cube's uv {uv:?} is not in a square's middle"));
+                failures.push(format!(
+                    "{name}: a cube's uv {uv:?} is not in a square's middle"
+                ));
                 break;
             }
             seen.insert(middle);
@@ -2994,9 +2996,15 @@ fn glb_holds_the_voxels_of_the_last_level() {
         .collect();
     assert_eq!(flags, [false, false, false, true]);
     // A file without cards or voxels is what it was before they existed.
-    for level in plain["nodes"][0]["extras"]["verdant"]["lods"].as_array().unwrap() {
+    for level in plain["nodes"][0]["extras"]["verdant"]["lods"]
+        .as_array()
+        .unwrap()
+    {
         let level = level.as_object().unwrap();
-        assert!(!level.contains_key("cards") && !level.contains_key("voxels"), "{level:?}");
+        assert!(
+            !level.contains_key("cards") && !level.contains_key("voxels"),
+            "{level:?}"
+        );
     }
 }
 
