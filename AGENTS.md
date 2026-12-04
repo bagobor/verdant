@@ -14,6 +14,7 @@ Run everything from the repository root; shaders load from `assets/`.
 | Export every preset | `cargo run --release -- export --all` |
 | List kinds and presets | `cargo run --release -- list` (`--json` for a program) |
 | Every parameter of a plant | `cargo run --release -- describe --kind tree --preset oak` (see below) |
+| The tools for an agent | `target/release/verdant mcp` (see below) |
 | Tests | `cargo test --release` (about a minute; a debug run takes four) |
 | One test | `cargo test --release -- nothing_floats` |
 | More seeds, more levels | `VERDANT_SEEDS=1-100 VERDANT_LODS=6 cargo test --release` (see below) |
@@ -83,6 +84,19 @@ Run everything from the repository root; shaders load from `assets/`.
 - A parameter file with a name the plant does not have is refused
   (`PlantSpec::from_json`): the file is compared with the spec written out again, so
   a field that is not serialised (`skip_serializing`) would make its own name unknown.
+- `verdant mcp` (`src/mcp.rs`) is a Model Context Protocol server written by hand:
+  JSON-RPC, one message to a line, with `serde_json` and no library for it, because
+  one would bring an async runtime for six tools. A tool that needs the panel or the
+  renderer (`describe`, `render`, `export`) writes its plant to a parameter file and
+  runs this same program on it, so a new command line option reaches an agent by one
+  name added to the tool's list of properties and to its `numbers` or `switches`.
+  Nothing but protocol messages may be printed to stdout while it serves. A run sets
+  `BEVY_ASSET_ROOT` to the folder the program was built in when it is not set.
+  `tests/mcp.rs` speaks to the real program but leaves `render` out (it needs a
+  graphics card); try that by hand: write the messages to a file, one to a line
+  (`initialize`, then `tools/call` with `"name": "render"`), and run
+  `target/release/verdant mcp < file`. The picture is base64 in the answer, or at
+  `save_to`.
 - There is no CI. Run `cargo fmt` and `cargo test --release` before a commit.
 - `cargo clippy --all-targets` reports three warnings in the library, one in
   `src/export.rs` and two in `src/meshdata.rs`, and six `chunks_exact` ones in
