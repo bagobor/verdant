@@ -1807,7 +1807,7 @@ fn weight_summary(mass: &Mass, separator: &str) -> String {
 /// The wood itself: what branches weigh and how they carry it, and the bark.
 fn wood_controls(e: &mut Editor, wood: &mut Wood) {
     e.section("Wood properties", |e| {
-        e.f("density (kg/m³)", &mut wood.density, 200.0..=1300.0);
+        e.f("density (kg/m³)", &mut wood.density, 100.0..=1300.0);
         e.f("flexibility", &mut wood.flexibility, 0.2..=10.0);
         e.f("strength (MPa)", &mut wood.strength, 5.0..=150.0);
         e.f("posture control (MPa)", &mut wood.reaction, 0.0..=30.0);
@@ -1968,7 +1968,7 @@ fn organ_shape_controls(e: &mut Editor, tip: &mut TipOrgan) {
     e.f("size (m)", &mut tip.size, 0.03..=1.5);
     match tip.kind {
         OrganKind::Curl => {
-            e.f("thickness", &mut tip.width, 0.2..=2.0);
+            e.f("thickness", &mut tip.width, 0.1..=2.0);
             e.f("turns", &mut tip.turns, 0.5..=4.0);
         }
         OrganKind::Blossom => {
@@ -2047,12 +2047,31 @@ fn recipe_controls(e: &mut Editor, p: &mut RecipeParams) {
         e.changed = true;
     }
     if p.rules.len() < verdant::plant::recipe::MOST_RULES && e.button("add an axis rule") {
-        p.rules.push(AxisRule {
-            length: 0.4,
-            radius: 0.008,
-            ..AxisRule::default()
-        });
+        p.rules.push(added_rule());
         e.changed = true;
+    }
+}
+
+/// The rule "add an axis rule" makes: a twig, where the first rule is a stem.
+fn added_rule() -> AxisRule {
+    AxisRule {
+        length: 0.4,
+        radius: 0.008,
+        ..AxisRule::default()
+    }
+}
+
+/// What an attachment grows once the list of the panel is set to `what`, in a recipe
+/// of so many rules.
+fn picked(what: &str, rules: usize) -> Grows {
+    match what {
+        "Axis" => Grows::Axis(rules.min(2) - 1),
+        "Organ" => Grows::Organ(TipOrgan {
+            kind: OrganKind::Orb,
+            size: 0.1,
+            ..TipOrgan::default()
+        }),
+        _ => Grows::Leaf(LeafRule::default()),
     }
 }
 
@@ -2146,15 +2165,7 @@ fn attach_controls(e: &mut Editor, a: &mut Attach, rules: usize) {
     let mut what = a.grows.label();
     e.pick("grows", &mut what, &["Leaf", "Organ", "Axis"], |name| name);
     if what != a.grows.label() {
-        a.grows = match what {
-            "Axis" => Grows::Axis(rules.min(2) - 1),
-            "Organ" => Grows::Organ(TipOrgan {
-                kind: OrganKind::Orb,
-                size: 0.1,
-                ..TipOrgan::default()
-            }),
-            _ => Grows::Leaf(LeafRule::default()),
-        };
+        a.grows = picked(what, rules);
         e.changed = true;
     }
     match &mut a.grows {
@@ -2686,8 +2697,29 @@ mod tests {
         );
     }
 
+    /// A value beyond its slider is one a parameter file may hold, and looking at the
+    /// plant must not change it. No preset has such a value, so one is made: thorns on
+    /// more branch levels than their slider goes to, which a plain `egui::Slider` pulls
+    /// into its range as it is drawn.
+    #[test]
+    fn a_value_beyond_its_slider_is_left_alone() {
+        let mut before = PlantKind::Tree.preset(0);
+        let PlantParams::Tree(tree) = &mut before else {
+            unreachable!("a tree was asked for");
+        };
+        tree.organs.thorns.density = 5.0;
+        tree.organs.thorns.levels = 8;
+        tree.wood.density = 40.0;
+        let mut after = before.clone();
+        let mut touched = false;
+        let _ = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
+            touched |= plant_controls(ui, &mut after, &GlowGroup::ALL);
+        });
+        assert!(!touched && after == before, "the panel changed the plant");
+    }
+
     /// Switching an organ on shows its other controls, which must take the values they
-    /// find. The thorns' default of 8 branch levels was pulled to the slider's 3.
+    /// find. The thorns' default, then 8 branch levels, was pulled to the slider's 3.
     #[test]
     fn controls_that_appear_change_nothing() {
         let switches: [(&str, fn(&mut Organs)); 5] = [
@@ -2781,7 +2813,8 @@ mod tests {
     /// A preset is a plant somebody looked at, so every number of it is one its slider
     /// can be set to: `describe` says that values beyond a slider are untried, and the
     /// thorns' default of 8 branch levels stood beside a slider that ended at 4. The
-    /// same holds for what the recipe panel makes: a rule, and each thing a rule grows.
+    /// same holds for what the recipe panel makes: a rule, each thing a rule grows, and
+    /// the random recipes of its button.
     #[test]
     fn presets_stay_within_their_sliders() {
         let mut beyond = Vec::new();
@@ -2795,25 +2828,32 @@ mod tests {
                 );
             }
         }
-        let made: [(&str, Grows); 3] = [
-            ("leaf", Grows::Leaf(LeafRule::default())),
-            ("organ", Grows::Organ(TipOrgan::default())),
-            ("axis", Grows::Axis(0)),
-        ];
-        for (name, grows) in made {
-            let mut spec = PlantSpec::preset(PlantKind::Recipe, 0, 1);
-            let PlantParams::Recipe(recipe) = &mut spec.params else {
-                unreachable!("a recipe was asked for");
-            };
-            recipe.rules = vec![AxisRule::default()];
-            recipe.rules[0].grows = vec![Attach {
-                grows,
+        let recipe = |recipe: RecipeParams| PlantSpec {
+            params: PlantParams::Recipe(recipe),
+            ..PlantSpec::preset(PlantKind::Recipe, 0, 1)
+        };
+        for what in ["Leaf", "Organ", "Axis"] {
+            let mut rule = added_rule();
+            rule.grows = vec![Attach {
+                grows: picked(what, 2),
                 ..Attach::default()
             }];
+            let spec = recipe(RecipeParams {
+                rules: vec![AxisRule::default(), rule],
+                ..RecipeParams::default()
+            });
             beyond.extend(
                 beyond_sliders(&spec)
                     .into_iter()
-                    .map(|b| format!("a new rule that grows a {name}: {b}")),
+                    .map(|b| format!("an added rule that grows {what}: {b}")),
+            );
+        }
+        for seed in 1..=8 {
+            let spec = recipe(RecipeParams::random(&mut Rng::new(seed * 7919)));
+            beyond.extend(
+                beyond_sliders(&spec)
+                    .into_iter()
+                    .map(|b| format!("random recipe {seed}: {b}")),
             );
         }
         assert!(

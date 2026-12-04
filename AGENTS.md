@@ -121,8 +121,10 @@ opened from an agent session is often never shown by macOS.
   test`) draw the panel without a window for every preset and hold the parameters to
   what they were. A new control that shows only when something is switched on belongs
   in the second test's list of switches. `presets_stay_within_their_sliders` holds
-  every number of every preset, and of what the recipe panel makes, to the ends of its
-  slider: for a preset that needs more, widen the slider.
+  every number of every preset, and of what the recipe panel makes (an added rule,
+  what a rule grows, random recipes), to the ends of its slider: for a preset that
+  needs more, widen the slider. With every preset in range, it is
+  `a_value_beyond_its_slider_is_left_alone` that catches a slider that clamps.
 - Useful flags: `--no-ui --wind 0 --zoom 2.2 --look 0.6 --yaw --pitch --lod <n>`.
 - `--wind-time <s>` holds the wind at one moment. Screenshots at a row of moments (0.1 s
   apart, `--frames 40` each) make a film strip of the motion; the difference of two of
