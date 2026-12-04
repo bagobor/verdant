@@ -15,7 +15,8 @@
 // of the swing across it, so limbs turn about their feet instead of being drawn out.
 
 struct WindUniform {
-    // xy: wind direction on the ground plane (x, z); z: strength; w: time in seconds.
+    // xy: wind direction on the ground plane (x, z); z: strength; w: seconds added to
+    // the clock, see `wind_time`.
     dir_strength: vec4<f32>,
     // x: bend and y: sway, as fractions of the plant's height at strength 1;
     // z: flutter in metres; w: plant height in metres.
@@ -23,7 +24,9 @@ struct WindUniform {
     // x: gust amount; y: gust size (waves per metre); z: gust speed;
     // w: how fast the plant sways, 1 for one that follows the wind.
     gust: vec4<f32>,
-    // x: 1 for a plant whose branches swing about the limbs they grow from.
+    // x: 1 for a plant whose branches swing about the limbs they grow from;
+    // y: 1 for branch cards, which fade out as they turn edge-on to the eye;
+    // z: 1 while the wind runs with the clock, 0 while it is held at one moment.
     shape: vec4<f32>,
     // x: how much brighter or dimmer than set the viewer shows every glow.
     glow: vec4<f32>,
@@ -63,11 +66,19 @@ fn limb_to_world(
     return m * local * transpose(m) * (1.0 / max(scale, 1e-12));
 }
 
+// The moment the wind is at, in seconds, from Bevy's clock (`globals.time`). The clock
+// is shared by every view and pass, so the materials stay the same from frame to frame:
+// writing the time into thousands of materials each frame made Bevy prepare all of
+// them again every frame. The clock wraps after an hour, and the wind jumps then.
+fn wind_time(clock: f32) -> f32 {
+    return wind.dir_strength.w + wind.shape.z * clock;
+}
+
 // How much of its glow a vertex with the wind weights `weights` gives off now: the
 // viewer's gain, less the dip of the pulse where it has got to. The pulse reads the
 // height and the phase the wind uses, so whatever grows from a limb pulses with it.
-fn glow_now(weights: vec4<f32>) -> f32 {
-    let breath = wind.dir_strength.w * wind.pulse.x - weights.x * wind.pulse.z
+fn glow_now(weights: vec4<f32>, clock: f32) -> f32 {
+    let breath = wind_time(clock) * wind.pulse.x - weights.x * wind.pulse.z
         + weights.w * wind.pulse.w;
     return wind.glow.x * (1.0 - wind.pulse.y * (0.5 - 0.5 * cos(TAU * breath)));
 }
@@ -103,7 +114,7 @@ fn film(facing: f32) -> vec3<f32> {
 
 // World-space offset of a vertex at `world_position` with shading normal `normal`,
 // belonging to a plant rooted at `origin` and scaled by `scale`. `limb` is from
-// `limb_to_world`.
+// `limb_to_world`; `clock` is `globals.time`.
 fn wind_offset(
     world_position: vec3<f32>,
     origin: vec3<f32>,
@@ -111,12 +122,13 @@ fn wind_offset(
     normal: vec3<f32>,
     weights: vec4<f32>,
     limb: mat3x3<f32>,
+    clock: f32,
 ) -> vec3<f32> {
     let strength = wind.dir_strength.z;
     if strength <= 0.0 {
         return vec3(0.0);
     }
-    let time = wind.dir_strength.w;
+    let time = wind_time(clock);
     let dir = vec3(wind.dir_strength.x, 0.0, wind.dir_strength.y);
     let side = vec3(-dir.z, 0.0, dir.x);
     let height = wind.params.w * scale;
@@ -181,4 +193,21 @@ fn wind_offset(
         offset.y -= h * (1.0 - up / u);
     }
     return offset;
+}
+
+// Cards from the far levels fade out as they turn edge-on to the eye, where a card is a
+// thin line of leaves; the cluster's other cards, facing other ways, show it there.
+// `facing` is |n·v| with the card's own normal. Pixels are dropped in a fixed pattern
+// (interleaved gradient noise), so the fade dissolves the card instead of thinning
+// its leaves. Below FADE_FROM nothing of the card is left, above FADE_TO all of it.
+const FADE_FROM: f32 = 0.2;
+const FADE_TO: f32 = 0.45;
+
+fn card_kept(facing: f32, pixel: vec2<f32>) -> bool {
+    if wind.shape.y <= 0.0 {
+        return true;
+    }
+    let shown = smoothstep(FADE_FROM, FADE_TO, facing);
+    let noise = fract(52.9829189 * fract(dot(floor(pixel), vec2(0.06711056, 0.00583715))));
+    return shown > noise;
 }

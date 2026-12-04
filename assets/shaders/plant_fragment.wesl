@@ -2,7 +2,8 @@
 // material scaled by what the vertex shader passed on (how much of it this place on
 // the plant gives off, times the pulse), the colour turned to the plant's gradient by
 // how far along it the vertex is, and the sheen of a thin film for iridescent parts.
-// Forward pass only; glow casts no shadow.
+// Branch cards fade out edge-on. Forward pass only; glow casts no shadow, and a card
+// casts its whole shadow at every angle.
 
 import bevy_pbr::render::{
     forward_io::{VertexOutput, FragmentOutput},
@@ -10,7 +11,7 @@ import bevy_pbr::render::{
     pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing},
     pbr_types::STANDARD_MATERIAL_FLAGS_UNLIT_BIT,
 };
-import super::wind::{gradient, sheen, film, lightness};
+import super::wind::{gradient, sheen, film, lightness, card_kept};
 
 @fragment
 fn fragment(
@@ -19,6 +20,9 @@ fn fragment(
 ) -> FragmentOutput {
     var in = vertex_output;
     var pbr_input = pbr_input_from_standard_material(in, is_front);
+    if !card_kept(abs(dot(normalize(in.world_normal), pbr_input.V)), in.position.xy) {
+        discard;
+    }
     pbr_input.material.base_color = alpha_discard(
         pbr_input.material.flags,
         pbr_input.material.alpha_cutoff,

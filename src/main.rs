@@ -11,7 +11,7 @@ use bevy::{
     camera::Hdr,
     core_pipeline::tonemapping::Tonemapping,
     input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit},
-    light::CascadeShadowConfigBuilder,
+    light::{CascadeShadowConfigBuilder, NotShadowReceiver},
     post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter},
     prelude::*,
     render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
@@ -24,10 +24,10 @@ use bevy_egui::{
 use verdant::{
     export::{ExportOptions, write_glb},
     plant::{
-        Along, Attach, AxisRule, ConiferParams, FernParams, FlowerParams, GlowGroup, GlowPlace,
-        GrassFlower, GrassParams, Grows, LeafRule, Lod, Mass, OrganKind, Organs, PalmParams,
-        Phyllotaxis, Place, Plant, PlantGlow, PlantKind, PlantLook, PlantParams, PlantSpec,
-        RecipeParams, SeedHead, TipOrgan, Wood, WoodyParams, generate,
+        Along, Attach, AxisRule, ConiferHabit, ConiferParams, FernParams, FlowerParams, GlowGroup,
+        GlowPlace, GrassFlower, GrassParams, Grows, LeafRule, Lod, Mass, OrganKind, Organs,
+        PalmParams, Phyllotaxis, Place, Plant, PlantGlow, PlantKind, PlantLook, PlantParams,
+        PlantSpec, RecipeParams, SeedHead, TipOrgan, Wood, WoodyParams, generate,
     },
     render,
     rng::Rng,
@@ -54,6 +54,10 @@ OPTIONS
   --params <file>        build the plant of a parameter file (.json) instead of a
                          preset; --kind, --preset, --seed and --detail are ignored
   --lods <n>             levels of detail, 1 to 6 (4); 1 is the full plant only
+  --cards                draw the small branches of trees, bushes and conifers in the
+                         last two levels as cards with a picture of them
+  --voxels               draw the small branches of trees, bushes and conifers in the
+                         last level as solid voxels (instead of cards there)
   --texture-size <n>     texture width and height in pixels (512)
   --json                 list and export print JSON instead of text
 
@@ -90,6 +94,8 @@ OPTIONS
   --weights              show the wind weights instead of the textures
   --no-ui                hide the control panel
   --screenshot <file>    save a 1600x900 PNG of the view after --frames frames and quit
+  --headless             with --screenshot: open no window at all, so the picture is the
+                         same whether or not the desktop shows it (or there is one)
   --frames <n>           frames to wait before the screenshot (120)
   --ui                   draw the control panel into the screenshot
   --input <steps>        work the panel before the screenshot, as a pointer would. Steps
@@ -126,6 +132,8 @@ struct Args {
     weights: bool,
     no_ui: bool,
     screenshot: Option<PathBuf>,
+    /// The screenshot is rendered with no window: no event loop, no desktop needed.
+    headless: bool,
     frames: u32,
     /// The panel is drawn into the screenshot, and worked by these steps first.
     ui: bool,
@@ -148,6 +156,8 @@ struct Args {
     lods: usize,
     lod: usize,
     lod_files: bool,
+    cards: bool,
+    voxels: bool,
     save_params: bool,
     json: bool,
 }
@@ -231,6 +241,7 @@ fn parse_args() -> Result<Args, String> {
         weights: false,
         no_ui: false,
         screenshot: None,
+        headless: false,
         frames: 120,
         ui: false,
         input: Vec::new(),
@@ -242,6 +253,8 @@ fn parse_args() -> Result<Args, String> {
         lods: 4,
         lod: 0,
         lod_files: false,
+        cards: false,
+        voxels: false,
         save_params: false,
         json: false,
     };
@@ -300,6 +313,7 @@ fn parse_args() -> Result<Args, String> {
             "--look" => args.look = number("--look", value("--look")?)?,
             "--frames" => args.frames = number("--frames", value("--frames")?)?,
             "--screenshot" => args.screenshot = Some(value("--screenshot")?.into()),
+            "--headless" => args.headless = true,
             "--out" => args.out = Some(value("--out")?.into()),
             "--patch" => args.patch = true,
             "--weights" => args.weights = true,
@@ -315,10 +329,15 @@ fn parse_args() -> Result<Args, String> {
             "--lods" => args.lods = number::<usize>("--lods", value("--lods")?)?.clamp(1, 6),
             "--lod" => args.lod = number("--lod", value("--lod")?)?,
             "--lod-files" => args.lod_files = true,
+            "--cards" => args.cards = true,
+            "--voxels" => args.voxels = true,
             "--save-params" => args.save_params = true,
             "--json" => args.json = true,
             other => return Err(format!("unknown argument '{other}' (try --help)")),
         }
+    }
+    if args.headless && args.screenshot.is_none() {
+        return Err("--headless only takes a --screenshot: there is no window to look at".into());
     }
     if let Some(path) = &args.params {
         let spec = PlantSpec::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -423,6 +442,8 @@ fn export(args: &Args) -> std::io::Result<()> {
         wind_as_color: args.wind_as_color,
         lods: args.lods,
         lod_files: args.lod_files,
+        cards: args.cards,
+        voxels: args.voxels,
         params_file: args.save_params,
     };
     let mut jobs: Vec<(PlantKind, usize)> = Vec::new();
@@ -500,7 +521,10 @@ fn export(args: &Args) -> std::io::Result<()> {
             plant.height,
             weight_summary(&plant.mass, ", ")
         );
-        for (i, lod) in Lod::levels(options.lods).iter().enumerate() {
+        for (i, lod) in Lod::levels_for(options.lods, options.cards, options.voxels)
+            .iter()
+            .enumerate()
+        {
             let level = plant.at_lod(lod);
             println!(
                 "  LOD{i}  {:>6} triangles  {:>6} vertices  {:>3.0}% of the leaves  shown down to {:.0}% of the screen height",
@@ -766,6 +790,10 @@ struct Viewer {
     lods: usize,
     lod: usize,
     lod_files: bool,
+    /// Cards in the last two levels, see [`Lod::levels_with`].
+    cards: bool,
+    /// Voxels in the last level, see [`Lod::levels_for`].
+    voxels: bool,
     save_params: bool,
     /// Parameter file to save to and load from.
     params_path: String,
@@ -812,6 +840,19 @@ impl TextureCache {
         }
         let (color, normal) = render::images(&texture::render_with(spec, paint, size));
         let handles = (images.add(color), images.add(normal));
+        // Card atlases and voxel palettes are pictures of one plant, so a changed plant
+        // never asks for them again, and an atlas is many times a texture's size: only
+        // the last few are kept.
+        let stand_in =
+            |s: &TextureSpec| matches!(s, TextureSpec::Cards(_) | TextureSpec::Voxels(_));
+        if stand_in(spec) {
+            let kept: Vec<usize> = (0..self.surfaces.len())
+                .filter(|&i| stand_in(&self.surfaces[i].0))
+                .collect();
+            if kept.len() >= 4 {
+                self.surfaces.remove(kept[0]);
+            }
+        }
         if self.surfaces.len() >= 48 {
             self.surfaces.remove(0);
         }
@@ -1008,21 +1049,41 @@ fn view(args: Args) {
         lods: args.lods,
         lod: args.lod.min(args.lods - 1),
         lod_files: args.lod_files,
+        cards: args.cards,
+        voxels: args.voxels,
         save_params: args.save_params,
         params_path: match &args.params {
             Some(path) => path.display().to_string(),
             None => "exports/plant.json".into(),
         },
     };
-    App::new()
-        .insert_resource(ClearColor(Color::srgb(0.6, 0.74, 0.9)))
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
+    let mut app = App::new();
+    if args.headless {
+        // No window and no winit event loop: Bevy's own runner drives the frames, and the
+        // camera draws into the screenshot's image only. A window the desktop hides or
+        // never shows slows down or stops drawing; this doesn't.
+        app.add_plugins(
+            DefaultPlugins
+                .set(WindowPlugin {
+                    primary_window: None,
+                    exit_condition: bevy::window::ExitCondition::DontExit,
+                    ..default()
+                })
+                .disable::<bevy::winit::WinitPlugin>(),
+        )
+        .add_plugins(bevy::app::ScheduleRunnerPlugin::run_loop(
+            std::time::Duration::from_secs_f64(1.0 / 60.0),
+        ));
+    } else {
+        app.add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
                 title: "Verdant".into(),
                 ..default()
             }),
             ..default()
-        }))
+        }));
+    }
+    app.insert_resource(ClearColor(Color::srgb(0.6, 0.74, 0.9)))
         .add_plugins(EguiPlugin::default())
         .add_plugins(WindPlugin)
         .insert_resource(viewer)
@@ -1087,8 +1148,8 @@ fn setup(
     if viewer.screenshot.is_some() {
         // Screenshots are rendered off screen, so they don't depend on the window being visible.
         let target = images.add(Image::new_target_texture(
-            1600,
-            900,
+            SHOT_SIZE.x,
+            SHOT_SIZE.y,
             bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
             None,
         ));
@@ -1180,7 +1241,8 @@ fn regenerate(
     }
 
     let full = generate(&viewer.spec);
-    let level = Lod::levels(viewer.lods)[viewer.lod.min(viewer.lods.clamp(1, 6) - 1)];
+    let level = Lod::levels_for(viewer.lods, viewer.cards, viewer.voxels)
+        [viewer.lod.min(viewer.lods.clamp(1, 6) - 1)];
     let plant = full.at_lod(&level);
     let transforms = instances(&viewer, &plant);
     // Wind weights are stored as vertex colours, which an unlit plain material shows as they are.
@@ -1210,6 +1272,7 @@ fn regenerate(
                 viewer.texture_size,
                 &mut images,
             );
+            let voxels = matches!(part.material.texture, TextureSpec::Voxels(_));
             let glow = part.material.glow;
             let glow_map = glow.is_on().then(|| {
                 cache.glow(
@@ -1227,12 +1290,19 @@ fn regenerate(
                     .with_look(&part.material),
             });
             for transform in &transforms {
-                commands.spawn((
+                let mut entity = commands.spawn((
                     Mesh3d(mesh.clone()),
                     MeshMaterial3d(material.clone()),
                     *transform,
                     PlantPart,
                 ));
+                // A voxel crown would shadow itself: the far side of every cube lies in the
+                // shadow of its own near side, light through the leaves is lost, and the
+                // crown comes out a third darker than the leaves it stands for. It still
+                // casts its shadow on the ground and the wood.
+                if voxels {
+                    entity.insert(NotShadowReceiver);
+                }
             }
         }
     }
@@ -1264,13 +1334,13 @@ fn orbit_input(
     buttons: Res<ButtonInput<MouseButton>>,
     motion: Res<AccumulatedMouseMotion>,
     scroll: Res<AccumulatedMouseScroll>,
-    window: Single<&Window, With<PrimaryWindow>>,
+    window: Option<Single<&Window, With<PrimaryWindow>>>,
     viewer: Res<Viewer>,
     mut orbit: ResMut<Orbit>,
 ) {
-    // The panel covers the left of the window.
+    // The panel covers the left of the window. Without a window nothing moves the view.
     if window
-        .cursor_position()
+        .and_then(|w| w.cursor_position())
         .is_none_or(|p| p.x < viewer.panel_width)
     {
         return;
@@ -1295,18 +1365,25 @@ fn orbit_input(
 fn place_camera(
     orbit: Res<Orbit>,
     viewer: Res<Viewer>,
-    window: Single<&Window, With<PrimaryWindow>>,
+    window: Option<Single<&Window, With<PrimaryWindow>>>,
     mut camera: Single<&mut Transform, With<MainCamera>>,
 ) {
     let rotation = Quat::from_euler(EulerRot::YXZ, orbit.yaw, -orbit.pitch, 0.0);
+    // A screenshot is framed in its own picture, whatever size the window is.
+    let (width, height) = match window {
+        Some(window) if viewer.screenshot.is_none() => (window.width(), window.height()),
+        _ => (SHOT_SIZE.x as f32, SHOT_SIZE.y as f32),
+    };
     // Shift the view so the plant sits in the middle of what the panel leaves free.
-    let covered = (viewer.panel_width / window.width().max(1.0)).clamp(0.0, 0.9);
-    let half_width =
-        orbit.distance * (FRAC_PI_4 * 0.5).tan() * window.width() / window.height().max(1.0);
+    let covered = (viewer.panel_width / width.max(1.0)).clamp(0.0, 0.9);
+    let half_width = orbit.distance * (FRAC_PI_4 * 0.5).tan() * width / height.max(1.0);
     let shift = rotation * Vec3::X * half_width * covered;
     camera.translation = orbit.target + rotation * Vec3::Z * orbit.distance - shift;
     camera.rotation = rotation;
 }
+
+/// Width and height of a `--screenshot`, pixels.
+const SHOT_SIZE: UVec2 = UVec2::new(1600, 900);
 
 /// Progress of the `--screenshot` capture.
 #[derive(Resource, Default)]
@@ -1478,14 +1555,22 @@ fn screenshot(
         if shot.frame >= saved_at + 30 {
             // The picture is on disk. Leaving through `AppExit` can hang for good: the
             // render thread closes the window and waits for the main thread, which is
-            // waiting for the render thread.
-            std::process::exit(0);
+            // waiting for the render thread. A save that failed has logged why; the
+            // status tells scripts.
+            std::process::exit(if path.is_file() { 0 } else { 1 });
         }
     } else if shot.frame >= shot.next.max(viewer.frames) {
         shot.next = u32::MAX;
         let Some(target) = shot.target.clone() else {
             return;
         };
+        // The exit status tells whether this run saved the picture, not an earlier one.
+        if let Err(error) = std::fs::remove_file(&path)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            error!("can't replace {}: {error}", path.display());
+            std::process::exit(1);
+        }
         commands.spawn(Screenshot::image(target)).observe(
             move |captured: On<ScreenshotCaptured>, mut shot: ResMut<Shot>| {
                 // Nothing drawn yet: try again.
@@ -2213,6 +2298,12 @@ fn attach_controls(e: &mut Editor, a: &mut Attach, rules: usize) {
 
 fn conifer_controls(e: &mut Editor, p: &mut ConiferParams) {
     e.section("Wood", |e| {
+        e.pick(
+            "crown",
+            &mut p.habit,
+            &ConiferHabit::ALL,
+            ConiferHabit::label,
+        );
         e.f("height (m)", &mut p.height, 1.0..=30.0);
         e.f("trunk radius (m)", &mut p.trunk_radius, 0.03..=0.8);
         e.f("bare trunk", &mut p.crown_start, 0.0..=0.8);
@@ -2221,6 +2312,8 @@ fn conifer_controls(e: &mut Editor, p: &mut ConiferParams) {
         e.f("branch length", &mut p.branch_length, 0.04..=0.5);
         e.f("droop (°)", &mut p.droop, -75.0..=45.0);
         e.f("crown shape", &mut p.crown_shape, 0.2..=2.0);
+        e.f("lost and dead branches", &mut p.gaps, 0.0..=1.0);
+        e.u("stubs on the trunk", &mut p.stubs, 0..=30);
         e.pick("bark", &mut p.bark, &BarkStyle::ALL, BarkStyle::label);
         e.color("bark colour", &mut p.bark_color);
     });
@@ -2228,6 +2321,14 @@ fn conifer_controls(e: &mut Editor, p: &mut ConiferParams) {
     e.section("Needles", |e| {
         e.f("sprig size (m)", &mut p.sprig_size, 0.1..=1.5);
         e.f("density (per m)", &mut p.sprig_density, 0.5..=8.0);
+        e.f("hanging", &mut p.hang, 0.0..=1.0);
+        e.pick(
+            "picture",
+            &mut p.needle_shape,
+            &[LeafShape::Needles, LeafShape::Shoot, LeafShape::Tuft],
+            LeafShape::label,
+        );
+        e.check("single needles up close (pines)", &mut p.real_needles);
         e.color("needles", &mut p.needle_color);
         e.color("new growth", &mut p.needle_accent);
     });
@@ -2570,8 +2671,19 @@ fn controls(
             if lods > 1 {
                 ui.add(egui::Slider::new(&mut lod, 0..=lods - 1).text("level on show"));
             }
-            if (lods, lod) != (viewer.lods, viewer.lod) {
-                (viewer.lods, viewer.lod) = (lods, lod);
+            let mut cards = viewer.cards;
+            ui.checkbox(
+                &mut cards,
+                "cards for small branches in the last two levels",
+            );
+            let mut voxels = viewer.voxels;
+            ui.checkbox(
+                &mut voxels,
+                "solid voxels for small branches in the last level",
+            );
+            if (lods, lod, cards, voxels) != (viewer.lods, viewer.lod, viewer.cards, viewer.voxels)
+            {
+                (viewer.lods, viewer.lod, viewer.cards, viewer.voxels) = (lods, lod, cards, voxels);
                 viewer.dirty = true;
             }
             ui.checkbox(
@@ -2591,6 +2703,8 @@ fn controls(
                     wind_as_color: viewer.wind_as_color,
                     lods: viewer.lods,
                     lod_files: viewer.lod_files,
+                    cards: viewer.cards,
+                    voxels: viewer.voxels,
                     params_file: viewer.save_params,
                 };
                 viewer.message = match write_glb(plant, &path, &options) {
@@ -2665,9 +2779,13 @@ mod tests {
                 let mut after = before.clone();
                 let ctx = egui::Context::default();
                 let mut touched = false;
-                let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+                // The font atlas the frame asks for is never uploaded here: egui asserts that
+                // unapplied texture updates are cleared, not dropped.
+                ctx.run_ui(egui::RawInput::default(), |ui| {
                     touched |= plant_controls(ui, &mut after, &GlowGroup::ALL);
-                });
+                })
+                .textures_delta
+                .clear();
                 if touched || after != before {
                     let (a, b) = (
                         serde_json::to_value(&before).unwrap(),
@@ -2708,9 +2826,13 @@ mod tests {
                     }
                     let mut after = before.clone();
                     let ctx = egui::Context::default();
-                    let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+                    // The font atlas the frame asks for is never uploaded here: egui asserts that
+                    // unapplied texture updates are cleared, not dropped.
+                    ctx.run_ui(egui::RawInput::default(), |ui| {
                         plant_controls(ui, &mut after, &GlowGroup::ALL);
-                    });
+                    })
+                    .textures_delta
+                    .clear();
                     if after != before {
                         let (a, b) = (
                             serde_json::to_value(&before).unwrap(),
