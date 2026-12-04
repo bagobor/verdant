@@ -118,8 +118,30 @@ plants and does not grow to 20 000; its cause isn't found (`vmmap` shows thousan
 IOAccelerator regions of 32 KB to 1 MB, the same at 400 and 2000 plants). CPU memory
 for the entities and the columns are what grow with the count.
 
-Next, in order of gain: opaque needles near the camera (milestone 5: no alpha test,
-fewer and cheaper pixels), columns drawn only on the sides facing the camera (about a
+Each level timed alone (`--only N`, best frames, voxels mode, about 3 ms of counting
+since removed still in them): level 0 18.6 ms, level 1 27, level 2 20.8, the bricks
+17.2, no plants 5.9. In each mesh level the needle or card quads are 60 to 80% of the
+time and the bark 1 to 5 ms. About half of the quads' cost is per triangle and half
+is filling 4 samples per pixel (level 1 at 1 sample: 21.4 ms). `AGENTS.md` (the forest
+example) has the table and what was tried.
+
+What that rules out: the alpha test, the lighting, the wind's arithmetic and the size
+of a vertex each measured as no gain when taken away alone, and a depth prepass made
+level 1 slower. Milestone 5's opaque needles only pay if they come with fewer
+triangles than the quads they replace. What is left for the near levels is drawing
+less: fewer needle quads per level (levels reach 0.36 to 0.46 px² per triangle at
+their far ends), the crossfade bands dithered instead of drawn twice, and 1 or 2
+samples per pixel (`--msaa`).
+
+Done since: conifers are cards from level 1 (each branch, with upright view cards for
+the flat ones) and ring cards at level 2 (one cluster per ring of branches). Triangles
+in view fell from 18.0M to 8.2M at 500 000 trees; the switch errors are in `AGENTS.md`
+(the forest example, "Measuring a switch"). Level 2 is now bound by the pixels its
+upright cards fill.
+
+Next, in order of gain: less fill at level 2 (tighter card outlines, or one card per
+ring that turns to the camera), the crossfade dither, ring cards as bright as the
+bricks they hand over to, columns drawn only on the sides facing the camera (about a
 third less of their memory), and finding the fixed 3.5 GB.
 
 ## Milestones

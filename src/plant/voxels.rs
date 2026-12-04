@@ -380,7 +380,7 @@ pub(crate) fn plan(
     budget: usize,
     drawn: &Plant,
 ) -> Option<Arc<Plan>> {
-    let (recording, parts) = cards::record(spec, depth)?;
+    let (recording, parts) = cards::record(spec, depth, false)?;
     let height = parts
         .iter()
         .flat_map(|p| p.mesh.positions.iter().map(|p| p[1]))

@@ -27,7 +27,7 @@ use std::{
 
 use bevy::math::{Quat, Vec2, Vec3};
 
-use super::{Builder, Lod, MaterialSpec, Part, PlantSpec, build};
+use super::{Builder, Lod, MaterialSpec, Part, PlantKind, PlantSpec, build};
 use crate::{
     meshdata::{Anchor, MeshData, TubePoint, Wind},
     rng::Rng,
@@ -67,6 +67,17 @@ const LEAST_SHOWN: f32 = 0.6;
 /// its far end would move too far.
 const TURNED_SIZE: f32 = 0.25;
 
+/// The most cards one ring of a conifer's branches gets before the views: further away
+/// a whole ring is one cluster, and what its one plane leaves bare its views show.
+const RING_CARDS: usize = 1;
+
+/// A direction gets a card of its own when the cards laid so far show less of the
+/// cluster from there than it shows by this share of its fullest view.
+const VIEW_SHARE: f32 = 0.25;
+
+/// The most cards one cluster gets for views the others leave bare.
+const MOST_VIEWS: usize = 2;
+
 /// The order of branch whose branches and foliage a level with `depth` cards draws as
 /// cards, on a plant with `levels` orders of branches: `depth` orders up from the
 /// twigs, never the stems themselves. `None` where there are no cards.
@@ -95,6 +106,8 @@ pub(crate) struct Recorded {
 /// Turned on in a [`Builder`] to note the triangles of every cluster.
 pub(crate) struct Recording {
     depth: u32,
+    /// A conifer's rings of branches are the clusters, not its branches.
+    rings: bool,
     pub(super) clusters: Vec<Recorded>,
 }
 
@@ -218,6 +231,16 @@ impl Builder {
         cluster_level(depth, levels)
     }
 
+    /// Whether a conifer's clusters are its rings of branches at this level, each ring
+    /// with all its branches carry drawn by cards fixed to the trunk: where cards go
+    /// two orders up. Voxels stay with the branches.
+    pub(crate) fn ring_level(&self) -> bool {
+        match &self.recording {
+            Some(recording) => recording.rings,
+            None => self.lod.cards >= 2 && !self.lod.voxels,
+        }
+    }
+
     /// Called on a branch of the cluster order once its own wood is built, before what
     /// grows from it. Returns whether what follows is drawn by cards: then the caller
     /// grows it muted. `joints` is the branch's path, `phase` its wind phase.
@@ -305,12 +328,13 @@ fn material(atlas: CardAtlas) -> MaterialSpec {
 
 /// The full plant grown once more, noting the triangles of every cluster of the order
 /// `depth` picks: what each cluster built, and the parts it built them into.
-pub(crate) fn record(spec: &PlantSpec, depth: u32) -> Option<(Recording, Vec<Part>)> {
+pub(crate) fn record(spec: &PlantSpec, depth: u32, rings: bool) -> Option<(Recording, Vec<Part>)> {
     let mut builder = Builder {
         lod: Lod::FULL,
         look: *spec.params.look(),
         recording: Some(Recording {
             depth,
+            rings,
             clusters: Vec::new(),
         }),
         ..Builder::default()
@@ -324,7 +348,30 @@ pub(crate) fn record(spec: &PlantSpec, depth: u32) -> Option<(Recording, Vec<Par
 /// Grows the full plant of `spec` once more, noting what every cluster of the order
 /// `depth` cards stand for builds, and lays the cards over them.
 pub(crate) fn plan(spec: &PlantSpec, depth: u32) -> Option<Arc<Plan>> {
-    let (recording, parts) = record(spec, depth)?;
+    // The levels of one plant are grown one after another, and two levels with the same
+    // clusters have the same cards: the last plan is kept, so they share it and its
+    // atlas instead of growing the plant and laying the cards once more.
+    thread_local! {
+        static LAST: std::cell::RefCell<Option<(PlantSpec, u32, Option<Arc<Plan>>)>> =
+            const { std::cell::RefCell::new(None) };
+    }
+    if let Some(plan) = LAST.with_borrow(|last| match last {
+        Some((s, d, plan)) if *d == depth && s == spec => Some(plan.clone()),
+        _ => None,
+    }) {
+        return plan;
+    }
+    let plan = lay(spec, depth);
+    LAST.set(Some((spec.clone(), depth, plan.clone())));
+    plan
+}
+
+/// [`plan`], laid afresh.
+fn lay(spec: &PlantSpec, depth: u32) -> Option<Arc<Plan>> {
+    let rings = depth >= 2 && spec.kind() == PlantKind::Conifer;
+    // A ring is seen whole from above and from its sides: one plane and its views.
+    let most_cards = if rings { RING_CARDS } else { MOST_CARDS };
+    let (recording, parts) = record(spec, depth, rings)?;
     let parts = &parts;
     let height = parts
         .iter()
@@ -459,7 +506,7 @@ pub(crate) fn plan(spec: &PlantSpec, depth: u32) -> Option<Arc<Plan>> {
         let total: f32 = faces.iter().map(|f| f.area).sum();
         let mut owner = vec![usize::MAX; faces.len()];
         let mut planes: Vec<(Vec3, Vec3)> = Vec::new();
-        while planes.len() < MOST_CARDS {
+        while planes.len() < most_cards {
             let mut best = (0.0f32, Vec3::ZERO, Vec3::Y);
             for &n in &normals {
                 for &q in &through {
@@ -594,7 +641,7 @@ pub(crate) fn plan(spec: &PlantSpec, depth: u32) -> Option<Arc<Plan>> {
                 turn[m] = Some((middle, q));
             }
         }
-        for (k, &(anchor, n)) in planes.iter().enumerate() {
+        let card = |anchor: Vec3, n: Vec3, mine: Vec<(usize, [u32; 3], Option<(Vec3, Quat)>)>| {
             // Facing away from the middle of the crown, the picture upright where it
             // can be; x, y, n stay right-handed.
             let n = if n.dot(anchor - cluster.crown) < 0.0 {
@@ -609,25 +656,11 @@ pub(crate) fn plan(spec: &PlantSpec, depth: u32) -> Option<Arc<Plan>> {
                 (axes[0] - n * axes[0].dot(n)).normalize_or(n.any_orthonormal_vector())
             };
             let x = y.cross(n).normalize();
-            let mine: Vec<(usize, [u32; 3], Option<(Vec3, Quat)>)> = faces
-                .iter()
-                .zip(&owner)
-                .zip(&turn)
-                .filter(|((_, o), _)| **o == k)
-                .map(|((f, _), t)| (f.part, f.index, *t))
-                .collect();
-            if mine.is_empty() {
-                continue;
-            }
             let mut lo = Vec2::splat(f32::INFINITY);
             let mut hi = Vec2::splat(f32::NEG_INFINITY);
-            for ((f, _), t) in faces
-                .iter()
-                .zip(&owner)
-                .zip(&turn)
-                .filter(|((_, o), _)| **o == k)
-            {
-                for p in f.p {
+            for &(part, index, t) in &mine {
+                for i in index {
+                    let p = Vec3::from_array(parts[part].mesh.positions[i as usize]);
                     let p = t.map_or(p, |(c, q)| c + q * (p - c));
                     let d = p - anchor;
                     let q = Vec2::new(d.dot(x), d.dot(y));
@@ -639,7 +672,7 @@ pub(crate) fn plan(spec: &PlantSpec, depth: u32) -> Option<Arc<Plan>> {
             let reach = (hi - lo).max_element().max(1e-3);
             lo = lo.min(Vec2::splat(-0.08 * reach)) - Vec2::splat(0.02 * reach);
             hi = hi.max(Vec2::splat(0.08 * reach)) + Vec2::splat(0.02 * reach);
-            laid.push(Laid {
+            Laid {
                 cluster: c,
                 anchor,
                 x,
@@ -648,7 +681,88 @@ pub(crate) fn plan(spec: &PlantSpec, depth: u32) -> Option<Arc<Plan>> {
                 lo,
                 hi,
                 faces: mine,
-            });
+            }
+        };
+        for (k, &(anchor, n)) in planes.iter().enumerate() {
+            let mine: Vec<(usize, [u32; 3], Option<(Vec3, Quat)>)> = faces
+                .iter()
+                .zip(&owner)
+                .zip(&turn)
+                .filter(|((_, o), _)| **o == k)
+                .map(|((f, _), t)| (f.part, f.index, *t))
+                .collect();
+            if mine.is_empty() {
+                continue;
+            }
+            laid.push(card(anchor, n, mine));
+        }
+        // Views the cloud leaves bare. Every face is drawn on one card, the one it lies
+        // in, and a card seen edge-on fades out: a flat branch (a spruce's) seen from
+        // the side would show nothing, where the full plant shows its hanging sprigs.
+        // Where the cards show too little of what a direction sees, one more card
+        // faces that way with a picture of the whole cluster from there. It fades out
+        // edge-on like the others, so each view gets the cards that face it.
+        {
+            let seen = |d: Vec3| -> f32 {
+                faces
+                    .iter()
+                    .filter(|f| f.thin)
+                    .map(|f| f.area * f.normal.dot(d).abs())
+                    .sum()
+            };
+            // What a card adds to a view: its picture, foreshortened and faded as the
+            // shader fades it (`card_kept` in `wind.wesl`).
+            let kept = |facing: f32| {
+                let t = ((facing - 0.2) / 0.25).clamp(0.0, 1.0);
+                facing * t * t * (3.0 - 2.0 * t)
+            };
+            let mut shown: Vec<(Vec3, f32)> = planes
+                .iter()
+                .enumerate()
+                .map(|(k, &(_, n))| {
+                    let picture: f32 = faces
+                        .iter()
+                        .zip(&owner)
+                        .zip(&turn)
+                        .filter(|((f, o), _)| f.thin && **o == k)
+                        .map(|((f, _), t)| {
+                            let normal = t.map_or(f.normal, |(_, q)| q * f.normal);
+                            f.area * normal.dot(n).abs()
+                        })
+                        .sum();
+                    (n, picture)
+                })
+                .collect();
+            let views: Vec<(Vec3, f32)> = normals.iter().map(|&d| (d, seen(d))).collect();
+            let fullest = views.iter().map(|v| v.1).fold(0.0f32, f32::max);
+            for _ in 0..MOST_VIEWS {
+                let mut best = (0.0f32, Vec3::ZERO, 0.0f32);
+                for &(d, truth) in &views {
+                    let has: f32 = shown.iter().map(|&(n, a)| a * kept(n.dot(d).abs())).sum();
+                    if truth - has > best.0 {
+                        best = (truth - has, d, truth);
+                    }
+                }
+                if best.0 < VIEW_SHARE * fullest || fullest <= 0.0 {
+                    break;
+                }
+                let (_, d, truth) = best;
+                shown.push((d, truth));
+                // Through the joint the cluster lies nearest to, seen along `d`.
+                let off = |q: Vec3| -> f32 {
+                    faces
+                        .iter()
+                        .map(|f| f.area * (f.centre - q).dot(d).abs())
+                        .sum()
+                };
+                let anchor = joints
+                    .iter()
+                    .copied()
+                    .min_by(|a, b| off(*a).total_cmp(&off(*b)))
+                    .unwrap_or(cluster.joints[0].pos);
+                let all = faces.iter().map(|f| (f.part, f.index, None)).collect();
+                laid.push(card(anchor, d, all));
+            }
         }
     }
     if laid.is_empty() {
@@ -1055,6 +1169,35 @@ pub fn render(atlas: &CardAtlas, size: u32) -> TextureData {
                     .normalize_or(Vec3::Z);
                 for k in 0..3 {
                     normals[i * 4 + k] = ((facing[k] * 0.5 + 0.5) * 255.0 + 0.5) as u8;
+                }
+            }
+        }
+        // Thin parts cover a quarter or half of a pixel each, and a cut-out draws only
+        // pixels that are at least half covered: a picture of needles seen from the
+        // side would draw nothing. As many pixels pass the cut as the picture covers.
+        {
+            let mut counts = [0u32; 256];
+            let mut covered = 0u64;
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let a = rgba[(y * size_us + x) * 4 + 3];
+                    counts[a as usize] += 1;
+                    covered += a as u64;
+                }
+            }
+            let wanted = (covered as f32 / 255.0).round() as u32;
+            let (mut passing, mut cut) = (0u32, 255usize);
+            while cut > 1 && passing + counts[cut] <= wanted {
+                passing += counts[cut];
+                cut -= 1;
+            }
+            if cut < 127 && wanted > 0 {
+                let gain = 128.0 / (cut + 1) as f32;
+                for y in y0..y1 {
+                    for x in x0..x1 {
+                        let a = &mut rgba[(y * size_us + x) * 4 + 3];
+                        *a = (*a as f32 * gain).min(255.0) as u8;
+                    }
                 }
             }
         }

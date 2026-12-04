@@ -3256,7 +3256,9 @@ pub struct Lod {
     /// How many orders of branches up from the twigs are drawn as cards: 0 draws the
     /// plant as built, 1 draws every branch that carries twigs as its wood with a card
     /// or two showing all it carries, 2 does so one order further down. Trees, bushes
-    /// and conifers only (a conifer's branches off the trunk, whatever the depth).
+    /// and conifers only. A conifer has one order of branches: 1 draws each branch off
+    /// the trunk as cards, 2 each ring of branches, its cards fixed to the trunk
+    /// (voxels stay with the branches, whatever the depth).
     #[serde(default)]
     pub cards: u32,
     /// Draws what `cards` picks as solid voxels on a grid instead of cards.

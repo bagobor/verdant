@@ -64,7 +64,7 @@ USAGE: cargo run --release --example forest -- [options]
   --mode M             full, plain, cards or voxels (default voxels)
   --spacing M          metres between trees (default 9, taiga 4.5)
   --texture-size N     bark, leaf and glow textures (default 256)
-  --atlas-size N       card atlases (default 256)
+  --atlas-size N       card atlases (default 512)
   --bias F             multiplies every switch distance (default 1)
   --no-fade            switch levels at once instead of crossfading
   --no-cull            keep the last level at any distance
@@ -93,8 +93,15 @@ USAGE: cargo run --release --example forest -- [options]
   --no-bricks          draw the voxels mode's last level as cubes of triangles
                        (and the far forest as columns) instead of as voxel
                        bricks traced without triangles
+  --level N            draw every plant at level N, whatever its distance
+  --only N|none        draw only level N, in its own band of distance, or no
+                       plants at all: what one level costs (with --profile)
   --brick-detail PX    pixels a brick cell covers before a coarser copy is drawn
                        (default 1)
+  --msaa N             samples per pixel, 1, 2 or 4 (default 4); foliage is where
+                       the samples cost: 1 takes a fifth to a third off a level
+  --assets DIR         load the shaders from DIR instead of this checkout's assets:
+                       old shaders against new from one binary
   --at X,Y,Z           camera position
   --look-at X,Y,Z      point the camera looks at
 
@@ -203,6 +210,7 @@ struct Args {
     frames: u32,
     screenshot: Option<PathBuf>,
     compare: Option<PathBuf>,
+    assets: Option<String>,
     profile: bool,
     seconds: f32,
     headless: bool,
@@ -211,6 +219,9 @@ struct Args {
     far: Option<f32>,
     bricks: bool,
     brick_detail: f32,
+    only: Option<u8>,
+    level: Option<usize>,
+    msaa: u32,
 }
 
 impl Args {
@@ -227,7 +238,7 @@ impl Args {
             modes: vec![Mode::Plain, Mode::Cards, Mode::Voxels, Mode::Full],
             spacing: 0.0,
             texture_size: 256,
-            atlas_size: 256,
+            atlas_size: 512,
             bias: 1.0,
             fade: true,
             cull: true,
@@ -241,6 +252,7 @@ impl Args {
             frames: 90,
             screenshot: None,
             compare: None,
+            assets: None,
             profile: false,
             seconds: 8.0,
             headless: false,
@@ -249,6 +261,9 @@ impl Args {
             far: None,
             bricks: true,
             brick_detail: 1.0,
+            only: None,
+            level: None,
+            msaa: 4,
         };
         let mut it = std::env::args().skip(1);
         fn value<T: std::str::FromStr>(
@@ -336,10 +351,27 @@ impl Args {
                 "--profile" => args.profile = true,
                 "--seconds" => args.seconds = value::<f32>(&mut it, &flag)?.max(1.0),
                 "--headless" => args.headless = true,
+                "--assets" => args.assets = Some(value(&mut it, &flag)?),
                 "--at" => args.at = Some(vec3(&mut it, &flag)?),
                 "--look-at" => args.look_at = Some(vec3(&mut it, &flag)?),
                 "--far" => args.far = Some(value::<f32>(&mut it, &flag)?.max(0.0)),
                 "--no-bricks" => args.bricks = false,
+                "--level" => args.level = Some(value(&mut it, &flag)?),
+                "--only" => {
+                    let v: String = value(&mut it, &flag)?;
+                    args.only = Some(match v.as_str() {
+                        "none" => u8::MAX,
+                        v => v
+                            .parse()
+                            .map_err(|_| format!("--only takes a level or none, not {v}"))?,
+                    });
+                }
+                "--msaa" => {
+                    args.msaa = value(&mut it, &flag)?;
+                    if ![1, 2, 4].contains(&args.msaa) {
+                        return Err("--msaa takes 1, 2 or 4".into());
+                    }
+                }
                 "--brick-detail" => {
                     args.brick_detail = value::<f32>(&mut it, &flag)?.clamp(0.25, 16.0)
                 }
@@ -644,10 +676,38 @@ impl Grower {
         // Only trees, bushes and conifers have cards and voxels; the others draw
         // their plain levels in every mode.
         let modes = if spec.kind().has_cards() {
+            // A conifer's branches are cards from the first level down: its needles
+            // are most of the triangles of a level that draws them, and a picture of
+            // every branch switches from the full tree with no more of a jump than the
+            // thinned needles did. All of its branches at level 1.
+            let near = |mut lods: Vec<Lod>| {
+                if spec.kind() == PlantKind::Conifer {
+                    for (i, lod) in lods.iter_mut().enumerate().skip(1) {
+                        if lod.cards == 0 {
+                            lod.cards = 1;
+                        }
+                        if i == 1 {
+                            lod.keep = 1.0;
+                        }
+                        // Past it a ring of branches is one cluster: a fifth of the
+                        // triangles, and less of the screen drawn over twice.
+                        if i >= 2 && !lod.voxels {
+                            lod.cards = 2;
+                        }
+                    }
+                }
+                lods
+            };
             vec![
                 (Mode::Plain.bit(), Lod::levels(self.lods)),
-                (Mode::Cards.bit(), Lod::levels_for(self.lods, true, false)),
-                (Mode::Voxels.bit(), Lod::levels_for(self.lods, true, true)),
+                (
+                    Mode::Cards.bit(),
+                    near(Lod::levels_for(self.lods, true, false)),
+                ),
+                (
+                    Mode::Voxels.bit(),
+                    near(Lod::levels_for(self.lods, true, true)),
+                ),
             ]
         } else {
             let all = Mode::Plain.bit() | Mode::Cards.bit() | Mode::Voxels.bit();
@@ -688,7 +748,10 @@ impl Grower {
                 let paint = spec.paint();
                 // Atlases and palettes are pictures of this plant at this level.
                 let own = matches!(tex, TextureSpec::Cards(_) | TextureSpec::Voxels(_));
-                let key = if own {
+                let key = if let TextureSpec::Cards(atlas) = tex {
+                    // Levels with the same clusters share their cards' atlas.
+                    format!("{index}/{atlas:?}")
+                } else if own {
                     format!("{index}/{vi}/{pi}")
                 } else {
                     format!("{tex:?}|{paint:?}")
@@ -738,7 +801,11 @@ impl Grower {
                     }
                     handle
                 });
-                let material_key = if own { key } else { format!("{spec:?}") };
+                let material_key = if own {
+                    format!("{index}/{vi}/{pi}")
+                } else {
+                    format!("{spec:?}")
+                };
                 let material = match material_keys.iter().position(|k| *k == material_key) {
                     Some(i) => i,
                     None => {
@@ -865,6 +932,8 @@ struct Config {
     size: UVec2,
     headless: bool,
     frames: u32,
+    /// Samples per pixel: 1, 2 or 4.
+    msaa: u32,
 }
 
 /// One plant as the level choice sees it.
@@ -979,6 +1048,9 @@ struct Settings {
     /// In the voxels mode, the last level drawn as bricks without triangles; the
     /// columns are then off.
     bricks: bool,
+    /// Only this level is drawn, in its own band of distance, and no columns: what one
+    /// level costs. A level the forest does not have draws no plants at all.
+    only: Option<u8>,
     /// Space held: full detail for a moment.
     hold_full: bool,
 }
@@ -1185,6 +1257,7 @@ fn stream(
             || old.fade != settings.fade
             || old.far != settings.far
             || old.bricks != settings.bricks
+            || old.only != settings.only
     });
     if !respawn && state.cell == Some(cell) && state.planted == forest.planted {
         return;
@@ -1204,12 +1277,17 @@ fn stream(
     let bricked = settings.bricks
         && bit == Mode::Voxels.bit()
         && forced.is_none_or(|level| level == last)
+        && settings.only.is_none_or(|level| level as usize == last)
         && last > 0;
+    let only: u8 = match settings.only {
+        None => u8::MAX,
+        Some(level) => 1u8.checked_shl(level as u32).unwrap_or(0),
+    };
     let columns = far_tiles(
         forest,
         eye,
         Settings {
-            far: settings.far && !bricked,
+            far: settings.far && !bricked && settings.only.is_none(),
             ..*settings
         },
         &mut commands,
@@ -1248,7 +1326,7 @@ fn stream(
                     starts < far && ends > near
                 })
                 .fold(0, |mask, level| mask | 1 << level)
-        };
+        } & only;
         if wanted == streamed.levels && !respawn {
             continue;
         }
@@ -1788,6 +1866,11 @@ fn setup(
         },
         Transform::from_translation(view.at).looking_at(view.look_at, Vec3::Y),
     ));
+    camera.insert(match config.msaa {
+        1 => Msaa::Off,
+        2 => Msaa::Sample2,
+        _ => Msaa::Sample4,
+    });
     let forward = (view.look_at - view.at).normalize();
     camera.insert(FlyCamera {
         yaw: forward.x.atan2(-forward.z),
@@ -2217,11 +2300,18 @@ fn tally(
     settings: Res<Settings>,
     bricks: Res<BrickScene>,
     camera: Single<(&GlobalTransform, &Frustum), With<Camera3d>>,
+    mut frame: Local<u32>,
 ) {
     if stats.frames.len() >= 240 {
         stats.frames.pop_front();
     }
     stats.frames.push_back(time.delta_secs());
+    // Counting every plant in view takes a few milliseconds with half a million of
+    // them: the counts are for reading, and every eighth frame is often enough.
+    *frame += 1;
+    if *frame % 8 != 1 {
+        return;
+    }
     let (eye, frustum) = *camera;
     let eye = eye.translation();
     let mode = if settings.drawn().1 == Some(0) && settings.drawn().0 == Mode::Plain.bit() {
@@ -2267,6 +2357,7 @@ fn tally(
             settings.level_at(&forest.screen_heights, plant.height, distance)
         };
         match level {
+            Some(level) if settings.only.is_some_and(|only| only as usize != level) => {}
             Some(level) => {
                 per_level[level] += 1;
                 // Bricks are drawn without triangles.
@@ -2552,7 +2643,7 @@ fn run_script(
                     / script.triangles.len().max(1) as f64;
                 if script.rows.is_empty() {
                     script.rows.push(format!(
-                        "{:8} {:>7} {:>8} {:>8} {:>8} {:>8} {:>12} {:>8} {:>8}",
+                        "{:8} {:>7} {:>8} {:>8} {:>8} {:>8} {:>12} {:>8} {:>8} {:>8}",
                         "mode",
                         "frames",
                         "fps",
@@ -2561,11 +2652,12 @@ fn run_script(
                         "p99 ms",
                         "M tris/view",
                         "k meshes",
-                        "far MB"
+                        "far MB",
+                        "p5 ms"
                     ));
                 }
                 let row = format!(
-                    "{:8} {:>7} {:>8.1} {:>8.2} {:>8.2} {:>8.2} {:>12.2} {:>8.1} {:>8.0}",
+                    "{:8} {:>7} {:>8.1} {:>8.2} {:>8.2} {:>8.2} {:>12.2} {:>8.1} {:>8.0} {:>8.2}",
                     mode.label(),
                     s.len(),
                     1.0 / mean,
@@ -2582,7 +2674,9 @@ fn run_script(
                         .filter_map(|t| t.mesh.as_ref())
                         .map(|m| m.bytes)
                         .sum::<usize>() as f64
-                        / 1e6
+                        / 1e6,
+                    // The frames nothing else on the machine got in the way of.
+                    p(0.05)
                 );
                 info!("{row}");
                 script.rows.push(row);
@@ -2733,10 +2827,12 @@ fn compare(dir: &std::path::Path, pictures: &[(String, u32, u32, Vec<u8>)]) {
 
 // ---------------------------------------------------------------------------------------
 
-/// The crate's shaders, wherever the example is started from.
-fn assets() -> AssetPlugin {
+/// The crate's shaders, wherever the example is started from, or those in `folder`.
+fn assets(folder: Option<&str>) -> AssetPlugin {
     AssetPlugin {
-        file_path: concat!(env!("CARGO_MANIFEST_DIR"), "/assets").into(),
+        file_path: folder
+            .unwrap_or(concat!(env!("CARGO_MANIFEST_DIR"), "/assets"))
+            .into(),
         ..default()
     }
 }
@@ -2777,7 +2873,7 @@ fn main() -> ExitCode {
     if args.headless {
         app.add_plugins(
             DefaultPlugins
-                .set(assets())
+                .set(assets(args.assets.as_deref()))
                 .set(WindowPlugin {
                     primary_window: None,
                     exit_condition: bevy::window::ExitCondition::DontExit,
@@ -2791,19 +2887,23 @@ fn main() -> ExitCode {
             Duration::from_secs_f64(1.0 / 60.0)
         }));
     } else {
-        app.add_plugins(DefaultPlugins.set(assets()).set(WindowPlugin {
-            primary_window: Some(Window {
-                title: "Verdant forest".into(),
-                resolution: (1600, 900).into(),
-                present_mode: if args.profile {
-                    PresentMode::AutoNoVsync
-                } else {
-                    PresentMode::AutoVsync
-                },
-                ..default()
-            }),
-            ..default()
-        }))
+        app.add_plugins(
+            DefaultPlugins
+                .set(assets(args.assets.as_deref()))
+                .set(WindowPlugin {
+                    primary_window: Some(Window {
+                        title: "Verdant forest".into(),
+                        resolution: (1600, 900).into(),
+                        present_mode: if args.profile {
+                            PresentMode::AutoNoVsync
+                        } else {
+                            PresentMode::AutoVsync
+                        },
+                        ..default()
+                    }),
+                    ..default()
+                }),
+        )
         .add_plugins(EguiPlugin::default())
         .add_systems(EguiPrimaryContextPass, ui)
         .add_systems(
@@ -2858,6 +2958,7 @@ fn main() -> ExitCode {
         size: args.size,
         headless: args.headless,
         frames: args.frames,
+        msaa: args.msaa,
     })
     .insert_resource(Forest {
         spots: Arc::new(spots),
@@ -2889,13 +2990,14 @@ fn main() -> ExitCode {
     })
     .insert_resource(Settings {
         mode: args.mode,
-        level: None,
+        level: args.level,
         bias: args.bias,
         fade: args.fade,
         cull: args.cull,
         tint: false,
         far: true,
         bricks: args.bricks,
+        only: args.only,
         hold_full: false,
     })
     .insert_resource(StartView { at, look_at })
