@@ -536,8 +536,10 @@ So an agent can turn one value and look again without keeping a file. A path the
 does not have, a value of the wrong type and a misspelt argument are refused by name.
 The two tools that write where they are told (`export` to `out`, `render` to `save_to`)
 write a `.glb` and a `.png` and nothing else, and leave a file that is there already
-alone unless `overwrite` is passed. The server keeps nothing between calls. A render starts the viewer without a window and
-takes a few seconds; it reads the shaders from the folder the program was built in.
+alone unless `overwrite` is passed. The server keeps nothing between calls. A render
+starts the viewer without a window and takes a few seconds; it reads the shaders from
+the folder the program was built in, or from the one `BEVY_ASSET_ROOT` names, and is
+refused where neither has them.
 
 In code:
 

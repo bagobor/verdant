@@ -40,16 +40,14 @@ then export it. params gives the whole parameter file of a plant, to keep or to 
 /// Answers messages on stdin until it closes.
 pub fn serve() -> ExitCode {
     let mut out = std::io::stdout().lock();
-    for line in std::io::stdin().lock().lines() {
+    // Lines as bytes: one that is not UTF-8 is answered as one that is not JSON, where
+    // a line read as text would be the end of the reading.
+    for line in std::io::stdin().lock().split(b'\n') {
         let Ok(line) = line else { break };
-        if line.trim().is_empty() {
+        if line.iter().all(u8::is_ascii_whitespace) {
             continue;
         }
-        let answer = match serde_json::from_str::<Value>(&line) {
-            Ok(message) => answer(&message),
-            Err(error) => Some(failure(Value::Null, -32700, &format!("not JSON: {error}"))),
-        };
-        if let Some(answer) = answer
+        if let Some(answer) = reply(&line)
             && (writeln!(out, "{answer}").is_err() || out.flush().is_err())
         {
             break;
@@ -62,8 +60,25 @@ fn failure(id: Value, code: i32, message: &str) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
 }
 
+/// The answer to one line: a message, or several in a list, which the protocol of
+/// 2025-03-26 lets a client send and wants answered in one list.
+fn reply(line: &[u8]) -> Option<Value> {
+    match serde_json::from_slice::<Value>(line) {
+        Err(error) => Some(failure(Value::Null, -32700, &format!("not JSON: {error}"))),
+        Ok(Value::Array(messages)) if !messages.is_empty() => {
+            let answers: Vec<_> = messages.iter().filter_map(answer).collect();
+            (!answers.is_empty()).then_some(Value::Array(answers))
+        }
+        Ok(message) => answer(&message),
+    }
+}
+
 /// The answer to one message; none to a notification, which has no id.
 fn answer(message: &Value) -> Option<Value> {
+    if !message.is_object() {
+        let what = "a message is an object, or a list of them that is not empty";
+        return Some(failure(Value::Null, -32600, what));
+    }
     let id = message.get("id")?.clone();
     let Some(method) = message["method"].as_str() else {
         // An answer to something this server never asked.
@@ -367,10 +382,8 @@ fn may_write(files: &[PathBuf], extension: &str, arguments: &Value) -> Result<()
     if !ends {
         return Err(format!("{} does not end in .{extension}", first.display()));
     }
-    match &arguments["overwrite"] {
-        Value::Bool(true) => return Ok(()),
-        Value::Null | Value::Bool(false) => {}
-        other => return Err(format!("overwrite: {other} is not true or false")),
+    if overwrite(arguments)? {
+        return Ok(());
     }
     // A link counts as a file whatever it points at.
     match files.iter().find(|file| file.symlink_metadata().is_ok()) {
@@ -379,6 +392,15 @@ fn may_write(files: &[PathBuf], extension: &str, arguments: &Value) -> Result<()
             taken.display()
         )),
         None => Ok(()),
+    }
+}
+
+/// Whether the call may write in the place of a file that is there.
+fn overwrite(arguments: &Value) -> Result<bool, String> {
+    match &arguments["overwrite"] {
+        Value::Null => Ok(false),
+        Value::Bool(yes) => Ok(*yes),
+        other => Err(format!("overwrite: {other} is not true or false")),
     }
 }
 
@@ -460,9 +482,12 @@ fn plant(arguments: &Value) -> Result<PlantSpec, String> {
     match &arguments["changes"] {
         Value::Null => Ok(spec),
         Value::Object(changes) => {
-            let mut file: Value = serde_json::from_str(&spec.to_json()).expect("JSON just written");
-            // One at a time, so that the one the plant does not take is named.
+            // One at a time, so that the one the plant does not take is named, and each
+            // made to the file of the plant as it then is: a part that was given whole
+            // has, by the next change, the defaults of what it left out.
             for (path, value) in changes {
+                let mut file: Value =
+                    serde_json::from_str(&spec.to_json()).expect("JSON just written");
                 *at(&mut file, path)? = value.clone();
                 spec = PlantSpec::from_json(&file.to_string())
                     .map_err(|e| format!("{path} cannot be {value}: {e}"))?;
@@ -493,14 +518,19 @@ fn preset(kind: PlantKind, given: &Value) -> Result<usize, String> {
             .map(|n| n as usize)
             .filter(|n| *n < names.len())
             .ok_or(format!("{} has no preset {n}: {}", kind.slug(), all())),
-        Value::String(part) => names
-            .iter()
-            .position(|name| name.to_lowercase().contains(&part.to_lowercase()))
-            .ok_or(format!(
-                "no {} preset matches '{part}': {}",
-                kind.slug(),
-                all()
-            )),
+        Value::String(part) => match part.trim().parse::<usize>() {
+            // A number sent as text is the number, as `--preset 2` is.
+            Ok(n) if n < names.len() => Ok(n),
+            Ok(n) => Err(format!("{} has no preset {n}: {}", kind.slug(), all())),
+            Err(_) => names
+                .iter()
+                .position(|name| name.to_lowercase().contains(&part.to_lowercase()))
+                .ok_or(format!(
+                    "no {} preset matches '{part}': {}",
+                    kind.slug(),
+                    all()
+                )),
+        },
         other => Err(format!("preset: {other} is not a number or a name")),
     }
 }
@@ -574,6 +604,37 @@ impl Drop for Work {
     }
 }
 
+/// The folder a run reads `assets/` from: the one `BEVY_ASSET_ROOT` names, or else the
+/// source tree this program was built in, which `cargo run` points at and a client that
+/// starts the program does not. Without either it is where Bevy looks by itself.
+fn asset_root() -> Option<PathBuf> {
+    if let Some(root) = std::env::var_os("BEVY_ASSET_ROOT") {
+        return Some(root.into());
+    }
+    let built = Path::new(env!("CARGO_MANIFEST_DIR"));
+    if built.join("assets").is_dir() {
+        return Some(built.into());
+    }
+    let beside = || Some(std::env::current_exe().ok()?.parent()?.to_path_buf());
+    std::env::var_os("CARGO_MANIFEST_DIR")
+        .map(PathBuf::from)
+        .or_else(beside)
+}
+
+/// Whether a render has its shaders. Without them the viewer draws the ground and the
+/// sky and no plant, and says nothing of it.
+fn shaders_in(root: Option<&Path>) -> Result<(), String> {
+    let shaders = root.map(|root| root.join("assets").join("shaders"));
+    match &shaders {
+        Some(shaders) if shaders.is_dir() => Ok(()),
+        _ => Err(format!(
+            "there are no shaders to render with{}: set BEVY_ASSET_ROOT to the folder of \
+             Verdant's source, the one that holds assets/",
+            shaders.map_or(String::new(), |s| format!(" at {}", s.display()))
+        )),
+    }
+}
+
 /// Runs this program with a command line and gives what it printed. Its output goes to
 /// files: stdout here is the protocol's, and a pipe nobody reads fills up.
 fn run(command: &[String], work: &Work) -> Result<String, String> {
@@ -586,11 +647,8 @@ fn run(command: &[String], work: &Work) -> Result<String, String> {
         .stdin(Stdio::null())
         .stdout(create(&printed)?)
         .stderr(create(&said)?);
-    // The shaders are read from the source tree, which `cargo run` points at and a
-    // client that starts the program does not.
-    let assets = Path::new(env!("CARGO_MANIFEST_DIR"));
-    if std::env::var_os("BEVY_ASSET_ROOT").is_none() && assets.join("assets").is_dir() {
-        run.env("BEVY_ASSET_ROOT", assets);
+    if let Some(root) = asset_root() {
+        run.env("BEVY_ASSET_ROOT", root);
     }
     let mut child = run
         .spawn()
@@ -635,9 +693,16 @@ fn render(arguments: &Value) -> Result<Vec<Value>, String> {
         Some(width) => return Err(format!("width: {width} is not from 200 to 1600")),
     };
     // Asked before the seconds of rendering are spent.
-    if let Value::String(path) = &arguments["save_to"] {
-        may_write(&[PathBuf::from(path)], "png", arguments)?;
+    let keep = match &arguments["save_to"] {
+        Value::Null => None,
+        Value::String(path) => Some(PathBuf::from(path)),
+        other => return Err(format!("save_to: {other} is not a path")),
+    };
+    match &keep {
+        Some(path) => may_write(std::slice::from_ref(path), "png", arguments)?,
+        None => drop(overwrite(arguments)?),
     }
+    shaders_in(asset_root().as_deref())?;
     let work = Work::new()?;
     let picture = work.file("plant.png");
     let mut command = vec![
@@ -674,20 +739,13 @@ fn render(arguments: &Value) -> Result<Vec<Value>, String> {
         &mut command,
     )?;
     run(&command, &work)?;
-    let mut said = String::from("1600x900");
-    match &arguments["save_to"] {
-        Value::Null => said.clear(),
-        Value::String(path) => {
-            if let Some(dir) = Path::new(path)
-                .parent()
-                .filter(|d| !d.as_os_str().is_empty())
-            {
-                std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-            }
-            std::fs::copy(&picture, path).map_err(|e| format!("{path}: {e}"))?;
-            said = format!("Kept at {path} ({said}).");
+    let mut said = String::new();
+    if let Some(path) = &keep {
+        if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+            std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         }
-        other => return Err(format!("save_to: {other} is not a path")),
+        std::fs::copy(&picture, path).map_err(|e| format!("{}: {e}", path.display()))?;
+        said = format!("Kept at {} (1600x900).", path.display());
     }
     let full = image::open(&picture).map_err(|e| format!("the picture was not written: {e}"))?;
     let small = match width < full.width() {
@@ -779,12 +837,46 @@ mod tests {
         assert!(error.ends_with("does not end in .glb"), "{error}");
         let error = call("render", &json!({ "save_to": "plant.jpg" })).unwrap_err();
         assert!(error.ends_with("does not end in .png"), "{error}");
+        let error = call("render", &json!({ "save_to": 5 })).unwrap_err();
+        assert_eq!(error, "save_to: 5 is not a path");
+        let error = call("render", &json!({ "overwrite": "yes" })).unwrap_err();
+        assert_eq!(error, "overwrite: \"yes\" is not true or false");
+    }
+
+    #[test]
+    fn a_render_without_shaders_is_refused() {
+        assert!(shaders_in(Some(Path::new(env!("CARGO_MANIFEST_DIR")))).is_ok());
+        let work = Work::new().unwrap();
+        let error = shaders_in(Some(&work.0)).unwrap_err();
+        assert!(
+            error.contains("no shaders") && error.contains("BEVY_ASSET_ROOT"),
+            "{error}"
+        );
+        assert!(shaders_in(None).is_err());
     }
 
     #[test]
     fn a_notification_gets_no_answer() {
         let told = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
         assert_eq!(answer(&told), None);
+        assert_eq!(reply(told.to_string().as_bytes()), None);
+    }
+
+    #[test]
+    fn a_line_is_answered_whatever_is_in_it() {
+        let ping = json!({ "jsonrpc": "2.0", "id": 4, "method": "ping" });
+        let pong = json!({ "jsonrpc": "2.0", "id": 4, "result": {} });
+        let told = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
+        // Several messages to a line are answered in one line, those that want an answer.
+        let several = json!([told, ping]).to_string();
+        assert_eq!(reply(several.as_bytes()), Some(json!([pong])));
+        assert_eq!(reply(json!([told]).to_string().as_bytes()), None);
+        let code = |line: &[u8]| reply(line).unwrap()["error"]["code"].clone();
+        // Not text, not JSON, and JSON that is no message.
+        assert_eq!(code(b"{\"id\": 1, \"method\": \"\xff\"}"), -32700);
+        assert_eq!(code(b"{"), -32700);
+        assert_eq!(code(b"[]"), -32600);
+        assert_eq!(code(b"7"), -32600);
     }
 
     #[test]
@@ -818,12 +910,29 @@ mod tests {
 
         // A whole part of the file at once, read as a file is: what it leaves out is
         // the default.
+        // And a change inside that part, in the same call, finds what it left out.
+        let width = "params.Recipe.rules[0].grows[0].grows.Organ.width";
         let recipe = plant(&json!({
             "kind": "recipe",
-            "changes": { "params.Recipe.rules[0].grows": [{ "grows": { "Organ": { "kind": "Orb" } } }] },
+            "changes": {
+                "params.Recipe.rules[0].grows": [{ "grows": { "Organ": { "kind": "Orb" } } }],
+                width: 1.25,
+            },
         }))
         .unwrap();
-        assert!(recipe.to_json().contains("\"Orb\""));
+        let mut file: Value = serde_json::from_str(&recipe.to_json()).unwrap();
+        assert_eq!(*at(&mut file, width).unwrap(), 1.25);
+        let kind = "params.Recipe.rules[0].grows[0].grows.Organ.kind";
+        assert_eq!(*at(&mut file, kind).unwrap(), "Orb");
+
+        // A preset by its number, also where a client sends the number as text.
+        let second = PlantSpec::preset(PlantKind::Tree, 2, 1).to_json();
+        for preset in [json!(2), json!("2")] {
+            let spec = plant(&json!({ "kind": "tree", "preset": preset })).unwrap();
+            assert_eq!(spec.to_json(), second);
+        }
+        let none = plant(&json!({ "kind": "tree", "preset": "999" })).unwrap_err();
+        assert!(none.starts_with("tree has no preset 999: 0 "), "{none}");
 
         let fails = |arguments: Value| plant(&arguments).unwrap_err();
         let unknown = fails(json!({ "changes": { "params.Tree.wood.densty": 410 } }));

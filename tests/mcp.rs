@@ -69,6 +69,8 @@ fn an_agent_describes_changes_and_exports_a_plant() {
     assert!(described.get("spec").is_none());
 
     let out = std::env::temp_dir().join(format!("verdant-mcp-test-{}", std::process::id()));
+    // A run that failed leaves the folder, and a later one may have its number.
+    let _ = std::fs::remove_dir_all(&out);
     let glb = out.join("tulip.glb");
     let (report, failed) = call(
         "export",
@@ -98,6 +100,23 @@ fn an_agent_describes_changes_and_exports_a_plant() {
     assert!(
         failed && error.starts_with("/no/such/file.json: "),
         "{error}"
+    );
+
+    // A line that is not text is answered and the server goes on to the next, which
+    // holds two messages and gets the one answer that is owed in a list.
+    let lines: &[u8] = b"\xff\n[{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"},\
+                         {\"jsonrpc\":\"2.0\",\"id\":\"p\",\"method\":\"ping\"}]\n";
+    to.write_all(lines).unwrap();
+    let mut line = String::new();
+    from.read_line(&mut line).unwrap();
+    let refused: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(refused["error"]["code"], -32700, "{line}");
+    line.clear();
+    from.read_line(&mut line).unwrap();
+    let answers: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(
+        answers,
+        json!([{ "jsonrpc": "2.0", "id": "p", "result": {} }])
     );
 
     drop(to);
