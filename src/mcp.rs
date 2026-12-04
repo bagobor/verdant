@@ -131,7 +131,7 @@ fn tools() -> Value {
     let plant = json!({
         "kind": {
             "type": "string",
-            "description": "grass, flower, bush, tree, conifer, palm, fern or recipe (tree)",
+            "description": "grass, flower, bush, tree, conifer, palm, fern or recipe; tree when left out",
         },
         "preset": {
             "type": ["string", "integer"],
@@ -216,7 +216,10 @@ fn tools() -> Value {
         ),
         tool(
             "render",
-            "A picture of a plant, rendered without a window. It takes a few seconds.",
+            "A picture of a plant, rendered without a window. It takes a few seconds. The \
+             whole plant is in it unless zoom and look say otherwise: small parts, such as \
+             thorns, bark or one flower, show only from close by (zoom 2 to 3, look at \
+             their height).",
             // It writes a file where `save_to` names one.
             false,
             json!({
@@ -254,7 +257,7 @@ fn tools() -> Value {
             false,
             json!({
                 "out": { "type": "string", "description": "The path of the file to write, which ends in .glb" },
-                "overwrite": { "type": "boolean", "description": "Write though there are files of those names" },
+                "overwrite": { "type": "boolean", "description": "Replace the files that are there already: out, its parameter file (save_params), its level files (lod_files). Without it such a call is refused and writes nothing" },
                 "lods": { "type": "integer", "minimum": 1, "maximum": 6, "description": "Levels of detail (4)" },
                 "lod_files": { "type": "boolean", "description": "Each level in a file of its own" },
                 "cards": { "type": "boolean", "description": "Small branches as cards in the last two levels" },
