@@ -79,6 +79,10 @@ fn an_agent_describes_changes_and_exports_a_plant() {
     assert_eq!(report[0]["seed"], 3);
     assert_eq!(report[0]["lods"].as_array().unwrap().len(), 2);
     assert!(std::fs::metadata(&glb).unwrap().len() > 10_000);
+    // A second time it would take the place of the first.
+    let again = json!({ "kind": "flower", "out": glb });
+    let (error, failed) = call("export", again);
+    assert!(failed && error.contains("is there already"), "{error}");
     std::fs::remove_dir_all(&out).unwrap();
 
     // What the command line refuses comes back in its words, as a failed call.

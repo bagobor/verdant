@@ -221,7 +221,8 @@ fn tools() -> Value {
                     "maximum": 1600,
                     "description": "Width of the picture in pixels (800); its height is 9/16 of it",
                 },
-                "save_to": { "type": "string", "description": "Also keep the picture (.png, 1600x900) at this path" },
+                "save_to": { "type": "string", "description": "Also keep the picture (1600x900) at this path, which ends in .png" },
+                "overwrite": { "type": "boolean", "description": "Write save_to though there is a file of that name" },
             }),
         ),
         tool(
@@ -229,7 +230,8 @@ fn tools() -> Value {
             "Writes a plant as a .glb file with its levels of detail, and says what is in it.",
             false,
             json!({
-                "out": { "type": "string", "description": "The path of the .glb file to write" },
+                "out": { "type": "string", "description": "The path of the file to write, which ends in .glb" },
+                "overwrite": { "type": "boolean", "description": "Write though there are files of those names" },
                 "lods": { "type": "integer", "minimum": 1, "maximum": 6, "description": "Levels of detail (4)" },
                 "lod_files": { "type": "boolean", "description": "Each level in a file of its own" },
                 "cards": { "type": "boolean", "description": "Small branches as cards in the last two levels" },
@@ -314,6 +316,18 @@ fn call(name: &str, arguments: &Value) -> Result<Vec<Value>, String> {
             let out = arguments["out"]
                 .as_str()
                 .ok_or("export needs out, the path of the .glb file to write")?;
+            let mut written = vec![PathBuf::from(out)];
+            if arguments["save_params"] == true {
+                written.push(Path::new(out).with_extension("json"));
+            }
+            if arguments["lod_files"] == true {
+                let stem = Path::new(out).file_stem().unwrap_or_default();
+                let stem = stem.to_string_lossy();
+                written.extend(
+                    (1..6).map(|i| Path::new(out).with_file_name(format!("{stem}_lod{i}.glb"))),
+                );
+            }
+            may_write(&written, "glb", arguments)?;
             let work = Work::new()?;
             let mut command = vec![
                 "export".to_string(),
@@ -338,6 +352,33 @@ fn call(name: &str, arguments: &Value) -> Result<Vec<Value>, String> {
             Ok(vec![text(run(&command, &work)?.trim())])
         }
         _ => unreachable!("every tool of the list is run here"),
+    }
+}
+
+/// An agent names the files a tool writes, and may have been talked into a name by
+/// what it read. So the first of them ends as its kind of file does, and none takes the
+/// place of a file that is there unless `overwrite` says so: the most a call can do is
+/// add a model, a picture or a parameter file.
+fn may_write(files: &[PathBuf], extension: &str, arguments: &Value) -> Result<(), String> {
+    let first = &files[0];
+    let ends = first
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case(extension));
+    if !ends {
+        return Err(format!("{} does not end in .{extension}", first.display()));
+    }
+    match &arguments["overwrite"] {
+        Value::Bool(true) => return Ok(()),
+        Value::Null | Value::Bool(false) => {}
+        other => return Err(format!("overwrite: {other} is not true or false")),
+    }
+    // A link counts as a file whatever it points at.
+    match files.iter().find(|file| file.symlink_metadata().is_ok()) {
+        Some(taken) => Err(format!(
+            "{} is there already: name another file, or pass overwrite",
+            taken.display()
+        )),
+        None => Ok(()),
     }
 }
 
@@ -488,16 +529,30 @@ fn at<'a>(file: &'a mut Value, path: &str) -> Result<&'a mut Value, String> {
 struct Work(PathBuf);
 
 impl Work {
+    /// The folder is made here and is this user's alone: one that is there already, or
+    /// a link in its place, is somebody else's, and the next name is tried.
     fn new() -> Result<Self, String> {
         static CALLS: AtomicU32 = AtomicU32::new(0);
-        let name = format!(
-            "verdant-mcp-{}-{}",
-            std::process::id(),
-            CALLS.fetch_add(1, Ordering::Relaxed)
-        );
-        let dir = std::env::temp_dir().join(name);
-        std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        Ok(Self(dir))
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        let mut last = String::new();
+        for _ in 0..16 {
+            let moment = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.subsec_nanos());
+            let name = format!(
+                "verdant-mcp-{}-{}-{moment:08x}",
+                std::process::id(),
+                CALLS.fetch_add(1, Ordering::Relaxed)
+            );
+            let dir = std::env::temp_dir().join(name);
+            match builder.create(&dir) {
+                Ok(()) => return Ok(Self(dir)),
+                Err(error) => last = format!("{}: {error}", dir.display()),
+            }
+        }
+        Err(format!("no folder to work in: {last}"))
     }
 
     fn file(&self, name: &str) -> PathBuf {
@@ -579,6 +634,10 @@ fn render(arguments: &Value) -> Result<Vec<Value>, String> {
         Some(width) if (200..=1600).contains(&width) => width,
         Some(width) => return Err(format!("width: {width} is not from 200 to 1600")),
     };
+    // Asked before the seconds of rendering are spent.
+    if let Value::String(path) = &arguments["save_to"] {
+        may_write(&[PathBuf::from(path)], "png", arguments)?;
+    }
     let work = Work::new()?;
     let picture = work.file("plant.png");
     let mut command = vec![
@@ -686,6 +745,40 @@ mod tests {
             assert_eq!(base64(bytes.as_bytes()), text);
         }
         assert_eq!(base64(&[0xfb, 0xff, 0xfe]), "+//+");
+    }
+
+    #[test]
+    fn the_work_folder_is_new_and_private() {
+        let (one, two) = (Work::new().unwrap(), Work::new().unwrap());
+        assert_ne!(one.0, two.0);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&one.0).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700);
+        }
+        let dir = one.0.clone();
+        drop(one);
+        assert!(!dir.exists());
+    }
+
+    #[test]
+    fn a_tool_writes_only_new_files_of_its_kind() {
+        let work = Work::new().unwrap();
+        let (new, taken) = (work.file("new.png"), work.file("taken.png"));
+        std::fs::write(&taken, "a picture").unwrap();
+        let none = json!({});
+        assert!(may_write(std::slice::from_ref(&new), "png", &none).is_ok());
+        let wrong = may_write(&[work.file("profile.sh")], "png", &none).unwrap_err();
+        assert!(wrong.ends_with("does not end in .png"), "{wrong}");
+        let there = may_write(&[new.clone(), taken.clone()], "png", &none).unwrap_err();
+        assert!(there.contains("taken.png is there already"), "{there}");
+        assert!(may_write(&[new, taken], "png", &json!({ "overwrite": true })).is_ok());
+        // Before anything is grown or rendered.
+        let error = call("export", &json!({ "out": "/etc/hosts" })).unwrap_err();
+        assert!(error.ends_with("does not end in .glb"), "{error}");
+        let error = call("render", &json!({ "save_to": "plant.jpg" })).unwrap_err();
+        assert!(error.ends_with("does not end in .png"), "{error}");
     }
 
     #[test]
