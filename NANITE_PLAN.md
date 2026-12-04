@@ -113,10 +113,13 @@ columns of about 140 000 plants in 2.2M. The near two levels are half the triang
 from under 1% of the plants, and alpha-tested needles make them the costliest in fill
 too: the frame is GPU-bound. `--bias 0.25` runs at about 20 fps.
 
-Memory: about 3.5 GB of graphics memory is fixed once a forest has more than about 800
-plants and does not grow to 20 000; its cause isn't found (`vmmap` shows thousands of
-IOAccelerator regions of 32 KB to 1 MB, the same at 400 and 2000 plants). CPU memory
-for the entities and the columns are what grow with the count.
+Memory: the "fixed 3.5 GB of graphics memory" these tables include was the measuring,
+not the forest: a headless run had nothing to hold the CPU back, and frames queued up
+to wgpu's limit of 4096 Metal command buffers. Headless runs wait for the GPU now, and
+the frame rates above, taken without the wait, are the CPU's. Measured again at
+500 000 taiga trees (voxels, ten minutes over the same path): 20 to 21 fps, p99 51 to
+62 ms, no frame over 76 ms, 2.55 GB of memory (3.5 GB while growing), nothing leaking.
+`AGENTS.md` (the forest example) has where the memory is.
 
 Each level timed alone (`--only N`, best frames, voxels mode, about 3 ms of counting
 since removed still in them): level 0 18.6 ms, level 1 27, level 2 20.8, the bricks
@@ -141,8 +144,9 @@ upright cards fill.
 
 Next, in order of gain: less fill at level 2 (tighter card outlines, or one card per
 ring that turns to the camera), the crossfade dither, ring cards as bright as the
-bricks they hand over to, columns drawn only on the sides facing the camera (about a
-third less of their memory), and finding the fixed 3.5 GB.
+bricks they hand over to, and columns drawn only on the sides facing the camera
+(about a third less of their memory). In memory the card atlases are the largest
+piece left (613 MB of 2.55 GB): compressed textures would take most of it.
 
 ## Milestones
 

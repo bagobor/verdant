@@ -32,7 +32,12 @@ use bevy::{
     pbr::{DistanceFog, FogFalloff},
     post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter},
     prelude::*,
-    render::view::screenshot::{Screenshot, ScreenshotCaptured},
+    render::{
+        Render, RenderApp, RenderSystems,
+        render_resource::PollType,
+        renderer::RenderDevice,
+        view::screenshot::{Screenshot, ScreenshotCaptured},
+    },
     shape::Sphere as Ball,
     window::PresentMode,
 };
@@ -84,6 +89,8 @@ USAGE: cargo run --release --example forest -- [options]
                        from its edge, at most 600 m), print frame times and
                        triangles, quit (add --headless for no window)
   --seconds S          length of each profiling flight (default 8)
+  --frame-log PATH     with --profile, write every frame of every flight as a line
+                       of flight, seconds into it, clock seconds, frame ms, triangles
   --modes LIST         the ways of drawing --profile flies, comma separated
                        (default plain,cards,voxels,full)
   --headless           no window
@@ -212,6 +219,7 @@ struct Args {
     compare: Option<PathBuf>,
     assets: Option<String>,
     profile: bool,
+    frame_log: Option<PathBuf>,
     seconds: f32,
     headless: bool,
     at: Option<Vec3>,
@@ -254,6 +262,7 @@ impl Args {
             compare: None,
             assets: None,
             profile: false,
+            frame_log: None,
             seconds: 8.0,
             headless: false,
             at: None,
@@ -349,6 +358,7 @@ impl Args {
                 "--screenshot" => args.screenshot = Some(value(&mut it, &flag)?),
                 "--compare" => args.compare = Some(value(&mut it, &flag)?),
                 "--profile" => args.profile = true,
+                "--frame-log" => args.frame_log = Some(value(&mut it, &flag)?),
                 "--seconds" => args.seconds = value::<f32>(&mut it, &flag)?.max(1.0),
                 "--headless" => args.headless = true,
                 "--assets" => args.assets = Some(value(&mut it, &flag)?),
@@ -406,8 +416,9 @@ struct Spot {
     position: Vec3,
     yaw: f32,
     scale: f32,
-    /// What to grow; dropped from copies, which draw their source's plant.
-    spec: Option<PlantSpec>,
+    /// What to grow, for the spots that grow their own plant. Boxed: a spec is 800
+    /// bytes, and of 750,000 spots a hundred or so have one.
+    spec: Option<Box<PlantSpec>>,
     /// What sort of plant it is (a preset, or a role in the scene): copies are only
     /// planted where a plant of the same class would stand.
     class: u32,
@@ -416,14 +427,22 @@ struct Spot {
 }
 
 fn spots(args: &Args) -> Vec<Spot> {
-    let mut spots = match args.scene {
-        Scene::Clearing => clearing(args),
-        Scene::Taiga => taiga(args),
+    let lay = |wanted: &dyn Fn(usize) -> bool| match args.scene {
+        Scene::Clearing => clearing(args, wanted),
+        Scene::Taiga => taiga(args, wanted),
     };
+    // Laid out twice: once to see which spots grow their own plant, and once more to
+    // write those spots' specs. A spec for every spot of a big forest is most of a
+    // gigabyte written and thrown away.
+    let mut spots = lay(&|_| false);
     let archetypes = args
         .archetypes
         .unwrap_or(if spots.len() > 2000 { 128 } else { spots.len() });
     share(&mut spots, archetypes, args.seed);
+    let specs = lay(&|i| spots[i].source == i);
+    for (spot, laid) in spots.iter_mut().zip(specs) {
+        spot.spec = laid.spec;
+    }
     spots
 }
 
@@ -452,13 +471,13 @@ fn share(spots: &mut [Spot], archetypes: usize, seed: u32) {
             .clamp(1, members.len());
         for &i in &members[grown..] {
             spots[i].source = members[(rng.next_u64() % grown as u64) as usize];
-            spots[i].spec = None;
         }
     }
 }
 
-/// A jittered grid of plants around the origin, each a random preset of `kinds`.
-fn clearing(args: &Args) -> Vec<Spot> {
+/// A jittered grid of plants around the origin, each a random preset of `kinds`. Only
+/// the `wanted` spots get their spec.
+fn clearing(args: &Args, wanted: &dyn Fn(usize) -> bool) -> Vec<Spot> {
     let side = (args.count as f32).sqrt().ceil() as usize;
     let half = (side as f32 - 1.0) * 0.5 * args.spacing;
     let choices = args.kinds.choices();
@@ -476,11 +495,13 @@ fn clearing(args: &Args) -> Vec<Spot> {
                 ),
                 yaw: rng.range(0.0, std::f32::consts::TAU),
                 scale: rng.range(0.85, 1.15),
-                spec: Some(PlantSpec::preset(
-                    kind,
-                    preset,
-                    args.seed.wrapping_add(i as u32),
-                )),
+                spec: wanted(i).then(|| {
+                    Box::new(PlantSpec::preset(
+                        kind,
+                        preset,
+                        args.seed.wrapping_add(i as u32),
+                    ))
+                }),
                 class: kind as u32 * 64 + preset as u32,
                 source: i,
             }
@@ -491,8 +512,8 @@ fn clearing(args: &Args) -> Vec<Spot> {
 /// A dense conifer forest: spruces of many heights with pines standing over them on a
 /// loose grid, and young spruces, ferns and shrubs scattered underneath. Each tree's
 /// height, crown and colour are drawn from its own seed, so the same seed gives the
-/// same forest.
-fn taiga(args: &Args) -> Vec<Spot> {
+/// same forest. Only the `wanted` spots get their spec.
+fn taiga(args: &Args, wanted: &dyn Fn(usize) -> bool) -> Vec<Spot> {
     let side = (args.count as f32).sqrt().ceil() as usize;
     let half = (side as f32 - 1.0) * 0.5 * args.spacing;
     let mut rng = Rng::new(u64::from(args.seed) * 0x9E37_79B9 + 29);
@@ -522,51 +543,53 @@ fn taiga(args: &Args) -> Vec<Spot> {
             rng.range(0.0, 1.0),
             rng.range(0.0, 1.0),
         );
-        let spec = if pine {
-            // Scots pine: a long bare trunk, orange higher up, and a few crooked limbs
-            // carrying tufts of needles above the spruces.
-            conifer(4, seed, &mut |p| {
-                p.height = 18.0 + 10.0 * a;
-                p.trunk_radius = 0.016 * p.height;
-                p.crown_start = 0.55 + 0.15 * b;
-                p.whorls = 9 + (5.0 * c) as u32;
-                // Crowded pines keep narrow crowns.
-                p.branch_length = 0.15 + 0.08 * d;
-                p.gaps = 0.2 + 0.25 * c;
-                // A tuft of a tall tree stands for a whole side shoot.
-                p.sprig_size = 0.042 * p.height;
-                p.sprig_density = 3.0;
-                // Single needles make the full level of one pine about 150 000
-                // triangles; a few hundred of them would take minutes to build and
-                // gigabytes to hold. The forest keeps the tufts.
-                p.real_needles = false;
-                p.needle_color = shade(p.needle_color, tone, warm);
-                p.needle_accent = shade(p.needle_accent, tone, warm);
-            })
-        } else {
-            // Norway spruce: crowded trees lose their lower branches, the tall ones most,
-            // and the shade leaves gaps and dead stubs in what is left.
-            conifer(5, seed, &mut |p| {
-                p.height = 14.0 + 17.0 * a;
-                p.trunk_radius = 0.016 * p.height;
-                p.crown_start = 0.06 + 0.3 * b * (p.height / 31.0);
-                p.whorls = (p.height * 1.3) as u32;
-                p.branch_length = 0.16 + 0.08 * d;
-                p.droop = 4.0 + 16.0 * c;
-                // From broad old spruces to narrow spires.
-                p.crown_shape = 0.85 + 0.4 * b;
-                p.gaps = 0.15 + 0.35 * d;
-                p.hang = 0.4 + 0.5 * c;
-                p.sprig_size = 0.0375 * p.height;
-                p.needle_color = shade(p.needle_color, tone, warm);
-                p.needle_accent = shade(p.needle_accent, tone, warm);
-            })
+        let spec = || {
+            if pine {
+                // Scots pine: a long bare trunk, orange higher up, and a few crooked limbs
+                // carrying tufts of needles above the spruces.
+                conifer(4, seed, &mut |p| {
+                    p.height = 18.0 + 10.0 * a;
+                    p.trunk_radius = 0.016 * p.height;
+                    p.crown_start = 0.55 + 0.15 * b;
+                    p.whorls = 9 + (5.0 * c) as u32;
+                    // Crowded pines keep narrow crowns.
+                    p.branch_length = 0.15 + 0.08 * d;
+                    p.gaps = 0.2 + 0.25 * c;
+                    // A tuft of a tall tree stands for a whole side shoot.
+                    p.sprig_size = 0.042 * p.height;
+                    p.sprig_density = 3.0;
+                    // Single needles make the full level of one pine about 150 000
+                    // triangles; a few hundred of them would take minutes to build and
+                    // gigabytes to hold. The forest keeps the tufts.
+                    p.real_needles = false;
+                    p.needle_color = shade(p.needle_color, tone, warm);
+                    p.needle_accent = shade(p.needle_accent, tone, warm);
+                })
+            } else {
+                // Norway spruce: crowded trees lose their lower branches, the tall ones most,
+                // and the shade leaves gaps and dead stubs in what is left.
+                conifer(5, seed, &mut |p| {
+                    p.height = 14.0 + 17.0 * a;
+                    p.trunk_radius = 0.016 * p.height;
+                    p.crown_start = 0.06 + 0.3 * b * (p.height / 31.0);
+                    p.whorls = (p.height * 1.3) as u32;
+                    p.branch_length = 0.16 + 0.08 * d;
+                    p.droop = 4.0 + 16.0 * c;
+                    // From broad old spruces to narrow spires.
+                    p.crown_shape = 0.85 + 0.4 * b;
+                    p.gaps = 0.15 + 0.35 * d;
+                    p.hang = 0.4 + 0.5 * c;
+                    p.sprig_size = 0.0375 * p.height;
+                    p.needle_color = shade(p.needle_color, tone, warm);
+                    p.needle_accent = shade(p.needle_accent, tone, warm);
+                })
+            }
         };
         spots.push(Spot {
             position,
             yaw: rng.range(0.0, std::f32::consts::TAU),
             scale: 1.0,
-            spec: Some(spec),
+            spec: wanted(i).then(|| Box::new(spec())),
             class: u32::from(pine),
             source: 0,
         });
@@ -581,30 +604,34 @@ fn taiga(args: &Args) -> Vec<Spot> {
             rng.range(0.0, 1.0),
         );
         let class = 2 + u32::from(pick >= 0.4) + u32::from(pick >= 0.8);
-        let (spec, scale) = if pick < 0.4 {
-            let spec = conifer(5, seed, &mut |p| {
-                p.height = 1.5 + 4.0 * a;
-                p.trunk_radius = 0.02 * p.height;
-                p.crown_start = 0.03;
-                p.whorls = (p.height * 2.5) as u32 + 4;
-                p.sprig_size = 0.12 * p.height;
-                p.stubs = 0;
-            });
-            (spec, 1.0)
+        let spec = || {
+            if pick < 0.4 {
+                conifer(5, seed, &mut |p| {
+                    p.height = 1.5 + 4.0 * a;
+                    p.trunk_radius = 0.02 * p.height;
+                    p.crown_start = 0.03;
+                    p.whorls = (p.height * 2.5) as u32 + 4;
+                    p.sprig_size = 0.12 * p.height;
+                    p.stubs = 0;
+                })
+            } else if pick < 0.8 {
+                PlantSpec::preset(PlantKind::Fern, usize::from(b < 0.5), seed)
+            } else {
+                PlantSpec::preset(PlantKind::Bush, 0, seed)
+            }
+        };
+        let scale = if pick < 0.4 {
+            1.0
         } else if pick < 0.8 {
-            let preset = usize::from(b < 0.5);
-            (
-                PlantSpec::preset(PlantKind::Fern, preset, seed),
-                1.0 + 0.6 * a,
-            )
+            1.0 + 0.6 * a
         } else {
-            (PlantSpec::preset(PlantKind::Bush, 0, seed), 0.6 + 0.4 * a)
+            0.6 + 0.4 * a
         };
         spots.push(Spot {
             position,
             yaw: rng.range(0.0, std::f32::consts::TAU),
             scale,
-            spec: Some(spec),
+            spec: wanted(args.count + j).then(|| Box::new(spec())),
             class,
             source: 0,
         });
@@ -655,6 +682,8 @@ struct SharedTextures {
 
 struct Grower {
     lods: usize,
+    /// The modes to grow levels for, as their bits.
+    modes: u8,
     texture_size: u32,
     atlas_size: u32,
     handles: AssetHandleProvider,
@@ -668,7 +697,7 @@ impl Grower {
 
     fn grow(&self, index: usize, spot: &Spot) -> Built {
         let started = Instant::now();
-        let spec = spot.spec.as_ref().expect("a grown spot keeps its spec");
+        let spec = spot.spec.as_deref().expect("a grown spot keeps its spec");
         let full = generate(spec);
         let pulse = spec.params.glow().pulse;
 
@@ -713,6 +742,7 @@ impl Grower {
             let all = Mode::Plain.bit() | Mode::Cards.bit() | Mode::Voxels.bit();
             vec![(all, Lod::levels(self.lods))]
         };
+        let modes = modes.into_iter().filter(|(bit, _)| bit & self.modes != 0);
         let mut levels: Vec<(usize, Lod, u8)> = Vec::new();
         for (bit, lods) in modes {
             for (level, lod) in lods.into_iter().enumerate() {
@@ -842,6 +872,13 @@ impl Grower {
                 parts,
             });
         }
+        // The far forest's columns are of the plain last level, grown or not.
+        if spec.kind().has_cards()
+            && self.modes & Mode::Plain.bit() == 0
+            && let Some(last) = Lod::levels(self.lods).last()
+        {
+            profile = Profile::of(&full.at_lod(last));
+        }
         let texture_bytes = images
             .iter()
             .map(|(_, i)| i.data.as_ref().map_or(0, Vec::len))
@@ -889,6 +926,7 @@ fn start_growing(
         lods: config.lods,
         texture_size: config.texture_size,
         atlas_size: config.atlas_size,
+        modes: config.modes,
         handles: images.get_handle_provider(),
         shared: Mutex::default(),
     });
@@ -926,6 +964,8 @@ fn start_growing(
 #[derive(Resource)]
 struct Config {
     lods: usize,
+    /// The modes this run can draw, as their bits: only their levels are grown.
+    modes: u8,
     texture_size: u32,
     atlas_size: u32,
     threads: usize,
@@ -2517,6 +2557,8 @@ struct Script {
     seconds: f32,
     modes: Vec<Mode>,
     flown: f32,
+    /// Every frame of every flight, for `--frame-log`.
+    log: Option<(PathBuf, String)>,
 }
 
 #[derive(Default, Clone)]
@@ -2598,6 +2640,11 @@ fn run_script(
         Task::Profile => {
             if script.step == script.modes.len() {
                 println!("{}", script.rows.join("\n"));
+                if let Some((path, lines)) = &script.log
+                    && let Err(e) = std::fs::write(path, lines)
+                {
+                    error!("{}: {e}", path.display());
+                }
                 std::process::exit(0);
             }
             let mode = script.modes[script.step];
@@ -2623,6 +2670,19 @@ fn run_script(
             camera.look_at(at + (end - start).with_y(0.0) + Vec3::NEG_Y * 20.0, Vec3::Y);
             script.samples.push(time.delta_secs());
             script.triangles.push(stats.triangles);
+            let (step, flown) = (script.step, script.flown);
+            if let Some((_, lines)) = &mut script.log {
+                use std::fmt::Write;
+                let clock = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0.0, |d| d.as_secs_f64());
+                let _ = writeln!(
+                    lines,
+                    "{step},{flown:.4},{clock:.3},{:.3},{}",
+                    time.delta_secs() * 1e3,
+                    stats.triangles
+                );
+            }
             let now = stats
                 .per_level
                 .iter()
@@ -2708,6 +2768,14 @@ fn run_script(
             }
         }
     }
+}
+
+/// Holds a frame back until the GPU has drawn the one before it. A window's swapchain
+/// does this; without one nothing does, and a forest the GPU draws slower than the CPU
+/// sends it queues frames up to Metal's limit of 4096 command buffers: two gigabytes of
+/// them, and frame times that say what the CPU took instead of what the frame took.
+fn wait_for_gpu(device: Res<RenderDevice>) {
+    let _ = device.poll(PollType::wait_indefinitely());
 }
 
 fn capture(commands: &mut Commands, script: &mut Script, target: Option<&Target>, name: String) {
@@ -2915,6 +2983,14 @@ fn main() -> ExitCode {
                 .before(apply_settings),
         );
     }
+    if args.headless {
+        app.sub_app_mut(RenderApp).add_systems(
+            Render,
+            wait_for_gpu
+                .after(RenderSystems::Prepare)
+                .before(RenderSystems::Render),
+        );
+    }
     if args.still {
         // The material alone: nothing writes the wind into every material each frame.
         app.add_plugins(MaterialPlugin::<PlantMaterial>::default());
@@ -2954,6 +3030,18 @@ fn main() -> ExitCode {
         lods: args.lods,
         texture_size: args.texture_size,
         atlas_size: args.atlas_size,
+        // A profile flies its modes and a picture is of one; a window can turn to any
+        // of them, and a comparison shows them all. The levels of a mode nobody will
+        // see are a fifth of a gigabyte of meshes in the taiga.
+        modes: if args.compare.is_some() {
+            u8::MAX
+        } else if args.screenshot.is_some() {
+            args.mode.bit()
+        } else if args.profile {
+            args.modes.iter().fold(0, |bits, m| bits | m.bit())
+        } else {
+            u8::MAX
+        },
         threads: args.threads,
         size: args.size,
         headless: args.headless,
@@ -3012,6 +3100,7 @@ fn main() -> ExitCode {
         )),
         seconds: args.seconds,
         modes: args.modes.clone(),
+        log: args.frame_log.clone().map(|path| (path, String::new())),
         ..default()
     })
     .init_resource::<Stats>()

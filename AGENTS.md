@@ -878,7 +878,29 @@ that isn't obvious:
   bytes), `p5 ms` and a line of plants and triangles in view per level and for the
   columns, averaged over the flight. The `tally` system counts them on every eighth
   frame: on every frame it took about 3 ms at 500 000 trees. Metal gives wgpu no
-  timestamps, so there is no GPU time.
+  timestamps, so there is no GPU time. `--frame-log PATH` writes every frame of every
+  flight (flight, seconds into it, clock seconds, frame ms, triangles): repeat a mode
+  in `--modes` to fly the same path again and see what drifts. A profile grows only
+  the modes it flies and a picture only its own (`Config::modes`); a window and
+  `--compare` grow all three.
+- **A headless run waits for the GPU** (`wait_for_gpu`, before the render graph, for
+  everything submitted so far). A window's swapchain holds the CPU back; without one
+  nothing does, and when the GPU is the slower of the two the frames queue up to
+  wgpu's limit of 4096 Metal command buffers. That queue was the "fixed 3.5 GB of
+  graphics memory" this file used to list as unexplained (it appeared at about 800
+  plants because that is where the GPU fell behind): 2 GB of pooled command buffer
+  storage and 0.4 GB of `MTLResourceList`, growing over the first minutes. It also
+  made the frame times those of the CPU, with hitches of 100 ms where the queue
+  filled. With the wait the same flight is 6 ms shorter at the median and has no
+  frame over 55 ms. `heap -s PID | grep CommandBuffer` shows the queue: about a
+  hundred live buffers is right, thousands is this.
+- **How steady it is** (taiga, 500 000 trees, voxels, 1920×1080, 4 samples, a quiet
+  M5 Air): ten flights of 60 s over the same path gave p50 47.2 ms in the first
+  minute and 50.3 to 52.3 after it (the Air has no fan), p99 51 to 62, the worst
+  frame of the ten minutes 76 ms and none over twice the median. Memory
+  (`phys_footprint`) was 3.5 GB for the first three minutes, then 2.53 GB, and rose
+  16 MB over the next six with the last three flights level: nothing leaks. The drop
+  is the allocator handing back what growing freed, when it chooses to.
 - **Timing on a busy machine.** Other builds and Spotlight move p50 by a factor of two
   between runs. Compare `p5 ms` (the frames nothing got in the way of), from runs of
   the two versions taken in turn, several rounds, and take the best of each. Under a
@@ -932,11 +954,11 @@ that isn't obvious:
   2 every ring (`cards: 2`), level 3 stays voxel bricks. The needles were 60 to 80%
   of the plain levels. Triangles in view at 500 000 trees: level 1 from 7.2M to 2.5M,
   level 2 from 5.7M to 1.5M, the whole frame from 18.0M to 8.2M. The atlas is 512
-  pixels (`--atlas`); 1024 changes the switch errors by under 3%. Frame times were
-  taken at a load of 30 to 75: level 1 alone 26.9 → 16.1 ms (25.5 → 7.3 in a quieter
-  hour), level 2 alone 15.7 → 12.4, the whole frame's best frames 49.0 → 41.4 with
-  the medians equal (54.4 and 55.0 over five rounds). Measure again on a quiet
-  machine before quoting a frame rate.
+  pixels (`--atlas`); 1024 changes the switch errors by under 3%. The whole frame,
+  main against this on a quiet machine, both waiting for the GPU, three rounds taken
+  in turn: p50 58.0, 59.0 and 67.0 ms before, 46.9, 49.5 and 52.0 after (17 fps to
+  21 in the first round; later rounds are warmer). Each level alone was only timed
+  under load: level 1 26.9 → 16.1 ms, level 2 15.7 → 12.4.
 - **Level 2 is bound by fill now, not triangles.** With ring cards it draws 1.5M
   triangles and still takes two thirds of what 5.7M took. Leaving out the trunk's
   mesh (half of the entities) changes nothing; leaving out the upright view cards
@@ -963,21 +985,35 @@ that isn't obvious:
   the silhouette); now it is inside the crowns, where the cards lack the glints of
   single needles. Ring cards are brighter than the bricks (mean +5 of 255 at 380 m)
   and cover a fifth more pixels there: the next thing to fix at 2→3.
-- **Memory traps.** About 3.5 GB of graphics memory is fixed once the forest has more
-  than about 800 plants and doesn't grow to 20 000 (count 10: 0.5 GB, 400: 0.44 GB):
-  `vmmap` shows about 1140 regions of 1 MB plus 768 KB and 26 000 of 32 KB
-  (IOAccelerator), the same at 400 and 2000 plants, resident from about 800. Cause not
-  found; it is Bevy's or wgpu's, not the plants'. What grows with the count is CPU
-  memory (about 2.7 GB of malloc at 500 000, entities in Bevy's main and render
-  worlds) and the columns (about 590 MB). A forest of under 2000 plants shares
-  nothing, so 1000 taiga trees are slower than 20 000.
+- **Memory** (taiga, 500 000 trees and 250 000 small plants, a voxels profile): 2.55
+  GB once the allocator has settled, 3.5 GB at most while growing. It was 7.0 and
+  8.3 GB. Of the 2.55: 1.5 GB on the GPU (card atlases 613 MB, two of 512 pixels with
+  their normals for each of about 110 plants; other textures 145 MB; meshes 273 MB;
+  the rest targets and buffers), 0.5 GB of heap in use, and 0.4 GB the system counts
+  as owned outside both, there with any forest and not looked into. What went:
+  - the queue of frames (2.4 GB, above);
+  - a spec in every spot: `Spot::spec` held 864 bytes for each of 750 000 spots and
+    about 130 of them grow a plant. `spots()` lays the forest out twice now, the
+    second time to write only those specs. Writing them all and dropping them (a box
+    each) left the same gigabyte with the allocator;
+  - the levels of modes the run can't draw (211 MB of meshes in a voxels profile).
+  Tried and left: normal maps of two channels (Bevy rebuilds z) save 190 MB, but a
+  card's normals can point away from the viewer and two channels can't say so: the
+  1→2 switch error went from 8.93 to 9.10 and its strong share from 1.21 to 1.54%.
+  A bounded channel from the growers changed nothing, and
+  `malloc_zone_pressure_relief` gives back 0 bytes on macOS 27. To look again:
+  `footprint -p PID` for the kinds of memory, `heap -s PID` for what is live, and
+  `MallocStackLogging=lite` with `malloc_history PID -allBySize` for who asked.
+  A forest of under 2000 plants shares nothing, so 1000 taiga trees are slower than
+  20 000.
 
 ## Known gaps
 
-- **Near conifers cost the most.** The taiga at 500 000 trees runs at 11–14 fps on the
-  M5 Air at 1920×1080 with shadows off (the default), the clearing at 31–34; peak
-  memory 10 GB and 7.2 GB, a fixed 3.5 GB of it (see the forest example). Shadows
-  double the frame time and are off by default. `NANITE_PLAN.md` is the plan (opaque
+- **Near conifers cost the most.** The taiga at 500 000 trees runs at 20–21 fps on the
+  M5 Air at 1920×1080 with shadows off (the default) in 2.6 GB, 3.5 GB while it
+  grows. The clearing's 31–34 fps and 7.2 GB were measured before headless runs
+  waited for the GPU and aren't measured again. Shadows double the frame time and
+  are off by default. `NANITE_PLAN.md` is the plan (opaque
   needles, shared parts, bone wind).
 - **Ferns, grass, flowers and palms get no cards or voxels.** They return the plain
   level (`grow()`, `PlantKind::has_cards`).
