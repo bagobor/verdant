@@ -131,11 +131,13 @@ fn tools() -> Value {
     let plant = json!({
         "kind": {
             "type": "string",
-            "description": "grass, flower, bush, tree, conifer, palm, fern or recipe (tree)",
+            "description": "grass, flower, bush, tree, conifer, palm, fern or recipe. Without \
+                            it and without a parameter file the plant is a tree.",
         },
         "preset": {
             "type": ["string", "integer"],
-            "description": "A preset of the kind: its number from 0, or part of its name (0)",
+            "description": "A preset of the kind: its number from 0, or part of its name. \
+                            The first when left out.",
         },
         "seed": { "type": "integer", "minimum": 0, "description": "Random seed (1)" },
         "detail": { "type": "number", "description": "Mesh detail, 1 by default" },
@@ -216,7 +218,10 @@ fn tools() -> Value {
         ),
         tool(
             "render",
-            "A picture of a plant, rendered without a window. It takes a few seconds.",
+            "A picture of a plant, rendered without a window. It takes a few seconds. The \
+             whole plant is in it unless zoom and look say otherwise: small parts, such as \
+             thorns, bark or one flower, show only from close by (zoom 2 to 3, and look \
+             at where they are, from 0 at the ground to 1 at the top).",
             // It writes a file where `save_to` names one.
             false,
             json!({
@@ -245,7 +250,7 @@ fn tools() -> Value {
                     "description": "Width of the picture in pixels (800); its height is 9/16 of it",
                 },
                 "save_to": { "type": "string", "description": "Also keep the picture (1600x900) at this path, which ends in .png" },
-                "overwrite": { "type": "boolean", "description": "Write save_to though there is a file of that name" },
+                "overwrite": { "type": "boolean", "description": "Replace the file at save_to if there is one. Without it such a call is refused before anything is rendered" },
             }),
         ),
         tool(
@@ -254,7 +259,7 @@ fn tools() -> Value {
             false,
             json!({
                 "out": { "type": "string", "description": "The path of the file to write, which ends in .glb" },
-                "overwrite": { "type": "boolean", "description": "Write though there are files of those names" },
+                "overwrite": { "type": "boolean", "description": "Replace the files that are there already: out, its parameter file (save_params), its level files (lod_files). Without it such a call is refused and writes nothing" },
                 "lods": { "type": "integer", "minimum": 1, "maximum": 6, "description": "Levels of detail (4)" },
                 "lod_files": { "type": "boolean", "description": "Each level in a file of its own" },
                 "cards": { "type": "boolean", "description": "Small branches as cards in the last two levels" },
