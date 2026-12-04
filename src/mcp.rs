@@ -79,11 +79,14 @@ fn answer(message: &Value) -> Option<Value> {
         let what = "a message is an object, or a list of them that is not empty";
         return Some(failure(Value::Null, -32600, what));
     }
-    let id = message.get("id")?.clone();
     let Some(method) = message["method"].as_str() else {
-        // An answer to something this server never asked.
-        return None;
+        // An answer to something this server never asked is let pass. Anything else
+        // without a method is no message, and whoever sent it may be waiting.
+        let answered = message.get("result").is_some() || message.get("error").is_some();
+        let id = message.get("id").cloned().unwrap_or(Value::Null);
+        return (!answered).then(|| failure(id, -32600, "a message names its method"));
     };
+    let id = message.get("id")?.clone();
     let params = &message["params"];
     let result = match method {
         "initialize" => {
@@ -160,10 +163,15 @@ fn tools() -> Value {
                 properties[key] = value.clone();
             }
         }
+        let mut schema = json!({ "type": "object", "properties": properties });
+        if name == "export" {
+            // The one argument a tool cannot do without.
+            schema["required"] = json!(["out"]);
+        }
         json!({
             "name": name,
             "description": about,
-            "inputSchema": { "type": "object", "properties": properties },
+            "inputSchema": schema,
             "annotations": { "readOnlyHint": reads },
         })
     };
@@ -279,10 +287,11 @@ fn call(name: &str, arguments: &Value) -> Result<Vec<Value>, String> {
         .ok_or("the arguments are not an object")?;
     if let Some(unknown) = given.keys().find(|key| !known.contains_key(*key)) {
         let known: Vec<_> = known.keys().map(String::as_str).collect();
-        return Err(format!(
-            "{name} takes no '{unknown}'; it takes {}",
-            known.join(", ")
-        ));
+        let takes = match known.is_empty() {
+            true => "no arguments".to_string(),
+            false => known.join(", "),
+        };
+        return Err(format!("{name} takes no '{unknown}'; it takes {takes}"));
     }
     match name {
         "list_presets" => {
@@ -331,18 +340,7 @@ fn call(name: &str, arguments: &Value) -> Result<Vec<Value>, String> {
             let out = arguments["out"]
                 .as_str()
                 .ok_or("export needs out, the path of the .glb file to write")?;
-            let mut written = vec![PathBuf::from(out)];
-            if arguments["save_params"] == true {
-                written.push(Path::new(out).with_extension("json"));
-            }
-            if arguments["lod_files"] == true {
-                let stem = Path::new(out).file_stem().unwrap_or_default();
-                let stem = stem.to_string_lossy();
-                written.extend(
-                    (1..6).map(|i| Path::new(out).with_file_name(format!("{stem}_lod{i}.glb"))),
-                );
-            }
-            may_write(&written, "glb", arguments)?;
+            may_write(&exported(Path::new(out), arguments)?, "glb", arguments)?;
             let work = Work::new()?;
             let mut command = vec![
                 "export".to_string(),
@@ -368,6 +366,23 @@ fn call(name: &str, arguments: &Value) -> Result<Vec<Value>, String> {
         }
         _ => unreachable!("every tool of the list is run here"),
     }
+}
+
+/// The files an export to `out` writes, as `write_glb` names them: the model, its
+/// parameter file, and the levels below the first where each has a file of its own.
+fn exported(out: &Path, arguments: &Value) -> Result<Vec<PathBuf>, String> {
+    let mut files = vec![out.to_path_buf()];
+    if arguments["save_params"] == true {
+        files.push(out.with_extension("json"));
+    }
+    if arguments["lod_files"] == true {
+        // As many as `--lods` makes, so that a level left by a larger export is not
+        // in the way of a smaller one.
+        let lods = whole(arguments, "lods")?.unwrap_or(4).clamp(1, 6);
+        let stem = out.file_stem().unwrap_or_default().to_string_lossy();
+        files.extend((1..lods).map(|i| out.with_file_name(format!("{stem}_lod{i}.glb"))));
+    }
+    Ok(files)
 }
 
 /// An agent names the files a tool writes, and may have been talked into a name by
@@ -471,12 +486,20 @@ fn plant(arguments: &Value) -> Result<PlantSpec, String> {
         (_, Value::Null) => return Err("params is not an object".into()),
         _ => return Err("give params or params_file, not both".into()),
     };
+    if !reads_back(&spec) {
+        return Err("the parameter file holds too large a number".into());
+    }
     if let Some(seed) = whole(arguments, "seed")? {
         spec.seed = seed;
     }
     match &arguments["detail"] {
         Value::Null => {}
-        Value::Number(n) => spec.detail = n.as_f64().unwrap_or(1.0) as f32,
+        Value::Number(n) => {
+            spec.detail = n.as_f64().unwrap_or(1.0) as f32;
+            if !spec.detail.is_finite() {
+                return Err(format!("detail: {n} is too large a number"));
+            }
+        }
         other => return Err(format!("detail: {other} is not a number")),
     }
     match &arguments["changes"] {
@@ -491,6 +514,9 @@ fn plant(arguments: &Value) -> Result<PlantSpec, String> {
                 *at(&mut file, path)? = value.clone();
                 spec = PlantSpec::from_json(&file.to_string())
                     .map_err(|e| format!("{path} cannot be {value}: {e}"))?;
+                if !reads_back(&spec) {
+                    return Err(format!("{path} cannot be {value}: too large a number"));
+                }
             }
             Ok(spec)
         }
@@ -498,6 +524,12 @@ fn plant(arguments: &Value) -> Result<PlantSpec, String> {
             "changes: {other} is not an object of paths and values"
         )),
     }
+}
+
+/// Whether the plant reads back from its own file. A number too large for its field
+/// comes in as infinity, which is written as null, and no plant is read from that.
+fn reads_back(spec: &PlantSpec) -> bool {
+    PlantSpec::from_json(&spec.to_json()).is_ok()
 }
 
 /// The number of a preset given as a number or as part of its name.
@@ -518,19 +550,22 @@ fn preset(kind: PlantKind, given: &Value) -> Result<usize, String> {
             .map(|n| n as usize)
             .filter(|n| *n < names.len())
             .ok_or(format!("{} has no preset {n}: {}", kind.slug(), all())),
-        Value::String(part) => match part.trim().parse::<usize>() {
-            // A number sent as text is the number, as `--preset 2` is.
-            Ok(n) if n < names.len() => Ok(n),
-            Ok(n) => Err(format!("{} has no preset {n}: {}", kind.slug(), all())),
-            Err(_) => names
-                .iter()
-                .position(|name| name.to_lowercase().contains(&part.to_lowercase()))
-                .ok_or(format!(
-                    "no {} preset matches '{part}': {}",
-                    kind.slug(),
-                    all()
-                )),
-        },
+        Value::String(part) => {
+            let part = part.trim();
+            match part.parse::<usize>() {
+                // A number sent as text is the number, as `--preset 2` is.
+                Ok(n) if n < names.len() => Ok(n),
+                Ok(n) => Err(format!("{} has no preset {n}: {}", kind.slug(), all())),
+                Err(_) => names
+                    .iter()
+                    .position(|name| name.to_lowercase().contains(&part.to_lowercase()))
+                    .ok_or(format!(
+                        "no {} preset matches '{part}': {}",
+                        kind.slug(),
+                        all()
+                    )),
+            }
+        }
         other => Err(format!("preset: {other} is not a number or a name")),
     }
 }
@@ -841,6 +876,25 @@ mod tests {
         assert_eq!(error, "save_to: 5 is not a path");
         let error = call("render", &json!({ "overwrite": "yes" })).unwrap_err();
         assert_eq!(error, "overwrite: \"yes\" is not true or false");
+
+        // An export is held to the files it writes: the levels it makes and no more.
+        let files = |arguments: Value| {
+            let files = exported(&work.file("oak.glb"), &arguments).unwrap();
+            assert!(files.iter().all(|f| f.parent() == Some(work.0.as_path())));
+            let names = files
+                .iter()
+                .map(|f| f.file_name().unwrap().to_string_lossy());
+            names.collect::<Vec<_>>().join(" ")
+        };
+        assert_eq!(files(json!({ "lods": 6 })), "oak.glb");
+        assert_eq!(
+            files(json!({ "lod_files": true, "lods": 2, "save_params": true })),
+            "oak.glb oak.json oak_lod1.glb"
+        );
+        assert_eq!(
+            files(json!({ "lod_files": true })),
+            "oak.glb oak_lod1.glb oak_lod2.glb oak_lod3.glb"
+        );
     }
 
     #[test]
@@ -877,6 +931,18 @@ mod tests {
         assert_eq!(code(b"{"), -32700);
         assert_eq!(code(b"[]"), -32600);
         assert_eq!(code(b"7"), -32600);
+        // A misspelt method is told so, under its id, where a client would wait. An
+        // answer to something never asked is not.
+        assert_eq!(code(b"{}"), -32600);
+        let misspelt = reply(b"{\"jsonrpc\": \"2.0\", \"id\": 4, \"methd\": \"ping\"}").unwrap();
+        assert_eq!(
+            (&misspelt["id"], &misspelt["error"]["code"]),
+            (&json!(4), &json!(-32600))
+        );
+        assert_eq!(
+            reply(b"{\"jsonrpc\": \"2.0\", \"id\": 4, \"result\": {}}"),
+            None
+        );
     }
 
     #[test]
@@ -927,10 +993,13 @@ mod tests {
 
         // A preset by its number, also where a client sends the number as text.
         let second = PlantSpec::preset(PlantKind::Tree, 2, 1).to_json();
-        for preset in [json!(2), json!("2")] {
+        for preset in [json!(2), json!("2"), json!(" 2 ")] {
             let spec = plant(&json!({ "kind": "tree", "preset": preset })).unwrap();
             assert_eq!(spec.to_json(), second);
         }
+        let oak = plant(&json!({ "kind": "tree", "preset": "oak" })).unwrap();
+        let spaced = plant(&json!({ "kind": "tree", "preset": " oak " })).unwrap();
+        assert_eq!(spaced.to_json(), oak.to_json());
         let none = plant(&json!({ "kind": "tree", "preset": "999" })).unwrap_err();
         assert!(none.starts_with("tree has no preset 999: 0 "), "{none}");
 
@@ -948,6 +1017,21 @@ mod tests {
         let beyond =
             fails(json!({ "kind": "recipe", "changes": { "params.Recipe.rules[40].length": 1 } }));
         assert!(beyond.contains("no parameter"), "{beyond}");
+        // A number too large for its field is refused where it is given. Taken, it
+        // would be written as null, and the next change would be blamed for that.
+        let large = fails(json!({ "changes": { "params.Tree.wood.density": 1e39, "seed": 2 } }));
+        assert_eq!(
+            large,
+            "params.Tree.wood.density cannot be 1e+39: too large a number"
+        );
+        assert_eq!(
+            fails(json!({ "detail": 1e39 })),
+            "detail: 1e+39 is too large a number"
+        );
+        let mut file: Value = serde_json::from_str(&second).unwrap();
+        file["detail"] = json!(1e39);
+        let large = fails(json!({ "params": file }));
+        assert_eq!(large, "the parameter file holds too large a number");
         let both = fails(json!({ "kind": "tree", "params": {} }));
         assert!(both.contains("leave kind and preset out"), "{both}");
         let preset = fails(json!({ "kind": "palm", "preset": "oak" }));
@@ -964,6 +1048,8 @@ mod tests {
             error.starts_with("params takes no 'kid'; it takes changes, detail, kind"),
             "{error}"
         );
+        let error = call("list_presets", &json!({ "kind": "tree" })).unwrap_err();
+        assert_eq!(error, "list_presets takes no 'kind'; it takes no arguments");
         assert!(
             call("grow", &json!({}))
                 .unwrap_err()
@@ -991,6 +1077,14 @@ mod tests {
                 "export"
             ]
         );
+        // Only the export cannot do without an argument, and its schema says which.
+        for tool in tools {
+            let needed = match tool["name"] == "export" {
+                true => json!(["out"]),
+                false => Value::Null,
+            };
+            assert_eq!(tool["inputSchema"]["required"], needed, "{}", tool["name"]);
+        }
         // The ones that run nothing else are run here; the rest in `tests/mcp.rs`.
         let presets = call("list_presets", &json!({})).unwrap();
         assert!(presets[0]["text"].as_str().unwrap().contains("\"conifer\""));
