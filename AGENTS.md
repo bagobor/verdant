@@ -811,6 +811,28 @@ that isn't obvious:
   the colour (`CROWN_SHADE` 1.0 or 1.4) changed it by under half a level; the mean top
   brings it within 4. Compare with `--at 0,45,700 --look-at 0,15,-500 --count 500000
   --screenshot` against `--far 0`.
+- **Voxel bricks** (`src/bricks.rs`, the voxels mode's default; `B` and
+  `--no-bricks` switch them off). The last level of every prototype with voxels is
+  drawn without triangles or entities: compute passes trace its 4×4×4 bricks per
+  pixel into a 64-bit buffer (depth above colour, `atomicMax`), and a full-screen pass
+  writes colour and depth after the opaque meshes. The far columns are off while
+  bricks are on. Traps:
+  - Metal's 64-bit atomics are min and max only, with no return value: the buffer can't
+    be read with `atomicLoad`. The occlusion pass binds it again, read-only, as pairs
+    of words.
+  - A buffer bound for writing in a dispatch can't also drive that dispatch: the
+    counter is copied into a separate indirect buffer.
+  - WGSL reserves `set`, `from` and `to` as names. Two entry points that call one
+    function naming two textures both need both bound, so the occlusion pass has one
+    entry point per depth texture kind.
+  - Storage bindings need `*_sized(false, None)` layouts: the typed ones take the
+    element type's size as the minimum binding size.
+  - Without the occlusion bands the horizon was traced about a hundred times over.
+    Coarser bricks (`--brick-detail 2`, `4`) were slower, not faster: one thread per
+    brick walks every pixel the brick covers, and a few large bricks hold up their
+    whole SIMD group.
+  - Lighting copies Bevy's for the cubes (transmission 0.3, GGX at roughness 0.8,
+    ambient reflection). Lambert alone was 10 levels too green.
 - **Profiling.** `--profile` flies from the forest's edge into it for at most 600 m
   (`--seconds`, `--modes`). Each row adds `far MB` (the columns' vertex and index
   bytes) and a line of plants and triangles in view per level and for the columns,

@@ -41,7 +41,8 @@ use bevy_egui::{
     input::{egui_wants_any_keyboard_input, egui_wants_any_pointer_input},
 };
 use verdant::{
-    plant::{ConiferParams, Lod, PlantKind, PlantParams, PlantSpec, generate},
+    bricks::{BrickInstance, BrickPlugin, BrickScene},
+    plant::{Bricks, ConiferParams, Lod, PlantKind, PlantParams, PlantSpec, generate},
     render,
     rng::Rng,
     texture::{self, TextureSpec},
@@ -89,13 +90,18 @@ USAGE: cargo run --release --example forest -- [options]
   --far M              draw the forest wholly past M metres as columns of its
                        plants' last level, tile by tile (default: taiga 600,
                        clearing 0 = off)
+  --no-bricks          draw the voxels mode's last level as cubes of triangles
+                       (and the far forest as columns) instead of as voxel
+                       bricks traced without triangles
+  --brick-detail PX    pixels a brick cell covers before a coarser copy is drawn
+                       (default 1)
   --at X,Y,Z           camera position
   --look-at X,Y,Z      point the camera looks at
 
 KEYS: right mouse drag looks, WASD moves, Q/E down/up, Shift faster, wheel
 changes speed; Tab next way of drawing, 1-6 show only that level, 0 back to
 automatic, T tints plants by level, Space (held) shows full detail, K culling,
-F the far forest's columns, [ and ] bias.
+F the far forest's columns, B voxel bricks, [ and ] bias.
 ";
 
 /// The vertical field of view: the switch distances follow from it.
@@ -203,6 +209,8 @@ struct Args {
     at: Option<Vec3>,
     look_at: Option<Vec3>,
     far: Option<f32>,
+    bricks: bool,
+    brick_detail: f32,
 }
 
 impl Args {
@@ -239,6 +247,8 @@ impl Args {
             at: None,
             look_at: None,
             far: None,
+            bricks: true,
+            brick_detail: 1.0,
         };
         let mut it = std::env::args().skip(1);
         fn value<T: std::str::FromStr>(
@@ -329,6 +339,10 @@ impl Args {
                 "--at" => args.at = Some(vec3(&mut it, &flag)?),
                 "--look-at" => args.look_at = Some(vec3(&mut it, &flag)?),
                 "--far" => args.far = Some(value::<f32>(&mut it, &flag)?.max(0.0)),
+                "--no-bricks" => args.bricks = false,
+                "--brick-detail" => {
+                    args.brick_detail = value::<f32>(&mut it, &flag)?.clamp(0.25, 16.0)
+                }
                 "-h" | "--help" => {
                     print!("{HELP}");
                     std::process::exit(0);
@@ -594,6 +608,8 @@ struct Built {
     materials: Vec<PlantMaterial>,
     variants: Vec<Variant>,
     profile: Profile,
+    /// The voxel level as bricks, for the renderer that draws them without triangles.
+    bricks: Option<Arc<Bricks>>,
     seconds: f32,
 }
 
@@ -652,12 +668,16 @@ impl Grower {
         let mut material_keys: Vec<String> = Vec::new();
         let mut variants = Vec::new();
         let mut profile = Profile::default();
+        let mut bricks = None;
         for (vi, (level, lod, bits)) in levels.into_iter().enumerate() {
             let plant = if level == 0 && lod.is_full() {
                 full.clone()
             } else {
                 full.at_lod(&lod)
             };
+            if bits & Mode::Voxels.bit() != 0 && plant.bricks.is_some() {
+                bricks = plant.bricks.clone();
+            }
             if level + 1 == self.lods && bits & Mode::Plain.bit() != 0 {
                 profile = Profile::of(&plant);
             }
@@ -781,6 +801,7 @@ impl Grower {
             materials,
             variants,
             profile,
+            bricks,
             seconds: started.elapsed().as_secs_f32(),
         }
     }
@@ -868,6 +889,8 @@ fn rounded(height: f32) -> f32 {
 struct Prototype {
     variants: Vec<ProtoVariant>,
     profile: Profile,
+    /// Index into [`Forest::brick_sets`] of its voxel level as bricks.
+    bricks: Option<u32>,
 }
 
 struct ProtoVariant {
@@ -936,6 +959,8 @@ struct Forest {
     /// The tile of each spot.
     tile_of: Vec<u32>,
     far_material: Option<Handle<StandardMaterial>>,
+    /// The voxel levels as bricks, one per prototype that has one.
+    brick_sets: Vec<Arc<Bricks>>,
 }
 
 /// How the forest is drawn.
@@ -951,6 +976,9 @@ struct Settings {
     tint: bool,
     /// The far forest drawn as columns (when the forest has one).
     far: bool,
+    /// In the voxels mode, the last level drawn as bricks without triangles; the
+    /// columns are then off.
+    bricks: bool,
     /// Space held: full detail for a moment.
     hold_full: bool,
 }
@@ -1070,6 +1098,10 @@ fn plant(
                 })
                 .collect(),
             profile: built.profile,
+            bricks: built.bricks.map(|b| {
+                forest.brick_sets.push(b);
+                forest.brick_sets.len() as u32 - 1
+            }),
         };
         let index = forest.prototypes.len() as u32;
         forest.prototypes.push(prototype);
@@ -1139,6 +1171,7 @@ fn stream(
     mut meshes: ResMut<Assets<Mesh>>,
     mut standard: ResMut<Assets<StandardMaterial>>,
     camera: Single<&GlobalTransform, With<Camera3d>>,
+    mut bricks: ResMut<BrickScene>,
     mut state: Local<StreamState>,
 ) {
     let eye = camera.translation();
@@ -1151,10 +1184,12 @@ fn stream(
             || old.cull != settings.cull
             || old.fade != settings.fade
             || old.far != settings.far
+            || old.bricks != settings.bricks
     });
     if !respawn && state.cell == Some(cell) && state.planted == forest.planted {
         return;
     }
+    let new_plants = state.planted != forest.planted;
     state.cell = Some(cell);
     state.planted = forest.planted;
     state.settings = Some(*settings);
@@ -1164,14 +1199,26 @@ fn stream(
     let margin = 2.0 * CELL;
     // Visibility ranges reach 10% past a switch when they crossfade.
     let fade = if settings.fade { 1.1 } else { 1.0 };
+    // The voxels mode's last level as bricks: no entities for it, and no columns, since
+    // the bricks reach as far as the haze.
+    let bricked = settings.bricks
+        && bit == Mode::Voxels.bit()
+        && forced.is_none_or(|level| level == last)
+        && last > 0;
     let columns = far_tiles(
         forest,
         eye,
-        *settings,
+        Settings {
+            far: settings.far && !bricked,
+            ..*settings
+        },
         &mut commands,
         &mut meshes,
         &mut standard,
     );
+    if respawn || new_plants {
+        update_bricks(forest, *settings, bricked, &mut bricks);
+    }
     for (i, planted) in forest.plants.iter().enumerate() {
         let Some(planted) = planted else { continue };
         let streamed = &mut forest.streamed[i];
@@ -1218,6 +1265,9 @@ fn stream(
             if wanted & 1 << variant.level == 0 || variant.modes & bit == 0 {
                 continue;
             }
+            if bricked && variant.level == last && prototype.bricks.is_some() {
+                continue;
+            }
             for p in &variant.parts {
                 let material = if settings.tint {
                     tinted(
@@ -1253,6 +1303,50 @@ fn stream(
             }
         }
     }
+}
+
+/// Every planted plant whose prototype has bricks, drawn as bricks from where its last
+/// level starts to where it would be culled or the haze hides it.
+fn update_bricks(forest: &Forest, settings: Settings, bricked: bool, scene: &mut BrickScene) {
+    scene.generation += 1;
+    scene.enabled = bricked;
+    if !bricked {
+        scene.instances = Arc::default();
+        return;
+    }
+    let last = forest.screen_heights.len() - 1;
+    let forced = settings.drawn().1.is_some();
+    let mut instances = Vec::new();
+    for (i, planted) in forest.plants.iter().enumerate() {
+        let Some(planted) = planted else { continue };
+        let Some(set) = forest.prototypes[planted.prototype as usize].bricks else {
+            continue;
+        };
+        let spot = &forest.spots[i];
+        let switch = |level| settings.switch(&forest.screen_heights, planted.height, level);
+        let (near, far) = if forced {
+            (0.0, forest.reach)
+        } else {
+            // Under the level before while it fades out.
+            let fade = if settings.fade { 0.9 } else { 1.0 };
+            let end = if settings.cull {
+                switch(last).min(forest.reach)
+            } else {
+                forest.reach
+            };
+            (switch(last - 1) * fade, end)
+        };
+        instances.push(BrickInstance {
+            position: spot.position,
+            yaw: spot.yaw,
+            scale: spot.scale,
+            set,
+            near,
+            far,
+        });
+    }
+    scene.sets = Arc::new(forest.brick_sets.clone());
+    scene.instances = Arc::new(instances);
 }
 
 /// Spawns the tiles of the far forest seen from `eye` and despawns the others; returns
@@ -2066,6 +2160,9 @@ fn keys(keys: Res<ButtonInput<KeyCode>>, mut settings: ResMut<Settings>, config:
     if keys.just_pressed(KeyCode::KeyF) {
         next.far = !next.far;
     }
+    if keys.just_pressed(KeyCode::KeyB) {
+        next.bricks = !next.bricks;
+    }
     if keys.just_pressed(KeyCode::BracketLeft) {
         next.bias = (next.bias / 1.25).max(0.05);
     }
@@ -2118,6 +2215,7 @@ fn tally(
     mut stats: ResMut<Stats>,
     forest: Res<Forest>,
     settings: Res<Settings>,
+    bricks: Res<BrickScene>,
     camera: Single<(&GlobalTransform, &Frustum), With<Camera3d>>,
 ) {
     if stats.frames.len() >= 240 {
@@ -2171,7 +2269,13 @@ fn tally(
         match level {
             Some(level) => {
                 per_level[level] += 1;
-                level_triangles[level] += prototype.triangles(level, mode);
+                // Bricks are drawn without triangles.
+                let bricked = bricks.enabled
+                    && prototype.bricks.is_some()
+                    && level + 1 == forest.screen_heights.len();
+                if !bricked {
+                    level_triangles[level] += prototype.triangles(level, mode);
+                }
             }
             None => culled += 1,
         }
@@ -2280,6 +2384,7 @@ fn ui(
                     ui.checkbox(&mut next.far, format!("columns past {:.0} m", forest.far));
                 }
             });
+            ui.checkbox(&mut next.bricks, "voxels as bricks (no triangles)");
             if let Some(mut wind) = wind {
                 let mut strength = wind.strength;
                 ui.add(egui::Slider::new(&mut strength, 0.0..=3.0).text("wind"));
@@ -2720,6 +2825,10 @@ fn main() -> ExitCode {
             ..default()
         });
     }
+    app.add_plugins(BrickPlugin).insert_resource(BrickScene {
+        detail: args.brick_detail,
+        ..default()
+    });
     let task = if let Some(path) = args.compare.clone() {
         Task::Compare(path)
     } else if let Some(path) = args.screenshot.clone() {
@@ -2776,6 +2885,7 @@ fn main() -> ExitCode {
         tiles: far_tiles,
         tile_of,
         far_material: None,
+        brick_sets: Vec::new(),
     })
     .insert_resource(Settings {
         mode: args.mode,
@@ -2785,6 +2895,7 @@ fn main() -> ExitCode {
         cull: args.cull,
         tint: false,
         far: true,
+        bricks: args.bricks,
         hold_full: false,
     })
     .insert_resource(StartView { at, look_at })

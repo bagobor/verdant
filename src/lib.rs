@@ -4,6 +4,7 @@
 //! CPU and needs no window; [`render`] and [`wind`] turn its output into Bevy meshes,
 //! images and a wind-animated material.
 
+pub mod bricks;
 pub mod describe;
 pub mod export;
 pub mod meshdata;

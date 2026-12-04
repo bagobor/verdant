@@ -10,7 +10,7 @@ use crate::texture::{LeafShape, NEEDLE_SHADES, needle_shade_u};
 
 use super::{
     Builder, CONE_KG_PER_M3, ConiferHabit, ConiferParams, GRAVITY, MaterialSpec, NEEDLE_KG_PER_M2,
-    Taper, WindResponse, add_bark, bark_material, detailed, leaf_material,
+    Taper, WindResponse, add_bark, bark_material, detailed, leaf_material, voxels,
 };
 use crate::{
     meshdata::{Leaf, Limb, TubePoint, Wind},
@@ -90,9 +90,10 @@ pub(crate) fn build(
         })
         .collect();
     let rough = add_bark(&p.wood, &mut trunk, p.height);
+    let (drawn, drawn_rough) = shown_trunk(out, &trunk, &rough, p.height);
     out.part("bark", bark).tube_rough(
-        &trunk,
-        &rough,
+        &drawn,
+        &drawn_rough,
         detailed(9.0, detail, 5),
         Vec2::new(2.0, bark_v),
         0.0,
@@ -313,7 +314,12 @@ pub(crate) fn build(
 
     out.mute(false);
 
-    // The leader: a few sprigs standing on the very top.
+    // The leader: a few sprigs standing on the very top. It is a cluster of its own on
+    // the top of the trunk, so that the far levels draw it as they draw the branches:
+    // left as it is, it is a dark spike standing out of the cards or voxels.
+    let cluster = clustered(out);
+    let carded = cluster && out.begin_cluster(&trunk[segments as usize - 1..], 0.0, crown);
+    out.mute(carded);
     let (top, _) = trunk_at(1.0);
     for k in 0..4 {
         let a = k as f32 / 4.0 * TAU + rng.f32();
@@ -330,7 +336,14 @@ pub(crate) fn build(
             ..Leaf::default()
         });
     }
+    out.mute(false);
+    if cluster {
+        out.end_cluster();
+    }
+    // Dead stubs are a pixel or two where the branches are cards or voxels.
+    out.mute(clustered(out));
     stubs(p, detail, &mut ragged, &trunk_at, out, bark);
+    out.mute(false);
     wind(p)
 }
 
@@ -389,6 +402,39 @@ fn coarse(path: &[TubePoint], anchors: &[Vec3]) -> Vec<TubePoint> {
         })
         .map(|(_, joint)| *joint)
         .collect()
+}
+
+/// The trunk as this level draws it. Where voxels draw the branches it stops a cell
+/// and a half below the top, inside the voxels of the leader: drawn to the top it
+/// stands out of them as a spike, and its thin top costs as much as the rest.
+fn shown_trunk(
+    out: &Builder,
+    trunk: &[TubePoint],
+    rough: &[f32],
+    height: f32,
+) -> (Vec<TubePoint>, Vec<f32>) {
+    if !voxelled(out) {
+        return (trunk.to_vec(), rough.to_vec());
+    }
+    let stop = height * (1.0 - 1.5 / voxels::CELLS);
+    let (mut path, mut bumps) = (Vec::new(), Vec::new());
+    for (i, pair) in trunk.windows(2).enumerate() {
+        path.push(pair[0]);
+        bumps.push(rough[i]);
+        if pair[1].pos.y >= stop {
+            let k = ((stop - pair[0].pos.y) / (pair[1].pos.y - pair[0].pos.y).max(1e-6))
+                .clamp(0.0, 1.0);
+            path.push(TubePoint {
+                pos: pair[0].pos.lerp(pair[1].pos, k),
+                radius: pair[0].radius + (pair[1].radius - pair[0].radius) * k,
+                sway: pair[0].sway + (pair[1].sway - pair[0].sway) * k,
+                limb: pair[0].limb,
+            });
+            bumps.push(rough[i] + (rough[i + 1] - rough[i]) * k);
+            return (path, bumps);
+        }
+    }
+    (trunk.to_vec(), rough.to_vec())
 }
 
 /// Whether voxels draw the branches off the trunk at this level. Voxels are made from
@@ -529,9 +575,10 @@ fn pine(
         })
         .collect();
     let rough = add_bark(&p.wood, &mut trunk, p.height);
+    let (drawn, drawn_rough) = shown_trunk(out, &trunk, &rough, p.height);
     out.part("bark", bark).tube_rough(
-        &trunk,
-        &rough,
+        &drawn,
+        &drawn_rough,
         detailed(9.0, detail, 5),
         Vec2::new(2.0, bark_v),
         0.0,
@@ -824,11 +871,14 @@ fn pine(
     }
     out.mute(false);
 
-    // The leader ends in a clump of its own.
+    // The leader ends in a clump of its own, a cluster on the top of the trunk as the
+    // spruce's leader is.
     let top = trunk[segments as usize];
     let size = p.sprig_size * 1.1;
     let phase = rng.f32();
-    out.mute(real);
+    let cluster = clustered(out);
+    let carded = cluster && out.begin_cluster(&trunk[segments as usize - 1..], 0.0, crown);
+    out.mute(real || carded);
     tuft(
         out,
         needles,
@@ -840,12 +890,19 @@ fn pine(
         phase,
         rng,
     );
-    out.mute(false);
+    out.mute(carded);
     if real {
         brush.whorl(out, single, &top, Vec3::Y, 1.0, 2.5, phase, &mut nr);
     }
+    out.mute(false);
+    if cluster {
+        out.end_cluster();
+    }
 
+    // Dead stubs are a pixel or two where the branches are cards or voxels.
+    out.mute(clustered(out));
     stubs(p, detail, &mut ragged, &trunk_at, out, bark);
+    out.mute(false);
     wind(p)
 }
 

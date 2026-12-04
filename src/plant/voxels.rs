@@ -42,7 +42,7 @@ use crate::{
 pub(crate) const PART: &str = "voxels";
 
 /// Cells up the height of the plant.
-const CELLS: f32 = 28.0;
+pub(crate) const CELLS: f32 = 28.0;
 /// The fewest cells up the plant a level is drawn with.
 const COARSEST: f32 = 8.0;
 
@@ -73,6 +73,14 @@ pub(crate) struct Plan {
     pub(super) palette: VoxelPalette,
     vertices: Vec<(Vec3, Vec3, Vec2, Wind)>,
     indices: Vec<u32>,
+    /// The cells kept, each with its colour in the palette, for drawing as bricks.
+    cells: Vec<(IVec3, usize)>,
+    /// The cells the drawn bark runs through, and its colour (sRGB).
+    bark: Vec<IVec3>,
+    bark_colour: [u8; 3],
+    cell: f32,
+    shift: Vec3,
+    middle: Vec3,
 }
 
 impl Plan {
@@ -412,9 +420,22 @@ pub(crate) fn plan(
     // A grid with nothing on it may still have something on a coarser one: more leaves
     // fall in each cell. The last grid tried is exactly [`COARSEST`].
     let wood = Wood::of(drawn);
+    let bark_colour = drawn
+        .parts
+        .iter()
+        .find(|p| matches!(p.material.texture, texture::TextureSpec::Bark { .. }))
+        .map_or([96, 72, 56], |p| {
+            p.material
+                .texture
+                .main_color()
+                .map(|c| (c.clamp(0.0, 1.0) * 255.0 + 0.5) as u8)
+        });
     let mut cells = CELLS;
     loop {
-        if let Some(plan) = voxelize(&recording, &parts, &sources, &wood, height / cells, budget) {
+        if let Some(mut plan) =
+            voxelize(&recording, &parts, &sources, &wood, height / cells, budget)
+        {
+            plan.bark_colour = bark_colour;
             return Some(Arc::new(plan));
         }
         if cells <= COARSEST {
@@ -434,13 +455,20 @@ fn voxelize(
     cell: f32,
     budget: usize,
 ) -> Option<Plan> {
-    let cell_of = |p: Vec3| (p / cell).floor().as_ivec3();
+    // The grid is set half a cell aside across, so that a trunk standing at the origin
+    // runs through the middles of cells: on their sides it fills two cells across, and
+    // the narrow top of a conifer is a tower twice as wide as it is.
+    let shift = Vec3::new(0.5, 0.0, 0.5) * cell;
+    let cell_of = |p: Vec3| ((p + shift) / cell).floor().as_ivec3();
 
     // Sample every triangle of every cluster into the grid, a few points a cell.
     let mut grid: HashMap<IVec3, Fill> = HashMap::new();
     // The cells the wood drawn at this level runs through, with the phase that has the
     // most bark in each.
     let mut roots: HashMap<IVec3, u32> = HashMap::new();
+    // Every cell the drawn bark runs through, however near its side: the trunk of the
+    // bricks.
+    let mut barked: HashSet<IVec3> = HashSet::new();
     {
         let mut bark: HashMap<IVec3, HashMap<u32, f32>> = HashMap::new();
         for t in &wood.triangles {
@@ -458,7 +486,9 @@ fn voxelize(
                     let at = t.p[0] * (1.0 - a - b) + t.p[1] * a + t.p[2] * b;
                     // Only bark well inside a cell holds it: bark grazing a cell's side
                     // parts from the cube in the wind.
-                    let inside = at / cell - (at / cell).floor();
+                    barked.insert(cell_of(at));
+                    let local = (at + shift) / cell;
+                    let inside = local - local.floor();
                     if inside.min_element() < DEEP || inside.max_element() > 1.0 - DEEP {
                         continue;
                     }
@@ -480,10 +510,15 @@ fn voxelize(
             }
         }
     }
+    // The densest cell of every cluster, filled before the rest: filling by density
+    // alone leaves out the small, sparse branches at the top of a conifer and the ends
+    // of the long ones, which make its outline.
+    let mut seeds: Vec<(IVec3, f32)> = Vec::new();
     for cluster in &recording.clusters {
         if cluster.ranges.is_empty() {
             continue;
         }
+        let mut own: HashMap<IVec3, f32> = HashMap::new();
         for &(part, start, end) in &cluster.ranges {
             let mesh = &parts[part].mesh;
             let source = &sources[part];
@@ -527,6 +562,7 @@ fn voxelize(
                         weight * BARK_COLOUR
                     } else {
                         fill.area += weight;
+                        *own.entry(cell_of(at)).or_default() += weight;
                         weight
                     };
                     fill.weight += shown;
@@ -545,6 +581,11 @@ fn voxelize(
                 }
             }
         }
+        let densest = own.into_iter().max_by(|a, b| {
+            a.1.total_cmp(&b.1)
+                .then((b.0.x, b.0.y, b.0.z).cmp(&(a.0.x, a.0.y, a.0.z)))
+        });
+        seeds.extend(densest);
     }
     if grid.is_empty() || wood.triangles.is_empty() {
         return None;
@@ -564,12 +605,18 @@ fn voxelize(
     let hidden: f32 = dense.iter().map(|(_, area)| (0.5 * area).min(face)).sum();
     let mut filled: HashSet<IVec3> = HashSet::new();
     let mut covered = 0.0;
+    for (c, _) in &seeds {
+        if filled.insert(*c) {
+            covered += face;
+        }
+    }
     for (c, _) in &dense {
         if covered >= FULLNESS * hidden {
             break;
         }
-        filled.insert(*c);
-        covered += face;
+        if filled.insert(*c) {
+            covered += face;
+        }
     }
 
     // Every group of touching cells has to hang on the plant: on a cell a branch that
@@ -740,7 +787,7 @@ fn voxelize(
     }
     for &c in &cells {
         phase_of.entry(c).or_insert_with(|| {
-            nearest((c.as_vec3() + 0.5) * cell, None).map_or(0, |w| w.phase.to_bits())
+            nearest((c.as_vec3() + 0.5) * cell - shift, None).map_or(0, |w| w.phase.to_bits())
         });
     }
 
@@ -774,7 +821,8 @@ fn voxelize(
             *corner_normal.entry((*corner, phase_of[c])).or_default() += out.as_vec3();
         }
     }
-    let middle = cells.iter().map(|c| c.as_vec3() + 0.5).sum::<Vec3>() / cells.len() as f32 * cell;
+    let middle =
+        cells.iter().map(|c| c.as_vec3() + 0.5).sum::<Vec3>() / cells.len() as f32 * cell - shift;
     let mut corner_wind: HashMap<(IVec3, u32), Wind> = HashMap::new();
     let mut shared: HashMap<(IVec3, u32, usize), u32> = HashMap::new();
     let mut vertices = Vec::with_capacity(faces.len() * 4);
@@ -785,7 +833,7 @@ fn voxelize(
         let uv = palette.uv(colour);
         let at = corners.map(|corner| {
             *shared.entry((corner, phase, colour)).or_insert_with(|| {
-                let pos = corner.as_vec3() * cell;
+                let pos = corner.as_vec3() * cell - shift;
                 let round = corner_normal[&(corner, phase)].normalize_or_zero();
                 let out = (pos - middle).normalize_or(Vec3::Y);
                 let normal = (out * CROWN_NORMAL + round * (1.0 - CROWN_NORMAL)).normalize_or(out);
@@ -798,11 +846,150 @@ fn voxelize(
         });
         indices.extend_from_slice(&[at[0], at[1], at[2], at[0], at[2], at[3]]);
     }
+    let mut bark: Vec<IVec3> = barked.into_iter().filter(|c| !kept.contains(c)).collect();
+    bark.sort_by_key(|c| (c.x, c.y, c.z));
     Some(Plan {
         palette,
         vertices,
         indices,
+        cells: cells.iter().map(|c| (*c, colour_of[c])).collect(),
+        bark,
+        bark_colour: [0; 3],
+        cell,
+        shift,
+        middle,
     })
+}
+
+/// The voxels of a level as 4×4×4 bricks, for a renderer that traces them instead of
+/// drawing cubes of triangles (see `NANITE_PLAN.md`). In the plant's own space.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Bricks {
+    /// Edge of a cell of the finest copy, in metres; each next copy's cells are twice
+    /// as large.
+    pub cell: f32,
+    /// Where cell (0, 0, 0) of every copy starts.
+    pub origin: Vec3,
+    /// The middle of the crown: the light treats the crown as one mass rounded about it.
+    pub middle: Vec3,
+    /// The finest copy first, down to one whose cells fit in a brick or two.
+    pub levels: Vec<BrickLevel>,
+}
+
+/// One copy of [`Bricks`].
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct BrickLevel {
+    pub bricks: Vec<Brick>,
+    /// sRGB colours of the filled cells, brick after brick, each brick's in the order
+    /// of its mask's bits.
+    pub colours: Vec<[u8; 3]>,
+}
+
+/// 4×4×4 cells: bit `x + 4y + 16z` of `mask` is cell (x, y, z) of the brick, which
+/// starts at cell `4 * at` of its copy. Its filled cells' colours start at `first`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Brick {
+    pub at: IVec3,
+    pub mask: u64,
+    pub first: u32,
+}
+
+impl BrickLevel {
+    fn of(cells: &[(IVec3, [f32; 3])]) -> Self {
+        let mut by_brick: std::collections::BTreeMap<(i32, i32, i32), Vec<(u32, [f32; 3])>> =
+            std::collections::BTreeMap::new();
+        for (c, colour) in cells {
+            let at = c.div_euclid(IVec3::splat(4));
+            let l = *c - at * 4;
+            let bit = (l.x + 4 * l.y + 16 * l.z) as u32;
+            by_brick
+                .entry((at.x, at.y, at.z))
+                .or_default()
+                .push((bit, *colour));
+        }
+        let mut level = BrickLevel::default();
+        for ((x, y, z), mut filled) in by_brick {
+            filled.sort_by_key(|(bit, _)| *bit);
+            level.bricks.push(Brick {
+                at: IVec3::new(x, y, z),
+                mask: filled.iter().fold(0u64, |m, (bit, _)| m | 1 << bit),
+                first: level.colours.len() as u32,
+            });
+            level.colours.extend(
+                filled
+                    .iter()
+                    .map(|(_, c)| c.map(|v| (srgb(v) * 255.0 + 0.5) as u8)),
+            );
+        }
+        level
+    }
+}
+
+/// A cell of a coarser copy is filled where two or more of its eight are, or where one
+/// is and nothing around it is: the outline of a thin spire stays, and a crown does not
+/// grow fatter with every copy.
+fn coarser(cells: &[(IVec3, [f32; 3])]) -> Vec<(IVec3, [f32; 3])> {
+    let mut merged: std::collections::BTreeMap<(i32, i32, i32), (u32, [f32; 3])> =
+        std::collections::BTreeMap::new();
+    for (c, colour) in cells {
+        let p = c.div_euclid(IVec3::splat(2));
+        let entry = merged.entry((p.x, p.y, p.z)).or_insert((0, [0.0; 3]));
+        entry.0 += 1;
+        for i in 0..3 {
+            entry.1[i] += colour[i];
+        }
+    }
+    let many: HashSet<(i32, i32, i32)> = merged
+        .iter()
+        .filter(|(_, (n, _))| *n >= 2)
+        .map(|(k, _)| *k)
+        .collect();
+    merged
+        .into_iter()
+        .filter(|((x, y, z), (n, _))| {
+            // Or alone: no well filled cell around it.
+            *n >= 2
+                || (-1..=1).all(|dx| {
+                    (-1..=1).all(|dy| (-1..=1).all(|dz| !many.contains(&(x + dx, y + dy, z + dz))))
+                })
+        })
+        .map(|((x, y, z), (n, sum))| (IVec3::new(x, y, z), sum.map(|v| v / n as f32)))
+        .collect()
+}
+
+impl Plan {
+    /// The cells of this plan, with the trunk, as bricks: a copy for every halving of
+    /// the cells, until the whole plant is at most four cells high.
+    pub(super) fn bricks(&self) -> Bricks {
+        let colours = &self.palette.0.colours;
+        let mut cells: Vec<(IVec3, [f32; 3])> = self
+            .cells
+            .iter()
+            .map(|(c, i)| (*c, colours[*i].map(|v| linear(v as f32 / 255.0))))
+            .collect();
+        // A trunk is about half as wide as the cell it runs through: half its light.
+        let bark = self.bark_colour.map(|v| 0.5 * linear(v as f32 / 255.0));
+        cells.extend(self.bark.iter().map(|c| (*c, bark)));
+        cells.sort_by_key(|(c, _)| (c.x, c.y, c.z));
+        let mut levels = vec![BrickLevel::of(&cells)];
+        loop {
+            let (lo, hi) = cells.iter().fold(
+                (IVec3::splat(i32::MAX), IVec3::splat(i32::MIN)),
+                |(lo, hi), (c, _)| (lo.min(*c), hi.max(*c)),
+            );
+            if cells.is_empty() || (hi - lo).max_element() < 4 || levels.len() >= 8 {
+                break;
+            }
+            cells = coarser(&cells);
+            levels.push(BrickLevel::of(&cells));
+        }
+        Bricks {
+            cell: self.cell,
+            origin: -self.shift,
+            middle: self.middle,
+            levels,
+        }
+    }
 }
 
 #[cfg(test)]

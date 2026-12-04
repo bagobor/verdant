@@ -2937,6 +2937,56 @@ fn cards_are_the_same_plant_with_less() {
     assert!(failures.is_empty(), "cards:\n{}", failures.join("\n"));
 }
 
+/// The bricks a renderer traces hold the voxel level: every copy's colours match its
+/// masks, the first copy fills the cells the cubes fill, and each next copy is coarser,
+/// down to a plant at most four cells high. Other levels have none.
+#[test]
+fn voxel_levels_come_as_bricks() {
+    for (kind, preset) in [
+        (PlantKind::Conifer, 5),
+        (PlantKind::Conifer, 4),
+        (PlantKind::Tree, 0),
+    ] {
+        for seed in [1, 7] {
+            let spec = PlantSpec::preset(kind, preset, seed);
+            let full = generate(&spec);
+            let levels = Lod::levels_for(4, true, true);
+            assert!(full.at_lod(&levels[2]).bricks.is_none());
+            let plant = full.at_lod(&levels[3]);
+            let Some(bricks) = &plant.bricks else {
+                panic!("{kind:?} {preset} seed {seed}: no bricks");
+            };
+            assert!(bricks.cell > 0.0 && bricks.levels.len() >= 2);
+            let mut filled = Vec::new();
+            for level in &bricks.levels {
+                let set: u32 = level.bricks.iter().map(|b| b.mask.count_ones()).sum();
+                assert_eq!(set as usize, level.colours.len());
+                for pair in level.bricks.windows(2) {
+                    assert_eq!(pair[1].first, pair[0].first + pair[0].mask.count_ones());
+                }
+                assert!(level.bricks.iter().all(|b| b.mask != 0));
+                filled.push(set);
+            }
+            for pair in filled.windows(2) {
+                assert!(
+                    pair[1] < pair[0],
+                    "{kind:?} {preset} seed {seed}: {filled:?}"
+                );
+            }
+            // The cubes' level holds as many cells as faces need: at least a cube's
+            // worth of faces for every 6 filled cells (they share faces).
+            let cubes = plant.parts.iter().find(|p| p.name == "voxels").unwrap();
+            assert!(cubes.mesh.triangle_count() as u32 >= filled[0] / 3);
+            let last = bricks.levels.last().unwrap();
+            assert!(
+                last.bricks.len() <= 8,
+                "{kind:?} {preset} seed {seed}: {}",
+                last.bricks.len()
+            );
+        }
+    }
+}
+
 #[test]
 fn voxels_are_the_same_plant_with_less() {
     // Only on the last level, as many orders up as cards would go there.
