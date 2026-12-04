@@ -496,6 +496,47 @@ prints the files written, the height, the weight and the triangles of every leve
 `--params file.json --screenshot file.png` to look at the result. `list --json` gives
 the kinds and presets.
 
+### For an AI agent: MCP
+
+`verdant mcp` serves the same to an agent as tools, over the
+[Model Context Protocol](https://modelcontextprotocol.io) on stdin and stdout. It is for
+an agent with no shell in this folder, and it hands a rendered plant back as a picture.
+Build once (`cargo build --release`), then name the program to the client. For Claude
+Code:
+
+```bash
+claude mcp add verdant -- /path/to/verdant/target/release/verdant mcp
+```
+
+and for a client with a JSON file of servers:
+
+```json
+{ "mcpServers": { "verdant": { "command": "/path/to/verdant/target/release/verdant", "args": ["mcp"] } } }
+```
+
+| Tool | What it gives |
+|---|---|
+| `list_presets` | the kinds and their presets |
+| `describe` | every parameter of a plant, as `describe` above; `under` keeps the paths that start with it |
+| `params` | the whole parameter file of a plant |
+| `random_recipe` | the parameter file of a random [recipe](#recipes) |
+| `render` | a picture of the plant: scene, camera, wind, level of detail; 800 pixels wide unless `width` says otherwise |
+| `export` | writes the `.glb` to `out` and tells its files, height, weight and triangles |
+
+Every tool that takes a plant takes it the same way: `kind`, `preset` (a number or part
+of a name) and `seed`, or a parameter file (`params` as JSON, `params_file` as a path),
+and on top of either `changes`, a list of parameter paths and their new values:
+
+```json
+{ "kind": "tree", "preset": "oak", "seed": 7,
+  "changes": { "params.Tree.wood.density": 400, "params.Tree.organs.thorns.density": 8 } }
+```
+
+So an agent can turn one value and look again without keeping a file. A path the plant
+does not have, a value of the wrong type and a misspelt argument are refused by name.
+The server keeps nothing between calls. A render starts the viewer without a window and
+takes a few seconds; it reads the shaders from the folder the program was built in.
+
 In code:
 
 ```rust
@@ -1046,6 +1087,8 @@ This is the fourth step of [FANTASY_PLAN.md](FANTASY_PLAN.md).
 | `src/wind.rs`, `assets/shaders/` | the wind material and its shaders, which also scale and pulse the glow and draw gradients and iridescence |
 | `src/render.rs` | conversion to Bevy meshes, images and materials |
 | `src/main.rs` | the viewer and the command line |
+| `src/mcp.rs` | `verdant mcp`, the tools for an agent |
+| `tests/mcp.rs` | starts `verdant mcp` and speaks to it as a client does |
 | `tests/generate.rs` | checks every preset: sound meshes, bounds, determinism, glTF round trip, parameter files, levels of detail, the simplifier and optimizer passes, glow, looks, organs, recipes (the presets and random ones), that no part comes off the plant, in still air or in wind, and that every preset is still the plant stored in `tests/presets.snapshot` |
 
 ## Sources

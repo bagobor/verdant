@@ -4,6 +4,9 @@
 //! `verdant export`   writes `.glb` files without opening a window.
 //! `verdant list`     prints the plant kinds and their presets.
 //! `verdant describe` prints every parameter of a plant, for writing parameter files.
+//! `verdant mcp`      serves all of that to an agent, as a Model Context Protocol server.
+
+mod mcp;
 
 use std::{cell::RefCell, f32::consts::FRAC_PI_4, path::PathBuf, process::ExitCode};
 
@@ -45,6 +48,9 @@ USAGE
   verdant describe [OPTIONS]   print every parameter of a plant as JSON: its path in a
                                parameter file, type, value, meaning, the range of its
                                slider and the names an enum can take
+  verdant mcp                  serve the above to an agent as tools (Model Context
+                               Protocol, on stdin and stdout): list_presets, describe,
+                               params, random_recipe, render and export
 
 OPTIONS
   --kind <name>          grass, flower, bush, tree, conifer, palm, fern or recipe
@@ -267,7 +273,7 @@ fn parse_args() -> Result<Args, String> {
                 .map_err(|_| format!("{name}: '{text}' is not a valid number"))
         }
         match arg.as_str() {
-            "export" | "list" | "view" | "describe" => args.command = arg,
+            "export" | "list" | "view" | "describe" | "mcp" => args.command = arg,
             "-h" | "--help" | "help" => args.command = "help".into(),
             "--kind" => {
                 let v = value("--kind")?;
@@ -372,6 +378,7 @@ fn main() -> ExitCode {
     };
     match args.command.as_str() {
         "help" => print!("{HELP}"),
+        "mcp" => return mcp::serve(),
         "list" if args.json => {
             let kinds: Vec<_> = PlantKind::ALL
                 .iter()
