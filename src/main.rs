@@ -1899,7 +1899,7 @@ fn weight_summary(mass: &Mass, separator: &str) -> String {
 /// The wood itself: what branches weigh and how they carry it, and the bark.
 fn wood_controls(e: &mut Editor, wood: &mut Wood) {
     e.section("Wood properties", |e| {
-        e.f("density (kg/m³)", &mut wood.density, 200.0..=1300.0);
+        e.f("density (kg/m³)", &mut wood.density, 100.0..=1300.0);
         e.f("flexibility", &mut wood.flexibility, 0.2..=10.0);
         e.f("strength (MPa)", &mut wood.strength, 5.0..=150.0);
         e.f("posture control (MPa)", &mut wood.reaction, 0.0..=30.0);
@@ -2060,7 +2060,7 @@ fn organ_shape_controls(e: &mut Editor, tip: &mut TipOrgan) {
     e.f("size (m)", &mut tip.size, 0.03..=1.5);
     match tip.kind {
         OrganKind::Curl => {
-            e.f("thickness", &mut tip.width, 0.2..=2.0);
+            e.f("thickness", &mut tip.width, 0.1..=2.0);
             e.f("turns", &mut tip.turns, 0.5..=4.0);
         }
         OrganKind::Blossom => {
@@ -2072,7 +2072,7 @@ fn organ_shape_controls(e: &mut Editor, tip: &mut TipOrgan) {
             e.color("centre", &mut tip.centre);
         }
         _ => {
-            e.f("width", &mut tip.width, 0.1..=1.5);
+            e.f("width", &mut tip.width, 0.1..=2.5);
             e.u("ribs", &mut tip.ribs, 0..=14);
             e.f("rib depth", &mut tip.rib_depth, 0.0..=0.6);
             e.f("bend", &mut tip.bend, 0.0..=1.0);
@@ -2139,12 +2139,31 @@ fn recipe_controls(e: &mut Editor, p: &mut RecipeParams) {
         e.changed = true;
     }
     if p.rules.len() < verdant::plant::recipe::MOST_RULES && e.button("add an axis rule") {
-        p.rules.push(AxisRule {
-            length: 0.4,
-            radius: 0.008,
-            ..AxisRule::default()
-        });
+        p.rules.push(added_rule());
         e.changed = true;
+    }
+}
+
+/// The rule "add an axis rule" makes: a twig, where the first rule is a stem.
+fn added_rule() -> AxisRule {
+    AxisRule {
+        length: 0.4,
+        radius: 0.008,
+        ..AxisRule::default()
+    }
+}
+
+/// What an attachment grows once the list of the panel is set to `what`, in a recipe
+/// of so many rules.
+fn picked(what: &str, rules: usize) -> Grows {
+    match what {
+        "Axis" => Grows::Axis(rules.min(2).saturating_sub(1)),
+        "Organ" => Grows::Organ(TipOrgan {
+            kind: OrganKind::Orb,
+            size: 0.1,
+            ..TipOrgan::default()
+        }),
+        _ => Grows::Leaf(LeafRule::default()),
     }
 }
 
@@ -2238,15 +2257,7 @@ fn attach_controls(e: &mut Editor, a: &mut Attach, rules: usize) {
     let mut what = a.grows.label();
     e.pick("grows", &mut what, &["Leaf", "Organ", "Axis"], |name| name);
     if what != a.grows.label() {
-        a.grows = match what {
-            "Axis" => Grows::Axis(rules.min(2) - 1),
-            "Organ" => Grows::Organ(TipOrgan {
-                kind: OrganKind::Orb,
-                size: 0.1,
-                ..TipOrgan::default()
-            }),
-            _ => Grows::Leaf(LeafRule::default()),
-        };
+        a.grows = picked(what, rules);
         e.changed = true;
     }
     match &mut a.grows {
@@ -2811,8 +2822,29 @@ mod tests {
         );
     }
 
+    /// A value beyond its slider is one a parameter file may hold, and looking at the
+    /// plant must not change it. No preset has such a value, so one is made: thorns on
+    /// more branch levels than their slider goes to, which a plain `egui::Slider` pulls
+    /// into its range as it is drawn.
+    #[test]
+    fn a_value_beyond_its_slider_is_left_alone() {
+        let mut before = PlantKind::Tree.preset(0);
+        let PlantParams::Tree(tree) = &mut before else {
+            unreachable!("a tree was asked for");
+        };
+        tree.organs.thorns.density = 5.0;
+        tree.organs.thorns.levels = 8;
+        tree.wood.density = 40.0;
+        let mut after = before.clone();
+        let mut touched = false;
+        let _ = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
+            touched |= plant_controls(ui, &mut after, &GlowGroup::ALL);
+        });
+        assert!(!touched && after == before, "the panel changed the plant");
+    }
+
     /// Switching an organ on shows its other controls, which must take the values they
-    /// find. The thorns' default of 8 branch levels was pulled to the slider's 3.
+    /// find. The thorns' default, then 8 branch levels, was pulled to the slider's 3.
     #[test]
     fn controls_that_appear_change_nothing() {
         let switches: [(&str, fn(&mut Organs)); 5] = [
@@ -2887,6 +2919,121 @@ mod tests {
         assert!(labelled * 5 > values * 4, "{labelled} of {values}");
         // Going through the panel left no probe behind to silence the real one.
         assert!(PROBE.with_borrow(Option::is_none));
+    }
+
+    /// The numbers of a spec that lie beyond the ends of their sliders, as
+    /// `path: value is not in min..max`.
+    fn beyond_sliders(spec: &PlantSpec) -> Vec<String> {
+        let (mut fields, _) = verdant::describe::fields(spec);
+        let _ = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
+            label_fields(ui, spec, &mut fields);
+        });
+        let number = |v: &Option<serde_json::Value>| v.as_ref().and_then(|v| v.as_f64());
+        fields
+            .iter()
+            .filter_map(|f| {
+                let (value, min, max) = (number(&f.value)?, number(&f.min)?, number(&f.max)?);
+                (value < min || value > max)
+                    .then(|| format!("{}: {value} is not in {min}..{max}", f.path))
+            })
+            .collect()
+    }
+
+    /// The same for the controls a spec shows as it is, each tried once and none moved
+    /// to bring out more. That takes a few milliseconds where `beyond_sliders` takes a
+    /// fifth of a second, so it is the one for many plants.
+    fn shown_beyond_sliders(spec: &PlantSpec) -> Vec<String> {
+        let (fields, _) = verdant::describe::fields(spec);
+        let mut beyond = Vec::new();
+        let _ = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
+            let mut shown = spec.params.clone();
+            let (_, shape) = probe(ui, &mut shown, usize::MAX, 0);
+            let before = serde_json::to_value(&shown).unwrap();
+            for target in 0..shape.len() {
+                let mut moved = shown.clone();
+                let (Some(hit), _) = probe(ui, &mut moved, target, 0) else {
+                    continue;
+                };
+                let Some((min, max)) = hit.range else {
+                    continue;
+                };
+                let mut changed = Vec::new();
+                let after = serde_json::to_value(&moved).unwrap();
+                changes("params", &before, &after, &mut changed);
+                let [path] = &changed[..] else {
+                    continue;
+                };
+                let field = fields.iter().find(|f| f.path == *path);
+                let Some(value) = field.and_then(|f| f.value.as_ref()?.as_f64()) else {
+                    continue;
+                };
+                // As `describe` writes them, so that 0.1 is 0.1 and not the nearest f32.
+                let end = |end: f32| plain(&end).as_f64().expect("a number");
+                if value < end(min) || value > end(max) {
+                    beyond.push(format!(
+                        "{path}: {value} is not in {}..{}",
+                        end(min),
+                        end(max)
+                    ));
+                }
+            }
+        });
+        beyond
+    }
+
+    /// A preset is a plant somebody looked at, so every number of it is one its slider
+    /// can be set to: `describe` says that values beyond a slider are untried, and the
+    /// thorns' default of 8 branch levels stood beside a slider that ended at 4. The
+    /// same holds for what the recipe panel makes: a rule, each thing a rule grows, and
+    /// the random recipes of its button. Of those it takes 200, by the controls they
+    /// show: wood lighter than its slider began with was 16 of them, and a curl
+    /// thinner than its slider 2.
+    #[test]
+    fn presets_stay_within_their_sliders() {
+        let mut beyond = Vec::new();
+        for kind in PlantKind::ALL {
+            for (index, name) in kind.presets().iter().enumerate() {
+                let spec = PlantSpec::preset(kind, index, 1);
+                beyond.extend(
+                    beyond_sliders(&spec)
+                        .into_iter()
+                        .map(|b| format!("{name}: {b}")),
+                );
+            }
+        }
+        let recipe = |recipe: RecipeParams| PlantSpec {
+            params: PlantParams::Recipe(recipe),
+            ..PlantSpec::preset(PlantKind::Recipe, 0, 1)
+        };
+        for what in ["Leaf", "Organ", "Axis"] {
+            let mut rule = added_rule();
+            rule.grows = vec![Attach {
+                grows: picked(what, 2),
+                ..Attach::default()
+            }];
+            let spec = recipe(RecipeParams {
+                rules: vec![AxisRule::default(), rule],
+                ..RecipeParams::default()
+            });
+            beyond.extend(
+                beyond_sliders(&spec)
+                    .into_iter()
+                    .map(|b| format!("an added rule that grows {what}: {b}")),
+            );
+        }
+        for seed in 1..=200 {
+            let spec = recipe(RecipeParams::random(&mut Rng::new(seed * 7919)));
+            beyond.extend(
+                shown_beyond_sliders(&spec)
+                    .into_iter()
+                    .map(|b| format!("random recipe {seed}: {b}")),
+            );
+        }
+        assert!(
+            beyond.is_empty(),
+            "beyond their sliders:\n{}",
+            beyond.join("\n")
+        );
     }
 
     #[test]

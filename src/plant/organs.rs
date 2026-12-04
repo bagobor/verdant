@@ -224,7 +224,9 @@ pub struct Thorns {
     pub length: f32,
     /// How wide a thorn is where it leaves the wood, metres.
     pub width: f32,
-    /// The orders of branches that carry them besides the stems.
+    /// The orders of branches that carry them besides the stems. A file that leaves
+    /// it out gets 4, the most the panel's trees have: a deeper tree, which only a
+    /// file can ask for, needs it set to carry thorns on every order.
     pub levels: u32,
     pub color: Rgb,
 }
@@ -235,7 +237,8 @@ impl Default for Thorns {
             density: 0.0,
             length: 0.08,
             width: 0.014,
-            levels: 8,
+            // Every order a tree of the panel can have: its branching ends at 4.
+            levels: 4,
             color: [0.3, 0.2, 0.16],
         }
     }
