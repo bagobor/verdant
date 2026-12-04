@@ -26,7 +26,7 @@ mod woody;
 pub use cards::CardAtlas;
 pub use organs::{Beard, Flesh, Fringe, OrganKind, Organs, Strands, Thorns, TipOrgan};
 pub use recipe::{Attach, AxisRule, Grows, LeafRule, Place, RecipeParams};
-pub use voxels::VoxelPalette;
+pub use voxels::{Brick, BrickLevel, Bricks, VoxelPalette};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum PlantKind {
@@ -3045,6 +3045,9 @@ pub struct Plant {
     pub wind: WindResponse,
     /// Estimated weight of the plant, by kind of part.
     pub mass: Mass,
+    /// A voxel level's voxels as bricks, for a renderer that traces them; `None` on
+    /// every other level.
+    pub bricks: Option<std::sync::Arc<Bricks>>,
 }
 
 impl Plant {
@@ -3470,6 +3473,10 @@ fn grow_with(
         ..Builder::default()
     };
     let wind = build(spec, &mut rng, &mut builder);
+    let bricks = match &voxels {
+        Some(Some(plan)) => Some(std::sync::Arc::new(plan.bricks())),
+        _ => None,
+    };
     if let Some(Some(plan)) = voxels {
         let mut mesh = MeshData::default();
         plan.emit(&mut mesh);
@@ -3584,6 +3591,7 @@ fn grow_with(
         radius,
         wind,
         mass,
+        bricks,
     }
 }
 

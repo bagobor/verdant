@@ -492,7 +492,7 @@ fn export(args: &Args) -> std::io::Result<()> {
             }
         };
         if args.json {
-            let levels: Vec<_> = Lod::levels(options.lods)
+            let levels: Vec<_> = Lod::levels_for(options.lods, options.cards, options.voxels)
                 .iter()
                 .map(|lod| {
                     let level = plant.at_lod(lod);

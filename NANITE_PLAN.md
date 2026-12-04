@@ -212,15 +212,44 @@ The visual-quality half (the gaps from the close-up pine photo):
 - These are the archetypes of milestone 3, so the detail costs once per preset.
 - Level 0 switches at about 70% of the screen height.
 
-### 6. Voxel bricks far away
+### 6. Voxel bricks far away (built)
 
-- The far level is drawn as bricks: 4×4×4 cells and a 64-bit mask per brick, generated
-  from the archetypes (one brick set per archetype, placed like the parts) instead of
-  per tree.
-- First as cubes per set bit (what PR 3 draws today, but shared); then as a ray-marched
-  brick in the fragment shader, which draws a brick as its box and fills it front to
-  back.
-- Target: the taiga at 2000 trees runs within 10% of 1000 trees.
+The far level draws no triangles. Cubes made of triangles (what PR 3 drew) still cost a
+vertex and a triangle per face, which is the cost voxels are there to remove.
+`src/bricks.rs` (`BrickPlugin`, `BrickScene`) with `assets/shaders/bricks*.wgsl`.
+
+- **Bricks.** The voxel cells of an archetype, with its trunk, go into 4×4×4 bricks:
+  a 64-bit mask and one colour per filled cell (`Plant::bricks`). Coarser copies
+  merge 2×2×2 cells into one, down to a whole tree in one or two bricks. They are
+  built once per archetype and shared by every tree placed from it. Trunk cells get
+  half the bark's light: the trunk is about half as wide as its cell.
+- **Trace.** A compute pass culls the trees, picks for each the copy whose cells are
+  about a pixel across (`--brick-detail`), and lists its bricks. A second one goes
+  over each brick's pixels on screen and steps the ray through the mask. The nearest
+  hit wins in a 64-bit buffer, depth above lit and hazed colour (rgb9e5), with an
+  atomic max. The light is Bevy's for the cubes: Lambert with 0.3 diffuse
+  transmission, ambient, GGX sun and ambient reflection at roughness 0.8; then the
+  camera's atmospheric fog.
+- **Occlusion.** The trees are drawn in six bands of distance, nearest first (300,
+  420, 590, 820 and 1150 m). Before each band a pass takes the farthest depth of
+  every 8×8 pixel tile (the meshes' depth and the bricks so far) and six coarser
+  levels; trees and bricks wholly behind it are skipped. Without it the horizon was
+  traced about a hundred times over and the bricks cost 22 ms; with it a few.
+- **Resolve.** A full-screen pass writes the colour and its depth into the frame
+  after the opaque meshes, so meshes and bricks hide one another correctly.
+- **Forest.** In the voxels mode the last level is bricks and the far forest's
+  columns are off: the bricks reach to the haze. No entity per tree past level 2.
+  `B` and `--no-bricks` go back to cubes and columns.
+- **Measured** (taiga, 500 000 trees, voxels, M5 Air, busy machine): 13.7–14.4 fps
+  against 13.7 with cubes and columns, and 15.0 with the trace skipped, so the near
+  levels are the rest. The columns' 594 MB are gone. Pictures against the cubes:
+  mean colour within one level at the normal switch distances, within 2–5 levels at
+  bias 0.1 (crisp faces against the cubes' rounded corner normals).
+- **Later:** wind per brick, the crossfade matched to the meshes' dither, bricks
+  for the other kinds' last levels, and a brick list that grows when 4 million
+  bricks are not enough.
+- Target: the taiga at 500 000 trees runs at 30 fps or more in the voxels mode;
+  that now waits on the near levels (milestones 3 and 4).
 
 ### 7. Thin-geometry stability
 
@@ -245,7 +274,7 @@ The visual-quality half (the gaps from the close-up pine photo):
 | 3 | Assemblies | large | memory ÷10, draws ÷100 |
 | 4 | Bone wind | large | wind for free, tight bounds |
 | 5 | Close-up needles | medium | the close-up look |
-| 6 | Voxel bricks | large | distance for free |
+| 6 | Voxel bricks (no triangles) | large | distance for free |
 | 7 | Thin geometry | small | no shimmer |
 | 8 | Scale | medium | the target |
 
