@@ -33,7 +33,7 @@ use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
 use serde_json::{Value, json};
 
 use crate::{
-    plant::{Lod, Look, MaterialSpec, Plant},
+    plant::{Lod, Look, MaterialSpec, Plant, cards, voxels},
     texture::{self, GlowPattern, Paint, TextureSpec},
 };
 
@@ -52,6 +52,8 @@ pub struct ExportOptions {
     /// Draw the small branches of the last two levels as cards, see
     /// [`Lod::levels_with`].
     pub cards: bool,
+    /// Draw the small branches of the last level as voxels, see [`Lod::levels_for`].
+    pub voxels: bool,
     /// Also write the plant's parameters next to the model, as `name.json`. Only
     /// [`write_glb`] looks at this.
     pub params_file: bool,
@@ -65,6 +67,7 @@ impl Default for ExportOptions {
             lods: 4,
             lod_files: false,
             cards: false,
+            voxels: false,
             params_file: false,
         }
     }
@@ -158,7 +161,7 @@ fn png(rgba: &[u8], size: u32) -> io::Result<Vec<u8>> {
 /// The plant as the bytes of a `.glb` file, with [`ExportOptions::lods`] levels of
 /// detail in it. `plant` has to be the full plant.
 pub fn glb(plant: &Plant, options: &ExportOptions) -> io::Result<Vec<u8>> {
-    let levels: Vec<(Lod, Plant)> = Lod::levels_with(options.lods, options.cards)
+    let levels: Vec<(Lod, Plant)> = Lod::levels_for(options.lods, options.cards, options.voxels)
         .into_iter()
         .map(|lod| (lod, plant.at_lod(&lod)))
         .collect();
@@ -314,7 +317,11 @@ pub fn glb_levels(levels: &[(Lod, Plant)], options: &ExportOptions) -> io::Resul
                             "iridescenceThicknessMaximum": look.film,
                         });
                     }
-                    if part.material.thin && look.translucency != Look::LEAF_TRANSLUCENCY {
+                    // Voxels are solid but stand in for leaves, and let light through
+                    // as they do.
+                    let leafy = part.material.thin
+                        || matches!(part.material.texture, TextureSpec::Voxels(_));
+                    if leafy && look.translucency != Look::LEAF_TRANSLUCENCY {
                         translucent = true;
                         material["extensions"]["KHR_materials_diffuse_transmission"] = json!({
                             "diffuseTransmissionFactor": part.material.translucency(),
@@ -375,15 +382,24 @@ pub fn glb_levels(levels: &[(Lod, Plant)], options: &ExportOptions) -> io::Resul
         };
         meshes.push(json!({ "name": level_name, "primitives": primitives }));
         nodes.push(json!({ "name": level_name, "mesh": index }));
-        summary.push(json!({
+        let mut entry = json!({
             "node": index,
             "triangles": level.triangle_count(),
             "mesh": lod.mesh,
             "keep": lod.keep,
             "screen_height": lod.screen_height,
             "simplify": lod.simplify,
-            "cards": lod.cards,
-        }));
+        });
+        // What was built: a level falls back to plain branches where cards or voxels
+        // would draw nothing or cost more. Written only when there are any, so that a
+        // file without them is what it was before they existed.
+        if level.parts.iter().any(|p| p.name == cards::PART) {
+            entry["cards"] = json!(lod.cards);
+        }
+        if level.parts.iter().any(|p| p.name == voxels::PART) {
+            entry["voxels"] = json!(true);
+        }
+        summary.push(entry);
     }
 
     nodes[0]["extras"] = json!({ "verdant": {
@@ -479,7 +495,7 @@ pub fn write_glb(plant: &Plant, path: &Path, options: &ExportOptions) -> io::Res
     let mut written = Vec::new();
     if options.lod_files {
         let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-        for (index, lod) in Lod::levels_with(options.lods, options.cards)
+        for (index, lod) in Lod::levels_for(options.lods, options.cards, options.voxels)
             .into_iter()
             .enumerate()
         {

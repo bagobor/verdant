@@ -12,7 +12,7 @@ use crate::{
     texture::{BarkStyle, GlowPattern, LeafShape, Paint, Rgb, TextureSpec},
 };
 
-mod cards;
+pub(crate) mod cards;
 mod conifer;
 mod flower;
 mod frond;
@@ -20,11 +20,13 @@ mod grass;
 mod light;
 mod organs;
 pub mod recipe;
+pub(crate) mod voxels;
 mod woody;
 
 pub use cards::CardAtlas;
 pub use organs::{Beard, Flesh, Fringe, OrganKind, Organs, Strands, Thorns, TipOrgan};
 pub use recipe::{Attach, AxisRule, Grows, LeafRule, Place, RecipeParams};
+pub use voxels::VoxelPalette;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum PlantKind {
@@ -131,7 +133,14 @@ impl PlantKind {
                 "Finger tree",
                 "Thorn-moss tree",
             ],
-            PlantKind::Conifer => &["Spruce", "Pine", "Cypress", "Crystal spruce"],
+            PlantKind::Conifer => &[
+                "Spruce",
+                "Pine",
+                "Cypress",
+                "Crystal spruce",
+                "Scots pine",
+                "Norway spruce",
+            ],
             PlantKind::Palm => &["Coconut palm", "Date palm", "Young palm", "Sunset palm"],
             PlantKind::Fern => &["Forest fern", "Bracken", "Ember fern", "Flame fern"],
             PlantKind::Recipe => &[
@@ -145,6 +154,12 @@ impl PlantKind {
                 "Tipped stalks",
             ],
         }
+    }
+
+    /// Whether far levels of this kind can draw its small branches as cards or voxels
+    /// (see [`Lod::cards`]): trees, bushes and conifers.
+    pub fn has_cards(self) -> bool {
+        matches!(self, PlantKind::Bush | PlantKind::Tree | PlantKind::Conifer)
     }
 
     /// The parameters of preset `index` (wraps around).
@@ -1734,6 +1749,44 @@ pub struct ConiferParams {
     /// Colour gradients, iridescence, translucency and leaf shaping; plain unless set.
     #[serde(default)]
     pub look: PlantLook,
+    /// How the crown is built: rings of branches up a leader, or a pine's few long limbs.
+    pub habit: ConiferHabit,
+    /// The share of branches lost or dead, 0 (a whole crown, the default) to 1. Dead
+    /// ones keep their bare wood; the lower crown, in the shade, loses most.
+    pub gaps: f32,
+    /// How far the sprigs hang below their branch, 0 (level, the default) to 1: the
+    /// curtains of a Norway spruce.
+    pub hang: f32,
+    /// Dead branch stubs left on the bare trunk below the crown.
+    pub stubs: u32,
+    /// The picture on each sprig: `Needles` (the default), `Shoot` or `Tuft`.
+    pub needle_shape: LeafShape,
+    /// Pines only: the full level of detail draws every needle of the shoots as a
+    /// blade of its own, as virtual geometry would; the other levels keep the tufts.
+    pub real_needles: bool,
+}
+
+/// How a conifer's crown is built.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ConiferHabit {
+    /// Rings of branches up a straight leader, shortening towards the top: spruce, fir,
+    /// cypress and young pines.
+    #[default]
+    Whorled,
+    /// An old pine: a long bare trunk with a few crooked limbs that rise and spread,
+    /// forking into shoots that end in tufts of long needles.
+    Pine,
+}
+
+impl ConiferHabit {
+    pub const ALL: [ConiferHabit; 2] = [ConiferHabit::Whorled, ConiferHabit::Pine];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ConiferHabit::Whorled => "Rings of branches",
+            ConiferHabit::Pine => "Pine limbs and tufts",
+        }
+    }
 }
 
 impl Default for ConiferParams {
@@ -1769,6 +1822,12 @@ impl Default for ConiferParams {
             cone_density: 0.25,
             cone_size: 0.09,
             cone_color: [0.42, 0.27, 0.14],
+            habit: ConiferHabit::Whorled,
+            gaps: 0.0,
+            hang: 0.0,
+            stubs: 0,
+            needle_shape: LeafShape::Needles,
+            real_needles: false,
         }
     }
 }
@@ -1833,6 +1892,69 @@ impl ConiferParams {
                     },
                     ..PlantLook::default()
                 },
+                ..Self::default()
+            },
+            // Scots pine: grey-brown below, the upper trunk and limbs turning orange.
+            4 => Self {
+                habit: ConiferHabit::Pine,
+                height: 17.0,
+                trunk_radius: 0.27,
+                crown_start: 0.5,
+                whorls: 11,
+                branches_per_whorl: 3,
+                branch_length: 0.3,
+                droop: -34.0,
+                crown_shape: 0.6,
+                gaps: 0.3,
+                stubs: 9,
+                bark_color: [0.34, 0.27, 0.22],
+                sprig_size: 0.95,
+                sprig_density: 2.2,
+                needle_shape: LeafShape::Tuft,
+                real_needles: true,
+                // Blue-green: a Scots pine's needles are lighter and greyer than a spruce's.
+                needle_color: [0.22, 0.34, 0.25],
+                needle_accent: [0.4, 0.48, 0.36],
+                cones: true,
+                cone_density: 0.15,
+                cone_size: 0.06,
+                look: PlantLook {
+                    wood: Look {
+                        gradient: Gradient {
+                            color: [0.72, 0.4, 0.2],
+                            amount: 0.85,
+                            along: Along::Up,
+                            reach: 0.55,
+                        },
+                        ..Look::default()
+                    },
+                    ..PlantLook::default()
+                },
+                ..Self::default()
+            },
+            // Norway spruce: a tall, ragged spire with combs of shoots hanging from
+            // its branches and dead twigs low down.
+            5 => Self {
+                height: 20.0,
+                trunk_radius: 0.36,
+                crown_start: 0.2,
+                whorls: 26,
+                branches_per_whorl: 5,
+                branch_length: 0.2,
+                droop: 12.0,
+                crown_shape: 0.95,
+                gaps: 0.3,
+                hang: 0.7,
+                stubs: 8,
+                bark_color: [0.33, 0.26, 0.21],
+                sprig_size: 0.75,
+                sprig_density: 4.4,
+                needle_shape: LeafShape::Shoot,
+                needle_color: [0.07, 0.19, 0.09],
+                needle_accent: [0.18, 0.29, 0.12],
+                cones: true,
+                cone_density: 0.12,
+                cone_size: 0.12,
                 ..Self::default()
             },
             _ => Self::default(),
@@ -2405,6 +2527,12 @@ impl Glow {
     /// it needs nothing from the builders and is the same function of the plant at
     /// every level of detail.
     pub fn along(&self, mesh: &MeshData, height: f32) -> Vec<f32> {
+        self.along_to(mesh, height, furthest_sway(mesh))
+    }
+
+    /// [`Glow::along`], with the tips measured against `furthest`, the furthest the
+    /// part swings on the plain level (see [`furthest_sway`]).
+    pub fn along_to(&self, mesh: &MeshData, height: f32, furthest: f32) -> Vec<f32> {
         if !self.is_on() || self.place == GlowPlace::Even {
             return Vec::new();
         }
@@ -2413,7 +2541,6 @@ impl Glow {
             let t = ((x - from) / (to - from)).clamp(0.0, 1.0);
             t * t * (3.0 - 2.0 * t)
         };
-        let furthest = mesh.wind.iter().map(|w| w[1]).fold(0.0f32, f32::max);
         mesh.positions
             .iter()
             .zip(&mesh.wind)
@@ -2490,7 +2617,7 @@ impl GlowGroup {
     /// The group of the part called `name`.
     pub fn of(name: &str) -> Option<GlowGroup> {
         match name {
-            "bark" | "stems" | "thorns" | "beards" => Some(GlowGroup::Wood),
+            "bark" | "stems" | "thorns" | "beards" | "twigs" => Some(GlowGroup::Wood),
             "leaves" | "blades" | "fronds" | "needles" | "hairs" | "moss" => {
                 Some(GlowGroup::Leaves)
             }
@@ -2675,6 +2802,18 @@ impl Look {
     ///
     /// Like [`Glow::along`] it is read off the finished vertices.
     pub fn tint(&self, mesh: &MeshData, height: f32, texture: &TextureSpec) -> Vec<f32> {
+        self.tint_to(mesh, height, texture, furthest_sway(mesh))
+    }
+
+    /// [`Look::tint`], with the tips measured against `furthest`, the furthest the part
+    /// swings on the plain level (see [`furthest_sway`]).
+    pub fn tint_to(
+        &self,
+        mesh: &MeshData,
+        height: f32,
+        texture: &TextureSpec,
+        furthest: f32,
+    ) -> Vec<f32> {
         let bark = matches!(texture, TextureSpec::Bark { .. });
         let along = match self.gradient.along {
             _ if !self.gradient.is_on() => return Vec::new(),
@@ -2687,7 +2826,6 @@ impl Look {
             let t = ((x - from) / (to - from)).clamp(0.0, 1.0);
             t * t * (3.0 - 2.0 * t)
         };
-        let furthest = mesh.wind.iter().map(|w| w[1]).fold(0.0f32, f32::max);
         mesh.positions
             .iter()
             .zip(&mesh.wind)
@@ -2722,7 +2860,12 @@ pub struct PlantLook {
 impl PlantLook {
     /// The look of the part called `name`.
     pub fn of(&self, name: &str) -> Look {
-        GlowGroup::of(name).map_or_else(Look::default, |group| *self.group(group))
+        let mut look = GlowGroup::of(name).map_or_else(Look::default, |group| *self.group(group));
+        // A pine's twigs stay grey where its limbs and trunk turn orange.
+        if name == "twigs" {
+            look.gradient = Gradient::default();
+        }
+        look
     }
 
     pub fn group(&self, group: GlowGroup) -> &Look {
@@ -2773,9 +2916,10 @@ impl MaterialSpec {
         self.look.paint(&self.texture)
     }
 
-    /// How much light it lets through from behind.
+    /// How much light it lets through from behind. Voxels stand for leaves, and let
+    /// light through as they do.
     pub fn translucency(&self) -> f32 {
-        if self.thin {
+        if self.thin || matches!(self.texture, TextureSpec::Voxels(_)) {
             self.look.translucency.clamp(0.0, 1.0)
         } else {
             0.0
@@ -2875,6 +3019,9 @@ pub(crate) struct Builder {
     /// The cards that stand in for whole small branches at this level, see
     /// [`cards`].
     cards: Option<std::sync::Arc<cards::Plan>>,
+    /// Whether voxels stand in for the same at this level, see [`voxels`]: the
+    /// clusters are left out, and the voxels added once the plant is grown.
+    voxels: bool,
     /// While set, the triangles of every cluster are noted for the cards.
     recording: Option<cards::Recording>,
     /// Clusters begun so far, see [`Builder::begin_cluster`].
@@ -2965,10 +3112,21 @@ impl Builder {
     /// whole stalk with all that sits on it is left out of a level of detail: it is
     /// still grown, so the random numbers (and with them the rest of the plant) stay
     /// the same.
+    /// Whether this is the full plant, the level nothing is left out of.
+    pub fn is_full(&self) -> bool {
+        self.lod.is_full()
+    }
+
     pub fn mute(&mut self, muted: bool) {
         self.muted = muted;
         self.scrap = MeshData::default();
     }
+}
+
+/// The furthest any vertex of `mesh` swings: what glow and gradients towards the tips
+/// measure against.
+pub fn furthest_sway(mesh: &MeshData) -> f32 {
+    mesh.wind.iter().map(|w| w[1]).fold(0.0f32, f32::max)
 }
 
 pub(crate) fn bark_material(style: BarkStyle, color: Rgb, seed: u32) -> MaterialSpec {
@@ -3021,10 +3179,13 @@ pub struct Lod {
     pub simplify: f32,
     /// How many orders of branches up from the twigs are drawn as cards: 0 draws the
     /// plant as built, 1 draws every branch that carries twigs as its wood with a card
-    /// or two showing all it carries, 2 does so one order further down. Trees and
-    /// bushes only.
+    /// or two showing all it carries, 2 does so one order further down. Trees, bushes
+    /// and conifers only (a conifer's branches off the trunk, whatever the depth).
     #[serde(default)]
     pub cards: u32,
+    /// Draws what `cards` picks as solid voxels on a grid instead of cards.
+    #[serde(default)]
+    pub voxels: bool,
 }
 
 impl Default for Lod {
@@ -3044,6 +3205,7 @@ impl Lod {
         screen_height: 0.0,
         simplify: 0.0,
         cards: 0,
+        voxels: false,
     };
 
     /// `count` levels (1 to 6) from the full plant down to one with about an eighth of
@@ -3073,21 +3235,34 @@ impl Lod {
                         SIMPLIFY_SCREEN_SHARE / (0.5 * 0.4f32.powi(i as i32 - 1))
                     },
                     cards: 0,
+                    voxels: false,
                 }
             })
             .collect()
     }
 
-    /// [`Lod::levels`], with the last two levels drawing the small branches of trees
-    /// and bushes as cards when `cards` is set: the one before the last those that
+    /// [`Lod::levels`], with the last two levels drawing the small branches of trees,
+    /// bushes and conifers as cards when `cards` is set: the one before the last those that
     /// carry twigs, the last one bigger branches, as virtual geometry draws ever larger
-    /// clusters further away.
+    /// clusters further away. The first level is always the full plant, so with two
+    /// levels only the last has cards, of the branches that carry twigs.
     pub fn levels_with(count: usize, cards: bool) -> Vec<Lod> {
+        Self::levels_for(count, cards, false)
+    }
+
+    /// [`Lod::levels_with`], with the last level drawing the small branches of trees,
+    /// bushes and conifers as voxels when `voxels` is set, as many orders up as cards
+    /// would. With one level only, there is nothing to put voxels in.
+    pub fn levels_for(count: usize, cards: bool, voxels: bool) -> Vec<Lod> {
         let mut levels = Self::levels(count);
-        if cards {
-            let count = levels.len();
-            for (i, lod) in levels.iter_mut().enumerate().skip(1) {
-                lod.cards = ((i + 3).saturating_sub(count)).min(2).min(i) as u32;
+        let count = levels.len();
+        for (i, lod) in levels.iter_mut().enumerate().skip(1) {
+            let depth = ((i + 3).saturating_sub(count)).min(2).min(i) as u32;
+            if voxels && i + 1 == count {
+                lod.cards = depth.max(1);
+                lod.voxels = true;
+            } else if cards {
+                lod.cards = depth;
             }
         }
         levels
@@ -3160,8 +3335,51 @@ fn build(spec: &PlantSpec, rng: &mut Rng, builder: &mut Builder) -> WindResponse
 }
 
 fn grow(spec: &PlantSpec, lod: &Lod, full_height: Option<f32>) -> Plant {
+    if !(spec.kind().has_cards() && lod.cards > 0) {
+        return grow_with(spec, lod, full_height, None, None);
+    }
+    // The level as it would be without cards or voxels. What stays of the branches is
+    // drawn as there, with its glow and gradient towards the tips measured against
+    // the twigs the cards or voxels take the place of.
+    let plain = grow_with(
+        spec,
+        &Lod {
+            cards: 0,
+            voxels: false,
+            ..*lod
+        },
+        full_height,
+        None,
+        None,
+    );
+    if !lod.voxels {
+        return grow_with(spec, lod, full_height, None, Some(&plain));
+    }
+    // The voxels stand in for the clusters' branches and leaves, so they may take
+    // most of the triangles those take at this level, and no more.
+    let without = grow_with(spec, lod, full_height, Some(None), None);
+    let budget = plain
+        .triangle_count()
+        .saturating_sub(without.triangle_count())
+        * 3
+        / 4;
+    match voxels::plan(spec, lod.cards, budget, &without) {
+        Some(plan) => grow_with(spec, lod, full_height, Some(Some(plan)), Some(&plain)),
+        None => plain,
+    }
+}
+
+/// [`grow`]: with `voxels`, leaving out the clusters' branches and leaves, and
+/// drawing the voxels given instead, if any; with `plain`, measuring glow and
+/// gradients towards the tips against that level's parts.
+fn grow_with(
+    spec: &PlantSpec,
+    lod: &Lod,
+    full_height: Option<f32>,
+    voxels: Option<Option<std::sync::Arc<voxels::Plan>>>,
+    plain: Option<&Plant>,
+) -> Plant {
     let mut rng = Rng::new(spec.seed as u64 ^ ((spec.kind() as u64) << 40));
-    let woody = matches!(spec.params, PlantParams::Bush(_) | PlantParams::Tree(_));
     let mut builder = Builder {
         lod: *lod,
         look: *spec.params.look(),
@@ -3171,13 +3389,23 @@ fn grow(spec: &PlantSpec, lod: &Lod, full_height: Option<f32>) -> Plant {
             }
             _ => None,
         },
-        cards: (woody && lod.cards > 0)
+        cards: (spec.kind().has_cards() && lod.cards > 0 && !lod.voxels)
             .then(|| cards::plan(spec, lod.cards))
             .flatten(),
+        voxels: voxels.is_some(),
         split: matches!(spec.params, PlantParams::Recipe(_)),
         ..Builder::default()
     };
     let wind = build(spec, &mut rng, &mut builder);
+    if let Some(Some(plan)) = voxels {
+        let mut mesh = MeshData::default();
+        plan.emit(&mut mesh);
+        builder.parts.push(Part {
+            name: voxels::PART,
+            mesh,
+            material: voxels::material(plan.palette.clone()),
+        });
+    }
     let mut parts: Vec<Part> = builder
         .parts
         .into_iter()
@@ -3215,18 +3443,26 @@ fn grow(spec: &PlantSpec, lod: &Lod, full_height: Option<f32>) -> Plant {
         // A lower level loses the triangles that can't be told apart at its distance.
         // Leaves and petals are a few triangles under a picture each; taking any out
         // would change their outline.
-        if !part.material.thin {
+        // Voxels are as coarse as they are meant to be already.
+        if !part.material.thin && part.name != voxels::PART {
             part.mesh.simplify(lod.simplify * height, &anchors);
         }
         // Every level is reordered for the graphics card once its vertices are final.
         part.mesh.optimize();
+        let furthest = plain
+            .and_then(|plain| plain.parts.iter().find(|p| p.name == part.name))
+            .map_or_else(|| furthest_sway(&part.mesh), |p| furthest_sway(&p.mesh));
         part.material.glow = spec.params.glow().of(part.name);
-        part.mesh.glow = part.material.glow.along(&part.mesh, height);
+        part.mesh.glow = part.material.glow.along_to(&part.mesh, height, furthest);
         part.material.look = spec.params.look().of(part.name);
-        part.mesh.tint = part
-            .material
-            .look
-            .tint(&part.mesh, height, &part.material.texture);
+        // Cards and voxels stand in for leaves, and let as much light through.
+        if part.name == voxels::PART || part.name == cards::PART {
+            part.material.look.translucency = spec.params.look().of("leaves").translucency;
+        }
+        part.mesh.tint =
+            part.material
+                .look
+                .tint_to(&part.mesh, height, &part.material.texture, furthest);
     }
     let wood_density = match &spec.params {
         PlantParams::Bush(p) | PlantParams::Tree(p) => p.wood.density,
@@ -3265,7 +3501,7 @@ fn grow(spec: &PlantSpec, lod: &Lod, full_height: Option<f32>) -> Plant {
             }
             TextureSpec::Fruit { .. } => mass.fruits += volume * FRUIT_KG_PER_M3,
             // What cards show is weighed with the full plant, see `Plant::at_lod`.
-            TextureSpec::Cards(_) => {}
+            TextureSpec::Cards(_) | TextureSpec::Voxels(_) => {}
         }
     }
     Plant {

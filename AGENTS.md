@@ -23,6 +23,12 @@ Run everything from the repository root; shaders load from `assets/`.
 | Accept changed plants | `VERDANT_BLESS=1 cargo test --release -- presets_are` (see below) |
 | See every texture | `SWATCHES=/some/folder cargo test --release -- --ignored swatches --nocapture` |
 | The panel in a picture | `--ui --screenshot file.png`, worked first with `--input "click 75 509"` (see below) |
+| A picture with no window | `--headless --screenshot file.png` (also with `--ui` and `--input`) |
+| 1000 trees, levels switching | `cargo run --release --example forest` |
+| Levels against full detail | `cargo run --release --example forest -- --compare /some/folder` |
+| Frame times per way of drawing | `cargo run --release --example forest -- --profile --headless` |
+| Dense conifer forest with haze and sky | `cargo run --release --example forest -- --scene taiga` |
+| 500 000 trees, timed | `cargo run --release --example forest -- --scene taiga --count 500000 --profile --headless --modes plain,cards,voxels` |
 | Format | `cargo fmt` |
 
 - Running `target/release/verdant` directly shows no plants unless
@@ -57,13 +63,22 @@ Run everything from the repository root; shaders load from `assets/`.
   one machine; another processor or maths library may round differently, so on a fresh
   machine with untouched code, write the file again there.
 - There is no CI. Run `cargo fmt` and `cargo test --release` before a commit.
-- `cargo clippy` reports three warnings, one in `src/export.rs` and two in
-  `src/meshdata.rs`, that predate the current work.
+- `cargo clippy --all-targets` reports three warnings in the library, one in
+  `src/export.rs` and two in `src/meshdata.rs`, and six `chunks_exact` ones in
+  `tests/generate.rs`, all older than the LOD work; keep new code free of them.
 
 ## Checking a change by eye
 
 `--screenshot <file>` renders 1600×900 off screen and quits. It exists because a window
 opened from an agent session is often never shown by macOS.
+
+- `--headless` renders that picture with no window and no winit event loop: Bevy's
+  `ScheduleRunnerPlugin` drives the frames at 60 a second. Use it for every scripted
+  picture. It needs no desktop, the window can't slow down or stop drawing, and it is
+  faster (5 s against 7 for the oak). Its pictures, with and without `--ui` and a
+  script, were checked equal to the windowed ones pixel for pixel. Systems that read
+  the window take `Option<Single<&Window, With<PrimaryWindow>>>`; the camera frames
+  the screenshot from `SHOT_SIZE`, not from the window, in either mode.
 
 - Render one screenshot at a time. The first one after a build can be framed wrongly;
   render it again. (A "before" picture taken as that first render cost an hour once:
@@ -254,6 +269,50 @@ conifer branch swings in proportion to its length (`FULL_SWAY_LENGTH`): with one
 in metres for every branch, the short upswept branches of a cypress were thrown through
 the trunk, which counts as floating once the trunk of a low level encloses them.
 
+Pines, gaps, hanging shoots and stubs came later (`ConiferParams::habit`, `gaps`,
+`hang`, `stubs`, `needle_shape`; all off by default):
+
+- `ConiferHabit::Pine` goes to `pine()`, a builder of its own: crooked trunk, limbs
+  that fork into shoots, tufts (`tuft()`) at the shoot joints. Whorled conifers never
+  reach it, so it is free to draw numbers in its own order.
+- Gaps and stubs draw from a second generator (`RAGGED_SEED` xor the seed), not from
+  the branch's, so a tree with them off draws exactly what it did. Hanging draws one
+  more number from the branch's generator per sprig, only when `hang` is above 0.
+- A lost branch is grown muted, a dead one is grown with its sprigs and cones muted;
+  `out.mute(muted)` puts back the level's own muting afterwards.
+- The branch strength sum in `build()` is written out, not a call to `strong()` (which
+  `pine()` uses). Moving it into the function changed the rounding and with it every
+  old conifer's stored hash; the same code compiled in another place is not
+  necessarily the same numbers.
+- The textures are `LeafShape::Shoot` (side twigs with needles leaning forward; a
+  needle counts only where it projects onto its twig, or the ends grow blobs) and
+  `LeafShape::Tuft` (34 needles fanning from one root).
+- `real_needles` (single needles, the Scots pine) gives every shoot 9 joints instead of
+  3 at every level, so all levels are one plant; the joint step and the turn per step
+  are scaled so that 3 joints draw exactly the old numbers. On the full level only
+  (`Builder::is_full`), the tufts are grown muted and `Brush::whorl` sets needles
+  (`LeafShape::Needle`) round joints 3 to 8 of each shoot (bare below), the last two
+  joints of each limb and the leader's top, and grows the candelabra forks (`fork`, one
+  at joint 3 by chance, two at joint 6, `YEAR_JOINTS`) with brushes of their own. The
+  needles and forks draw from `NEEDLE_SEED`, a generator no other level touches; the
+  kink at each year joint draws from the limb's generator at every level, so all levels
+  keep one shoot. The full level is about 200 000 triangles against 9 100 for level 1;
+  the `forest` example's taiga switches the needles off (with them on it ran for more
+  than ten minutes instead of under one).
+- From a distance the full level reads thinner than level 1's tufts (thin blades
+  against a filled card); longer, denser and wider needles (0.56 of the sprig size, 20
+  per joint, aspect 0.045) brought it close.
+- Single-needle shoots and forks are the part `twigs` (`TWIG_COLOR`, scaly grey-brown):
+  in the wood group for glow and mass, but `PlantLook::of` drops the gradient for it,
+  so the Scots pine's orange stays on the limbs and trunk. A darker grey read black
+  under the needles; 0.6 albedo reads as lichen grey.
+- The `LeafShape::Needle` texture holds `NEEDLE_SHADES` (6) needles side by side
+  (fresh, silvery, pale, dark, yellowing, dead); each needle picks one through
+  `Leaf::u_range` (`needle_shade_u`, weights in `needle_shade`, the last two mostly on
+  old wood).
+- The Norway spruce's trunk is 0.36 m at 20 m: at 0.3 it stood only 2.8 times below
+  buckling, and `trunks_stand_well_below_their_buckling_height` wants 3.
+
 Palms (`frond.rs`) plan the crown before the trunk, because the trunk bends under it:
 fronds and coconuts are drawn into `Frond` and `Nut` lists first, in the order the
 random numbers were always drawn, then the trunk is bent and everything is built. Dead
@@ -297,9 +356,10 @@ simplifier, and on wood-heavy plants it is modest (about 5% over levels 1 to 3).
 ### Cards
 
 `Lod.cards` (0 = none) says how many orders up from the twigs a level draws as cards;
-`Lod::levels_with(n, true)` gives the last level 2 and the one before it 1.
-`cluster_level` turns that into the branch order, never the trunk. Only woody plants
-(trees, bushes) read it.
+`Lod::levels_with(n, true)` gives the last level 2 and the one before it 1 for three
+levels or more; with two it gives `[0, 1]` (level 0 is always the full plant).
+`cluster_level` turns that into the branch order, never the trunk. Trees, bushes and
+conifers read it (`PlantKind::has_cards`).
 
 - `cards::plan` grows the full plant again with a `Recording` on the builder, which
   notes the index range of every part between `begin_cluster` and `end_cluster` in
@@ -309,7 +369,9 @@ simplifier, and on wood-heavy plants it is modest (about 5% over levels 1 to 3).
 - The cloud: planes through up to `JOINTS_TRIED` joints (past the foot), facing the
   three principal axes or 40 hemisphere directions, are scored by the unclaimed area
   that fits within `CARD_DEPTH` of the cluster's size; the best is laid, its faces
-  claimed, until `MOST_CARDS` or less than `LEAST_SHARE` of the area is left. The rest
+  claimed, until `MOST_CARDS` or the best plane's score is under `LEAST_SHARE` of the
+  cluster's area. The score is weighted (leaves × (0.2 + 0.8|cos|), wood × 0.4), so
+  edge-on or wood-only leftovers need up to 15% or 7.5% of the area for a card. The rest
   go to the nearest card that also faces them. A leaf (thin triangles sharing
   corners) then goes whole to its largest triangle's card and is turned about its
   middle until the card shows `LEAST_SHOWN` of it; pieces over `TURNED_SIZE` of the
@@ -322,9 +384,10 @@ simplifier, and on wood-heavy plants it is modest (about 5% over levels 1 to 3).
 - At the level itself `begin_cluster` emits the cards into part `"cards"` and returns
   true; the grower then mutes the builder for the subtree (the `muted` counter, so it
   nests with shed twigs) and still grows it, so the random numbers stay in step.
-- The card mesh is a fan around the anchor vertex. Wind weights (sway, limb, phase)
-  come from the anchor joint; the corners take `CARD_FLUTTER`, the anchor none. That
-  is what keeps cards on the plant in `nothing_floats`-style checks.
+- The card mesh is a fan around the anchor vertex. Every vertex takes sway and limb
+  from the cluster joint nearest to it (the anchor lies on its joint), and the
+  cluster's phase; the corners add `CARD_FLUTTER`, the anchor none. The anchor on the
+  wood is what keeps cards on the plant in `nothing_floats`-style checks.
 - `TextureSpec::Cards` is `#[serde(skip)]`: it lives only in a grown plant, never in a
   parameter file. Export matches materials on name and texture, because two carded
   levels have two different atlases under one name.
@@ -335,11 +398,107 @@ simplifier, and on wood-heavy plants it is modest (about 5% over levels 1 to 3).
   material). It drops pixels in a fixed screen pattern; a band from 0.12 to 0.4 left
   edge-on cards as dotted lines. Shadows don't fade (the default prepass fragment), and
   a glTF file carries no fade: an engine has to do its own. Cards drop glow,
-  iridescence and pulse; the gradient is baked in. The
+  iridescence and pulse; the gradient is baked in. Cards and voxels take the leaves'
+  translucency (`look.translucency` of `"leaves"`), and glow and gradients on the parts
+  a carded or voxel level still draws measure the tips against the plain level's
+  furthest sway, so they don't change when the clusters leave. The
   tests' atlas coverage floor is 0.5% because the thorn-moss tree's hanging strands
   cover under 2% of their tiles. `cards_are_the_same_plant_with_less` and
   `glb_holds_the_cards_of_each_level` hold the rules; presets without `--cards` are
   unchanged (the stored hashes pass untouched).
+
+- **Conifers.** A conifer has one order of branches, so its cluster is every branch
+  off the trunk at either depth (`clustered` in `conifer.rs`: `cluster_level(2) ==
+  Some(1)`), spruce branches and pine limbs alike. A card level thins out branches as
+  the plain level does (`keeps_twig`), and keeps of a carded branch's wood only a
+  3-sided stick from its foot through the joints its cards hang on (`coarse`,
+  `Builder::cluster_anchors`); the cards show the rest. What failed: muting all the
+  wood left one or two cards per plant touching nothing (`nothing_floats` in
+  `cards_are_the_same_plant_with_less`); the full wood under every branch made the
+  small spruce's last level 3862 triangles against 1716 without cards; a straight stick
+  from foot to tip still missed a card on Spruce seed 1. A voxel level keeps every
+  branch (`voxelled`: voxels are made from all clusters of the full plant, and a
+  thinned branch's voxels would float) and draws no wood under them; a stick there
+  stuck out of the cubes as bare spikes.
+
+### Voxels
+
+`Lod.voxels` (serde default false) draws what `Lod.cards` picks as solid voxels
+instead; `Lod::levels_for(n, cards, voxels)` puts it on the last level only
+(`src/plant/voxels.rs`).
+
+- `grow` on a voxel level grows three times: the plain level, the level with the
+  clusters left out (`Builder.voxels` makes `begin_cluster` return true), and, if
+  `voxels::plan` fits in 3/4 of the difference, the level again with the voxel part
+  added after `build`. Otherwise it returns the plain level.
+- `voxels::plan` uses `cards::record` (the full plant regrown with cluster triangle
+  ranges), samples every cluster triangle at n² sub-triangle centroids (no further
+  apart than half a cell) into a global grid of `CELLS` cells up the plant, fills the
+  densest cells until `FULLNESS` of the hidden leaf area, keeps 26-connected groups
+  that touch a root cell or reach one by BFS through bark cells (a group an earlier
+  group's path ran through is kept whole: it hangs on that path), and emits only
+  exposed faces. A coarser grid (×0.8, ending at exactly `COARSEST`) is tried while
+  the budget isn't met or a grid comes out empty.
+- Root cells come from the bark the level still draws (`plan` gets the level without
+  clusters, `voxels::Wood`): bark triangles (not `beards`: they hang from the wood and swing with the strand) are
+  sampled 0.2 cell apart, a sample
+  counts only `DEEP` (0.2 cell) or more inside its cell and stands for its share of
+  the triangle's area, and a cell takes the phase with the most bark area in it. Roots used to be the cells the clusters' own branch
+  joints ran through; simplification often drops those branches at the last level, so
+  a shell hung on wood that wasn't drawn (9 floating cases on seeds 1–30, 4 after the
+  shells below). Bark that only grazes a cell left 5 cases floating: the contact held
+  at rest and was lost in wind.
+- Wind: every kept cell gets a phase by BFS (26-neighbours) from the root cells.
+  Cells of one phase share corners; a face is built between cells of different
+  phases too, so each phase is a closed shell. A corner takes a blend of the drawn
+  bark of its phase around it (`Wood::wind_at`): every bark triangle at its closest
+  point, sway and `Limb` interpolated there, weighted `(1 − d²/R²)²/(d² + s²)²` with
+  s = 1.5 cells and R = `REACH`·s = 12 cells (offset is linear in both, so a blend of
+  one phase is a valid wind). Bark beyond R counts not at all, so a dense trunk far
+  off can't outweigh the bark beside a cube; with none within R a corner takes the
+  nearest bark's wind. R = 4·s stretched lantern seed 16 to 0.71; R = 8·s and 12·s
+  pass.
+  One shared skin with nearest-joint corners drew bush cubes out by p95 0.2, max 1.6
+  at strength 2.5 (stems have ~30 phases). Seeds 1–60: no floats; counting edges
+  pushed shorter as well (`out_of_shape`), worst max 0.24 (flowering bush), bushes ≤
+  0.24, willows 0.13, other trees ≤ 0.08; guarded in
+  `voxels_are_the_same_plant_with_less` (p95 0.1, max 0.4). Thorn-moss was at 0.31
+  and lantern 0.26 while the beards counted as wood: cubes rooted on a strand swung
+  with it, away from the crown. Without them both are under 0.01. `drawn_out` alone counts
+  only lengthening, since a bending limb's chord shortens.
+- Tried and dropped for the corner wind: the nearest point of the clusters' own
+  branch stretches (the branches aren't drawn, so dozens of shells float off the
+  drawn bark); the nearest point of the drawn bark alone, or s = 0.5 cell (thorn-moss
+  and lantern trees stretch to 0.45–0.85 where neighbouring triangles' limbs
+  differ); s = 2.5 cells (thorn-moss seed 26 floats: far bark outweighs the bark the
+  cube holds on to). s = 1 cell passes too, with less margin (max 0.37). These were
+  measured while the beards still counted as wood.
+- Colours are quantised (`& 0xfc`) into `VoxelPalette`, a `#[serde(skip)]`
+  `TextureSpec::Voxels` drawn as 8-pixel squares. Bark-only connector cells take
+  their kept leafy neighbours' colour, or the whole plant's leaf average (summed in
+  the dense cells' fixed order: a float sum over a `HashMap` changed with its order,
+  and the same seed gave other colours): a brown
+  cube is many times thicker than the twig in it and stands out.
+- **Traps.** Voxels shadowed themselves: the far side of a cube lies in its near
+  side's shadow, so the light Bevy's diffuse transmission lets through leaves was
+  lost and the oak's crown came out at 0.66 of the full plant's mean brightness
+  (berry 0.75, birch and willow 0.88). The viewer now spawns the voxel part with
+  `NotShadowReceiver` (oak 0.95, berry 0.92, thorn 1.08, birch 1.14, willow 1.26;
+  crown pixels against the sky at yaw 34 and 214, `--pitch 0 --look 0.75 --zoom
+  1.3`). The rest is coverage: solid cubes hide the dark wood and shade an open crown
+  shows. Normals leaning out of the crown (`CROWN_NORMAL`) matter little either way
+  (the oak's median with self-shadow: 27 with fully outward normals, 48 with face
+  normals, against 104). A glTF file can't carry the flag. Voxels skip `simplify` (it
+  would round the cubes off). The first version filled every cell a twig ran through and
+  came out a solid blob; bark is a connector only. Before the budget, the berry bush's
+  28-cell grid left 32 triangles of cubes floating in
+  `voxels_are_the_same_plant_with_less` (lantern-berry 12, in wind only); the coarser
+  grids the budget picks pass for every preset. Voxels drop glow, iridescence and
+  pulse as cards do (the part is `voxels`, in no glow group, and `glow_at` is 0 for
+  `TextureSpec::Voxels`): a glowing plant's far voxel level is dark at night. A new
+  preset that floats: look at its
+  root cells (`DEEP`) and the corner wind's blend (`soft`, `REACH`) before anything
+  else, and at the approaches above that were dropped.
 
 ## Glow
 
@@ -432,8 +591,10 @@ of it: `Builder::part()` sets `MeshData.form`, which `leaf()` reads.
   of the surface as cracks for the glow (`every_skin_has_relief_and_cracks_to_light`).
 - **Export.** `KHR_materials_iridescence` with minimum and maximum thickness both set
   to `film` (without a thickness texture a viewer takes the maximum).
-  `KHR_materials_diffuse_transmission` only for a thin part whose translucency is not
-  `Look::LEAF_TRANSLUCENCY` (0.3). `_TINT` only on primitives with a per-vertex
+  `KHR_materials_diffuse_transmission` only for a thin part or the voxels whose
+  translucency is not `Look::LEAF_TRANSLUCENCY` (0.3). The `lods` summary in the
+  scene's extras names `cards` and `voxels` only on levels that have them, so an old
+  plant's file is what it was. `_TINT` only on primitives with a per-vertex
   gradient, with colour and amount in the material's `extras.verdant.tint`. A plant's
   stored parameters name every look setting, so a test that searches the whole file
   for "iridescence" finds it in a plain oak: search `materials` and `meshes`.
@@ -593,9 +754,72 @@ stems'. A rule may name itself.
   most under 0.2 (measured 0.105 and 0.153, date palm dead fronds).
 - WGSL cannot divide a matrix by a scalar; multiply by the reciprocal. Shader errors
   only show at run time: render once after any shader change.
+- The wind's clock is `globals.time`, passed into `wind_offset` and `glow_now`. The
+  forward pass has it as `bevy_pbr::render::mesh_view_bindings::globals` (binding 11);
+  the prepass and shadow passes bind it at group 0 binding 1, which
+  `plant_prepass.wesl` declares itself. `update_wind` must never write materials every
+  frame: Bevy prepares a changed material again, and thousands of them cost more than
+  drawing the plants (the forest ran at 3.6 fps instead of 6.4).
+
+## The forest example
+
+`examples/forest.rs` is one file, built to time levels of detail at scale. What it does
+that isn't obvious:
+
+- **Archetypes.** Up to 2000 plants each grow from their own seed; past that it grows
+  128 (`--archetypes N`), shared out among the classes (`share`), and every other spot
+  places a copy, turned and scaled, sharing meshes and materials. Growing 500 000 trees
+  takes about 9 s.
+- **Streaming.** `stream` re-spawns plants each time the camera crosses a `CELL`
+  (32 m): each plant gets only the levels whose visibility ranges reach within two
+  cells (one, or two while crossfading), and nothing past its last level or the haze
+  (`Forest.reach`: the taiga draws to `FOG_VISIBILITY * FOG_REACH`, 1800 m, where the
+  haze leaves under one 8-bit step of contrast). Bevy keeps at most 65 535 distinct
+  `VisibilityRange`s, so ranges are shared per prototype and level, never per plant.
+- **The far forest** (`--far M`, taiga 600 m by default, F toggles it). The ground is
+  cut into `TILE` (64 m) squares. A tile wholly past `far` whose plants are all
+  planted is drawn as one mesh of columns and its plants get no levels at all. A
+  column is `FAR_CELL` (2 m) across, 4 m past twice `far`; each prototype keeps a
+  `Profile` (1 m bins of the highest point and its colour), and `far_mesh` splats
+  every plant's turned and scaled profile into a grid with `SPILL` (8 m) around the
+  tile. A column's top is the mean of the tops that land in it, its colour that of the
+  highest, times `CROWN_SHADE`; sides only where a neighbour is lower. Lit
+  `StandardMaterial` with vertex colours, no shadows. With the highest top the band of
+  columns near the horizon came out 14–20 levels darker than the voxel forest it
+  replaces: a solid wall hides the bright haze that shows between crowns. Brightening
+  the colour (`CROWN_SHADE` 1.0 or 1.4) changed it by under half a level; the mean top
+  brings it within 4. Compare with `--at 0,45,700 --look-at 0,15,-500 --count 500000
+  --screenshot` against `--far 0`.
+- **Profiling.** `--profile` flies from the forest's edge into it for at most 600 m
+  (`--seconds`, `--modes`). Each row adds `far MB` (the columns' vertex and index
+  bytes) and a line of plants and triangles in view per level and for the columns,
+  averaged over the flight; the `tally` system counts them (about 5% of a frame).
+  Metal gives wgpu no timestamps, so there is no GPU time.
+- **Where the time goes** (taiga, 500 000 trees, voxels, M5 Air): GPU-bound, the
+  render thread waits on Metal's command buffer. The near conifers (levels 0 and 1,
+  alpha-tested needles) are most of it, in fill and triangles: 12.5M of 26.6M
+  triangles come from about 1000 plants. `--bias 0.25` runs at about 20 fps, 320×180
+  at about 38; `--archetypes 16` changes nothing.
+- **Memory traps.** About 3.5 GB of graphics memory is fixed once the forest has more
+  than about 800 plants and doesn't grow to 20 000 (count 10: 0.5 GB, 400: 0.44 GB):
+  `vmmap` shows about 1140 regions of 1 MB plus 768 KB and 26 000 of 32 KB
+  (IOAccelerator), the same at 400 and 2000 plants, resident from about 800. Cause not
+  found; it is Bevy's or wgpu's, not the plants'. What grows with the count is CPU
+  memory (about 2.7 GB of malloc at 500 000, entities in Bevy's main and render
+  worlds) and the columns (about 590 MB). A forest of under 2000 plants shares
+  nothing, so 1000 taiga trees are slower than 20 000.
 
 ## Known gaps
 
+- **Near conifers cost the most.** The taiga at 500 000 trees runs at 11–14 fps on the
+  M5 Air at 1920×1080 with shadows off (the default), the clearing at 31–34; peak
+  memory 10 GB and 7.2 GB, a fixed 3.5 GB of it (see the forest example). Shadows
+  double the frame time and are off by default. `NANITE_PLAN.md` is the plan (opaque
+  needles, shared parts, bone wind).
+- **Ferns, grass, flowers and palms get no cards or voxels.** They return the plain
+  level (`grow()`, `PlantKind::has_cards`).
+- **A conifer's card level reads sparser than its plain level**: the cards show
+  full-detail branches with thin needles, the plain level wider sprigs.
 - **Limbs stretch a little in wind.** The limb matrix makes the stretch second order:
   at strength 2.5, 95% of a part's edges stay within about 7% of their length (11%
   for old palm fronds), 15% at most. A true rotation per stretch would remove

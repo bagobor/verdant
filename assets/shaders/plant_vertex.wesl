@@ -5,6 +5,7 @@
 
 import bevy_pbr::render::{
     mesh_functions,
+    mesh_view_bindings::globals,
     forward_io::{Vertex, VertexOutput, decompress_vertex},
     view_transformations::position_world_to_clip,
 };
@@ -34,6 +35,7 @@ fn vertex(
         out.world_normal,
         vertex.color,
         limb_to_world(world_from_local, limb_diagonal, limb_across),
+        globals.time,
     );
     out.world_position = vec4(out.world_position.xyz + offset, out.world_position.w);
 }
@@ -45,7 +47,7 @@ fn vertex(
 @if(VERTEX_UVS_B)
     out.uv_b = vertex.uv_b;
 @if(VERTEX_UVS_B && VERTEX_COLORS)
-    out.uv_b.x = vertex.uv_b.x * glow_now(vertex.color);
+    out.uv_b.x = vertex.uv_b.x * glow_now(vertex.color, globals.time);
 
 @if(VERTEX_TANGENTS)
     out.world_tangent = mesh_functions::mesh_tangent_local_to_world(

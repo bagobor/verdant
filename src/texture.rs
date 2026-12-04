@@ -6,7 +6,7 @@ use bevy::math::Vec2;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    plant::CardAtlas,
+    plant::{CardAtlas, VoxelPalette},
     rng::{fbm, noise},
 };
 
@@ -26,6 +26,13 @@ pub enum LeafShape {
     PalmFrond,
     /// A fern frond: wide at the base, tapering to the tip.
     FernFrond,
+    /// A spruce or fir shoot: many short, fine needles close along a thin twig.
+    Shoot,
+    /// A pine tuft: long needles fanning out from the end of a shoot like a brush.
+    Tuft,
+    /// One needle: a narrow strip with a pale line down its middle, for needles drawn
+    /// one by one.
+    Needle,
 }
 
 impl LeafShape {
@@ -47,6 +54,9 @@ impl LeafShape {
             LeafShape::Needles => "Needles",
             LeafShape::PalmFrond => "Palm frond",
             LeafShape::FernFrond => "Fern frond",
+            LeafShape::Shoot => "Fine shoot",
+            LeafShape::Tuft => "Needle tuft",
+            LeafShape::Needle => "Single needle",
         }
     }
 
@@ -61,6 +71,9 @@ impl LeafShape {
             LeafShape::Needles => 0.55,
             LeafShape::PalmFrond => 0.42,
             LeafShape::FernFrond => 0.42,
+            LeafShape::Shoot => 0.5,
+            LeafShape::Tuft => 0.9,
+            LeafShape::Needle => 0.045,
         }
     }
 }
@@ -168,6 +181,10 @@ pub enum TextureSpec {
     /// see [`CardAtlas`]. It is made while the plant grows and never stored.
     #[serde(skip)]
     Cards(CardAtlas),
+    /// The colours of the voxels of a far level of detail: see [`VoxelPalette`]. Made
+    /// while the plant grows and never stored.
+    #[serde(skip)]
+    Voxels(VoxelPalette),
 }
 
 impl TextureSpec {
@@ -193,6 +210,7 @@ impl TextureSpec {
             | TextureSpec::Centre { color } => color,
             TextureSpec::Blade { base, tip, .. } => mix3(base, tip, 0.5),
             TextureSpec::Cards(ref atlas) => atlas.main_color(),
+            TextureSpec::Voxels(ref palette) => palette.main_color(),
         }
     }
 
@@ -211,6 +229,7 @@ impl TextureSpec {
             TextureSpec::Fruit { .. } => "fruit",
             TextureSpec::Centre { .. } => "centre",
             TextureSpec::Cards(_) => "cards",
+            TextureSpec::Voxels(_) => "voxels",
         }
     }
 }
@@ -300,7 +319,11 @@ pub fn render(spec: &TextureSpec, size: u32) -> TextureData {
 pub fn render_with(spec: &TextureSpec, paint: &Paint, size: u32) -> TextureData {
     // An atlas holds many pictures, so it is drawn larger than a single one.
     if let TextureSpec::Cards(atlas) = spec {
-        return atlas.render((size * 4).clamp(512, 2048));
+        return atlas.render((size.min(512) * 4).max(512));
+    }
+    // A palette is a square of each colour, as large as they need.
+    if let TextureSpec::Voxels(palette) = spec {
+        return palette.render();
     }
     let size = size.clamp(16, 2048);
     let n = (size * size) as usize;
@@ -390,7 +413,7 @@ fn far_end(spec: &TextureSpec, uv: Vec2) -> Option<(f32, Rgb)> {
     let rim = |reach: f32| ((uv - Vec2::splat(0.5)).length() / reach).min(1.0);
     match *spec {
         // The cards' picture has its gradients drawn in already.
-        TextureSpec::Bark { .. } | TextureSpec::Cards(_) => None,
+        TextureSpec::Bark { .. } | TextureSpec::Cards(_) | TextureSpec::Voxels(_) => None,
         TextureSpec::Leaf { color, .. } => Some((1.0 - uv.y, color)),
         TextureSpec::Blade { base, tip, .. } => {
             let t = 1.0 - uv.y;
@@ -406,6 +429,12 @@ fn far_end(spec: &TextureSpec, uv: Vec2) -> Option<(f32, Rgb)> {
 fn shade_plain(spec: &TextureSpec, cells: f32, uv: Vec2, texel: f32) -> Texel {
     match *spec {
         TextureSpec::Bark { style, color, seed } => bark(style, color, seed, uv),
+        TextureSpec::Leaf {
+            shape,
+            color,
+            accent,
+            spray,
+        } if shape == LeafShape::Needle && spray <= 1 => needle(color, accent, cells, uv, texel),
         TextureSpec::Leaf {
             shape,
             color,
@@ -428,6 +457,11 @@ fn shade_plain(spec: &TextureSpec, cells: f32, uv: Vec2, texel: f32) -> Texel {
         // Drawn by `CardAtlas::render`; this is only its colour.
         TextureSpec::Cards(ref atlas) => Texel {
             color: atlas.main_color(),
+            alpha: 1.0,
+            height: 0.5,
+        },
+        TextureSpec::Voxels(ref palette) => Texel {
+            color: palette.main_color(),
             alpha: 1.0,
             height: 0.5,
         },
@@ -663,7 +697,89 @@ fn leaf_outline(shape: LeafShape, p: Vec2) -> (f32, f32) {
         LeafShape::FernFrond => pinnate(q, aspect, 15.0, 0.02, 0.07, 0.027, |t| {
             (1.0 - t).powf(0.75) * smoothstep(0.0, 0.12, t) + 0.05
         }),
+        LeafShape::Shoot => shoot(q, aspect),
+        LeafShape::Tuft => tuft(q, aspect),
+        // The whole strip, rounded at the base and drawn to a point over the last fifth.
+        LeafShape::Needle => {
+            let tip = ((1.0 - p.y) / 0.2).clamp(0.0, 1.0).sqrt();
+            let base = (p.y / 0.03).clamp(0.0, 1.0).sqrt();
+            let hw = 0.9 * tip.min(base);
+            ((hw - p.x.abs()) * aspect * 0.5, q.x.abs())
+        }
     }
+}
+
+/// A spruce shoot: a twig with short side twigs, every one of them bristling with short
+/// stiff needles leaning towards its tip, like a bottle brush seen from the side.
+fn shoot(q: Vec2, aspect: f32) -> (f32, f32) {
+    const PAIRS: u32 = 6;
+    let half = aspect * 0.5;
+    let mut best = -1.0f32;
+    let mut vein = f32::MAX;
+    let mut twig = |a: Vec2, b: Vec2, needle: f32, key: f32| {
+        let (d, t) = segment(q, a, b);
+        let ab = b - a;
+        let len = ab.length().max(1e-6);
+        let across = ((q - a).perp_dot(ab) / len).abs();
+        // The twig itself.
+        best = best.max(0.006 * (1.0 - 0.6 * t) - d);
+        vein = vein.min(d);
+        let reach = needle * (1.0 - 0.45 * t);
+        let ahead = (q - a).dot(ab) / (len * len);
+        if across > reach || !(0.0..1.0).contains(&ahead) {
+            return;
+        }
+        // Needles every `gap` along the twig, leaning forward: shift by how far out
+        // the point is, then measure to the nearest needle.
+        let gap = 0.011;
+        let along = t * len - across * 0.65;
+        let k = (along / gap).round();
+        let hash = ((k + key) * 12.9898).sin() * 43_758.547;
+        let hash = hash - hash.floor();
+        if across > reach * (0.7 + 0.3 * hash) {
+            return;
+        }
+        let off = (along - k * gap).abs() * 0.84;
+        best = best.max(0.0032 * (1.0 - across / reach * 0.8) - off);
+    };
+    twig(Vec2::ZERO, Vec2::new(0.0, 0.97), 0.05, 0.0);
+    for i in 0..PAIRS * 2 {
+        let side = if i % 2 == 0 { 1.0 } else { -1.0 };
+        let k = (i / 2) as f32;
+        let y = 0.1 + 0.72 * (k + 0.5 * (i % 2) as f32) / PAIRS as f32;
+        let wobble = ((i as f32 + 1.0) * 78.233).sin() * 0.5 + 0.5;
+        let length = (half - 0.05) * (0.45 + 0.4 * (1.0 - y).powf(0.6) + 0.15 * wobble);
+        let a = Vec2::new(0.0, y);
+        let b = a + Vec2::new(side * length * (0.7 + 0.2 * wobble), length * 0.65);
+        twig(a, b, 0.042, 31.0 * (i + 1) as f32);
+    }
+    (best, vein)
+}
+
+/// Long needles fanning out from a point near the base, of uneven length and spread,
+/// over a short stub of shoot.
+fn tuft(q: Vec2, aspect: f32) -> (f32, f32) {
+    const COUNT: u32 = 34;
+    let half = aspect * 0.5 * 0.97;
+    let root = Vec2::new(0.0, 0.1);
+    let shoot = segment(q, Vec2::ZERO, root + Vec2::new(0.0, 0.06)).0;
+    let mut best = 0.016 * (1.0 - q.y * 2.0).max(0.4) - shoot;
+    let mut vein = shoot;
+    for i in 0..COUNT {
+        let k = i as f32;
+        // A fixed scatter: every tuft is the same picture, the plant turns them.
+        let jitter = (k * 12.9898).sin() * 43_758.547;
+        let jitter = jitter - jitter.floor();
+        let spread = (k + 0.5) / COUNT as f32 * 2.0 - 1.0 + (jitter - 0.5) * 0.06;
+        let length = 0.62 + 0.3 * jitter;
+        let dir = Vec2::new(spread * half / length.max(0.1), 1.0).normalize();
+        let tip = root + dir * length * (1.0 - 0.1 * spread.abs());
+        let (d, along) = segment(q, root, tip);
+        let w = 0.0055 * (1.0 - along * 0.85);
+        best = best.max(w - d);
+        vein = vein.min(d);
+    }
+    (best, vein)
 }
 
 /// A central rib with `count` leaflets on each side. `forward` is how far each leaflet
@@ -815,6 +931,55 @@ fn leaf(
         alpha,
         height: vein_line * 0.6 + mottle * 0.25 + (1.0 - edge) * 0.3,
     }
+}
+
+/// How many needles of different shades sit side by side in a single-needle texture:
+/// a needle picks its own with [`needle_shade_u`].
+pub const NEEDLE_SHADES: u32 = 6;
+
+/// The `u` range of shade `shade` (wrapped) in a single-needle texture.
+pub fn needle_shade_u(shade: u32) -> (f32, f32) {
+    let w = 1.0 / NEEDLE_SHADES as f32;
+    let c = (shade % NEEDLE_SHADES) as f32;
+    (c * w, (c + 1.0) * w)
+}
+
+/// A single-needle texture: [`NEEDLE_SHADES`] needles side by side, from fresh
+/// through silvery, pale and dark to yellowing and dead, so that no two neighbours
+/// on a shoot need be the same green.
+fn needle(color: Rgb, accent: Rgb, cells: f32, uv: Vec2, texel: f32) -> Texel {
+    let n = NEEDLE_SHADES as f32;
+    let column = (uv.x * n).floor().clamp(0.0, n - 1.0);
+    let local = Vec2::new(uv.x * n - column, uv.y);
+    let grey = [0.5, 0.55, 0.52];
+    let (c, a) = match column as u32 {
+        // Fresh.
+        0 => (color, accent),
+        // Silvery: the waxy bloom of a pine's needles.
+        1 => (
+            mix3(mix3(color, accent, 0.55), grey, 0.3),
+            mix3(accent, grey, 0.4),
+        ),
+        // Pale sage.
+        2 => (scale3(mix3(color, accent, 0.3), 1.12), accent),
+        // Dark, in shade.
+        3 => (scale3(color, 0.68), scale3(accent, 0.8)),
+        // Yellowing.
+        4 => (
+            mix3(color, [0.5, 0.46, 0.2], 0.5),
+            mix3(accent, [0.62, 0.55, 0.3], 0.5),
+        ),
+        // Dead and brown.
+        _ => (mix3(color, [0.45, 0.3, 0.15], 0.8), [0.55, 0.42, 0.25]),
+    };
+    let mut out = leaf(LeafShape::Needle, c, a, 1, cells, local, texel * n);
+    // A needle is paler at its sheath and greener at its tip.
+    out.color = mix3(
+        out.color,
+        scale3(a, 1.05),
+        smoothstep(0.75, 1.0, uv.y) * 0.35,
+    );
+    out
 }
 
 fn blade(base: Rgb, tip: Rgb, dry: Rgb, uv: Vec2) -> Texel {
@@ -1073,7 +1238,7 @@ fn glow_at(spec: &TextureSpec, cells: f32, pattern: GlowPattern, uv: Vec2, texel
     use GlowPattern::*;
     match *spec {
         // Cards don't glow.
-        TextureSpec::Cards(_) => 0.0,
+        TextureSpec::Cards(_) | TextureSpec::Voxels(_) => 0.0,
         TextureSpec::Bark { style, color, seed } => match pattern {
             Spots => dots(uv, 7, seed + 53),
             _ => {
