@@ -2065,7 +2065,7 @@ fn added_rule() -> AxisRule {
 /// of so many rules.
 fn picked(what: &str, rules: usize) -> Grows {
     match what {
-        "Axis" => Grows::Axis(rules.min(2) - 1),
+        "Axis" => Grows::Axis(rules.min(2).saturating_sub(1)),
         "Organ" => Grows::Organ(TipOrgan {
             kind: OrganKind::Orb,
             size: 0.1,
@@ -2810,11 +2810,55 @@ mod tests {
             .collect()
     }
 
+    /// The same for the controls a spec shows as it is, each tried once and none moved
+    /// to bring out more. That takes a few milliseconds where `beyond_sliders` takes a
+    /// fifth of a second, so it is the one for many plants.
+    fn shown_beyond_sliders(spec: &PlantSpec) -> Vec<String> {
+        let (fields, _) = verdant::describe::fields(spec);
+        let mut beyond = Vec::new();
+        let _ = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
+            let mut shown = spec.params.clone();
+            let (_, shape) = probe(ui, &mut shown, usize::MAX, 0);
+            let before = serde_json::to_value(&shown).unwrap();
+            for target in 0..shape.len() {
+                let mut moved = shown.clone();
+                let (Some(hit), _) = probe(ui, &mut moved, target, 0) else {
+                    continue;
+                };
+                let Some((min, max)) = hit.range else {
+                    continue;
+                };
+                let mut changed = Vec::new();
+                let after = serde_json::to_value(&moved).unwrap();
+                changes("params", &before, &after, &mut changed);
+                let [path] = &changed[..] else {
+                    continue;
+                };
+                let field = fields.iter().find(|f| f.path == *path);
+                let Some(value) = field.and_then(|f| f.value.as_ref()?.as_f64()) else {
+                    continue;
+                };
+                // As `describe` writes them, so that 0.1 is 0.1 and not the nearest f32.
+                let end = |end: f32| plain(&end).as_f64().expect("a number");
+                if value < end(min) || value > end(max) {
+                    beyond.push(format!(
+                        "{path}: {value} is not in {}..{}",
+                        end(min),
+                        end(max)
+                    ));
+                }
+            }
+        });
+        beyond
+    }
+
     /// A preset is a plant somebody looked at, so every number of it is one its slider
     /// can be set to: `describe` says that values beyond a slider are untried, and the
     /// thorns' default of 8 branch levels stood beside a slider that ended at 4. The
     /// same holds for what the recipe panel makes: a rule, each thing a rule grows, and
-    /// the random recipes of its button.
+    /// the random recipes of its button. Of those it takes 200, by the controls they
+    /// show: wood lighter than its slider began with was 16 of them, and a curl
+    /// thinner than its slider 2.
     #[test]
     fn presets_stay_within_their_sliders() {
         let mut beyond = Vec::new();
@@ -2848,10 +2892,10 @@ mod tests {
                     .map(|b| format!("an added rule that grows {what}: {b}")),
             );
         }
-        for seed in 1..=8 {
+        for seed in 1..=200 {
             let spec = recipe(RecipeParams::random(&mut Rng::new(seed * 7919)));
             beyond.extend(
-                beyond_sliders(&spec)
+                shown_beyond_sliders(&spec)
                     .into_iter()
                     .map(|b| format!("random recipe {seed}: {b}")),
             );
