@@ -20,9 +20,13 @@ fn fragment(
 ) -> FragmentOutput {
     var in = vertex_output;
     var pbr_input = pbr_input_from_standard_material(in, is_front);
+// Only the shader of branch cards has the test (`WindExtension::specialize`): a shader
+// that may drop a pixel is drawn more slowly, whether it drops one or not.
+@if(PLANT_CARDS) {
     if !card_kept(abs(dot(normalize(in.world_normal), pbr_input.V)), in.position.xy) {
         discard;
     }
+}
     pbr_input.material.base_color = alpha_discard(
         pbr_input.material.flags,
         pbr_input.material.alpha_cutoff,

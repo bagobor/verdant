@@ -67,6 +67,13 @@ const LEAST_SHOWN: f32 = 0.6;
 /// its far end would move too far.
 const TURNED_SIZE: f32 = 0.25;
 
+/// TEMPORARY (experiment): VERDANT_VIEWCARDS="SHARE MOST" lays cards for bare views.
+fn view_cards() -> Option<(f32, usize)> {
+    let text = std::env::var("VERDANT_VIEWCARDS").ok()?;
+    let mut it = text.split_whitespace();
+    Some((it.next()?.parse().ok()?, it.next()?.parse().ok()?))
+}
+
 /// The order of branch whose branches and foliage a level with `depth` cards draws as
 /// cards, on a plant with `levels` orders of branches: `depth` orders up from the
 /// twigs, never the stems themselves. `None` where there are no cards.
@@ -594,7 +601,7 @@ pub(crate) fn plan(spec: &PlantSpec, depth: u32) -> Option<Arc<Plan>> {
                 turn[m] = Some((middle, q));
             }
         }
-        for (k, &(anchor, n)) in planes.iter().enumerate() {
+        let lay = |anchor: Vec3, n: Vec3, mine: Vec<(usize, [u32; 3], Option<(Vec3, Quat)>)>| {
             // Facing away from the middle of the crown, the picture upright where it
             // can be; x, y, n stay right-handed.
             let n = if n.dot(anchor - cluster.crown) < 0.0 {
@@ -609,25 +616,11 @@ pub(crate) fn plan(spec: &PlantSpec, depth: u32) -> Option<Arc<Plan>> {
                 (axes[0] - n * axes[0].dot(n)).normalize_or(n.any_orthonormal_vector())
             };
             let x = y.cross(n).normalize();
-            let mine: Vec<(usize, [u32; 3], Option<(Vec3, Quat)>)> = faces
-                .iter()
-                .zip(&owner)
-                .zip(&turn)
-                .filter(|((_, o), _)| **o == k)
-                .map(|((f, _), t)| (f.part, f.index, *t))
-                .collect();
-            if mine.is_empty() {
-                continue;
-            }
             let mut lo = Vec2::splat(f32::INFINITY);
             let mut hi = Vec2::splat(f32::NEG_INFINITY);
-            for ((f, _), t) in faces
-                .iter()
-                .zip(&owner)
-                .zip(&turn)
-                .filter(|((_, o), _)| **o == k)
-            {
-                for p in f.p {
+            for &(part, index, t) in &mine {
+                for i in index {
+                    let p = Vec3::from_array(parts[part].mesh.positions[i as usize]);
                     let p = t.map_or(p, |(c, q)| c + q * (p - c));
                     let d = p - anchor;
                     let q = Vec2::new(d.dot(x), d.dot(y));
@@ -639,7 +632,7 @@ pub(crate) fn plan(spec: &PlantSpec, depth: u32) -> Option<Arc<Plan>> {
             let reach = (hi - lo).max_element().max(1e-3);
             lo = lo.min(Vec2::splat(-0.08 * reach)) - Vec2::splat(0.02 * reach);
             hi = hi.max(Vec2::splat(0.08 * reach)) + Vec2::splat(0.02 * reach);
-            laid.push(Laid {
+            Laid {
                 cluster: c,
                 anchor,
                 x,
@@ -648,7 +641,85 @@ pub(crate) fn plan(spec: &PlantSpec, depth: u32) -> Option<Arc<Plan>> {
                 lo,
                 hi,
                 faces: mine,
-            });
+            }
+        };
+        for (k, &(anchor, n)) in planes.iter().enumerate() {
+            let mine: Vec<(usize, [u32; 3], Option<(Vec3, Quat)>)> = faces
+                .iter()
+                .zip(&owner)
+                .zip(&turn)
+                .filter(|((_, o), _)| **o == k)
+                .map(|((f, _), t)| (f.part, f.index, *t))
+                .collect();
+            if mine.is_empty() {
+                continue;
+            }
+            laid.push(lay(anchor, n, mine));
+        }
+        // Views the cloud leaves bare. Every face is drawn on one card, the one it lies
+        // in, and a card seen edge-on fades out: a flat branch (a spruce's) seen from
+        // the side would show nothing, where the full plant shows its hanging sprigs.
+        // Where the cards show too little of what a direction sees, one more card
+        // faces that way with a picture of the whole cluster from there. It fades out
+        // edge-on like the others, so each view gets the cards that face it.
+        if let Some((share, most)) = view_cards() {
+            let seen = |d: Vec3| -> f32 {
+                faces
+                    .iter()
+                    .filter(|f| f.thin)
+                    .map(|f| f.area * f.normal.dot(d).abs())
+                    .sum()
+            };
+            // What a card adds to a view: its picture, foreshortened and faded as the
+            // shader fades it (`card_kept` in `wind.wesl`).
+            let kept = |facing: f32| {
+                let t = ((facing - 0.2) / 0.25).clamp(0.0, 1.0);
+                facing * t * t * (3.0 - 2.0 * t)
+            };
+            let mut shown: Vec<(Vec3, f32)> = planes
+                .iter()
+                .enumerate()
+                .map(|(k, &(_, n))| {
+                    let picture: f32 = faces
+                        .iter()
+                        .zip(&owner)
+                        .zip(&turn)
+                        .filter(|((f, o), _)| f.thin && **o == k)
+                        .map(|((f, _), t)| {
+                            let normal = t.map_or(f.normal, |(_, q)| q * f.normal);
+                            f.area * normal.dot(n).abs()
+                        })
+                        .sum();
+                    (n, picture)
+                })
+                .collect();
+            let views: Vec<(Vec3, f32)> = normals.iter().map(|&d| (d, seen(d))).collect();
+            let fullest = views.iter().map(|v| v.1).fold(0.0f32, f32::max);
+            for _ in 0..most {
+                let mut best = (0.0f32, Vec3::ZERO, 0.0f32);
+                for &(d, truth) in &views {
+                    let has: f32 = shown.iter().map(|&(n, a)| a * kept(n.dot(d).abs())).sum();
+                    if truth - has > best.0 {
+                        best = (truth - has, d, truth);
+                    }
+                }
+                if best.0 < share * fullest || fullest <= 0.0 {
+                    break;
+                }
+                let (_, d, truth) = best;
+                shown.push((d, truth));
+                // Through the joint the cluster lies nearest to, seen along `d`.
+                let off = |q: Vec3| -> f32 {
+                    faces.iter().map(|f| f.area * (f.centre - q).dot(d).abs()).sum()
+                };
+                let anchor = joints
+                    .iter()
+                    .copied()
+                    .min_by(|a, b| off(*a).total_cmp(&off(*b)))
+                    .unwrap_or(cluster.joints[0].pos);
+                let all = faces.iter().map(|f| (f.part, f.index, None)).collect();
+                laid.push(lay(anchor, d, all));
+            }
         }
     }
     if laid.is_empty() {

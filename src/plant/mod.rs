@@ -3341,6 +3341,27 @@ impl Lod {
                 lod.cards = depth;
             }
         }
+        // TEMPORARY (experiment): VERDANT_LOD1="cards=1 keep=1 mesh=0.8" overrides level 1.
+        for (i, lod) in levels.iter_mut().enumerate() {
+            let Ok(text) = std::env::var(format!("VERDANT_LOD{i}")) else {
+                continue;
+            };
+            for pair in text.split_whitespace() {
+                let Some((name, value)) = pair.split_once('=') else {
+                    continue;
+                };
+                let Ok(value) = value.parse::<f32>() else {
+                    continue;
+                };
+                match name {
+                    "cards" => lod.cards = value as u32,
+                    "keep" => lod.keep = value,
+                    "mesh" => lod.mesh = value,
+                    "simplify" => lod.simplify = value,
+                    _ => {}
+                }
+            }
+        }
         levels
     }
 

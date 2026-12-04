@@ -1159,7 +1159,8 @@ fn setup(
     commands.spawn((
         DirectionalLight {
             illuminance: 11_000.0,
-            shadow_maps_enabled: true,
+            // TEMPORARY (experiment): VERDANT_NOSHADOW switches the sun's shadows off.
+            shadow_maps_enabled: std::env::var_os("VERDANT_NOSHADOW").is_none(),
             ..default()
         },
         Transform::from_rotation(Quat::from_euler(EulerRot::YXZ, 2.3, -0.85, 0.0)),

@@ -835,14 +835,58 @@ that isn't obvious:
     ambient reflection). Lambert alone was 10 levels too green.
 - **Profiling.** `--profile` flies from the forest's edge into it for at most 600 m
   (`--seconds`, `--modes`). Each row adds `far MB` (the columns' vertex and index
-  bytes) and a line of plants and triangles in view per level and for the columns,
-  averaged over the flight; the `tally` system counts them (about 5% of a frame).
-  Metal gives wgpu no timestamps, so there is no GPU time.
-- **Where the time goes** (taiga, 500 000 trees, voxels, M5 Air): GPU-bound, the
-  render thread waits on Metal's command buffer. The near conifers (levels 0 and 1,
-  alpha-tested needles) are most of it, in fill and triangles: 12.5M of 26.6M
-  triangles come from about 1000 plants. `--bias 0.25` runs at about 20 fps, 320×180
-  at about 38; `--archetypes 16` changes nothing.
+  bytes), `p5 ms` and a line of plants and triangles in view per level and for the
+  columns, averaged over the flight. The `tally` system counts them on every eighth
+  frame: on every frame it took about 3 ms at 500 000 trees. Metal gives wgpu no
+  timestamps, so there is no GPU time.
+- **Timing on a busy machine.** Other builds and Spotlight move p50 by a factor of two
+  between runs. Compare `p5 ms` (the frames nothing got in the way of), from runs of
+  the two versions taken in turn, several rounds, and take the best of each. Under a
+  load average of 100 even that is good to about 2 ms. Shaders load at run time from
+  this checkout's `assets/` by an absolute path, so `BEVY_ASSET_ROOT` changes nothing
+  (a comparison made that way compared the new shaders with themselves). `--assets
+  DIR` loads them from a copy instead: old shaders against new from the same binary.
+- **One level at a time.** `--only N` draws only level N, in its own band of distance,
+  with no columns; `--only none` draws no plants. `--msaa 1|2|4` sets the samples per
+  pixel (4 by default).
+- **Where the time goes** (taiga, 500 000 trees, voxels, M5 Air, 1920×1080): GPU-bound,
+  the render thread waits on Metal's command buffer. 12.5M of 26.6M triangles come
+  from about 1000 plants (levels 0 and 1). `--bias 0.25` runs at about 20 fps;
+  `--archetypes 16` changes nothing. Best frames per level, in ms, with the 3 ms of
+  counting still in them:
+
+  | Level | Whole | No foliage quads | No bark | 1 sample |
+  |---|---|---|---|---|
+  | none | 5.9 | | | |
+  | 0, full | 18.6 | 7.8 | 15.5 | 12.1 |
+  | 1, plain | 27 | 7.9 | 25.7 | 21.4 |
+  | 2, cards | 20.8 | 8.1 | 15.8 | 16.0 |
+  | 3, bricks | 17.2 | | | |
+
+  The needle and card quads are 60 to 80% of each mesh level, the bark 1 to 5 ms.
+  Level 1 at 320×180 still takes 17.1 ms (7.8 without needles): about half of the
+  needles' cost is per triangle and half is filling 4 samples. Of the bricks' 17.2 ms
+  the trace is 11.7, the tree culling 0.6, the occlusion tiles 1.0 and the resolve
+  1.2; without the occlusion bands it is 43.
+- **What did not make the near levels faster** (each tried and measured at 500 000
+  trees, none kept):
+  - Unlit needles, opaque needles (no alpha test) and no wind: no change. The cost is
+    not the shading, the texture or the wind's arithmetic.
+  - Smaller vertices (normals, UVs, colours and indices packed to 16 bits): no change.
+    Packing the positions too makes the trees vanish: Bevy 0.20.1's
+    `Mesh::take_gpu_data` recomputes the bounds from the vertex values and gets none
+    for packed positions, so a mesh kept only in the render world loses its bounds. A
+    run that comes out three times faster has probably stopped drawing something:
+    look at a picture before believing a number.
+  - A depth prepass with the main pass drawn at equal depth: slower (level 1's best
+    frames 27.1 → 45.6 ms, 21.4 → 43.1 at 1 sample). The needles are drawn twice and
+    the GPU already hides what it can per tile. It also needs the same flutter in
+    both passes (normals in the prepass, `@invariant` positions) or leaves show white
+    holes, and opaque bark cannot dither in a prepass that has no fragment shader.
+  - Bevy's occlusion culling of whole trees: slower.
+- **Crossfades are not dithered.** The plant fragment shader never calls
+  `visibility_range_dither`, so inside a crossfade band both levels are drawn whole.
+  Fixing it changes the pictures in the bands and saves their double drawing.
 - **Memory traps.** About 3.5 GB of graphics memory is fixed once the forest has more
   than about 800 plants and doesn't grow to 20 000 (count 10: 0.5 GB, 400: 0.44 GB):
   `vmmap` shows about 1140 regions of 1 MB plus 768 KB and 26 000 of 32 KB

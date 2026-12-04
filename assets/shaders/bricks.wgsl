@@ -10,8 +10,9 @@
 // args:    one thread; the list's length becomes the raster's dispatch.
 // raster:  one thread per listed brick; walks the pixels its box covers, steps the ray
 //          through the 4×4×4 cells and keeps the nearest hit per pixel with one 64-bit
-//          atomic max of (depth, lit and hazed colour).
-// resolve: bricks_resolve.wgsl writes the kept colours and depths into the frame.
+//          atomic max of (depth, lit colour).
+// resolve: bricks_resolve.wgsl hazes the kept colours and writes them and their depths
+//          into the frame.
 
 struct Frame {
     clip_from_world: mat4x4<f32>,
@@ -224,10 +225,11 @@ fn bit_set(lo: u32, hi: u32, cell: vec3<i32>) -> bool {
     return ((hi >> (bit - 32u)) & 1u) != 0u;
 }
 
-// Lit and hazed colour of a hit, as Bevy lights the cubes of the voxel level: Lambert
+// Lit colour of a hit, as Bevy lights the cubes of the voxel level: Lambert
 // with diffuse transmission (the leaves let `translucency` of the light through to the
 // faces turned from it), ambient light, and the reflection of both off a surface of
-// perceptual roughness 0.8 and reflectance 0.35 (GGX, Smith, Schlick, as Bevy).
+// perceptual roughness 0.8 and reflectance 0.35 (GGX, Smith, Schlick, as Bevy). The
+// haze is laid over it in bricks_resolve.wgsl, once a pixel instead of once a hit.
 fn shade(albedo: vec3<f32>, normal: vec3<f32>, crown: vec3<f32>, at: vec3<f32>) -> vec3<f32> {
     let n = normalize(mix(normal, crown, frame.sun.w));
     let through = frame.sun_dir.w;
@@ -258,17 +260,7 @@ fn shade(albedo: vec3<f32>, normal: vec3<f32>, crown: vec3<f32>, at: vec3<f32>) 
         // `sun` is the light over pi, as Lambert's term takes it.
         reflected += frame.sun.rgb * 3.14159265 * d * v * f * nl;
     }
-    var colour = albedo * (direct + frame.ambient.rgb) + reflected;
-    if frame.fog_color.w > 0.0 {
-        let to = at - frame.camera.xyz;
-        let distance = length(to);
-        let glow = pow(max(dot(to / distance, frame.sun_dir.xyz), 0.0), frame.fog_sun.w);
-        let haze = frame.fog_color.rgb + glow * frame.fog_sun.rgb;
-        let extinction = vec3(1.0) - exp(-distance * frame.fog_extinction.rgb);
-        let inscattering = vec3(1.0) - exp(-distance * frame.fog_inscattering.rgb);
-        colour = colour * (vec3(1.0) - extinction) + haze * inscattering;
-    }
-    return colour;
+    return albedo * (direct + frame.ambient.rgb) + reflected;
 }
 
 @compute @workgroup_size(64)
