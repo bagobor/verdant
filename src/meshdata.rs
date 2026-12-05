@@ -655,6 +655,48 @@ impl MeshData {
         self.tube_rough(path, &[], sides, uv_repeat, phase, v_start);
     }
 
+    /// A tube that starts at the ground and goes on `sink` metres straight down into it,
+    /// as thick as at its foot. The texture above the ground is where it would be without
+    /// the sunk part, and the sunk part adds nothing to the volume. With `sink` 0 this is
+    /// [`tube_rough`](Self::tube_rough).
+    #[allow(clippy::too_many_arguments)]
+    pub fn tube_sunk(
+        &mut self,
+        path: &[TubePoint],
+        rough: &[f32],
+        sides: u32,
+        uv_repeat: Vec2,
+        phase: f32,
+        v_start: f32,
+        sink: f32,
+    ) {
+        if sink <= 0.0 || path.len() < 2 {
+            return self.tube_rough(path, rough, sides, uv_repeat, phase, v_start);
+        }
+        let foot = path[0];
+        let sunk: Vec<TubePoint> = std::iter::once(TubePoint {
+            pos: foot.pos - Vec3::Y * sink,
+            ..foot
+        })
+        .chain(path.iter().copied())
+        .collect();
+        let bumps: Vec<f32> = rough.first().into_iter().chain(rough).copied().collect();
+        self.tube_rough(
+            &sunk,
+            &bumps,
+            sides,
+            uv_repeat,
+            phase,
+            v_start - sink * uv_repeat.y,
+        );
+        self.volume -= std::f32::consts::PI * foot.radius * foot.radius * sink;
+        // Levels of detail keep the ring at the ground, as they keep a tube's first.
+        self.anchors.push(Anchor {
+            pos: foot.pos,
+            thick: true,
+        });
+    }
+
     /// A tube with an uneven surface: `rough[i]` is how far, in metres, the ridges and
     /// furrows of thick bark stand out at `path[i]`.
     pub fn tube_rough(

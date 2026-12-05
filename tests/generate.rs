@@ -3457,3 +3457,149 @@ fn glb_holds_collision_shapes_when_asked() {
         .collect();
     assert!(used.contains(&"KHR_implicit_shapes") && used.contains(&"KHR_physics_rigid_bodies"));
 }
+
+/// The wood of a plant of `kind`, if it has any.
+fn wood_of(params: &mut PlantParams) -> Option<&mut Wood> {
+    match params {
+        PlantParams::Bush(p) | PlantParams::Tree(p) => Some(&mut p.wood),
+        PlantParams::Conifer(p) => Some(&mut p.wood),
+        PlantParams::Palm(p) => Some(&mut p.wood),
+        PlantParams::Recipe(p) => Some(&mut p.wood),
+        _ => None,
+    }
+}
+
+#[test]
+fn sunk_trunks_reach_into_the_ground_and_change_nothing_above_it() {
+    const SINK: f32 = 0.6;
+    let mut failures = Vec::new();
+    for kind in [
+        PlantKind::Tree,
+        PlantKind::Bush,
+        PlantKind::Conifer,
+        PlantKind::Palm,
+        PlantKind::Recipe,
+    ] {
+        for seed in seeds() {
+            let plain_spec = PlantSpec::preset(kind, 0, seed);
+            let mut spec = plain_spec.clone();
+            *wood_of(&mut spec.params).expect("woody kinds have wood") = Wood {
+                sink: SINK,
+                ..*wood_of(&mut plain_spec.clone().params).unwrap()
+            };
+            let name = format!("{}, seed {seed}", kind.label());
+            let plain = generate(&plain_spec);
+            let sunk = generate(&spec);
+            let lowest = part(&sunk, "bark")
+                .positions
+                .iter()
+                .map(|p| p[1])
+                .fold(f32::MAX, f32::min);
+            if (lowest + SINK).abs() > 0.05 {
+                failures.push(format!("{name}: the bark reaches down to {lowest} m"));
+            }
+            // What is above the ground is what it was; the mass counts none of the rest.
+            if (sunk.height - plain.height).abs() > 1e-4 {
+                failures.push(format!(
+                    "{name}: {} m high, was {}",
+                    sunk.height, plain.height
+                ));
+            }
+            let (a, b) = (sunk.mass.total(), plain.mass.total());
+            if (a - b).abs() > b * 1e-3 {
+                failures.push(format!("{name}: weighs {a} kg, was {b}"));
+            }
+            for (other, base) in sunk.parts.iter().zip(&plain.parts) {
+                if other.name != "bark" && other.mesh.positions != base.mesh.positions {
+                    failures.push(format!("{name}: {} moved", other.name));
+                }
+            }
+            if !floating_parts(&sunk, 2.5, 1.7).is_empty() {
+                failures.push(format!("{name}: parts float"));
+            }
+            // The collision shapes follow the trunk down.
+            let shapes = sunk.collision(&verdant::plant::CollisionOptions::default());
+            let deepest = shapes
+                .capsules
+                .iter()
+                .map(|c| c.a.y.min(c.b.y))
+                .fold(f32::MAX, f32::min);
+            if deepest > -SINK * 0.9 {
+                failures.push(format!("{name}: the lowest capsule ends at {deepest} m"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "sink:\n{}", failures.join("\n"));
+}
+
+#[test]
+fn broken_limbs_are_stubs_that_stay_on_the_tree() {
+    let mut failures = Vec::new();
+    for (kind, preset) in [
+        (PlantKind::Tree, 0),
+        (PlantKind::Tree, 1),
+        (PlantKind::Tree, 2),
+        (PlantKind::Bush, 0),
+    ] {
+        for seed in seeds() {
+            let plain_spec = PlantSpec::preset(kind, preset, seed);
+            let mut spec = plain_spec.clone();
+            let (PlantParams::Tree(p) | PlantParams::Bush(p)) = &mut spec.params else {
+                panic!("trees and bushes hold woody parameters");
+            };
+            p.broken = 0.4;
+            let name = format!("{} {preset}, seed {seed}", kind.label());
+            let plain = generate(&plain_spec);
+            let lods = generate_lods(&spec, lod_count());
+            let full = &lods[0].1;
+            if !same(full, &generate(&spec)) {
+                failures.push(format!("{name}: grown differently a second time"));
+            }
+            // Whatever grew on a broken limb went with it.
+            let leaves = |plant: &Plant| part(plant, "leaves").triangle_count();
+            if leaves(full) >= leaves(&plain) {
+                failures.push(format!(
+                    "{name}: {} leaf triangles, {} without breaks",
+                    leaves(full),
+                    leaves(&plain)
+                ));
+            }
+            let counts: Vec<usize> = lods.iter().map(|(_, p)| p.triangle_count()).collect();
+            if !counts.windows(2).all(|w| w[1] <= w[0]) {
+                failures.push(format!("{name}: a level is heavier: {counts:?}"));
+            }
+            // Plain levels, and the levels drawn with cards and with voxels: a stub of
+            // the order drawn as cards opens a cluster that holds only its own bark.
+            let count = lod_count().clamp(2, 6);
+            let drawn = lods
+                .iter()
+                .map(|(_, plant)| ("plain", plant.clone()))
+                .chain(
+                    Lod::levels_with(count, true)
+                        .into_iter()
+                        .map(|lod| ("cards", full.at_lod(&lod))),
+                )
+                .chain(
+                    Lod::levels_for(count, false, true)
+                        .into_iter()
+                        .map(|lod| ("voxels", full.at_lod(&lod))),
+                );
+            for (index, (how, plant)) in drawn.enumerate() {
+                for (strength, time) in [(0.0, 0.0), (2.5, 1.7)] {
+                    let floating = floating_parts(&plant, strength, time);
+                    if !floating.is_empty() {
+                        failures.push(format!(
+                            "{name}, {how} level {index}, wind {strength} at {time} s: \
+                             {floating:?}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "broken limbs:\n{}",
+        failures.join("\n")
+    );
+}
