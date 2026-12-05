@@ -145,8 +145,8 @@ fn tools() -> Value {
             "type": "number",
             "minimum": 0,
             "maximum": 1,
-            "description": "Trees, bushes, conifers and palms: 0 a sapling, 1 an old \
-                            plant. A preset is the plant at 0.5; its growth.ranges say \
+            "description": "Trees, bushes, conifers and palms: 0 a sapling, 1 a very \
+                            old plant. A preset is the plant at 0.7; its growth.ranges say \
                             what changes.",
         },
         "params": {

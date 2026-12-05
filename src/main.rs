@@ -85,10 +85,12 @@ OPTIONS
   --light <f>            how strongly branches compete for light; 0 turns it off
   --shed <f>             twigs with less than this share of full light are shed
   --broken <f>           chance that a limb has broken off, leaving a stub
+  --dead <f>             chance that a limb has died: grey, bare wood
+  --withered <f>         share of the leaves that are dead, curled and brown
 
   trees, bushes, conifers and palms
-  --age <f>              0 a sapling, 1 an old plant; the preset is 0.5. Applies to
-                         --params too
+  --age <f>              0 a sapling, 1 a very old plant; the preset is 0.7.
+                         Applies to --params too
 
   grass (the preset's values by default)
   --seed-head <type>     spike, bearded, panicle, oat, cattail or plume
@@ -172,6 +174,8 @@ struct Args {
     light: Option<f32>,
     shed: Option<f32>,
     broken: Option<f32>,
+    dead: Option<f32>,
+    withered: Option<f32>,
     /// The plant's age, if given.
     age: Option<f32>,
     seed_head: Option<SeedHead>,
@@ -230,6 +234,8 @@ impl Args {
             p.light = self.light.unwrap_or(p.light).max(0.0);
             p.shed = self.shed.unwrap_or(p.shed).clamp(0.0, 1.0);
             p.broken = self.broken.unwrap_or(p.broken).clamp(0.0, 1.0);
+            p.dead = self.dead.unwrap_or(p.dead).clamp(0.0, 1.0);
+            p.withered = self.withered.unwrap_or(p.withered).clamp(0.0, 1.0);
         }
         let wood = match &mut spec.params {
             PlantParams::Bush(p) | PlantParams::Tree(p) => &mut p.wood,
@@ -266,6 +272,8 @@ fn parse_args() -> Result<Args, String> {
         light: None,
         shed: None,
         broken: None,
+        dead: None,
+        withered: None,
         age: None,
         seed_head: None,
         seed_heads: None,
@@ -341,6 +349,8 @@ fn parse_args() -> Result<Args, String> {
             "--light" => args.light = Some(number(&arg, value(&arg)?)?),
             "--shed" => args.shed = Some(number(&arg, value(&arg)?)?),
             "--broken" => args.broken = Some(number(&arg, value(&arg)?)?),
+            "--dead" => args.dead = Some(number(&arg, value(&arg)?)?),
+            "--withered" => args.withered = Some(number(&arg, value(&arg)?)?),
             "--age" => args.age = Some(number(&arg, value(&arg)?)?),
             "--seed-head" => {
                 let v = value(&arg)?;
@@ -2067,7 +2077,9 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
         e.f("upward / weeping", &mut p.upward, -1.5..=1.5);
         e.f("competition for light", &mut p.light, 0.0..=2.0);
         e.f("shed below light", &mut p.shed, 0.0..=0.6);
+        e.f("side branches", &mut p.ramify, 0.3..=3.0);
         e.f("broken limbs", &mut p.broken, 0.0..=0.6);
+        e.f("dead limbs", &mut p.dead, 0.0..=0.6);
         e.f("crown taper", &mut p.crown_taper, 0.0..=1.0);
         e.pick("bark", &mut p.bark, &BarkStyle::ALL, BarkStyle::label);
         e.color("bark colour", &mut p.bark_color);
@@ -2087,6 +2099,7 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
         e.f("droop", &mut p.leaf_droop, 0.0..=2.0);
         e.color("leaf", &mut p.leaf_color);
         e.color("leaf edge", &mut p.leaf_accent);
+        e.f("withered leaves", &mut p.withered, 0.0..=1.0);
     });
     e.section("Flowers", |e| {
         e.check("flowers", &mut p.flowers);

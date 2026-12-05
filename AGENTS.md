@@ -200,7 +200,7 @@ default camera unless flags say otherwise.
 | `crown-shade` | `--kind bush --preset berry` without and with `--crown-shade 1`, each shrunk to 800×450, side by side: 1600×450 |
 | `collision` | `--kind tree --preset oak --collision-leaves --show-collision`, shrunk to 800×450 |
 | `broken` | `--kind tree --preset oak --no-ui --wind 0` without and with `--broken 0.35`, each shrunk to 800×450, side by side: 1600×450 |
-| `age` | `--kind tree --preset oak` and `--kind conifer --preset scots`, each `--no-ui --wind 0` with `--age 0`, `0.25`, `0.5`, `0.75`, `1`; columns 400–1200 of each, shrunk to 320×360, two rows of five with the age under each: 1600×760 |
+| `age` | `--kind tree --preset oak` and `--kind conifer --preset scots`, each `--no-ui --wind 0` with `--age 0`, `0.35`, `0.7`, `0.85`, `1`; columns 400–1200 of each, shrunk to 320×360, two rows of five with the age under each: 1600×760 |
 | `organs-tips` | the Finger tree's parameter file (`export --save-params`) with `organs.tip.kind` set to `Orb`, `Bulb`, `Pod`, `Cap`, `Bell`, `Blossom` (size 0.5 to 0.6, width 0.8 to 1.0, `organs.fringe.density` 0), each `--params file.json --glow 0 --zoom 2.0 --look 0.72` |
 | `recipes` | `--kind recipe --preset 0` to `7`, each cropped to columns 320–1280, shrunk to 480×450, laid out 4×2 with its name under it: 1600×750 |
 | `recipes-night` | `--kind recipe --preset 0`, `1`, `5`, `7` with `--scene night`, the same crop, one row of four shrunk to 1600×375 |
@@ -780,20 +780,64 @@ Both are off by default and change no old plant (the stored hashes pass untouche
   only stems: woody `level == 0`, recipe `depth == 0`, the conifer and palm trunks.
   The ring lands in `Plant.wood` too, so the collision capsules follow it down.
 
+## Dead limbs and withered leaves
+
+`WoodyParams::dead` and `withered` (trees and bushes, 0 by default, so old plants and
+files are unchanged and the stored hashes hold).
+
+- **Who dies is decided by number**, as broken limbs are: a generator seeded by the
+  seed, the branch's number and `DEAD_SEED`, one draw, never from the branch's own
+  generator. Only children below the last level die (`b.level + 1 < p.levels`); a
+  broken limb doesn't. `dead` is about the share of the crown that dies: each order
+  that can die takes `1 − (1 − dead)^(1/(levels − 1))`, a main limb
+  `MAIN_LIMB_DEATHS` (0.4) of that.
+- **Dieback runs from the top**: an old tree's roots fail first, and what is
+  furthest from them dies first, so the lower limbs stay green. Both chances are
+  multiplied by `dieback(top)` = 2.5·top^1.5, which averages 1 over the crown.
+  `Branch.top` is the limb's place among the branches of its stem (`tn`), and a
+  little more or less for what grows from it. It is not the height: a branch's
+  height changes between passes as it bends, and the decision must be the same in
+  every pass.
+- **A dead limb** (`Branch.dead`, inherited) is drawn in the part `dead wood` (smooth
+  bark, the bark colour 0.85 of the way to `WEATHERED`) and grows no leaves,
+  blossoms, fruits or twig-end organs. It keeps its twigs, bare: an old oak's dead
+  top stands above its living crown. It stays in its parent's forks, so its wood
+  keeps the thickness it grew alive, and its twigs still push foliage for the light
+  passes: the crown took its shape while the limb was alive. Both were tried the
+  other way. Muting the dead twigs and leaving them out of the light passes made the
+  living wood grow differently (the canopy changed) and lowered the oak's top by up
+  to a metre between ages 0.9 and 1.
+- **A withered leaf** is decided per leaf by its own generator (`WITHERED_SEED`, the
+  branch's number and the leaf's) and drawn in the part `dead leaves`: `DEAD_LEAF`
+  brown with darker edges, 0.85 as long, 0.8 as wide, folded 0.7 and drooping 0.6
+  more. Its weight and drag are those of a green leaf.
+- Both part names are in `GlowGroup::of` (wood and leaves) and `dead leaves` thins
+  with the leaves at lower levels.
+- `a_very_old_tree_dies_back_from_the_top` holds it: the oak at 1 has dead wood and
+  10–40% of its leaf area withered, sitting higher than the green leaves; at 0.7
+  neither.
+
 ## Age
 
 `src/plant/age.rs`. Trees, bushes, conifers and palms carry a `Growth`: an `age` (0
-a sapling, 1 an old plant), the age their own parameters describe (`mature`, 0.5 for
-every preset) and a list of `AgeRange`s, each a path into the kind's parameters with
-a value for a sapling and one for an old plant. `PlantParams::aged` moves every
-ranged number from the sapling's value through the plant's own value at `mature` to
-the old one, and `generate` grows that plant. The rest is the grower's: a sapling's
-thin trunk bends further in the wind, an old crown shades itself and sheds more.
+a sapling, 1 a very old plant), the age their own parameters describe (`mature`, 0.7
+for every preset: a tree is mature at about seven tenths of its life) and a list of
+`AgeRange`s, each a path into the kind's parameters with a value for a sapling and
+one for a very old plant. `PlantParams::aged(seed)` moves every ranged number from
+the sapling's value through the plant's own value at maturity to the old one, and
+`generate` grows that plant. The rest is the grower's: a sapling's thin trunk bends
+further in the wind, an old crown shades itself and sheds more.
 
 - **Old plants are unchanged.** At `age == mature` `aged` returns the plant as it
   is, so every stored hash holds. It writes `mature = age` into what it returns, so
   aging the plant a `Plant` keeps (`at_lod`, the cards plan) again changes nothing.
   A file without `growth` has no ranges and does not age.
+- **Each seed matures at its own age** (`Growth::mature_for`): `mature` ±
+  `MATURITY_SPREAD` (0.04) from a generator seeded by the seed and `MATURITY_SEED`.
+  The spread fades in over `SPREAD_FADE` (0.1) away from `mature`, so at `mature`
+  every seed is the preset (the hashes hold) and the slider has no step there. A
+  spread that applied in full a hundredth away made the oak 7% shorter between 0.70
+  and 0.69. The panel's slider, the MCP tools and `--age` all still take one number.
 - **Ranges are data.** `give_presets_growth` writes them into each preset from rules
   per kind (`tree`, `bush`, `conifer`, `palm`), worked out from the preset's own
   values, then overrides some species by name. A parameter file carries them with
@@ -801,34 +845,64 @@ thin trunk bends further in the wind, an old crown shades itself and sheds more.
   checked when a file loads (`check_growth`); a range on a whole number rounds it.
 - **`curve`** bends the sapling half of a range: 2 on trunk radius (elastic
   similarity, r ∝ h^1.5, with height growing evenly with age), 3 on fruit, flower,
-  cone and coconut counts (`JUVENILE`: nothing for years, then slowly). The old half
-  is always straight.
+  cone and coconut counts (`JUVENILE`: nothing for years, then slowly). **`late`**
+  bends the old half. At 1 or more it is a power: 1.5 on broken limbs, 2.5 on `dead`
+  and 3 on `withered` (hardly any until near 1). Below 1 it slows down: the share
+  of the change done is `1 − (1 − t)^(1/late)`, as fast as 1/late times the even pace
+  at maturity and not at all at 1. A file without `late` reads 1, a straight old
+  half. A power below 1 (t^0.4) was tried for the height and dropped: it is
+  infinitely steep at maturity, and the oak grew 8% between 0.70 and 0.71.
+- **A tree never stops growing.** Height (old 1.15 times the preset's) slows with
+  `SLOWING` (0.5): it goes on at about the pace it grew up at (0.8 of it, held by
+  `height_grows_on_past_maturity_ever_more_slowly`) and adds little near 1. The
+  crown's ranges (levels, ramify, branch length, start and angle, taper, upward) slow
+  with `CROWN_SLOWING` (0.7), more evenly, so the new order keeps lengthening
+  through old age. The trunk radius is straight to 2.4 times the preset's: trunks
+  thicken a ring a year whatever the height does. The oak's whole height (crown top)
+  grows by about 45% from 0.7 to 1 (`an_old_tree_grows_on`: taller and thicker at
+  every tenth, 1.25 times as tall and twice the triangles at 1). Whole-number steps
+  in the crown make that top noisy: it can drop by a few centimetres over a
+  hundredth just past 0.7.
+- **More side branches** (`WoodyParams::ramify`, default 1, `x * 1.0` keeps the old
+  count bit for bit): multiplies the branch count of every branch but the stems, so
+  the limbs off the trunk keep their number and places. Old trees 1.35, bushes 1.25.
+- **Age 1 is very old.** `stage()` names the panel's stretches: sapling under 0.1,
+  young under 0.45, mature under 0.8, old under 0.92, very old above. Bark goes to
+  2.2 times the preset's, shed 1.6 times, broken limbs to at least 0.1, dead to
+  0.25, withered to 0.25, leaf density 1.1 times. Tried and dropped: lowering
+  `wood.strength` for thicker old limbs (strength is only a lower limit and changed
+  nothing you could see); `dead` as a chance per limb at every order (0.3 compounded
+  over three orders killed two thirds of the crown).
 - **`levels` keeps its fraction.** For a tree or bush, 2.4 levels becomes 3 levels
-  with `WoodyParams::shoots` 0.4: the last order exists and is short. In `woody.rs`
-  a child of the last order is drawn `shoots` as long (at least `SHORTEST_SHOOT`),
-  but which twigs exist is still decided on the full length (`nominal`), and the
-  twig keeps √shoots of the leaves its full length would carry (`leaf_nodes`), so a
-  new order does not strip the crown. `shoots` 1 multiplies by nothing.
+  with `WoodyParams::shoots` 0.4: the last order exists and is short. An order comes
+  out once its fraction reaches `FIRST_SHOOT` (0.1, the shortest shoot the grower
+  draws); before that rule a new order came out as a crowd of stubs a hundredth past
+  maturity and the triangles grew by half at once. In `woody.rs` a child of the
+  last order is drawn `shoots` as long (at least `SHORTEST_SHOOT`), but which twigs
+  exist is still decided on the full length (`nominal`), and the twig keeps
+  shoots^¼ of the leaves its full length would carry (`leaf_nodes`), so a new order
+  does not strip the crown. With √shoots the oak's leaf area over its height squared
+  fell by a quarter just after a new order. `shoots` 1 multiplies by nothing.
 - **What stays from one age to the next.** Height and most ranges are continuous
   and change no random draws, so the trunk and limbs keep their places. Whole
-  numbers step: at each new order of branches (oak: ages 0.2 and 0.5) the crown
-  gets a little denser and the branches of the order before it shift, because a
-  branch that stops being the last order draws a different number of segments. A
+  numbers step: at each new order of branches the crown gets a little denser and the
+  branches of the order before it shift, because a branch that stops being the last
+  order draws a different number of segments; `ramify` steps the same way. A
   conifer gains rings (`whorls`) and a palm fronds one at a time, each a small jump.
   `branches` and `stems` are not ranged for trees, so the limbs stay where they are.
 - **Old trees gain an order of branches** (`levels` old = own + 1). Leaves are
   absolute in size, so without it an old crown was the same twigs spread over a
-  bigger tree and read sparse. It costs triangles: the oak goes from 8 000 at 0.5 to
-  15 000 at 1, the willow to 29 000.
+  bigger tree and read sparse. It costs triangles: the oak goes from about 8 000 at
+  0.7 to 20 000 at 1.
 - What was tried: a linear trunk radius made a stout tree by age 0.15; a leaf count
   by twig length thinned the crown to two leaves a twig just past each new order;
   shedding at 1.8 times the preset's left the old oak thinner than the mature one.
 - `a_sapling_is_not_a_small_old_tree` holds the shapes: taller and heavier at every
-  step, broad-leaved crowns widening by at least 1.4 (oak 0.30 to 0.65 of the
-  height), conifers and palms narrowing as much, a conifer's needles moving up
-  by at least a tenth of the height (Scots pine median 0.43 to 0.91), saplings at least 1.5 times as
-  slender, nothing borne by a sapling. `every_age_holds_together` grows every aging
-  preset at `VERDANT_AGES` (0, 0.2, 1) and checks floating parts and its last level.
+  step, broad-leaved crowns widening by at least 1.4, conifers and palms narrowing
+  as much, a conifer's needles moving up by at least a tenth of the height,
+  saplings at least 1.5 times as slender, nothing borne by a sapling.
+  `every_age_holds_together` grows every aging preset at `VERDANT_AGES` (0, 0.2, 1)
+  and checks floating parts and its last level.
 
 ## Recipes
 
@@ -1001,6 +1075,9 @@ that isn't obvious:
   memory 10 GB and 7.2 GB, a fixed 3.5 GB of it (see the forest example). Shadows
   double the frame time and are off by default. `NANITE_PLAN.md` is the plan (opaque
   needles, shared parts, bone wind).
+- **Conifers and palms have no dead limbs or withered needles.** An old conifer gets
+  more stubs and gaps, an old palm more dead fronds. Withered leaves are one brown
+  for every species, with no yellow stage between.
 - **Grass, flowers, ferns and recipes don't age.** `PlantParams::growth` is `None`
   for them. Enums don't age either: a birch is white from its first year, and no
   range turns smooth bark into furrowed.

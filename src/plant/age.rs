@@ -20,7 +20,7 @@ use super::{ConiferParams, PalmParams, PlantKind, PlantParams, WoodyParams};
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Growth {
-    /// How old the plant is: 0 a sapling, 1 an old plant. At `mature` it is the plant
+    /// How old the plant is: 0 a sapling, 1 a very old plant. At `mature` it is the plant
     /// its other parameters describe.
     pub age: f32,
     /// The age the plant's other parameters describe, between 0 and 1.
@@ -55,8 +55,13 @@ pub struct AgeRange {
     pub old: f32,
     /// How it moves from the sapling's value to the plant's own: 1 evenly with age,
     /// more stays near the sapling's value longer (a trunk thickens mostly after it
-    /// has grown tall). From there to the old value it moves evenly.
+    /// has grown tall).
     pub curve: f32,
+    /// How it moves from the plant's own value to the old one: 1 evenly with age;
+    /// more (as a power) stays near its own value longer and changes most at the very
+    /// end (dead limbs come with great age); less goes on at about the pace it had and
+    /// slows down until it hardly changes (a tree grows taller ever more slowly).
+    pub late: f32,
 }
 
 impl Default for AgeRange {
@@ -66,12 +71,33 @@ impl Default for AgeRange {
             sapling: 0.0,
             old: 0.0,
             curve: 1.0,
+            late: 1.0,
         }
     }
 }
 
-/// The age the presets describe.
-pub const MATURE: f32 = 0.5;
+/// The age the presets describe: a tree is mature at about seven tenths of its life,
+/// and grows on, ever more slowly, until it dies.
+pub const MATURE: f32 = 0.7;
+
+/// How a tree's height and crown grow on past maturity: at first at about the pace
+/// they grew up at, then more and more slowly (see [`AgeRange::late`]).
+const SLOWING: f32 = 0.5;
+/// The crown's shape slows down more evenly than the height: its new order of
+/// branches lengthens through the tree's old age.
+const CROWN_SLOWING: f32 = 0.7;
+
+/// The share of their full length that a new order of branches has when it comes
+/// out: the shortest shoot the grower draws.
+const FIRST_SHOOT: f32 = 0.1;
+
+/// How much earlier or later than `mature` one seed's plant matures, at most.
+const MATURITY_SPREAD: f32 = 0.04;
+/// How far from `mature` the age must be before that spread has its full effect. At
+/// `mature` itself the plant is the one its parameters describe, whatever the seed.
+const SPREAD_FADE: f32 = 0.1;
+/// Seeds the spread, so that it draws nothing from the plant's own generators.
+const MATURITY_SEED: u64 = 0x4d41_5455_5245;
 
 /// The curve of what a plant bears: a young one bears nothing for years, then
 /// starts slowly.
@@ -80,10 +106,11 @@ const JUVENILE: f32 = 3.0;
 /// Names for stretches of the age slider, for the panel.
 pub fn stage(age: f32) -> &'static str {
     match age {
-        a if a < 0.12 => "sapling",
-        a if a < 0.35 => "young",
-        a if a < 0.7 => "mature",
-        _ => "old",
+        a if a < 0.1 => "sapling",
+        a if a < 0.45 => "young",
+        a if a < 0.8 => "mature",
+        a if a < 0.92 => "old",
+        _ => "very old",
     }
 }
 
@@ -94,10 +121,25 @@ impl Growth {
         self.ranges.is_empty() || self.age == self.mature
     }
 
+    /// The age at which the plant grown from `seed` is the plant its parameters
+    /// describe: `mature`, a little earlier or later for each seed. The difference
+    /// grows in over the first `SPREAD_FADE` away from `mature`, so the slider runs
+    /// on without a step and the plant at `mature` is the one described.
+    pub fn mature_for(&self, seed: u32) -> f32 {
+        let away = ((self.age - self.mature).abs() / SPREAD_FADE).min(1.0);
+        let spread = crate::rng::Rng::new(u64::from(seed) ^ MATURITY_SEED).signed();
+        (self.mature + spread * MATURITY_SPREAD * away).clamp(0.05, 0.95)
+    }
+
     /// The value of a parameter whose own value (at `mature`) is `own`, at this age.
     pub fn value(&self, range: &AgeRange, own: f32) -> f32 {
+        self.value_for(range, own, self.mature)
+    }
+
+    /// [`Growth::value`] for a plant that is the one described at `mature`.
+    fn value_for(&self, range: &AgeRange, own: f32, mature: f32) -> f32 {
         let age = self.age.clamp(0.0, 1.0);
-        let mature = self.mature.clamp(0.01, 0.99);
+        let mature = mature.clamp(0.01, 0.99);
         if age <= mature {
             lerp(
                 range.sapling,
@@ -105,7 +147,16 @@ impl Growth {
                 (age / mature).powf(range.curve.max(0.1)),
             )
         } else {
-            lerp(own, range.old, (age - mature) / (1.0 - mature))
+            let t = ((age - mature) / (1.0 - mature)).clamp(0.0, 1.0);
+            let late = range.late.max(0.1);
+            let t = if late >= 1.0 {
+                t.powf(late)
+            } else {
+                // Slowing down: as fast as `1 / late` times the even pace at first,
+                // not at all at the end.
+                1.0 - (1.0 - t).powf(1.0 / late)
+            };
+            lerp(own, range.old, t)
         }
     }
 
@@ -126,15 +177,21 @@ impl Growth {
                     ));
                 }
             }
-            if !range.sapling.is_finite() || !range.old.is_finite() {
+            if !range.sapling.is_finite()
+                || !range.old.is_finite()
+                || !range.curve.is_finite()
+                || !range.late.is_finite()
+            {
                 return Err(format!("growth range '{name}' is not a finite number"));
             }
         }
         Ok(())
     }
 
-    /// Moves every number of `params` that has a range to its value at this age.
-    fn apply(&self, params: &mut Value) {
+    /// Moves every number of `params` that has a range to its value at this age, for
+    /// the plant grown from `seed`.
+    fn apply(&self, params: &mut Value, seed: u32) {
+        let mature = self.mature_for(seed);
         let mut levels = None;
         for range in &self.ranges {
             let Some(here) = path_mut(params, &range.path) else {
@@ -143,7 +200,7 @@ impl Growth {
             let Some(own) = here.as_f64() else {
                 continue;
             };
-            let value = self.value(range, own as f32);
+            let value = self.value_for(range, own as f32, mature);
             if range.path == "levels" && params.get("shoots").is_some() {
                 levels = Some(value);
                 continue;
@@ -158,9 +215,10 @@ impl Growth {
             };
         }
         // A tree between two orders of branches: the last order is there, its shoots
-        // still short.
+        // still short. An order comes out once its shoots are as long as the shortest
+        // the grower draws, not as a crowd of stubs the moment it begins.
         if let Some(levels) = levels {
-            let whole = levels.max(1.0).ceil();
+            let whole = (levels.max(1.0) - FIRST_SHOOT).ceil().max(1.0);
             let grown = (levels.max(1.0) - (whole - 1.0)).clamp(0.0, 1.0);
             params["levels"] = Value::from(whole as u64);
             let shoots = params["shoots"].as_f64().unwrap_or(1.0) as f32;
@@ -220,10 +278,10 @@ impl PlantParams {
         }
     }
 
-    /// The plant at the age its [`Growth`] gives, which is then the age its
-    /// parameters describe (so aging it again changes nothing). A plant at the age
-    /// its parameters describe is returned as it is.
-    pub fn aged(&self) -> std::borrow::Cow<'_, PlantParams> {
+    /// The plant grown from `seed` at the age its [`Growth`] gives, which is then the
+    /// age its parameters describe (so aging it again changes nothing). A plant at the
+    /// age its parameters describe is returned as it is.
+    pub fn aged(&self, seed: u32) -> std::borrow::Cow<'_, PlantParams> {
         let growth = match self.growth() {
             Some(growth) if !growth.is_as_described() => growth,
             _ => return std::borrow::Cow::Borrowed(self),
@@ -232,7 +290,7 @@ impl PlantParams {
         let Some(own) = file.as_object_mut().and_then(|o| o.values_mut().next()) else {
             return std::borrow::Cow::Borrowed(self);
         };
-        growth.apply(own);
+        growth.apply(own, seed);
         match serde_json::from_value(file) {
             Ok(aged) => std::borrow::Cow::Owned(aged),
             // A range that gives a value its field cannot hold (a negative count): the
@@ -280,6 +338,7 @@ fn range(path: &str, sapling: f32, old: f32) -> AgeRange {
         sapling,
         old,
         curve: 1.0,
+        late: 1.0,
     }
 }
 
@@ -289,6 +348,12 @@ fn curved(path: &str, sapling: f32, old: f32, curve: f32) -> AgeRange {
         curve,
         ..range(path, sapling, old)
     }
+}
+
+/// [`range`] that keeps near the plant's own value for longer (`late` above 1) or
+/// changes early and then little (below 1).
+fn late(range: AgeRange, late: f32) -> AgeRange {
+    AgeRange { late, ..range }
 }
 
 /// Puts `with` in place of the range of the same path, or adds it.
@@ -303,47 +368,73 @@ fn set(ranges: &mut Vec<AgeRange>, with: AgeRange) {
 /// leafy almost to the ground, with one order of short side shoots steeply up and a
 /// conical outline; it bears nothing. An old tree is taller and much thicker, has
 /// shed its lower limbs and lost some to storms, spreads wider and more crookedly,
-/// and is covered in thick bark.
+/// and is covered in thick bark. A very old one (age 1) has stopped growing taller
+/// but not thicker: its trunk and limbs are massive for their length, some limbs
+/// have died and stand grey and bare, and some leaves wither on the twig.
 fn tree(p: &WoodyParams, name: &str) -> Vec<AgeRange> {
     let h = p.height;
     let mut ranges = vec![
-        range("height", h * 0.12, h * 1.3),
+        // A tree never stops growing, but past maturity ever more slowly: it goes on
+        // at about the pace it grew up at, and adds little in its last years.
+        late(range("height", h * 0.12, h * 1.15), SLOWING),
         // Elastic similarity: a trunk's radius goes as its height to the power 3/2,
-        // which with height growing evenly with age is about a square.
-        curved("trunk_radius", h * 0.12 / 120.0, p.trunk_radius * 1.5, 2.0),
-        // An old tree has one more order of branches: its crown is many more twigs,
-        // not the same twigs with bigger leaves.
-        range("levels", 1.35, p.levels as f32 + 1.0),
-        range(
-            "branch_length",
-            p.branch_length * 0.9,
-            (p.branch_length * 1.15).min(0.9),
+        // which with height growing evenly with age is about a square. Past that it
+        // keeps thickening, a ring a year, long after it has stopped growing up.
+        curved("trunk_radius", h * 0.12 / 120.0, p.trunk_radius * 2.4, 2.0),
+        // An old tree has one more order of branches and more side branches on
+        // every limb: its crown is many more twigs, not the same twigs with bigger
+        // leaves. The limbs off the trunk stay where they are.
+        // The crown fills out as the height does: on at its pace, then slowly.
+        late(range("levels", 1.35, p.levels as f32 + 1.0), CROWN_SLOWING),
+        late(range("ramify", p.ramify, p.ramify * 1.35), CROWN_SLOWING),
+        late(
+            range(
+                "branch_length",
+                p.branch_length * 0.9,
+                (p.branch_length * 1.15).min(0.9),
+            ),
+            CROWN_SLOWING,
         ),
-        range(
-            "branch_start",
-            (p.branch_start * 0.3).max(0.05),
-            (p.branch_start + 0.12).min(0.7),
+        late(
+            range(
+                "branch_start",
+                (p.branch_start * 0.3).max(0.05),
+                (p.branch_start + 0.12).min(0.7),
+            ),
+            CROWN_SLOWING,
         ),
-        range(
-            "branch_angle",
-            p.branch_angle * 0.75,
-            (p.branch_angle * 1.12).min(85.0),
+        late(
+            range(
+                "branch_angle",
+                p.branch_angle * 0.75,
+                (p.branch_angle * 1.12).min(85.0),
+            ),
+            CROWN_SLOWING,
         ),
-        range("crown_taper", p.crown_taper.max(0.85), p.crown_taper * 0.5),
-        range(
-            "upward",
-            (p.upward + 0.25).min(1.0),
-            (p.upward - 0.15).max(-1.0),
+        late(
+            range("crown_taper", p.crown_taper.max(0.85), p.crown_taper * 0.5),
+            CROWN_SLOWING,
         ),
-        range("gnarl", p.gnarl * 0.4, (p.gnarl * 1.5).min(1.5)),
-        range("shed", p.shed * 0.5, (p.shed * 1.3).min(0.5)),
-        range("broken", 0.0, p.broken.max(0.08)),
+        late(
+            range(
+                "upward",
+                (p.upward + 0.25).min(1.0),
+                (p.upward - 0.15).max(-1.0),
+            ),
+            CROWN_SLOWING,
+        ),
+        range("gnarl", p.gnarl * 0.4, (p.gnarl * 1.8).min(1.5)),
+        range("shed", p.shed * 0.5, (p.shed * 1.6).min(0.5)),
+        late(range("broken", 0.0, p.broken.max(0.1)), 1.5),
+        // Death comes with great age: hardly any before it, and then fast.
+        late(range("dead", 0.0, p.dead.max(0.25)), 2.5),
+        late(range("withered", 0.0, p.withered.max(0.25)), 3.0),
         range("leaf_size", p.leaf_size * 0.3, p.leaf_size),
-        range("leaf_density", p.leaf_density * 0.8, p.leaf_density * 1.2),
+        range("leaf_density", p.leaf_density * 0.8, p.leaf_density * 1.1),
         range(
             "wood.bark_base",
             p.wood.bark_base * 0.12,
-            p.wood.bark_base * 1.6,
+            p.wood.bark_base * 2.2,
         ),
         range(
             "wood.flexibility",
@@ -364,7 +455,10 @@ fn tree(p: &WoodyParams, name: &str) -> Vec<AgeRange> {
     }
     match name {
         // Birch: a pioneer that grows fast and dies young; an old one is no giant.
-        "Birch" => set(&mut ranges, range("height", h * 0.15, h * 1.15)),
+        "Birch" => set(
+            &mut ranges,
+            late(range("height", h * 0.15, h * 1.1), SLOWING),
+        ),
         // Willows weep more as their limbs lengthen; a young one barely does.
         "Willow" | "Moon willow" => set(
             &mut ranges,
@@ -372,7 +466,10 @@ fn tree(p: &WoodyParams, name: &str) -> Vec<AgeRange> {
         ),
         // An old apple is low and broad, its limbs crooked and propped.
         "Apple tree" => {
-            set(&mut ranges, range("height", h * 0.15, h * 1.1));
+            set(
+                &mut ranges,
+                late(range("height", h * 0.15, h * 1.1), SLOWING),
+            );
             set(
                 &mut ranges,
                 range("branch_angle", p.branch_angle * 0.7, 75.0),
@@ -384,14 +481,16 @@ fn tree(p: &WoodyParams, name: &str) -> Vec<AgeRange> {
 }
 
 /// A bush. A young one is a few thin stems, close together; an old one has more of
-/// them, thicker and spread wider, and bears more.
+/// them, thicker and spread wider, and bears more. A very old one has dead stems
+/// among the live ones and withered leaves.
 fn bush(p: &WoodyParams, _name: &str) -> Vec<AgeRange> {
     let mut ranges = vec![
-        range("height", p.height * 0.25, p.height * 1.15),
+        late(range("height", p.height * 0.25, p.height * 1.15), SLOWING),
+        range("ramify", p.ramify, p.ramify * 1.25),
         curved(
             "trunk_radius",
             p.trunk_radius * 0.3,
-            p.trunk_radius * 1.25,
+            p.trunk_radius * 1.6,
             1.5,
         ),
         range(
@@ -403,6 +502,8 @@ fn bush(p: &WoodyParams, _name: &str) -> Vec<AgeRange> {
         range("levels", 1.35, p.levels as f32),
         range("gnarl", p.gnarl * 0.5, (p.gnarl * 1.3).min(1.5)),
         range("shed", p.shed * 0.5, (p.shed * 1.5).min(0.5)),
+        late(range("dead", 0.0, p.dead.max(0.25)), 2.0),
+        late(range("withered", 0.0, p.withered.max(0.2)), 2.5),
         range("leaf_size", p.leaf_size * 0.5, p.leaf_size),
         range(
             "wood.bark_base",
@@ -430,8 +531,8 @@ fn bush(p: &WoodyParams, _name: &str) -> Vec<AgeRange> {
 fn conifer(p: &ConiferParams, name: &str) -> Vec<AgeRange> {
     let h = p.height;
     let mut ranges = vec![
-        range("height", h * 0.1, h * 1.3),
-        curved("trunk_radius", h * 0.1 / 90.0, p.trunk_radius * 1.5, 2.0),
+        late(range("height", h * 0.1, h * 1.2), SLOWING),
+        curved("trunk_radius", h * 0.1 / 90.0, p.trunk_radius * 2.2, 2.0),
         range(
             "whorls",
             (p.whorls as f32 * 0.35).max(4.0),
@@ -445,12 +546,12 @@ fn conifer(p: &ConiferParams, name: &str) -> Vec<AgeRange> {
         ),
         range("droop", p.droop * 0.4, p.droop * 1.3),
         range("sprig_size", p.sprig_size * 0.35, p.sprig_size),
-        range("gaps", 0.0, (p.gaps + 0.2).min(0.8)),
-        range("stubs", 0.0, p.stubs as f32 + 4.0),
+        range("gaps", 0.0, (p.gaps + 0.3).min(0.8)),
+        range("stubs", 0.0, p.stubs as f32 + 7.0),
         range(
             "wood.bark_base",
             p.wood.bark_base * 0.12,
-            p.wood.bark_base * 1.6,
+            p.wood.bark_base * 2.2,
         ),
         range(
             "wood.flexibility",
@@ -511,7 +612,7 @@ mod tests {
         for kind in PlantKind::ALL {
             for i in 0..kind.presets().len() {
                 let params = kind.preset(i);
-                assert!(matches!(params.aged(), std::borrow::Cow::Borrowed(_)));
+                assert!(matches!(params.aged(1), std::borrow::Cow::Borrowed(_)));
                 params.check_growth().unwrap();
             }
         }
@@ -520,6 +621,7 @@ mod tests {
     #[test]
     fn values_run_from_sapling_through_the_plant_to_old() {
         let mut growth = Growth {
+            mature: 0.5,
             ranges: vec![range("height", 1.0, 30.0)],
             ..Growth::default()
         };
@@ -539,17 +641,65 @@ mod tests {
     #[test]
     fn aging_twice_is_aging_once() {
         let mut params = PlantKind::Tree.preset(0);
-        params.growth_mut().unwrap().age = 0.2;
-        let once = params.aged().into_owned();
-        let twice = once.aged().into_owned();
-        assert_eq!(once, twice);
-        let PlantParams::Tree(p) = &once else {
-            panic!()
+        params.growth_mut().unwrap().age = 0.36;
+        for seed in 1..20 {
+            let once = params.aged(seed).into_owned();
+            let twice = once.aged(seed).into_owned();
+            assert_eq!(once, twice);
+            let PlantParams::Tree(p) = &once else {
+                panic!()
+            };
+            // 1.35 + (3 - 1.35) * 0.36 / 0.74 = 2.15, or 2.25 for a tree mature at
+            // 0.66: the third order has only just come out.
+            assert_eq!(p.levels, 3);
+            assert!((0.1..0.3).contains(&p.shoots), "{}", p.shoots);
+            assert!(p.height < 4.2, "{}", p.height);
+        }
+    }
+
+    #[test]
+    fn height_grows_on_past_maturity_ever_more_slowly() {
+        let mut growth = PlantKind::Tree.preset(0).growth().unwrap().clone();
+        let r = growth
+            .ranges
+            .iter()
+            .find(|r| r.path == "height")
+            .unwrap()
+            .clone();
+        let mut at = |age: f32| {
+            growth.age = age;
+            growth.value(&r, 6.5)
         };
-        // 1.35 + (3 - 1.35) * 0.4 = 2.01: the third order has only just begun.
-        assert_eq!(p.levels, 3);
-        assert!(p.shoots < 0.05, "{}", p.shoots);
-        assert!(p.height < 3.5, "{}", p.height);
+        let before = (at(0.7) - at(0.6)) / 0.1;
+        let steps: Vec<f32> = [0.7, 0.75, 0.8, 0.85, 0.9, 0.95, 1.0]
+            .windows(2)
+            .map(|w| (at(w[1]) - at(w[0])) / 0.05)
+            .collect();
+        assert!(steps.iter().all(|&s| s > 0.0), "{steps:?}");
+        assert!(steps.windows(2).all(|w| w[1] < w[0]), "{steps:?}");
+        // On at about the pace it grew up at, and a fraction of it at the end.
+        assert!(
+            steps[0] < before * 1.2 && steps[0] > before * 0.6,
+            "{before} {steps:?}"
+        );
+        assert!(steps[5] < steps[0] * 0.25, "{steps:?}");
+    }
+
+    #[test]
+    fn seeds_mature_at_ages_of_their_own_but_not_at_the_preset() {
+        let mut growth = PlantKind::Tree.preset(0).growth().unwrap().clone();
+        assert_eq!(growth.age, MATURE);
+        let at = |growth: &Growth| (1..200).map(|s| growth.mature_for(s)).collect::<Vec<_>>();
+        assert!(at(&growth).iter().all(|&m| m == MATURE));
+        growth.age = 0.95;
+        let spread = at(&growth);
+        let (lo, hi) = spread
+            .iter()
+            .fold((1.0f32, 0.0f32), |(a, b), &m| (a.min(m), b.max(m)));
+        assert!(
+            lo < 0.67 && hi > 0.73 && lo >= 0.66 && hi <= 0.74,
+            "{lo} {hi}"
+        );
     }
 
     #[test]

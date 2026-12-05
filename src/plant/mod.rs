@@ -1104,6 +1104,9 @@ pub struct WoodyParams {
     pub levels: u32,
     /// Branches leaving the trunk; each further level has fewer.
     pub branches: u32,
+    /// How many side branches every limb carries, against the preset's: 1.5 is half as
+    /// many again. The limbs leaving the trunk keep their number and places.
+    pub ramify: f32,
     /// Fraction of the trunk that stays bare.
     pub branch_start: f32,
     /// Angle between a branch and its parent, degrees.
@@ -1128,6 +1131,13 @@ pub struct WoodyParams {
     /// Chance that a limb has broken off: a short stub is left, hanging a little,
     /// with nothing growing from it. Twigs and stems don't break. 0 breaks nothing.
     pub broken: f32,
+    /// Chance that a limb has died: it keeps its wood, weathered grey, and bears no
+    /// leaves, blossoms or fruits, nor does anything that grows from it. Twigs and
+    /// stems don't die. 0 kills nothing.
+    pub dead: f32,
+    /// Share of the leaves that have died on the twig, curled and brown. 0 keeps every
+    /// leaf green.
+    pub withered: f32,
     /// 0: a round crown; 1: a conical one, widest at the bottom.
     pub crown_taper: f32,
     pub bark: BarkStyle,
@@ -1180,7 +1190,7 @@ pub struct WoodyParams {
     /// How far the last order of branches has grown, 0 to 1: a young plant's newest
     /// shoots are still short. 1 (the default) grows them to full length.
     pub shoots: f32,
-    /// How the plant changes with age, from a sapling to an old plant.
+    /// How the plant changes with age, from a sapling to a very old plant.
     pub growth: Growth,
 }
 
@@ -1199,6 +1209,7 @@ impl Default for WoodyParams {
             stem_spread: 0.0,
             levels: 3,
             branches: 8,
+            ramify: 1.0,
             branch_start: 0.3,
             branch_angle: 52.0,
             arrangement: Phyllotaxis::Spiral,
@@ -1208,6 +1219,8 @@ impl Default for WoodyParams {
             light: 0.7,
             shed: 0.12,
             broken: 0.0,
+            dead: 0.0,
+            withered: 0.0,
             crown_taper: 0.15,
             bark: BarkStyle::Furrowed,
             bark_color: [0.36, 0.27, 0.2],
@@ -1858,7 +1871,7 @@ pub struct ConiferParams {
     /// Pines only: the full level of detail draws every needle of the shoots as a
     /// blade of its own, as virtual geometry would; the other levels keep the tufts.
     pub real_needles: bool,
-    /// How the plant changes with age, from a sapling to an old plant.
+    /// How the plant changes with age, from a sapling to a very old plant.
     pub growth: Growth,
 }
 
@@ -2086,7 +2099,7 @@ pub struct PalmParams {
     /// Colour gradients, iridescence, translucency and leaf shaping; plain unless set.
     #[serde(default)]
     pub look: PlantLook,
-    /// How the plant changes with age, from a sapling to an old plant.
+    /// How the plant changes with age, from a sapling to a very old plant.
     pub growth: Growth,
 }
 
@@ -2722,8 +2735,8 @@ impl GlowGroup {
     /// The group of the part called `name`.
     pub fn of(name: &str) -> Option<GlowGroup> {
         match name {
-            "bark" | "stems" | "thorns" | "beards" | "twigs" => Some(GlowGroup::Wood),
-            "leaves" | "blades" | "fronds" | "needles" | "hairs" | "moss" => {
+            "bark" | "dead wood" | "stems" | "thorns" | "beards" | "twigs" => Some(GlowGroup::Wood),
+            "leaves" | "dead leaves" | "blades" | "fronds" | "needles" | "hairs" | "moss" => {
                 Some(GlowGroup::Leaves)
             }
             "flowers" | "petals" | "centres" => Some(GlowGroup::Flowers),
@@ -3447,7 +3460,9 @@ impl Lod {
             self.keep
         };
         match name {
-            "leaves" | "needles" | "flowers" => Thinning::fewer(self.mesh, keep, self.keep, false),
+            "leaves" | "dead leaves" | "needles" | "flowers" => {
+                Thinning::fewer(self.mesh, keep, self.keep, false)
+            }
             // Bristles and moss are slivers like grass: fewer and wider.
             "blades" | "hairs" | "moss" => Thinning::fewer(self.mesh, keep, self.keep, true),
             // Petals, fronds and seed heads are few and each one shows: they only get
@@ -3461,7 +3476,7 @@ impl Lod {
 pub fn generate(spec: &PlantSpec) -> Plant {
     // The plant at its age; every level of detail is grown from this.
     let aged;
-    let spec = match spec.params.aged() {
+    let spec = match spec.params.aged(spec.seed) {
         std::borrow::Cow::Borrowed(_) => spec,
         std::borrow::Cow::Owned(params) => {
             aged = PlantSpec {

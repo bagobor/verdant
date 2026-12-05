@@ -3822,3 +3822,69 @@ fn bristles_hold_on_a_thick_trunk() {
     }
     assert!(failures.is_empty(), "{failures:#?}");
 }
+
+/// A very old tree has dead limbs and withered leaves, more of both towards the top of
+/// its crown, where its failing roots reach least; a mature one has neither.
+#[test]
+fn a_very_old_tree_dies_back_from_the_top() {
+    let has = |plant: &Plant, name: &str| plant.parts.iter().any(|p| p.name == name);
+    for seed in [1, 7, 23] {
+        let mature = generate(&aged(PlantKind::Tree, 0, seed, 0.7));
+        assert!(!has(&mature, "dead wood") && !has(&mature, "dead leaves"));
+        let old = generate(&aged(PlantKind::Tree, 0, seed, 1.0));
+        assert!(has(&old, "dead wood"), "seed {seed}: no dead limb");
+        let (green, brown) = (part(&old, "leaves"), part(&old, "dead leaves"));
+        let share = brown.area() / (brown.area() + green.area());
+        assert!(
+            (0.1..0.4).contains(&share),
+            "seed {seed}: {share:.2} withered"
+        );
+        assert!(
+            mean_height(brown) > mean_height(green),
+            "seed {seed}: withered leaves sit lower than green ones"
+        );
+        // What dies keeps its wood and loses everything green on it.
+        assert!(part(&old, "dead wood").volume > 0.0);
+    }
+    // Old files and the presets have neither.
+    for (kind, i) in [(PlantKind::Tree, 0), (PlantKind::Bush, 0)] {
+        let (PlantParams::Tree(p) | PlantParams::Bush(p)) = PlantSpec::preset(kind, i, 1).params
+        else {
+            panic!("woody")
+        };
+        assert_eq!((p.dead, p.withered), (0.0, 0.0));
+    }
+}
+
+/// A tree never stops growing: past maturity it is taller at every step, more
+/// branched, and thicker in the trunk.
+#[test]
+fn an_old_tree_grows_on() {
+    for seed in [1, 7, 23] {
+        let mut last: Option<(f32, usize, f32)> = None;
+        for age in [0.7, 0.8, 0.9, 1.0] {
+            let spec = aged(PlantKind::Tree, 0, seed, age);
+            let PlantParams::Tree(p) = spec.params.aged(seed).into_owned() else {
+                panic!("a tree")
+            };
+            let plant = generate(&spec);
+            let now = (plant.height, plant.triangle_count(), p.trunk_radius);
+            if let Some(before) = last {
+                assert!(
+                    now.0 > before.0 && now.2 > before.2,
+                    "seed {seed} at {age}: {now:?} after {before:?}"
+                );
+            }
+            last = Some(now);
+        }
+        let (young, old) = (
+            generate(&aged(PlantKind::Tree, 0, seed, 0.7)),
+            generate(&aged(PlantKind::Tree, 0, seed, 1.0)),
+        );
+        assert!(old.height > young.height * 1.25, "seed {seed}");
+        assert!(
+            old.triangle_count() > young.triangle_count() * 2,
+            "seed {seed}"
+        );
+    }
+}
