@@ -3603,3 +3603,29 @@ fn broken_limbs_are_stubs_that_stay_on_the_tree() {
         failures.join("\n")
     );
 }
+
+/// Bristles on a stout trunk lean down into its flared foot; one that ends inside the
+/// wood used to stick out of nothing.
+#[test]
+fn bristles_hold_on_a_thick_trunk() {
+    let mut failures = Vec::new();
+    for thicker in [1.8, 2.0] {
+        for seed in 1..=30 {
+            let mut spec = PlantSpec::preset(PlantKind::Tree, 9, seed);
+            let PlantParams::Tree(p) = &mut spec.params else {
+                panic!("preset 9 is a tree")
+            };
+            p.trunk_radius *= thicker;
+            let plant = generate(&spec);
+            for (strength, time) in [(0.0, 0.0), (2.5, 1.7)] {
+                let floating = floating_parts(&plant, strength, time);
+                if !floating.is_empty() {
+                    failures.push(format!(
+                        "trunk x{thicker}, seed {seed}, wind {strength}: {floating:?}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}

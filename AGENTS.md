@@ -671,6 +671,12 @@ and the two ways of drawing wood other than as one tube, flesh and strands.
   wind 2.5 at 1.7 s, found by the wide check and by none of seeds 1, 7 and 23.
   Bristles and thorns are skipped where they would come out lower than 0.4 of the
   drawn radius.
+- **Not ending inside thicker wood.** A bristle is as long as the drawn radius at its
+  socket plus its own length. On a stout trunk one leaning down into the flared foot
+  could end inside the wood there and stick out of nothing: Finger tree with its
+  trunk 1.8 times the preset's, seed 5, still air and wind
+  (`bristles_hold_on_a_thick_trunk`). `organs::fringe` skips a bristle whose tip is
+  not outside the drawn radius at the point on the branch level with it.
 - **Each organ returns what it adds** (`Carried`): mass, drag area and their moments,
   and for strings how far their ends swing. `Grower::carry` adds that to the weight and
   drag of the branch in the weights pass, so sag, taper and sway follow, and a string's
