@@ -3165,6 +3165,87 @@ fn glb_holds_the_voxels_of_the_last_level() {
     }
 }
 
+/// A conifer's flat branches seen from the side: the cards that lie in them are edge-on
+/// there and fade out, so each cluster needs upright cards too, or the far tree is a
+/// bare trunk. Two orders up a whole ring of branches is one cluster, with far fewer
+/// cards than its branches have between them.
+#[test]
+fn conifer_cards_show_from_the_side_and_rings_take_fewer() {
+    for i in 0..PlantKind::Conifer.presets().len().min(2) {
+        let name = PlantKind::Conifer.presets()[i];
+        let full = generate(&PlantSpec::preset(PlantKind::Conifer, i, 7));
+        let level = Lod::levels(4)[2];
+        let cards_of = |rings: bool| {
+            let plant = full.at_lod(&Lod {
+                cards: 1,
+                keep: 1.0,
+                rings,
+                ..level
+            });
+            let cards = plant
+                .parts
+                .iter()
+                .find(|p| p.name == "cards")
+                .unwrap_or_else(|| panic!("{name}: no cards (rings {rings})"));
+            // Five vertices a card, all with the card's normal.
+            let all = cards.mesh.normals.len() / 5;
+            let upright = cards
+                .mesh
+                .normals
+                .chunks(5)
+                .filter(|n| n[0][1].abs() < 0.5)
+                .count();
+            (all, upright, plant.triangle_count())
+        };
+        let (branch_cards, branch_upright, branch_triangles) = cards_of(false);
+        let (ring_cards, ring_upright, ring_triangles) = cards_of(true);
+        // The spruce's branches are the flat ones; a pine's rise, and its cards with them.
+        assert!(
+            i > 0 || (branch_upright * 5 > branch_cards && ring_upright * 3 > ring_cards),
+            "{name}: {branch_upright} of {branch_cards} branch cards and {ring_upright} of \
+             {ring_cards} ring cards stand upright"
+        );
+        assert!(
+            ring_cards * 3 < branch_cards && ring_triangles * 2 < branch_triangles,
+            "{name}: {ring_cards} ring cards ({ring_triangles} triangles), {branch_cards} \
+             branch cards ({branch_triangles})"
+        );
+    }
+}
+
+/// Rings are asked for: the levels `Lod::levels_for` makes draw a conifer's branches as
+/// cards whatever the depth, as they did before rings.
+#[test]
+fn default_card_levels_keep_a_conifers_branch_cards() {
+    let full = generate(&PlantSpec::preset(PlantKind::Conifer, 0, 7));
+    let levels = Lod::levels_for(4, true, false);
+    let last = levels.last().unwrap();
+    assert!(last.cards >= 2 && !last.rings);
+    let branch = full.at_lod(&Lod { cards: 1, ..*last });
+    assert_eq!(
+        full.at_lod(last).triangle_count(),
+        branch.triangle_count(),
+        "a conifer's cards at depth {} are not its branch cards",
+        last.cards
+    );
+}
+
+#[test]
+fn default_card_levels_of_trees_and_bushes_are_what_they_were() {
+    // Triangles at each default level before conifers had view and ring cards.
+    for (kind, was) in [
+        (PlantKind::Tree, [8257, 5767, 2702, 524]),
+        (PlantKind::Bush, [12630, 8098, 3463, 2368]),
+    ] {
+        let full = generate(&PlantSpec::preset(kind, 0, 1));
+        let now: Vec<usize> = Lod::levels_for(4, true, false)
+            .iter()
+            .map(|lod| full.at_lod(lod).triangle_count())
+            .collect();
+        assert_eq!(now, was, "{kind:?}");
+    }
+}
+
 #[test]
 fn glb_holds_the_cards_of_each_level() {
     let full = generate(&PlantSpec::preset(PlantKind::Tree, 0, 1));

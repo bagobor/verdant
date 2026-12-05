@@ -3324,6 +3324,11 @@ pub struct Lod {
     /// Draws what `cards` picks as solid voxels on a grid instead of cards.
     #[serde(default)]
     pub voxels: bool,
+    /// A conifer with cards draws each ring of branches as one cluster, its cards fixed
+    /// to the trunk, instead of each branch: a fifth of the triangles, for far away.
+    /// Voxels stay with the branches. Off in every level [`Lod::levels_for`] makes.
+    #[serde(default)]
+    pub rings: bool,
 }
 
 impl Default for Lod {
@@ -3344,6 +3349,7 @@ impl Lod {
         simplify: 0.0,
         cards: 0,
         voxels: false,
+        rings: false,
     };
 
     /// `count` levels (1 to 6) from the full plant down to one with about an eighth of
@@ -3374,6 +3380,7 @@ impl Lod {
                     },
                     cards: 0,
                     voxels: false,
+                    rings: false,
                 }
             })
             .collect()
@@ -3488,6 +3495,7 @@ fn grow(spec: &PlantSpec, lod: &Lod, full_height: Option<f32>) -> Plant {
         &Lod {
             cards: 0,
             voxels: false,
+            rings: false,
             ..*lod
         },
         full_height,
@@ -3532,7 +3540,7 @@ fn grow_with(
             _ => None,
         },
         cards: (spec.kind().has_cards() && lod.cards > 0 && !lod.voxels)
-            .then(|| cards::plan(spec, lod.cards))
+            .then(|| cards::plan(spec, lod.cards, lod.rings))
             .flatten(),
         voxels: voxels.is_some(),
         split: matches!(spec.params, PlantParams::Recipe(_)),

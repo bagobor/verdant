@@ -29,9 +29,13 @@ fn fragment(
     var pbr_input = pbr_input_from_standard_material(in, is_front);
     // Light from the sky reaches the inside of a crown only through its gaps.
     pbr_input.diffuse_occlusion = pbr_input.diffuse_occlusion * shade;
+// Only the shader of branch cards has the test (`WindExtension::specialize`): a shader
+// that may drop a pixel is drawn more slowly, whether it drops one or not.
+@if(PLANT_CARDS) {
     if !card_kept(abs(dot(normalize(in.world_normal), pbr_input.V)), in.position.xy) {
         discard;
     }
+}
     pbr_input.material.base_color = alpha_discard(
         pbr_input.material.flags,
         pbr_input.material.alpha_cutoff,

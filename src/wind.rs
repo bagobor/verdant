@@ -46,9 +46,26 @@ pub struct WindUniform {
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
+#[bind_group_data(WindKey)]
 pub struct WindExtension {
     #[uniform(100)]
     pub wind: WindUniform,
+}
+
+/// What of a [`WindExtension`] its pipelines are built for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct WindKey {
+    /// Branch cards, which fade out edge-on: only their fragment shader has that test.
+    /// A shader that may drop a pixel is drawn more slowly, whether it drops one or not.
+    pub cards: bool,
+}
+
+impl From<&WindExtension> for WindKey {
+    fn from(extension: &WindExtension) -> Self {
+        Self {
+            cards: extension.wind.shape.y > 0.0,
+        }
+    }
 }
 
 impl WindExtension {
@@ -117,13 +134,19 @@ impl MaterialExtension for WindExtension {
     }
 
     /// Both vertex shaders read the limb matrix at locations 10 and 11, after
-    /// everything Bevy's own mesh and prepass pipelines use.
+    /// everything Bevy's own mesh and prepass pipelines use. The fragment shader of
+    /// branch cards is told so (`PLANT_CARDS`).
     fn specialize(
         _pipeline: &MaterialExtensionPipeline,
         descriptor: &mut RenderPipelineDescriptor,
         layout: &MeshVertexBufferLayoutRef,
-        _key: MaterialExtensionKey<Self>,
+        key: MaterialExtensionKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
+        if key.bind_group_data.cards
+            && let Some(fragment) = &mut descriptor.fragment
+        {
+            fragment.shader_defs.push("PLANT_CARDS".into());
+        }
         let limb = layout.0.get_layout(&[
             ATTRIBUTE_LIMB_DIAGONAL.at_shader_location(10),
             ATTRIBUTE_LIMB_ACROSS.at_shader_location(11),

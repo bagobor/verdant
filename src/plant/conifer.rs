@@ -109,6 +109,18 @@ pub(crate) fn build(
             trunk[i].radius + (trunk[i + 1].radius - trunk[i].radius) * k,
         )
     };
+    // The trunk where a ring leaves it: what the ring's cards are fixed to.
+    let ring_joint = |t: f32| -> TubePoint {
+        let f = t.clamp(0.0, 1.0) * segments as f32;
+        let i = (f as usize).min(segments as usize - 1);
+        let k = f - i as f32;
+        TubePoint {
+            pos: trunk[i].pos.lerp(trunk[i + 1].pos, k),
+            radius: trunk[i].radius + (trunk[i + 1].radius - trunk[i].radius) * k,
+            sway: trunk[i].sway + (trunk[i + 1].sway - trunk[i].sway) * k,
+            limb: trunk[i].limb,
+        }
+    };
 
     let droop = p.droop.to_radians();
     let crown = crown_centre(p);
@@ -120,11 +132,16 @@ pub(crate) fn build(
         // Leonardo's rule: the branches of the ring share what the trunk loses here.
         let pipe = p.trunk_radius * taper.child(w as usize) / (per_whorl as f32).sqrt();
         spin += 0.7 + rng.f32();
+        // Further away the whole ring is one cluster, its cards fixed to the trunk.
+        let ring = ringed(out);
+        out.mute(false);
+        let ring_carded = ring && out.begin_cluster(&[ring_joint(t)], ring_phase(w), crown);
         for b in 0..per_whorl {
             let mut r = rng.fork();
             // A lower level of detail leaves out some branches with all they carry,
             // unless voxels draw them.
-            let muted = !out.keeps_twig(false) && !voxelled(out);
+            let kept = out.keeps_twig(false);
+            let muted = ring_carded || (!kept && !voxelled(out));
             out.mute(muted);
             let a = spin + (b as f32 + r.signed() * 0.25) / per_whorl as f32 * TAU;
             let outward = Vec3::new(a.cos(), 0.0, a.sin());
@@ -220,7 +237,7 @@ pub(crate) fn build(
             // draws it as voxels, or as cards on a stick of its wood that holds them
             // to the trunk. What they stand for is grown muted, so that the rest stays
             // as it was.
-            let cluster = clustered(out);
+            let cluster = clustered(out) && !ring;
             let carded = cluster && out.begin_cluster(&path, phase, crown);
             let (wood, sides) = if carded {
                 (coarse(&path, &out.cluster_anchors()), 3)
@@ -311,6 +328,9 @@ pub(crate) fn build(
                 out.end_cluster();
             }
         }
+        if ring {
+            out.end_cluster();
+        }
     }
 
     out.mute(false);
@@ -387,6 +407,18 @@ fn strong(
 /// noted for them): a conifer's only order of branches is its cluster.
 fn clustered(out: &Builder) -> bool {
     out.cluster_level(2) == Some(1)
+}
+
+/// Whether each ring of branches is one cluster at this level (or noted as one): two
+/// orders of cards, as a tree draws bigger branches as cards further away. Its cards
+/// are fixed to the trunk, so nothing of its branches is drawn.
+fn ringed(out: &Builder) -> bool {
+    clustered(out) && out.ring_level()
+}
+
+/// The wind phase of a ring's cards: the rings sway out of step.
+fn ring_phase(ring: u32) -> f32 {
+    (ring as f32 * 0.618_034).fract()
 }
 
 /// What a far level keeps of a branch's wood under its cards: a stick from its foot
@@ -595,6 +627,18 @@ fn pine(
             trunk[i].radius + (trunk[i + 1].radius - trunk[i].radius) * k,
         )
     };
+    // The trunk where a ring leaves it: what the ring's cards are fixed to.
+    let ring_joint = |t: f32| -> TubePoint {
+        let f = t.clamp(0.0, 1.0) * segments as f32;
+        let i = (f as usize).min(segments as usize - 1);
+        let k = f - i as f32;
+        TubePoint {
+            pos: trunk[i].pos.lerp(trunk[i + 1].pos, k),
+            radius: trunk[i].radius + (trunk[i + 1].radius - trunk[i].radius) * k,
+            sway: trunk[i].sway + (trunk[i + 1].sway - trunk[i].sway) * k,
+            limb: trunk[i].limb,
+        }
+    };
 
     let rise = (-p.droop).to_radians();
     let tufts = detailed(6.0, detail, 3);
@@ -606,10 +650,15 @@ fn pine(
         let (origin, trunk_r) = trunk_at(t);
         let pipe = p.trunk_radius * taper.child(w as usize) / (per_whorl as f32).sqrt();
         spin += 2.4 + rng.signed() * 0.5;
+        // Further away the whole ring is one cluster, as a spruce's is.
+        let ring = ringed(out);
+        out.mute(false);
+        let ring_carded = ring && out.begin_cluster(&[ring_joint(t)], ring_phase(w), crown);
         for b in 0..per_whorl {
             let mut r = rng.fork();
             // Thinned out at a lower level of detail, unless voxels draw it.
-            let muted = !out.keeps_twig(false) && !voxelled(out);
+            let kept = out.keeps_twig(false);
+            let muted = ring_carded || (!kept && !voxelled(out));
             // Lost limbs, most of them low down: grown unseen to keep the numbers.
             let lost = r.chance(p.gaps * (0.4 + 0.6 * (1.0 - tn)));
             out.mute(muted || lost);
@@ -672,7 +721,7 @@ fn pine(
                 pos += dir * step;
             }
             // Each limb is a cluster, as a spruce's branch is.
-            let cluster = clustered(out);
+            let cluster = clustered(out) && !ring;
             let carded = cluster && out.begin_cluster(&path, phase, crown);
             let (wood, sides) = if carded {
                 (coarse(&path, &out.cluster_anchors()), 3)
@@ -869,6 +918,9 @@ fn pine(
             if cluster {
                 out.end_cluster();
             }
+        }
+        if ring {
+            out.end_cluster();
         }
     }
     out.mute(false);
