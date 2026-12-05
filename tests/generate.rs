@@ -3568,12 +3568,29 @@ fn broken_limbs_are_stubs_that_stay_on_the_tree() {
             if !counts.windows(2).all(|w| w[1] <= w[0]) {
                 failures.push(format!("{name}: a level is heavier: {counts:?}"));
             }
-            for (index, (_, plant)) in lods.iter().enumerate() {
+            // Plain levels, and the levels drawn with cards and with voxels: a stub of
+            // the order drawn as cards opens a cluster that holds only its own bark.
+            let count = lod_count().clamp(2, 6);
+            let drawn = lods
+                .iter()
+                .map(|(_, plant)| ("plain", plant.clone()))
+                .chain(
+                    Lod::levels_with(count, true)
+                        .into_iter()
+                        .map(|lod| ("cards", full.at_lod(&lod))),
+                )
+                .chain(
+                    Lod::levels_for(count, false, true)
+                        .into_iter()
+                        .map(|lod| ("voxels", full.at_lod(&lod))),
+                );
+            for (index, (how, plant)) in drawn.enumerate() {
                 for (strength, time) in [(0.0, 0.0), (2.5, 1.7)] {
-                    let floating = floating_parts(plant, strength, time);
+                    let floating = floating_parts(&plant, strength, time);
                     if !floating.is_empty() {
                         failures.push(format!(
-                            "{name}, level {index}, wind {strength} at {time} s: {floating:?}"
+                            "{name}, {how} level {index}, wind {strength} at {time} s: \
+                             {floating:?}"
                         ));
                     }
                 }

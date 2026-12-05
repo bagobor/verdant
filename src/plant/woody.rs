@@ -517,7 +517,10 @@ impl Grower<'_> {
             }
         }
         for (point, metres) in path.iter_mut().zip(&mut swing) {
-            self.swing = self.swing.max(*metres);
+            // What hangs from a broken branch is gone and sets no scale.
+            if self.broken == 0 {
+                self.swing = self.swing.max(*metres);
+            }
             // Nothing swings further than the scale of the sway weights reaches. Cut
             // off here, at the joints, so that whatever grows between two joints gets
             // the same share as the wood it sits on.
@@ -805,9 +808,9 @@ impl Grower<'_> {
             let shed = fate.is_some_and(|fate| fate.shed) || b.broken;
             // A branch in good light grows longer than its siblings in the shade.
             let length = length * fate.map_or(1.0, |fate| fate.vigour);
-            // Limbs, not twigs, break; by the branch's number, so every pass and level
-            // of detail breaks the same ones.
-            let broken = (p.broken > 0.0 && !shed && b.level + 1 < p.levels).then(|| {
+            // Limbs, not twigs, break; by the branch's number alone, so every pass and
+            // level of detail breaks the same ones. Shedding still wins over it.
+            let broken = (p.broken > 0.0 && b.level + 1 < p.levels).then(|| {
                 let mut dice = Rng::new(
                     (u64::from(self.seed) << 32)
                         ^ (child_index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
@@ -824,7 +827,9 @@ impl Grower<'_> {
                     // It hangs a little lower than it grew, about where it leaves.
                     let level = Vec3::new(dir.x, 0.0, dir.z).normalize_or(Vec3::X);
                     let axis = Vec3::Y.cross(level).normalize_or(Vec3::Z);
-                    (length * left, Quat::from_axis_angle(axis, droop) * dir)
+                    // Long enough to come out of the wood it leaves.
+                    let left = (length * left).max(collar * 3.0).min(length);
+                    (left, Quat::from_axis_angle(axis, droop) * dir)
                 }
                 None => (length, dir),
             };
@@ -913,7 +918,9 @@ impl Grower<'_> {
         weight.1 += carried.moment;
         drag.0 += carried.drag;
         drag.1 += carried.drag_moment;
-        self.swing = self.swing.max(carried.swing);
+        if self.broken == 0 {
+            self.swing = self.swing.max(carried.swing);
+        }
     }
 
     /// How many places along a twig carry leaves, blossoms and fruits.
@@ -974,7 +981,9 @@ impl Grower<'_> {
                     length * length * leaf_aspect * LEAF_COVER * LEAF_DRAG,
                     pos + dir * length * 0.5,
                 );
-                self.swing = self.swing.max(swing + LEAF_SWING * length);
+                if self.broken == 0 {
+                    self.swing = self.swing.max(swing + LEAF_SWING * length);
+                }
                 let tip = self.sway(swing + LEAF_SWING * length);
                 let facing = (Vec3::Y * 0.8 + outward * 0.6 + r.unit_vec3() * 0.35).normalize();
                 self.out

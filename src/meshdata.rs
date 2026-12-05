@@ -690,6 +690,11 @@ impl MeshData {
             v_start - sink * uv_repeat.y,
         );
         self.volume -= std::f32::consts::PI * foot.radius * foot.radius * sink;
+        // Levels of detail keep the ring at the ground, as they keep a tube's first.
+        self.anchors.push(Anchor {
+            pos: foot.pos,
+            thick: true,
+        });
     }
 
     /// A tube with an uneven surface: `rough[i]` is how far, in metres, the ridges and

@@ -753,16 +753,21 @@ Both are off by default and change no old plant (the stored hashes pass untouche
 - **Broken limbs** (`WoodyParams::broken`, `woody.rs`). Whether a limb breaks, how
   much of it is left and how far it droops come from a generator of its own,
   seeded by the seed, the branch's number and `BROKEN_SEED`, so every pass and level
-  breaks the same limbs and a plant with `broken` 0 draws what it did. Only children
-  below the last level break (`b.level + 1 < p.levels`), never stems or twigs. A stub
+  breaks the same limbs and a plant with `broken` 0 draws what it did. The decision
+  does not look at shedding, which differs between passes; a shed limb stays shed.
+  Only children below the last level break (`b.level + 1 < p.levels`), never stems or
+  twigs. A stub is at least three times as long as its collar is thick, so it comes
+  out of the wood it leaves. A stub
   (`Branch.broken`) grows its children as if shed: muted, weightless, and left out
   of its forks. `Grower.broken` counts how deep inside a stub the grower is; twigs in
-  there push no foliage, so the light passes see the gap. A stub keeps its weight but
+  there push no foliage, so the light passes see the gap, and nothing in there
+  raises the widest swing that the sway weights are scaled by. A stub keeps its weight but
   is not in its parent's forks, so it takes no share of the pipe model and is drawn
   at `(radius * 0.62).min(foot * 0.55)`, the forks pass's thickness.
 - **Sunk trunks** (`Wood::sink`). `MeshData::tube_sunk` puts one ring `sink` metres
   straight below the first, starts the texture lower by as much, so the bark above
-  the ground does not move, and takes the sunk cylinder off the volume. Callers sink
+  the ground does not move, and takes the sunk cylinder off the volume. It anchors
+  the ring at the ground, so lower levels keep it as they keep a tube's first ring. Callers sink
   only stems: woody `level == 0`, recipe `depth == 0`, the conifer and palm trunks.
   The ring lands in `Plant.wood` too, so the collision capsules follow it down.
 
