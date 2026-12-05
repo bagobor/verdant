@@ -61,6 +61,9 @@ const BROKEN_SEED: u64 = 0x4252_4f4b_454e;
 const BROKEN_LEFT: (f32, f32) = (0.15, 0.45);
 /// How far a broken branch hangs down, radians, at most.
 const BROKEN_DROOP: f32 = 0.5;
+/// The shortest a young shoot is drawn, as a share of its full length: shorter ones
+/// would be leaves on a point.
+const SHORTEST_SHOOT: f32 = 0.1;
 
 /// The push of a fresh breeze (wind of strength 1, about 10 m/s) on what stands square
 /// to it: ½ ρ v² with air at 1.2 kg/m³, N/m².
@@ -189,6 +192,8 @@ struct Branch {
     nominal: f32,
     /// Broken off: a stub with nothing growing from it.
     broken: bool,
+    /// How far a young twig has grown, 0 to 1 (see `WoodyParams::shoots`).
+    shoot: f32,
 }
 
 pub(crate) fn build(
@@ -336,6 +341,7 @@ fn pass(
             collar: f32::INFINITY,
             nominal: length,
             broken: false,
+            shoot: 1.0,
         };
         grower.grow(&branch, &mut r);
     }
@@ -787,7 +793,14 @@ impl Grower<'_> {
             if nominal < 0.02 {
                 continue;
             }
-            let length = b.length * grown;
+            // A young plant's newest shoots are still short. Which twigs there are is
+            // still decided on their full length, so they lengthen as the plant ages.
+            let shoot = if b.level + 1 >= p.levels && p.shoots < 1.0 {
+                p.shoots.max(SHORTEST_SHOOT)
+            } else {
+                1.0
+            };
+            let length = b.length * grown * shoot;
             let child_index = self.loads.len();
             // How thick this branch is where the child leaves it, bark included.
             let collar = {
@@ -861,6 +874,7 @@ impl Grower<'_> {
                 collar,
                 nominal,
                 broken: broken.is_some(),
+                shoot,
             };
             // A lower level of detail leaves out some twigs with all they carry.
             let bare = !p.leaves && !p.flowers && !p.organs.dress_twigs();
@@ -925,7 +939,14 @@ impl Grower<'_> {
 
     /// How many places along a twig carry leaves, blossoms and fruits.
     fn leaf_nodes(&self, b: &Branch) -> u32 {
-        ((self.p.leaf_density * b.length * self.detail.clamp(0.5, 1.5)).round() as u32).max(2)
+        // A young shoot has most of its leaves already, crowded on it before it
+        // lengthens.
+        let length = if b.shoot < 1.0 {
+            b.length / b.shoot * b.shoot.sqrt()
+        } else {
+            b.length
+        };
+        ((self.p.leaf_density * length * self.detail.clamp(0.5, 1.5)).round() as u32).max(2)
     }
 
     /// Leaves, blossoms and fruits along one twig.

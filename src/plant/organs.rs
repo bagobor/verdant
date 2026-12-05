@@ -922,6 +922,15 @@ pub(crate) fn fringe(
         if !s.clears_ground(dir) {
             continue;
         }
+        // A bristle that leans towards thicker wood, such as down into the flared foot
+        // of a stout trunk, can end inside it and stick out of nothing.
+        let reach = s.radius * 1.03 + long;
+        let tip = s.pos + dir * reach;
+        let end = at(t + dir.dot(s.dir) * reach / length.max(1e-6));
+        let off = tip - end.pos;
+        if (off - end.dir * off.dot(end.dir)).length() <= end.radius {
+            continue;
+        }
         let normal = Quat::from_axis_angle(dir, roll) * perpendicular(dir);
         carried.add(
             long * o.width * 0.5 * LEAF_KG_PER_M2,
@@ -936,7 +945,7 @@ pub(crate) fn fringe(
             base: s.pos,
             dir,
             normal,
-            length: s.radius * 1.03 + long,
+            length: reach,
             width: o.width,
             bend: 0.0,
             fold: 0.0,

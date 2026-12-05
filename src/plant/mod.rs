@@ -12,6 +12,7 @@ use crate::{
     texture::{BarkStyle, GlowPattern, LeafShape, Paint, Rgb, TextureSpec},
 };
 
+pub mod age;
 pub(crate) mod cards;
 pub mod collision;
 mod conifer;
@@ -24,6 +25,7 @@ pub mod recipe;
 pub(crate) mod voxels;
 mod woody;
 
+pub use age::{AgeRange, Growth};
 pub use cards::CardAtlas;
 pub use collision::{Capsule, Collision, CollisionOptions, Sphere};
 pub use organs::{Beard, Flesh, Fringe, OrganKind, Organs, Strands, Thorns, TipOrgan};
@@ -167,7 +169,7 @@ impl PlantKind {
     /// The parameters of preset `index` (wraps around).
     pub fn preset(self, index: usize) -> PlantParams {
         let i = index % self.presets().len();
-        match self {
+        let mut params = match self {
             PlantKind::Grass => PlantParams::Grass(GrassParams::preset(i)),
             PlantKind::Flower => PlantParams::Flower(FlowerParams::preset(i)),
             PlantKind::Bush => PlantParams::Bush(WoodyParams::bush_preset(i)),
@@ -176,7 +178,9 @@ impl PlantKind {
             PlantKind::Palm => PlantParams::Palm(PalmParams::preset(i)),
             PlantKind::Fern => PlantParams::Fern(FernParams::preset(i)),
             PlantKind::Recipe => PlantParams::Recipe(RecipeParams::preset(i)),
-        }
+        };
+        age::give_presets_growth(self, i, &mut params);
+        params
     }
 }
 
@@ -290,6 +294,9 @@ impl PlantSpec {
         let mut unknown = Vec::new();
         unknown_keys(&given, &known, "", &mut unknown);
         if unknown.is_empty() {
+            spec.params
+                .check_growth()
+                .map_err(serde::de::Error::custom)?;
             Ok(spec)
         } else {
             Err(serde::de::Error::custom(format!(
@@ -1170,6 +1177,11 @@ pub struct WoodyParams {
     /// none unless set.
     #[serde(default)]
     pub organs: Organs,
+    /// How far the last order of branches has grown, 0 to 1: a young plant's newest
+    /// shoots are still short. 1 (the default) grows them to full length.
+    pub shoots: f32,
+    /// How the plant changes with age, from a sapling to an old plant.
+    pub growth: Growth,
 }
 
 impl Default for WoodyParams {
@@ -1178,6 +1190,8 @@ impl Default for WoodyParams {
             glow: PlantGlow::default(),
             look: PlantLook::default(),
             organs: Organs::default(),
+            shoots: 1.0,
+            growth: Growth::default(),
             wood: Wood::default(),
             height: 6.5,
             trunk_radius: 0.24,
@@ -1844,6 +1858,8 @@ pub struct ConiferParams {
     /// Pines only: the full level of detail draws every needle of the shoots as a
     /// blade of its own, as virtual geometry would; the other levels keep the tufts.
     pub real_needles: bool,
+    /// How the plant changes with age, from a sapling to an old plant.
+    pub growth: Growth,
 }
 
 /// How a conifer's crown is built.
@@ -1908,6 +1924,7 @@ impl Default for ConiferParams {
             stubs: 0,
             needle_shape: LeafShape::Needles,
             real_needles: false,
+            growth: Growth::default(),
         }
     }
 }
@@ -2069,6 +2086,8 @@ pub struct PalmParams {
     /// Colour gradients, iridescence, translucency and leaf shaping; plain unless set.
     #[serde(default)]
     pub look: PlantLook,
+    /// How the plant changes with age, from a sapling to an old plant.
+    pub growth: Growth,
 }
 
 impl Default for PalmParams {
@@ -2101,6 +2120,7 @@ impl Default for PalmParams {
             coconut_size: 0.13,
             coconut_color: [0.36, 0.25, 0.12],
             dead_fronds: 0,
+            growth: Growth::default(),
         }
     }
 }
@@ -3446,6 +3466,18 @@ impl Lod {
 
 /// Builds the plant described by `spec`.
 pub fn generate(spec: &PlantSpec) -> Plant {
+    // The plant at its age; every level of detail is grown from this.
+    let aged;
+    let spec = match spec.params.aged() {
+        std::borrow::Cow::Borrowed(_) => spec,
+        std::borrow::Cow::Owned(params) => {
+            aged = PlantSpec {
+                params,
+                ..spec.clone()
+            };
+            &aged
+        }
+    };
     let mut plant = grow(spec, &Lod::FULL, None);
     if let Some(canopy) = plant.crown() {
         plant.shade_crown(&canopy);

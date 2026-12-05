@@ -641,6 +641,10 @@ fn probe() {
         PlantSpec::preset(kind, f[1].parse().unwrap(), f[2].parse().unwrap())
     };
     spec.detail = f[3].parse().unwrap();
+    // `AGE=0.2` grows it at that age.
+    if let Ok(age) = std::env::var("AGE") {
+        spec.params.growth_mut().expect("this kind ages").age = age.parse().unwrap();
+    }
     let level: usize = f[4].parse().unwrap();
     let plant = generate_lods(&spec, lod_count()).swap_remove(level).1;
     let (strength, time): (f32, f32) = (f[5].parse().unwrap(), f[6].parse().unwrap());
@@ -3683,4 +3687,219 @@ fn broken_limbs_are_stubs_that_stay_on_the_tree() {
         "broken limbs:\n{}",
         failures.join("\n")
     );
+}
+
+/// The ages the age tests grow every preset that ages at: `VERDANT_AGES=0,0.1,0.6`
+/// widens them.
+fn ages() -> Vec<f32> {
+    match std::env::var("VERDANT_AGES") {
+        Ok(list) => list
+            .split(',')
+            .map(|a| {
+                a.trim()
+                    .parse()
+                    .unwrap_or_else(|_| panic!("VERDANT_AGES: '{a}' is not a number"))
+            })
+            .collect(),
+        Err(_) => vec![0.0, 0.2, 1.0],
+    }
+}
+
+fn aged(kind: PlantKind, preset: usize, seed: u32, age: f32) -> PlantSpec {
+    let mut spec = PlantSpec::preset(kind, preset, seed);
+    spec.params.growth_mut().expect("this kind ages").age = age;
+    spec
+}
+
+/// Every preset that changes with age, at the ages of [`ages`] and seed 1.
+fn aged_plants() -> Vec<(String, Plant)> {
+    let mut out = Vec::new();
+    for kind in PlantKind::ALL {
+        for (i, name) in kind.presets().iter().enumerate() {
+            if PlantSpec::preset(kind, i, 1)
+                .params
+                .growth()
+                .is_none_or(|g| g.ranges.is_empty())
+            {
+                continue;
+            }
+            for age in ages() {
+                out.push((
+                    format!("{} / {name} / age {age}", kind.label()),
+                    generate(&aged(kind, i, 1, age)),
+                ));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn every_age_holds_together() {
+    let mut failures = Vec::new();
+    let mut aging = 0;
+    for (name, plant) in aged_plants() {
+        aging += 1;
+        assert!(
+            plant
+                .parts
+                .iter()
+                .all(|p| p.mesh.positions.iter().flatten().all(|v| v.is_finite())),
+            "{name}"
+        );
+        assert!(plant.triangle_count() > 0, "{name}");
+        for (strength, time) in [(0.0, 0.0), (2.5, 1.7)] {
+            let floating = floating_parts(&plant, strength, time);
+            if !floating.is_empty() {
+                failures.push(format!("{name}, wind {strength}: {floating:?}"));
+            }
+        }
+        // A level of detail of an aged plant is the same aged plant with less.
+        let low = plant.at_lod(&Lod::levels(3)[2]);
+        if low.triangle_count() > plant.triangle_count() {
+            failures.push(format!("{name}: its last level is heavier"));
+        }
+    }
+    // Trees, bushes, conifers and palms.
+    assert!(aging >= 28 * ages().len(), "{aging}");
+    assert!(failures.is_empty(), "aged plants:\n{}", failures.join("\n"));
+}
+
+/// The middle height of the leaves, needles or fronds, as a share of the plant's height.
+fn foliage_middle(plant: &Plant) -> f32 {
+    let mut heights: Vec<f32> = plant
+        .parts
+        .iter()
+        .filter(|p| p.material.thin)
+        .flat_map(|p| p.mesh.positions.iter().map(|v| v[1] / plant.height))
+        .collect();
+    heights.sort_by(f32::total_cmp);
+    heights[heights.len() / 2]
+}
+
+#[test]
+fn a_sapling_is_not_a_small_old_tree() {
+    // Broad-leaved trees spread with age; conifers and palms grow up out of a wide
+    // young form, and a conifer's crown climbs its trunk.
+    for (kind, preset, spreads) in [
+        (PlantKind::Tree, 0, true),
+        (PlantKind::Tree, 1, true),
+        (PlantKind::Tree, 2, true),
+        (PlantKind::Conifer, 0, false),
+        (PlantKind::Conifer, 4, false),
+        (PlantKind::Palm, 0, false),
+    ] {
+        let plants: Vec<Plant> = [0.0, 0.25, 0.5, 0.75, 1.0]
+            .into_iter()
+            .map(|age| generate(&aged(kind, preset, 7, age)))
+            .collect();
+        let name = kind.presets()[preset];
+        // It grows: taller and heavier every step.
+        for w in plants.windows(2) {
+            assert!(w[1].height > w[0].height, "{name} grows taller");
+            let mass = |p: &Plant| p.mass.wood + p.mass.leaves;
+            assert!(mass(&w[1]) > mass(&w[0]), "{name} grows heavier");
+        }
+        let (sapling, old) = (&plants[0], &plants[4]);
+        // Not the same shape at another scale.
+        let wide = |plant: &Plant| plant.radius / plant.height;
+        let (young, aged) = if spreads {
+            (wide(old), wide(sapling))
+        } else {
+            (wide(sapling), wide(old))
+        };
+        assert!(
+            young > 1.4 * aged,
+            "{name}: {} against {}",
+            wide(sapling),
+            wide(old)
+        );
+        if kind == PlantKind::Conifer {
+            assert!(
+                foliage_middle(old) > foliage_middle(sapling) + 0.1,
+                "{name}: needles around {} against {}",
+                foliage_middle(sapling),
+                foliage_middle(old)
+            );
+        }
+        // A sapling is a whip, an old tree stout: the trunk thickens far more than the
+        // tree grows taller. A pine stays the most slender, at about 1.7.
+        let trunk = |plant: &Plant| match &plant.spec.params {
+            PlantParams::Tree(p) | PlantParams::Bush(p) => p.trunk_radius,
+            PlantParams::Conifer(p) => p.trunk_radius,
+            PlantParams::Palm(p) => p.trunk_radius,
+            _ => unreachable!(),
+        };
+        let slender = |plant: &Plant| plant.height / trunk(plant);
+        if kind != PlantKind::Palm {
+            assert!(
+                slender(sapling) > 1.5 * slender(old),
+                "{name}: {} against {}",
+                slender(sapling),
+                slender(old)
+            );
+        }
+        // A young plant bears nothing.
+        assert_eq!(sapling.mass.fruits, 0.0, "{name}");
+        assert_eq!(sapling.mass.flowers, 0.0, "{name}");
+    }
+    // The apple bears once it is grown.
+    assert!(generate(&aged(PlantKind::Tree, 2, 7, 0.75)).mass.fruits > 0.0);
+}
+
+#[test]
+fn a_file_from_before_ages_loads_and_grows_as_it_did() {
+    for kind in [PlantKind::Tree, PlantKind::Conifer, PlantKind::Palm] {
+        let spec = PlantSpec::preset(kind, 0, 7);
+        let mut file: serde_json::Value = serde_json::from_str(&spec.to_json()).unwrap();
+        let own = file["params"]
+            .as_object_mut()
+            .unwrap()
+            .values_mut()
+            .next()
+            .unwrap();
+        own.as_object_mut().unwrap().remove("growth");
+        own.as_object_mut().unwrap().remove("shoots");
+        let old = PlantSpec::from_json(&file.to_string()).unwrap();
+        assert!(old.params.growth().unwrap().ranges.is_empty());
+        assert_eq!(
+            generate(&old).parts[0].mesh.positions,
+            generate(&spec).parts[0].mesh.positions,
+            "{}",
+            kind.label()
+        );
+    }
+    // A range that names no parameter is refused with its name.
+    let mut spec = PlantSpec::preset(PlantKind::Tree, 0, 7);
+    spec.params.growth_mut().unwrap().ranges[0].path = "hieght".into();
+    let error = PlantSpec::from_json(&spec.to_json())
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("hieght"), "{error}");
+}
+
+/// Bristles on a stout trunk lean down into its flared foot; one that ends inside the
+/// wood used to stick out of nothing.
+#[test]
+fn bristles_hold_on_a_thick_trunk() {
+    let mut failures = Vec::new();
+    for thicker in [1.8, 2.0] {
+        for seed in 1..=30 {
+            let mut spec = PlantSpec::preset(PlantKind::Tree, 9, seed);
+            let PlantParams::Tree(p) = &mut spec.params else {
+                panic!("preset 9 is a tree")
+            };
+            p.trunk_radius *= thicker;
+            let plant = generate(&spec);
+            for (strength, time) in [(0.0, 0.0), (2.5, 1.7)] {
+                let floating = floating_parts(&plant, strength, time);
+                if !floating.is_empty() {
+                    failures.push(format!(
+                        "trunk x{thicker}, seed {seed}, wind {strength}: {floating:?}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
 }

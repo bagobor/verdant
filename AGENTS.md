@@ -21,6 +21,8 @@ Run everything from the repository root; shaders load from `assets/`.
 | Only some presets | `VERDANT_PRESETS=lantern,finger cargo test --release` (see below) |
 | Look at one failing plant | `PROBE="conifer 2 10 1.0 3 2.5 1.7" cargo test --release -- --ignored probe --nocapture` |
 | More random recipes | `VERDANT_RECIPES=60 cargo test --release --test generate -- random_recipes` (see Recipes) |
+| Every aging preset at more ages | `VERDANT_AGES=0,0.1,0.35,0.6,0.9 cargo test --release -- every_age` |
+| One plant at an age | `--age 0.2` in the viewer, export and screenshots; `AGE=0.2 PROBE=...` in `probe` |
 | One random recipe as a file | `RECIPE=50 cargo test --release --test generate -- --ignored recipe_dump --nocapture` |
 | Accept changed plants | `VERDANT_BLESS=1 cargo test --release -- presets_are` (see below) |
 | See every texture | `SWATCHES=/some/folder cargo test --release -- --ignored swatches --nocapture` |
@@ -198,6 +200,7 @@ default camera unless flags say otherwise.
 | `crown-shade` | `--kind bush --preset berry` without and with `--crown-shade 1`, each shrunk to 800×450, side by side: 1600×450 |
 | `collision` | `--kind tree --preset oak --collision-leaves --show-collision`, shrunk to 800×450 |
 | `broken` | `--kind tree --preset oak --no-ui --wind 0` without and with `--broken 0.35`, each shrunk to 800×450, side by side: 1600×450 |
+| `age` | `--kind tree --preset oak` and `--kind conifer --preset scots`, each `--no-ui --wind 0` with `--age 0`, `0.25`, `0.5`, `0.75`, `1`; columns 400–1200 of each, shrunk to 320×360, two rows of five with the age under each: 1600×760 |
 | `organs-tips` | the Finger tree's parameter file (`export --save-params`) with `organs.tip.kind` set to `Orb`, `Bulb`, `Pod`, `Cap`, `Bell`, `Blossom` (size 0.5 to 0.6, width 0.8 to 1.0, `organs.fringe.density` 0), each `--params file.json --glow 0 --zoom 2.0 --look 0.72` |
 | `recipes` | `--kind recipe --preset 0` to `7`, each cropped to columns 320–1280, shrunk to 480×450, laid out 4×2 with its name under it: 1600×750 |
 | `recipes-night` | `--kind recipe --preset 0`, `1`, `5`, `7` with `--scene night`, the same crop, one row of four shrunk to 1600×375 |
@@ -698,6 +701,12 @@ and the two ways of drawing wood other than as one tube, flesh and strands.
   wind 2.5 at 1.7 s, found by the wide check and by none of seeds 1, 7 and 23.
   Bristles and thorns are skipped where they would come out lower than 0.4 of the
   drawn radius.
+- **Not ending inside thicker wood.** A bristle is as long as the drawn radius at its
+  socket plus its own length. On a stout trunk one leaning down into the flared foot
+  could end inside the wood there and stick out of nothing: Finger tree with its
+  trunk 1.8 times the preset's, seed 5, still air and wind
+  (`bristles_hold_on_a_thick_trunk`). `organs::fringe` skips a bristle whose tip is
+  not outside the drawn radius at the point on the branch level with it.
 - **Each organ returns what it adds** (`Carried`): mass, drag area and their moments,
   and for strings how far their ends swing. `Grower::carry` adds that to the weight and
   drag of the branch in the weights pass, so sag, taper and sway follow, and a string's
@@ -797,6 +806,56 @@ Both are off by default and change no old plant (the stored hashes pass untouche
   the ring at the ground, so lower levels keep it as they keep a tube's first ring. Callers sink
   only stems: woody `level == 0`, recipe `depth == 0`, the conifer and palm trunks.
   The ring lands in `Plant.wood` too, so the collision capsules follow it down.
+
+## Age
+
+`src/plant/age.rs`. Trees, bushes, conifers and palms carry a `Growth`: an `age` (0
+a sapling, 1 an old plant), the age their own parameters describe (`mature`, 0.5 for
+every preset) and a list of `AgeRange`s, each a path into the kind's parameters with
+a value for a sapling and one for an old plant. `PlantParams::aged` moves every
+ranged number from the sapling's value through the plant's own value at `mature` to
+the old one, and `generate` grows that plant. The rest is the grower's: a sapling's
+thin trunk bends further in the wind, an old crown shades itself and sheds more.
+
+- **Old plants are unchanged.** At `age == mature` `aged` returns the plant as it
+  is, so every stored hash holds. It writes `mature = age` into what it returns, so
+  aging the plant a `Plant` keeps (`at_lod`, the cards plan) again changes nothing.
+  A file without `growth` has no ranges and does not age.
+- **Ranges are data.** `give_presets_growth` writes them into each preset from rules
+  per kind (`tree`, `bush`, `conifer`, `palm`), worked out from the preset's own
+  values, then overrides some species by name. A parameter file carries them with
+  absolute values, so editing the file changes how that plant ages. Paths are
+  checked when a file loads (`check_growth`); a range on a whole number rounds it.
+- **`curve`** bends the sapling half of a range: 2 on trunk radius (elastic
+  similarity, r ∝ h^1.5, with height growing evenly with age), 3 on fruit, flower,
+  cone and coconut counts (`JUVENILE`: nothing for years, then slowly). The old half
+  is always straight.
+- **`levels` keeps its fraction.** For a tree or bush, 2.4 levels becomes 3 levels
+  with `WoodyParams::shoots` 0.4: the last order exists and is short. In `woody.rs`
+  a child of the last order is drawn `shoots` as long (at least `SHORTEST_SHOOT`),
+  but which twigs exist is still decided on the full length (`nominal`), and the
+  twig keeps √shoots of the leaves its full length would carry (`leaf_nodes`), so a
+  new order does not strip the crown. `shoots` 1 multiplies by nothing.
+- **What stays from one age to the next.** Height and most ranges are continuous
+  and change no random draws, so the trunk and limbs keep their places. Whole
+  numbers step: at each new order of branches (oak: ages 0.2 and 0.5) the crown
+  gets a little denser and the branches of the order before it shift, because a
+  branch that stops being the last order draws a different number of segments. A
+  conifer gains rings (`whorls`) and a palm fronds one at a time, each a small jump.
+  `branches` and `stems` are not ranged for trees, so the limbs stay where they are.
+- **Old trees gain an order of branches** (`levels` old = own + 1). Leaves are
+  absolute in size, so without it an old crown was the same twigs spread over a
+  bigger tree and read sparse. It costs triangles: the oak goes from 8 000 at 0.5 to
+  15 000 at 1, the willow to 29 000.
+- What was tried: a linear trunk radius made a stout tree by age 0.15; a leaf count
+  by twig length thinned the crown to two leaves a twig just past each new order;
+  shedding at 1.8 times the preset's left the old oak thinner than the mature one.
+- `a_sapling_is_not_a_small_old_tree` holds the shapes: taller and heavier at every
+  step, broad-leaved crowns widening by at least 1.4 (oak 0.30 to 0.65 of the
+  height), conifers and palms narrowing as much, a conifer's needles moving up
+  by at least a tenth of the height (Scots pine median 0.43 to 0.91), saplings at least 1.5 times as
+  slender, nothing borne by a sapling. `every_age_holds_together` grows every aging
+  preset at `VERDANT_AGES` (0, 0.2, 1) and checks floating parts and its last level.
 
 ## Recipes
 
@@ -1085,6 +1144,9 @@ that isn't obvious:
   waited for the GPU and aren't measured again. Shadows double the frame time and
   are off by default. `NANITE_PLAN.md` is the plan (opaque
   needles, shared parts, bone wind).
+- **Grass, flowers, ferns and recipes don't age.** `PlantParams::growth` is `None`
+  for them. Enums don't age either: a birch is white from its first year, and no
+  range turns smooth bark into furrowed.
 - **Ferns, grass, flowers and palms get no cards or voxels.** They return the plain
   level (`grow()`, `PlantKind::has_cards`).
 - **A conifer's card level reads sparser than its plain level**: the cards show
