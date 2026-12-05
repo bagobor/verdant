@@ -75,7 +75,7 @@ const RING_CARDS: usize = 1;
 /// cluster from there than it shows by this share of its fullest view.
 const VIEW_SHARE: f32 = 0.25;
 
-/// The most cards one cluster gets for views the others leave bare.
+/// The most cards one cluster of a conifer gets for views the others leave bare.
 const MOST_VIEWS: usize = 2;
 
 /// The order of branch whose branches and foliage a level with `depth` cards draws as
@@ -187,6 +187,9 @@ struct Bake {
     /// Each card's triangles and where its picture lies in the atlas.
     tiles: Vec<Tile>,
     average: Rgb,
+    /// A conifer's: its needles are thinner than a pixel, so [`render`] raises the
+    /// pictures' alpha until as many pixels pass the cut as the needles cover.
+    keep_coverage: bool,
     /// Two bakes with the same id are the same picture.
     id: u64,
 }
@@ -372,6 +375,13 @@ fn lay(spec: &PlantSpec, depth: u32, rings: bool) -> Option<Arc<Plan>> {
     let rings = rings && spec.kind() == PlantKind::Conifer;
     // A ring is seen whole from above and from its sides: one plane and its views.
     let most_cards = if rings { RING_CARDS } else { MOST_CARDS };
+    // Only a conifer's branches are flat enough to leave a view bare; trees and bushes
+    // keep the cards they had before view cards.
+    let most_views = if spec.kind() == PlantKind::Conifer {
+        MOST_VIEWS
+    } else {
+        0
+    };
     let (recording, parts) = record(spec, depth, rings)?;
     let parts = &parts;
     let height = parts
@@ -736,7 +746,7 @@ fn lay(spec: &PlantSpec, depth: u32, rings: bool) -> Option<Arc<Plan>> {
                 .collect();
             let views: Vec<(Vec3, f32)> = normals.iter().map(|&d| (d, seen(d))).collect();
             let fullest = views.iter().map(|v| v.1).fold(0.0f32, f32::max);
-            for _ in 0..MOST_VIEWS {
+            for _ in 0..most_views {
                 let mut best = (0.0f32, Vec3::ZERO, 0.0f32);
                 for &(d, truth) in &views {
                     let has: f32 = shown.iter().map(|&(n, a)| a * kept(n.dot(d).abs())).sum();
@@ -900,11 +910,16 @@ fn lay(spec: &PlantSpec, depth: u32, rings: bool) -> Option<Arc<Plan>> {
     for source in &sources {
         format!("{:?} {:?} {:?}", source.spec, source.paint, source.gradient).hash(&mut hasher);
     }
+    let keep_coverage = spec.kind() == PlantKind::Conifer;
+    if keep_coverage {
+        keep_coverage.hash(&mut hasher);
+    }
     let atlas = CardAtlas(Arc::new(Bake {
         sources,
         tris,
         tiles: drawn,
         average,
+        keep_coverage,
         id: hasher.finish(),
     }));
     Some(Arc::new(Plan { atlas, clusters }))
@@ -1176,7 +1191,8 @@ pub fn render(atlas: &CardAtlas, size: u32) -> TextureData {
         // Thin parts cover a quarter or half of a pixel each, and a cut-out draws only
         // pixels that are at least half covered: a picture of needles seen from the
         // side would draw nothing. As many pixels pass the cut as the picture covers.
-        {
+        // Conifers only: trees' and bushes' pictures stay as they were.
+        if bake.keep_coverage {
             let mut counts = [0u32; 256];
             let mut covered = 0u64;
             for y in y0..y1 {

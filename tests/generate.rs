@@ -3227,6 +3227,22 @@ fn default_card_levels_keep_a_conifers_branch_cards() {
 }
 
 #[test]
+fn default_card_levels_of_trees_and_bushes_are_what_they_were() {
+    // Triangles at each default level before conifers had view and ring cards.
+    for (kind, was) in [
+        (PlantKind::Tree, [8257, 5767, 2702, 524]),
+        (PlantKind::Bush, [12630, 8098, 3463, 2368]),
+    ] {
+        let full = generate(&PlantSpec::preset(kind, 0, 1));
+        let now: Vec<usize> = Lod::levels_for(4, true, false)
+            .iter()
+            .map(|lod| full.at_lod(lod).triangle_count())
+            .collect();
+        assert_eq!(now, was, "{kind:?}");
+    }
+}
+
+#[test]
 fn glb_holds_the_cards_of_each_level() {
     let full = generate(&PlantSpec::preset(PlantKind::Tree, 0, 1));
     let options = ExportOptions {

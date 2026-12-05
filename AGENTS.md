@@ -428,10 +428,14 @@ conifers read it (`PlantKind::has_cards`).
   laid cards show (their picture, foreshortened and faded as `card_kept` fades it).
   While the largest gap is at least `VIEW_SHARE` of the fullest view, one more card
   faces that way with a true projection of the whole cluster, up to `MOST_VIEWS`.
+  Conifers only: trees and bushes would get them too (10 to 12% more triangles at
+  their card levels), and nothing of theirs was bare, so their cards stay as they
+  were (`default_card_levels_of_trees_and_bushes_are_what_they_were`).
 - **The bake keeps coverage.** A needle covers a quarter to a half of a texel and
   fails the alpha cut of 0.5, so thin foliage vanished from small tiles. `render`
   scales each tile's alpha up until as many texels pass the cut as the picture
-  covers. It never lowers alpha.
+  covers. It never lowers alpha. Conifers only (`Bake::keep_coverage`): it also
+  shifted the soft edges of every tree and bush atlas, which rule 5 forbids.
 - **Rings.** A conifer has one order of branches: with cards, each branch off the
   trunk is a cluster on a stick of its own wood, whatever the depth. With `rings: true`
   (a `Lod` field, off in every level `Lod::levels_for` makes, so no old plant changes)
