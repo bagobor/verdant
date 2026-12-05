@@ -256,6 +256,11 @@ pub struct MeshData {
     /// when no gradient runs along the plant. Set by `grow` like `glow`, see
     /// [`crate::plant::Look::tint`].
     pub tint: Vec<f32>,
+    /// How much of the light from the sky reaches each vertex past the plant's own
+    /// crown, 0 to 1, to multiply the ambient light by; empty when the plant has no
+    /// crown shade. Set once the vertices are final, see
+    /// [`crate::plant::PlantLook::crown_shade`].
+    pub shade: Vec<f32>,
     /// How leaves built from here on are shaped.
     pub form: LeafForm,
     /// Volume of the solid shapes in the mesh (tubes, ellipsoids, domes), m³. Weights
@@ -373,6 +378,12 @@ impl MeshData {
     ///
     /// This is [meshoptimizer](https://github.com/zeux/meshoptimizer)'s indexing, vertex
     /// cache, overdraw and vertex fetch passes. Call it after [`MeshData::bake_bend`].
+    /// The centre and radius of every ring of every tube, tube by tube. Empty once the
+    /// mesh is optimized.
+    pub(crate) fn tube_paths(&self) -> impl Iterator<Item = &[(Vec3, f32)]> {
+        self.tubes.iter().map(|t| t.path.as_slice())
+    }
+
     pub fn optimize(&mut self) {
         // Vertex numbers change, so what was pinned can no longer be found.
         self.pinned.clear();
@@ -642,6 +653,48 @@ impl MeshData {
         v_start: f32,
     ) {
         self.tube_rough(path, &[], sides, uv_repeat, phase, v_start);
+    }
+
+    /// A tube that starts at the ground and goes on `sink` metres straight down into it,
+    /// as thick as at its foot. The texture above the ground is where it would be without
+    /// the sunk part, and the sunk part adds nothing to the volume. With `sink` 0 this is
+    /// [`tube_rough`](Self::tube_rough).
+    #[allow(clippy::too_many_arguments)]
+    pub fn tube_sunk(
+        &mut self,
+        path: &[TubePoint],
+        rough: &[f32],
+        sides: u32,
+        uv_repeat: Vec2,
+        phase: f32,
+        v_start: f32,
+        sink: f32,
+    ) {
+        if sink <= 0.0 || path.len() < 2 {
+            return self.tube_rough(path, rough, sides, uv_repeat, phase, v_start);
+        }
+        let foot = path[0];
+        let sunk: Vec<TubePoint> = std::iter::once(TubePoint {
+            pos: foot.pos - Vec3::Y * sink,
+            ..foot
+        })
+        .chain(path.iter().copied())
+        .collect();
+        let bumps: Vec<f32> = rough.first().into_iter().chain(rough).copied().collect();
+        self.tube_rough(
+            &sunk,
+            &bumps,
+            sides,
+            uv_repeat,
+            phase,
+            v_start - sink * uv_repeat.y,
+        );
+        self.volume -= std::f32::consts::PI * foot.radius * foot.radius * sink;
+        // Levels of detail keep the ring at the ground, as they keep a tube's first.
+        self.anchors.push(Anchor {
+            pos: foot.pos,
+            thick: true,
+        });
     }
 
     /// A tube with an uneven surface: `rough[i]` is how far, in metres, the ridges and

@@ -1,5 +1,6 @@
 // Forward vertex shader of the plant material: Bevy's mesh vertex shader plus wind.
-// The colour attribute holds wind weights, not a colour, so it isn't passed on.
+// The colour attribute holds wind weights, not a colour, so it isn't passed on; the
+// colour passed on carries the crown shade in its alpha.
 // The second texture coordinate is no coordinate either: its x is how much of the
 // material's glow the vertex gives off, which `plant_fragment.wesl` reads.
 
@@ -17,6 +18,8 @@ fn vertex(
     // The limb matrix, see `wind.wesl`.
     @location(10) limb_diagonal: vec3<f32>,
     @location(11) limb_across: vec3<f32>,
+    // How much sky light reaches the vertex past the crown.
+    @location(12) shade: f32,
 ) -> VertexOutput {
     var out: VertexOutput;
     let vertex = decompress_vertex(vertex_in, vertex_in.instance_index);
@@ -56,8 +59,10 @@ fn vertex(
         vertex_in.instance_index
     );
 
+// The colour's alpha carries the crown shade to the fragment shader, which takes it
+// out before Bevy multiplies the base colour by the vertex colour.
 @if(VERTEX_COLORS)
-    out.color = vec4<f32>(1.0);
+    out.color = vec4<f32>(1.0, 1.0, 1.0, shade);
 
 @if(VERTEX_OUTPUT_INSTANCE_INDEX)
     out.instance_index = vertex_in.instance_index;

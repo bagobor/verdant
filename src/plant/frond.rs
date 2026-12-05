@@ -223,13 +223,14 @@ pub(crate) fn build_palm(
     out.part("bark", || {
         bark_material(BarkStyle::Ringed, p.bark_color, seed)
     })
-    .tube_rough(
+    .tube_sunk(
         &trunk,
         &rough,
         detailed(10.0, detail, 5),
         Vec2::new(2.0, 1.0 / (TAU * p.trunk_radius).max(0.05)),
         0.0,
         0.0,
+        p.wood.sink,
     );
     let n = trunk.len();
     let top = trunk[n - 1].pos;

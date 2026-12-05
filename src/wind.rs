@@ -14,7 +14,7 @@ use bevy::{
 
 use crate::{
     plant::{MaterialSpec, Pulse, WindResponse},
-    render::{ATTRIBUTE_LIMB_ACROSS, ATTRIBUTE_LIMB_DIAGONAL},
+    render::{ATTRIBUTE_LIMB_ACROSS, ATTRIBUTE_LIMB_DIAGONAL, ATTRIBUTE_SHADE},
     texture::TextureSpec,
 };
 
@@ -150,6 +150,7 @@ impl MaterialExtension for WindExtension {
         let limb = layout.0.get_layout(&[
             ATTRIBUTE_LIMB_DIAGONAL.at_shader_location(10),
             ATTRIBUTE_LIMB_ACROSS.at_shader_location(11),
+            ATTRIBUTE_SHADE.at_shader_location(12),
         ])?;
         if let Some(buffer) = descriptor.vertex.buffers.first_mut() {
             buffer.attributes.extend(limb.attributes);

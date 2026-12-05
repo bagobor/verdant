@@ -31,6 +31,8 @@ Run everything from the repository root; shaders load from `assets/`.
 | Frame times per way of drawing | `cargo run --release --example forest -- --profile --headless` |
 | Dense conifer forest with haze and sky | `cargo run --release --example forest -- --scene taiga` |
 | 500 000 trees, timed | `cargo run --release --example forest -- --scene taiga --count 500000 --profile --headless --modes plain,cards,voxels` |
+| Export with collision shapes | `cargo run --release -- export --kind tree --preset oak --collision --collision-leaves` |
+| Show them in a picture | `--show-collision --collision-leaves --headless --screenshot file.png` |
 | Format | `cargo fmt` |
 
 - Running `target/release/verdant` directly shows no plants unless
@@ -193,6 +195,9 @@ default camera unless flags say otherwise.
 | `skins` | the `swatches` test: `bark-smooth`, `-scales`, `-striped`, `-crystal`, `-spiral-ridges` side by side, each 256 pixels high |
 | `organs-lantern`, `organs-finger`, `organs-thorn` | `--kind tree --preset lantern --scene dusk`, `--kind tree --preset finger --scene night --zoom 1.3 --look 0.6`, `--kind tree --preset thorn` |
 | `organs-strands`, `organs-hairs`, `organs-thorns` | `--kind tree --preset lantern --zoom 3 --look 0.12`, `--kind tree --preset finger --zoom 2.4 --look 0.25`, `--kind tree --preset thorn --zoom 2.6 --look 0.3` |
+| `crown-shade` | `--kind bush --preset berry` without and with `--crown-shade 1`, each shrunk to 800×450, side by side: 1600×450 |
+| `collision` | `--kind tree --preset oak --collision-leaves --show-collision`, shrunk to 800×450 |
+| `broken` | `--kind tree --preset oak --no-ui --wind 0` without and with `--broken 0.35`, each shrunk to 800×450, side by side: 1600×450 |
 | `organs-tips` | the Finger tree's parameter file (`export --save-params`) with `organs.tip.kind` set to `Orb`, `Bulb`, `Pod`, `Cap`, `Bell`, `Blossom` (size 0.5 to 0.6, width 0.8 to 1.0, `organs.fringe.density` 0), each `--params file.json --glow 0 --zoom 2.0 --look 0.72` |
 | `recipes` | `--kind recipe --preset 0` to `7`, each cropped to columns 320–1280, shrunk to 480×450, laid out 4×2 with its name under it: 1600×750 |
 | `recipes-night` | `--kind recipe --preset 0`, `1`, `5`, `7` with `--scene night`, the same crop, one row of four shrunk to 1600×375 |
@@ -732,6 +737,66 @@ and the two ways of drawing wood other than as one tube, flesh and strands.
   them) and holds each to the float test, in still air and wind, at every level;
   `organs_weigh_on_their_branches`;
   `files_from_before_organs_grow_what_they_did`.
+
+## Crown shade and collision
+
+Both are off by default and change no old plant or file: `MeshData.shade` stays empty
+(the hash and the export skip it when empty, as for glow and tint), and the export
+writes no collision nodes or extensions unless `ExportOptions::collision` is set.
+
+- **Crown shade** (`PlantLook::crown_shade`, `src/plant/mod.rs`). `Plant::crown`
+  builds a `light::Canopy` from the thin parts' triangles (middle and area) of the
+  plant it is called on, and `Plant::shade_crown` sets every vertex to
+  `1 − strength · (1 − light_at(p))`. `generate` shades the full plant by its own
+  crown; `at_lod` shades the level by the full plant's crown, so cards, voxels and
+  thinned leaves get the full plant's shade. `Canopy::light_at` treats a point below
+  the grid as standing in its bottom layer: the trunk under a crown is in its shade.
+  It draws no random numbers.
+- In the viewer the shade is the vertex attribute `Shade` (`render::ATTRIBUTE_SHADE`,
+  shader location 12, 1 where there is none). The vertex shader passes it on in the
+  alpha of `out.color`; the fragment shader takes it out and sets `in.color` back to
+  white before `pbr_input_from_standard_material`, which would otherwise multiply the
+  base colour by it, and multiplies `diffuse_occlusion` (ambient and environment
+  light only) by it. Darkening the base colour as well was not tried; the shadows
+  already take the sun from the inside of the crown.
+- **Collision** (`src/plant/collision.rs`). `MeshData::optimize` clears the tubes, so
+  `grow_with` copies every bark part's tube paths (ring centre and radius) into
+  `Plant.wood` before it. Capsules are fitted to those paths greedily (`STRAIGHT`,
+  `TAPER`); a limb ends at the first ring under `thinnest`, which still closes the
+  last capsule, or a limb that thins right after its foot gets none. The default
+  `thinnest` is 0.015 m: at 0.04 no bush stem (about 0.02 m) got a capsule. Foliage
+  spheres come from a grid of `FOLIAGE_CELLS` across the leaves.
+  `the_shapes_cover_the_limbs_and_most_of_the_leaves` holds every ring inside a
+  capsule and 60% of the leaf area inside the spheres for a tree, bush, conifer and
+  palm.
+- The export writes `KHR_implicit_shapes` (top-level `extensions.shapes`) and a node
+  per shape with a `KHR_physics_rigid_bodies` collider, under a node `name_collision`
+  added to the scene. Not checked in any engine or in Blender.
+
+## Broken limbs and sunk trunks
+
+Both are off by default and change no old plant (the stored hashes pass untouched).
+
+- **Broken limbs** (`WoodyParams::broken`, `woody.rs`). Whether a limb breaks, how
+  much of it is left and how far it droops come from a generator of its own,
+  seeded by the seed, the branch's number and `BROKEN_SEED`, so every pass and level
+  breaks the same limbs and a plant with `broken` 0 draws what it did. The decision
+  does not look at shedding, which differs between passes; a shed limb stays shed.
+  Only children below the last level break (`b.level + 1 < p.levels`), never stems or
+  twigs. A stub is at least three times as long as its collar is thick, so it comes
+  out of the wood it leaves. A stub
+  (`Branch.broken`) grows its children as if shed: muted, weightless, and left out
+  of its forks. `Grower.broken` counts how deep inside a stub the grower is; twigs in
+  there push no foliage, so the light passes see the gap, and nothing in there
+  raises the widest swing that the sway weights are scaled by. A stub keeps its weight but
+  is not in its parent's forks, so it takes no share of the pipe model and is drawn
+  at `(radius * 0.62).min(foot * 0.55)`, the forks pass's thickness.
+- **Sunk trunks** (`Wood::sink`). `MeshData::tube_sunk` puts one ring `sink` metres
+  straight below the first, starts the texture lower by as much, so the bark above
+  the ground does not move, and takes the sunk cylinder off the volume. It anchors
+  the ring at the ground, so lower levels keep it as they keep a tube's first ring. Callers sink
+  only stems: woody `level == 0`, recipe `depth == 0`, the conifer and palm trunks.
+  The ring lands in `Plant.wood` too, so the collision capsules follow it down.
 
 ## Recipes
 

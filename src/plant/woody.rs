@@ -54,6 +54,13 @@ const PHOTOTROPISM: f32 = 1.0;
 const VIGOUR: (f32, f32) = (0.6, 1.2);
 /// The largest share of its twigs a plant sheds for want of light.
 const MOST_SHED: f32 = 0.4;
+/// Broken branches draw from a generator of their own, seeded by this and the seed,
+/// so that a plant without them draws exactly what it did.
+const BROKEN_SEED: u64 = 0x4252_4f4b_454e;
+/// What is left of a broken branch: a share of its length, from and to.
+const BROKEN_LEFT: (f32, f32) = (0.15, 0.45);
+/// How far a broken branch hangs down, radians, at most.
+const BROKEN_DROOP: f32 = 0.5;
 
 /// The push of a fresh breeze (wind of strength 1, about 10 m/s) on what stands square
 /// to it: ½ ρ v² with air at 1.2 kg/m³, N/m².
@@ -148,6 +155,9 @@ struct Grower<'a> {
     parents: Vec<Option<usize>>,
     /// How many of the branches being grown right now are left out of the plant.
     muted: u32,
+    /// How many of them are left out because they grew from a broken branch: their
+    /// leaves shade nothing.
+    broken: u32,
 }
 
 struct Branch {
@@ -177,6 +187,8 @@ struct Branch {
     /// The length it would have if no branch answered to light. Which branches there
     /// are is decided by it, so that every pass grows the same ones.
     nominal: f32,
+    /// Broken off: a stub with nothing growing from it.
+    broken: bool,
 }
 
 pub(crate) fn build(
@@ -285,6 +297,7 @@ fn pass(
         stems: Vec::new(),
         parents: Vec::new(),
         muted,
+        broken: 0,
     };
     for s in 0..stems {
         let mut r = rng.fork();
@@ -322,6 +335,7 @@ fn pass(
             parent: None,
             collar: f32::INFINITY,
             nominal: length,
+            broken: false,
         };
         grower.grow(&branch, &mut r);
     }
@@ -407,6 +421,8 @@ impl Grower<'_> {
             let t = i as f32 / segments as f32;
             let mut radius = foot
                 * match &taper {
+                    // A broken branch ends where it broke, nearly as thick as it was.
+                    _ if b.broken => 1.0 - 0.3 * t,
                     Some(taper) => taper.radius(t),
                     None => (1.0 - t).powf(0.75).max(0.08),
                 };
@@ -501,7 +517,10 @@ impl Grower<'_> {
             }
         }
         for (point, metres) in path.iter_mut().zip(&mut swing) {
-            self.swing = self.swing.max(*metres);
+            // What hangs from a broken branch is gone and sets no scale.
+            if self.broken == 0 {
+                self.swing = self.swing.max(*metres);
+            }
             // Nothing swings further than the scale of the sway weights reaches. Cut
             // off here, at the joints, so that whatever grows between two joints gets
             // the same share as the wood it sits on.
@@ -531,6 +550,8 @@ impl Grower<'_> {
         // otherwise be a sleeve around that tip without touching it. Only the mesh:
         // the weight above is that of the whole branch.
         path[0].radius = path[0].radius.min(b.collar);
+        // A stem goes on into the ground if the wood says so.
+        let sink = if b.level == 0 { p.wood.sink } else { 0.0 };
         // Swollen wood and strand trunks are drawn in place of the one tube.
         let drawn = match &mut dice {
             Some(dice) => organs::wood(
@@ -547,13 +568,14 @@ impl Grower<'_> {
             None => {
                 self.out
                     .part("bark", || bark_material(p.bark, p.bark_color, self.seed))
-                    .tube_rough(
+                    .tube_sunk(
                         &path,
                         &rough,
                         sides,
                         Vec2::new(around, self.bark_v),
                         b.phase,
                         b.v_start,
+                        sink,
                     );
             }
             Some(drawn) => {
@@ -571,13 +593,14 @@ impl Grower<'_> {
                     } else {
                         (sides * 2 / 3).max(4)
                     };
-                    mesh.tube_rough(
+                    mesh.tube_sunk(
                         tube,
                         rough,
                         sides,
                         Vec2::new(around, self.bark_v),
                         b.phase,
                         b.v_start,
+                        sink,
                     );
                 }
                 // The mass of the plant counts the wood as wood and the flesh as flesh,
@@ -682,12 +705,15 @@ impl Grower<'_> {
                 * p.leaf_size
                 * leaf_card_aspect(p.leaf_shape, p.leaf_spray)
                 * LEAF_COVER;
-            for t in [0.4, 0.7, 1.0] {
-                self.foliage.push(Foliage {
-                    pos: at(t).0,
-                    area: area / 3.0,
-                    twig: index,
-                });
+            // What grows from a broken branch is not there to shade anything.
+            if self.broken == 0 {
+                for t in [0.4, 0.7, 1.0] {
+                    self.foliage.push(Foliage {
+                        pos: at(t).0,
+                        area: area / 3.0,
+                        twig: index,
+                    });
+                }
             }
             let (leaves, catch) = self.foliage(b, &at, r);
             weight.merge(leaves);
@@ -778,15 +804,42 @@ impl Grower<'_> {
                 .known
                 .fates
                 .and_then(|fates| fates.get(child_index).copied());
-            let shed = fate.is_some_and(|fate| fate.shed);
+            // Everything on a broken branch is gone with what broke off.
+            let shed = fate.is_some_and(|fate| fate.shed) || b.broken;
             // A branch in good light grows longer than its siblings in the shade.
             let length = length * fate.map_or(1.0, |fate| fate.vigour);
+            // Limbs, not twigs, break; by the branch's number alone, so every pass and
+            // level of detail breaks the same ones. Shedding still wins over it.
+            let broken = (p.broken > 0.0 && b.level + 1 < p.levels).then(|| {
+                let mut dice = Rng::new(
+                    (u64::from(self.seed) << 32)
+                        ^ (child_index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                        ^ BROKEN_SEED,
+                );
+                let breaks = dice.f32() < p.broken.min(1.0);
+                let left = dice.range(BROKEN_LEFT.0, BROKEN_LEFT.1);
+                let droop = dice.f32() * BROKEN_DROOP;
+                breaks.then_some((left, droop))
+            });
+            let broken = broken.flatten();
+            let (length, dir) = match broken {
+                Some((left, droop)) => {
+                    // It hangs a little lower than it grew, about where it leaves.
+                    let level = Vec3::new(dir.x, 0.0, dir.z).normalize_or(Vec3::X);
+                    let axis = Vec3::Y.cross(level).normalize_or(Vec3::Z);
+                    // Long enough to come out of the wood it leaves.
+                    let left = (length * left).max(collar * 3.0).min(length);
+                    (left, Quat::from_axis_angle(axis, droop) * dir)
+                }
+                None => (length, dir),
+            };
             let child = Branch {
                 start: pos,
                 dir,
                 length,
                 radius: match &taper {
                     _ if shed => 0.0,
+                    _ if broken.is_some() => (radius * 0.62).min(foot * 0.55),
                     Some(taper) => foot * taper.child(forks.len()),
                     None => (radius * 0.62).min(foot * 0.55),
                 }
@@ -807,6 +860,7 @@ impl Grower<'_> {
                 parent: Some(index),
                 collar,
                 nominal,
+                broken: broken.is_some(),
             };
             // A lower level of detail leaves out some twigs with all they carry.
             let bare = !p.leaves && !p.flowers && !p.organs.dress_twigs();
@@ -818,17 +872,26 @@ impl Grower<'_> {
                 self.muted += 1;
                 self.out.mute(true);
             }
+            if b.broken {
+                self.broken += 1;
+            }
             let carried = self.grow(&child, &mut cr);
+            if b.broken {
+                self.broken -= 1;
+            }
             if muted {
                 self.muted -= 1;
                 if self.muted == 0 {
                     self.out.mute(false);
                 }
             }
-            // What was shed weighs nothing and takes no share of the wood.
+            // What was shed weighs nothing and takes no share of the wood. A broken
+            // branch weighs what is left of it, and feeds no leaves.
             if !shed {
                 weight.merge(carried.0);
                 drag.merge(carried.1);
+            }
+            if !shed && !child.broken {
                 forks.push((t, self.loads[child_index].pipes));
             }
         }
@@ -855,7 +918,9 @@ impl Grower<'_> {
         weight.1 += carried.moment;
         drag.0 += carried.drag;
         drag.1 += carried.drag_moment;
-        self.swing = self.swing.max(carried.swing);
+        if self.broken == 0 {
+            self.swing = self.swing.max(carried.swing);
+        }
     }
 
     /// How many places along a twig carry leaves, blossoms and fruits.
@@ -916,7 +981,9 @@ impl Grower<'_> {
                     length * length * leaf_aspect * LEAF_COVER * LEAF_DRAG,
                     pos + dir * length * 0.5,
                 );
-                self.swing = self.swing.max(swing + LEAF_SWING * length);
+                if self.broken == 0 {
+                    self.swing = self.swing.max(swing + LEAF_SWING * length);
+                }
                 let tip = self.sway(swing + LEAF_SWING * length);
                 let facing = (Vec3::Y * 0.8 + outward * 0.6 + r.unit_vec3() * 0.35).normalize();
                 self.out

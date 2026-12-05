@@ -2,7 +2,8 @@
 // material scaled by what the vertex shader passed on (how much of it this place on
 // the plant gives off, times the pulse), the colour turned to the plant's gradient by
 // how far along it the vertex is, and the sheen of a thin film for iridescent parts.
-// Branch cards fade out edge-on. Forward pass only; glow casts no shadow, and a card
+// The inside of the crown gets less of the ambient light. Branch cards fade out
+// edge-on. Forward pass only; glow casts no shadow, and a card
 // casts its whole shadow at every angle.
 
 import bevy_pbr::render::{
@@ -19,7 +20,15 @@ fn fragment(
     @builtin(front_facing) is_front: bool,
 ) -> FragmentOutput {
     var in = vertex_output;
+    // The crown shade, see `plant_vertex.wesl`; the colour itself is white.
+    var shade = 1.0;
+@if(VERTEX_COLORS) {
+    shade = in.color.a;
+    in.color = vec4<f32>(1.0);
+}
     var pbr_input = pbr_input_from_standard_material(in, is_front);
+    // Light from the sky reaches the inside of a crown only through its gaps.
+    pbr_input.diffuse_occlusion = pbr_input.diffuse_occlusion * shade;
 // Only the shader of branch cards has the test (`WindExtension::specialize`): a shader
 // that may drop a pixel is drawn more slowly, whether it drops one or not.
 @if(PLANT_CARDS) {

@@ -27,10 +27,11 @@ use bevy_egui::{
 use verdant::{
     export::{ExportOptions, write_glb},
     plant::{
-        Along, Attach, AxisRule, ConiferHabit, ConiferParams, FernParams, FlowerParams, GlowGroup,
-        GlowPlace, GrassFlower, GrassParams, Grows, LeafRule, Lod, Mass, OrganKind, Organs,
-        PalmParams, Phyllotaxis, Place, Plant, PlantGlow, PlantKind, PlantLook, PlantParams,
-        PlantSpec, RecipeParams, SeedHead, TipOrgan, Wood, WoodyParams, generate,
+        Along, Attach, AxisRule, Collision, CollisionOptions, ConiferHabit, ConiferParams,
+        FernParams, FlowerParams, GlowGroup, GlowPlace, GrassFlower, GrassParams, Grows, LeafRule,
+        Lod, Mass, OrganKind, Organs, PalmParams, Phyllotaxis, Place, Plant, PlantGlow, PlantKind,
+        PlantLook, PlantParams, PlantSpec, RecipeParams, SeedHead, TipOrgan, Wood, WoodyParams,
+        generate,
     },
     render,
     rng::Rng,
@@ -65,6 +66,9 @@ OPTIONS
   --voxels               draw the small branches of trees, bushes and conifers in the
                          last level as solid voxels (instead of cards there)
   --texture-size <n>     texture width and height in pixels (512)
+  --crown-shade <f>      how much darker the inside of the crown is in the light from
+                         the sky, 0 to 1 (the preset's or the file's value; 0 for
+                         every preset); applies to --params too
   --json                 list and export print JSON instead of text
 
   wood of trees, bushes, conifers and palms (the preset's values by default)
@@ -75,10 +79,12 @@ OPTIONS
   --bark-top <cm>        bark thickness at the top
   --bark-gradient <f>    1 thins evenly with height; more keeps thick bark low
   --reaction <MPa>       bending stress a branch offsets as it grows; 0 lets it hang
+  --sink <m>             how far the trunk goes on below the ground
 
   trees and bushes (the preset's values by default)
   --light <f>            how strongly branches compete for light; 0 turns it off
   --shed <f>             twigs with less than this share of full light are shed
+  --broken <f>           chance that a limb has broken off, leaving a stub
 
   grass (the preset's values by default)
   --seed-head <type>     spike, bearded, panicle, oat, cattail or plume
@@ -108,6 +114,7 @@ OPTIONS
                          are separated by ';', positions are pixels of the screenshot:
                          click X Y; drag X1 Y1 X2 Y2; scroll X Y DY; wait FRAMES
   --lod <n>              show level of detail n of --lods (0, the full plant)
+  --show-collision       draw the collision shapes over the plant (see --collision)
 
   export only
   --out <path>           output file, or folder with --all (exports/)
@@ -116,6 +123,9 @@ OPTIONS
   --lod-files            write each level to its own file (name_lod1.glb, ...)
                          instead of all levels into one
   --save-params          also write the parameters next to the model (name.json)
+  --collision            add collision shapes: capsules along the trunk and limbs
+  --collision-leaves     add spheres over the foliage as well (implies --collision)
+  --collision-thinnest <m>  the thinnest limb, by radius, that gets capsules (0.04)
 ";
 
 #[derive(Clone, Debug)]
@@ -147,11 +157,17 @@ struct Args {
     out: Option<PathBuf>,
     all: bool,
     wind_as_color: bool,
+    /// The plant's crown shade, if given.
+    crown_shade: Option<f32>,
+    /// Collision shapes in the export, and shown in the viewer.
+    collision: Option<CollisionOptions>,
+    show_collision: bool,
     /// Changes to the preset's wood: density, flexibility, strength, bark at the
-    /// ground and at the top (cm), bark gradient, reaction wood.
-    wood: [Option<f32>; 7],
+    /// ground and at the top (cm), bark gradient, reaction wood, sink (m).
+    wood: [Option<f32>; 8],
     light: Option<f32>,
     shed: Option<f32>,
+    broken: Option<f32>,
     seed_head: Option<SeedHead>,
     seed_heads: Option<f32>,
     grass_flower: Option<GrassFlower>,
@@ -172,10 +188,17 @@ impl Args {
     /// The preset with the options of the command line applied.
     fn spec(&self, kind: PlantKind, preset: usize) -> PlantSpec {
         if let Some(spec) = &self.loaded {
-            return spec.clone();
+            let mut spec = spec.clone();
+            if let Some(shade) = self.crown_shade {
+                spec.params.look_mut().crown_shade = shade.clamp(0.0, 1.0);
+            }
+            return spec;
         }
         let mut spec = PlantSpec::preset(kind, preset, self.seed);
         spec.detail = self.detail;
+        if let Some(shade) = self.crown_shade {
+            spec.params.look_mut().crown_shade = shade.clamp(0.0, 1.0);
+        }
         if let PlantParams::Grass(p) = &mut spec.params {
             // Naming a type is asking to see it, so a preset without any gets some.
             if let Some(head) = self.seed_head {
@@ -192,6 +215,7 @@ impl Args {
         if let PlantParams::Bush(p) | PlantParams::Tree(p) = &mut spec.params {
             p.light = self.light.unwrap_or(p.light).max(0.0);
             p.shed = self.shed.unwrap_or(p.shed).clamp(0.0, 1.0);
+            p.broken = self.broken.unwrap_or(p.broken).clamp(0.0, 1.0);
         }
         let wood = match &mut spec.params {
             PlantParams::Bush(p) | PlantParams::Tree(p) => &mut p.wood,
@@ -208,6 +232,7 @@ impl Args {
             bark_top,
             bark_falloff,
             reaction,
+            sink,
         ] = self.wood;
         wood.density = density.unwrap_or(wood.density);
         wood.flexibility = flexibility.unwrap_or(wood.flexibility);
@@ -216,15 +241,17 @@ impl Args {
         wood.bark_top = bark_top.map_or(wood.bark_top, |cm| cm / 100.0);
         wood.bark_falloff = bark_falloff.unwrap_or(wood.bark_falloff);
         wood.reaction = reaction.unwrap_or(wood.reaction).max(0.0);
+        wood.sink = sink.unwrap_or(wood.sink).max(0.0);
         spec
     }
 }
 
 fn parse_args() -> Result<Args, String> {
     let mut args = Args {
-        wood: [None; 7],
+        wood: [None; 8],
         light: None,
         shed: None,
+        broken: None,
         seed_head: None,
         seed_heads: None,
         grass_flower: None,
@@ -254,6 +281,9 @@ fn parse_args() -> Result<Args, String> {
         out: None,
         all: false,
         wind_as_color: false,
+        crown_shade: None,
+        collision: None,
+        show_collision: false,
         params: None,
         loaded: None,
         lods: 4,
@@ -292,8 +322,10 @@ fn parse_args() -> Result<Args, String> {
             "--bark-top" => args.wood[4] = Some(number(&arg, value(&arg)?)?),
             "--bark-gradient" => args.wood[5] = Some(number(&arg, value(&arg)?)?),
             "--reaction" => args.wood[6] = Some(number(&arg, value(&arg)?)?),
+            "--sink" => args.wood[7] = Some(number(&arg, value(&arg)?)?),
             "--light" => args.light = Some(number(&arg, value(&arg)?)?),
             "--shed" => args.shed = Some(number(&arg, value(&arg)?)?),
+            "--broken" => args.broken = Some(number(&arg, value(&arg)?)?),
             "--seed-head" => {
                 let v = value(&arg)?;
                 args.seed_head =
@@ -331,6 +363,22 @@ fn parse_args() -> Result<Args, String> {
             }
             "--all" => args.all = true,
             "--wind-as-color" => args.wind_as_color = true,
+            "--crown-shade" => args.crown_shade = Some(number(&arg, value(&arg)?)?),
+            "--collision" => {
+                args.collision.get_or_insert_with(CollisionOptions::default);
+            }
+            "--collision-leaves" => {
+                args.collision
+                    .get_or_insert_with(CollisionOptions::default)
+                    .foliage = true;
+            }
+            "--collision-thinnest" => {
+                let thinnest: f32 = number(&arg, value(&arg)?)?;
+                args.collision
+                    .get_or_insert_with(CollisionOptions::default)
+                    .thinnest = thinnest.max(0.001);
+            }
+            "--show-collision" => args.show_collision = true,
             "--params" => args.params = Some(value("--params")?.into()),
             "--lods" => args.lods = number::<usize>("--lods", value("--lods")?)?.clamp(1, 6),
             "--lod" => args.lod = number("--lod", value("--lod")?)?,
@@ -452,6 +500,7 @@ fn export(args: &Args) -> std::io::Result<()> {
         cards: args.cards,
         voxels: args.voxels,
         params_file: args.save_params,
+        collision: args.collision,
     };
     let mut jobs: Vec<(PlantKind, usize)> = Vec::new();
     if args.all && args.loaded.is_none() {
@@ -802,6 +851,13 @@ struct Viewer {
     /// Voxels in the last level, see [`Lod::levels_for`].
     voxels: bool,
     save_params: bool,
+    /// Collision shapes in the export.
+    collision: bool,
+    collision_leaves: bool,
+    /// The thinnest limb that gets capsules, metres of radius.
+    collision_thinnest: f32,
+    /// Draw the collision shapes over the plant.
+    show_collision: bool,
     /// Parameter file to save to and load from.
     params_path: String,
 }
@@ -1059,6 +1115,12 @@ fn view(args: Args) {
         cards: args.cards,
         voxels: args.voxels,
         save_params: args.save_params,
+        collision: args.collision.is_some(),
+        collision_leaves: args.collision.is_some_and(|c| c.foliage),
+        collision_thinnest: args
+            .collision
+            .map_or(CollisionOptions::default().thinnest, |c| c.thinnest),
+        show_collision: args.show_collision,
         params_path: match &args.params {
             Some(path) => path.display().to_string(),
             None => "exports/plant.json".into(),
@@ -1130,11 +1192,65 @@ fn view(args: Args) {
                 regenerate,
                 orbit_input.run_if(not(egui_wants_any_pointer_input)),
                 place_camera,
+                draw_collision,
                 screenshot,
             )
                 .chain(),
         )
         .run();
+}
+
+impl Viewer {
+    /// The collision shapes the panel asks for, if any.
+    fn collision_options(&self) -> Option<CollisionOptions> {
+        self.collision.then_some(CollisionOptions {
+            thinnest: self.collision_thinnest,
+            foliage: self.collision_leaves,
+        })
+    }
+}
+
+/// Draws the collision shapes of the plant on show as lines over it.
+fn draw_collision(
+    viewer: Res<Viewer>,
+    mut gizmos: Gizmos,
+    // The shapes last drawn, and the plant and options they were made for: fitting
+    // the spheres walks every leaf, too much to do every frame.
+    mut shown: Local<Option<(PlantSpec, CollisionOptions, Collision)>>,
+) {
+    if !viewer.show_collision || viewer.patch {
+        return;
+    }
+    let Some(plant) = &viewer.plant else {
+        return;
+    };
+    let options = viewer.collision_options().unwrap_or(CollisionOptions {
+        foliage: viewer.collision_leaves,
+        ..CollisionOptions::default()
+    });
+    if !matches!(&*shown, Some((spec, o, _)) if *spec == plant.spec && *o == options) {
+        *shown = Some((plant.spec.clone(), options, plant.collision(&options)));
+    }
+    let Some((.., shapes)) = &*shown else {
+        return;
+    };
+    let wood = Color::srgb(1.0, 0.35, 0.1);
+    for c in &shapes.capsules {
+        let axis = c.b - c.a;
+        let rotation = Quat::from_rotation_arc(Vec3::Y, axis.normalize_or(Vec3::Y));
+        gizmos.primitive_3d(
+            &Capsule3d::new(c.radius, axis.length()),
+            Isometry3d::new((c.a + c.b) * 0.5, rotation),
+            wood,
+        );
+    }
+    for s in &shapes.spheres {
+        gizmos.sphere(
+            Isometry3d::from_translation(s.centre),
+            s.radius,
+            Color::srgb(0.2, 0.8, 1.0),
+        );
+    }
 }
 
 fn setup(
@@ -1906,6 +2022,7 @@ fn wood_controls(e: &mut Editor, wood: &mut Wood) {
         e.cm("bark at the ground (cm)", &mut wood.bark_base, 0.0..=12.0);
         e.cm("bark at the top (cm)", &mut wood.bark_top, 0.0..=3.0);
         e.f("bark gradient", &mut wood.bark_falloff, 0.3..=4.0);
+        e.f("sink into the ground (m)", &mut wood.sink, 0.0..=2.0);
     });
 }
 
@@ -1934,6 +2051,7 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
         e.f("upward / weeping", &mut p.upward, -1.5..=1.5);
         e.f("competition for light", &mut p.light, 0.0..=2.0);
         e.f("shed below light", &mut p.shed, 0.0..=0.6);
+        e.f("broken limbs", &mut p.broken, 0.0..=0.6);
         e.f("crown taper", &mut p.crown_taper, 0.0..=1.0);
         e.pick("bark", &mut p.bark, &BarkStyle::ALL, BarkStyle::label);
         e.color("bark colour", &mut p.bark_color);
@@ -2437,6 +2555,7 @@ fn glow_controls(e: &mut Editor, glow: &mut PlantGlow, groups: &[GlowGroup]) {
 /// the groups the plant has are shown.
 fn look_controls(e: &mut Editor, look: &mut PlantLook, groups: &[GlowGroup]) {
     e.section("Look", |e| {
+        e.f("crown shade", &mut look.crown_shade, 0.0..=1.0);
         for group in groups {
             let part = look.group_mut(*group);
             let thin = matches!(group, GlowGroup::Leaves | GlowGroup::Flowers);
@@ -2712,6 +2831,17 @@ fn controls(
                 &mut viewer.save_params,
                 "save the parameters too (name.json)",
             );
+            ui.checkbox(&mut viewer.collision, "collision shapes: limbs as capsules");
+            if viewer.collision {
+                ui.indent("collision", |ui| {
+                    ui.checkbox(&mut viewer.collision_leaves, "spheres over the foliage");
+                    ui.add(
+                        egui::Slider::new(&mut viewer.collision_thinnest, 0.005..=0.3)
+                            .text("thinnest limb, m"),
+                    );
+                });
+            }
+            ui.checkbox(&mut viewer.show_collision, "show the collision shapes");
             if ui.button("Export .glb").clicked()
                 && let Some(plant) = &viewer.plant
             {
@@ -2724,6 +2854,7 @@ fn controls(
                     cards: viewer.cards,
                     voxels: viewer.voxels,
                     params_file: viewer.save_params,
+                    collision: viewer.collision_options(),
                 };
                 viewer.message = match write_glb(plant, &path, &options) {
                     Ok(files) if files.len() > 1 => {
