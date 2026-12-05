@@ -2,7 +2,9 @@
 
 use verdant::{
     export::{ExportOptions, glb, write_glb},
-    plant::{Lod, Plant, PlantKind, PlantParams, PlantSpec, Wood, generate, generate_lods},
+    plant::{
+        Face, Lod, Plant, PlantKind, PlantParams, PlantSpec, Remains, Wood, generate, generate_lods,
+    },
 };
 
 /// The seeds every preset is tested at: 1, 7 and 23, or the range in `VERDANT_SEEDS`
@@ -4063,6 +4065,385 @@ fn an_old_tree_grows_on() {
         assert!(
             old.triangle_count() > young.triangle_count() * 2,
             "seed {seed}"
+        );
+    }
+}
+
+/// The plants the remains tests cut down: an oak, a weeping willow, a tree with organs,
+/// a bush, a spruce, a Scots pine, a palm and a recipe plant.
+fn remains_cases() -> Vec<(PlantKind, usize)> {
+    let named = |kind: PlantKind, word: &str| {
+        let i = kind
+            .presets()
+            .iter()
+            .position(|name| name.to_lowercase().contains(word))
+            .unwrap_or_else(|| panic!("no {word} among the {} presets", kind.label()));
+        (kind, i)
+    };
+    vec![
+        named(PlantKind::Tree, "oak"),
+        named(PlantKind::Tree, "willow"),
+        named(PlantKind::Tree, "lantern"),
+        named(PlantKind::Bush, "berry"),
+        named(PlantKind::Conifer, "spruce"),
+        named(PlantKind::Conifer, "scots"),
+        named(PlantKind::Palm, "coconut"),
+        (PlantKind::Recipe, 0),
+    ]
+}
+
+fn cut_down(kind: PlantKind, preset: usize, seed: u32, remains: Remains) -> PlantSpec {
+    weathered(kind, preset, seed, remains, Face::Sawn, 0.0)
+}
+
+/// The remains of a preset, parted as `face` says, `years` ago.
+fn weathered(
+    kind: PlantKind,
+    preset: usize,
+    seed: u32,
+    remains: Remains,
+    face: Face,
+    years: f32,
+) -> PlantSpec {
+    let mut spec = PlantSpec::preset(kind, preset, seed);
+    let wood = match &mut spec.params {
+        PlantParams::Tree(p) | PlantParams::Bush(p) => &mut p.wood,
+        PlantParams::Conifer(p) => &mut p.wood,
+        PlantParams::Palm(p) => &mut p.wood,
+        PlantParams::Recipe(p) => &mut p.wood,
+        _ => panic!("{} has no wood", kind.label()),
+    };
+    wood.remains = remains;
+    wood.face = face;
+    wood.years = years;
+    spec
+}
+
+fn bounds(plant: &Plant) -> (V3, V3) {
+    let mut lo = [f32::MAX; 3];
+    let mut hi = [f32::MIN; 3];
+    for part in &plant.parts {
+        for p in &part.mesh.positions {
+            for k in 0..3 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+        }
+    }
+    (lo, hi)
+}
+
+/// A stump, a felled tree and a fallen trunk hold together and stand or lie still on
+/// the ground at every level, and every level lies where the full plant does.
+#[test]
+fn remains_hold_together_at_every_level() {
+    let mut failures = Vec::new();
+    let count = lod_count().clamp(2, 6);
+    for (kind, preset) in remains_cases() {
+        for seed in seeds() {
+            let standing = generate(&PlantSpec::preset(kind, preset, seed));
+            let (slo, _) = bounds(&standing);
+            for (remains, face, years) in [Remains::Stump, Remains::Felled, Remains::Fallen]
+                .into_iter()
+                .flat_map(|r| {
+                    [
+                        (r, Face::Sawn, 0.0),
+                        (r, Face::Broken, 0.5),
+                        (r, Face::Broken, 3.0),
+                        (r, Face::Sawn, 12.0),
+                    ]
+                })
+            {
+                let spec = weathered(kind, preset, seed, remains, face, years);
+                let name = format!(
+                    "{} / {} / seed {seed} / {} / {} / {years} years",
+                    kind.label(),
+                    kind.presets()[preset],
+                    remains.label(),
+                    face.label()
+                );
+                let lods = generate_lods(&spec, count);
+                let full = &lods[0].1;
+                let (lo, hi) = bounds(full);
+                let size = (0..3).map(|k| hi[k] - lo[k]).fold(0.0, f32::max);
+                if full.triangle_count() == 0 {
+                    failures.push(format!("{name}: nothing is left"));
+                    continue;
+                }
+                if full.wind.bend != 0.0 || full.wind.sway != 0.0 || full.wind.flutter != 0.0 {
+                    failures.push(format!("{name}: moves in the wind: {:?}", full.wind));
+                }
+                // What lies is lower than what stood, unless it was wider than tall (a
+                // limb that reached out sideways can stand up once it lies) or the
+                // stump beside it is most of its height.
+                if remains != Remains::Stump
+                    && full.height > standing.height * 0.75
+                    && full.height > standing.radius * 1.2
+                    && full.height > 0.4 * 1.5
+                {
+                    failures.push(format!(
+                        "{name}: {} m high, standing it was {} m",
+                        full.height, standing.height
+                    ));
+                }
+                // Nothing goes deeper into the ground than the roots of the plant that
+                // stood, or the trunk's sunk foot, and what has lain for years sinks
+                // into it.
+                let roots = slo[1].min(0.0);
+                let sunk = if years > 1.0 {
+                    standing.height * 0.05
+                } else {
+                    0.0
+                };
+                if lo[1] < roots - 0.031 - sunk {
+                    failures.push(format!("{name}: reaches {} m into the ground", -lo[1]));
+                }
+                let mut counts = Vec::new();
+                for (index, (_, plant)) in lods.iter().enumerate() {
+                    counts.push(plant.triangle_count());
+                    for part in &plant.parts {
+                        if part.mesh.wind.iter().any(|w| w[1] != 0.0 || w[2] != 0.0) {
+                            failures.push(format!("{name}, level {index}: {} sways", part.name));
+                        }
+                    }
+                    let floating = floating_parts(plant, 0.0, 0.0);
+                    if !floating.is_empty() {
+                        failures.push(format!("{name}, level {index}: {floating:?} float"));
+                    }
+                    // Every level lies where the full plant lies.
+                    let (l, h) = bounds(plant);
+                    // Leaves of lower levels grow to stand in for those left out, as on a
+                    // standing plant, and reach out by up to a leaf; a level that lay
+                    // elsewhere would be metres off.
+                    let leaf = plant
+                        .parts
+                        .iter()
+                        .filter(|p| p.material.thin)
+                        .flat_map(|p| {
+                            p.mesh.indices.chunks(3).map(|t| {
+                                (0..3)
+                                    .map(|k| {
+                                        let c = t.iter().map(|&i| p.mesh.positions[i as usize][k]);
+                                        c.clone().fold(f32::MIN, f32::max)
+                                            - c.fold(f32::MAX, f32::min)
+                                    })
+                                    .fold(0.0, f32::max)
+                            })
+                        })
+                        .fold(0.0, f32::max);
+                    let margin = leaf + size * 0.05;
+                    if (0..3).any(|k| l[k] < lo[k] - margin || h[k] > hi[k] + margin) {
+                        failures.push(format!(
+                            "{name}, level {index}: {l:?}–{h:?} outside the full plant's {lo:?}–{hi:?}"
+                        ));
+                    }
+                }
+                if counts.windows(2).any(|w| w[1] > w[0]) {
+                    failures.push(format!(
+                        "{name}: a level is heavier than the one before: {counts:?}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "remains:\n{}", failures.join("\n"));
+}
+
+/// The stump of a felled tree is the stump on its own, cut flat; the cut is through the
+/// trunk of the tree that stood; a fallen trunk is bare wood.
+#[test]
+fn remains_are_cut_from_the_plant_that_stood() {
+    use std::collections::HashSet;
+    let key = |p: &[f32; 3]| p.map(|v| (v * 1e4).round() as i64);
+    for (kind, preset) in remains_cases() {
+        let name = format!("{} / {}", kind.label(), kind.presets()[preset]);
+        let standing = generate(&PlantSpec::preset(kind, preset, 1));
+        let stump = generate(&cut_down(kind, preset, 1, Remains::Stump));
+        let felled = generate(&cut_down(kind, preset, 1, Remains::Felled));
+        let fallen = generate(&cut_down(kind, preset, 1, Remains::Fallen));
+
+        let on_felled: HashSet<[i64; 3]> = felled
+            .parts
+            .iter()
+            .flat_map(|p| p.mesh.positions.iter().map(key))
+            .collect();
+        let missing = stump
+            .parts
+            .iter()
+            .flat_map(|p| p.mesh.positions.iter())
+            .filter(|p| !on_felled.contains(&key(p)))
+            .count();
+        assert_eq!(
+            missing, 0,
+            "{name}: the felled tree's stump is not the stump"
+        );
+
+        // Flat on top, at the height of the cut.
+        let cut = Wood::default().cut;
+        let (_, hi) = bounds(&stump);
+        assert!(
+            (hi[1] - cut).abs() < 1e-3,
+            "{name}: the stump ends at {} m",
+            hi[1]
+        );
+        let face = stump
+            .parts
+            .iter()
+            .find(|p| p.name == "cut")
+            .expect("a cut face");
+        assert!(
+            face.mesh.normals.iter().all(|n| n[1] > 0.999),
+            "{name}: the cut is not flat"
+        );
+
+        // Every stump vertex was on the standing plant, or on its cut.
+        let on_standing: HashSet<[i64; 3]> = standing
+            .parts
+            .iter()
+            .flat_map(|p| p.mesh.positions.iter().map(key))
+            .collect();
+        let new = stump
+            .parts
+            .iter()
+            .filter(|p| p.name != "cut")
+            .flat_map(|p| p.mesh.positions.iter())
+            .filter(|p| !on_standing.contains(&key(p)) && (p[1] - cut).abs() > 1e-4)
+            .count();
+        assert_eq!(
+            new, 0,
+            "{name}: the stump has wood the standing plant had not"
+        );
+
+        // A stump weighs less than the plant (much less, but for a mushroom's stalk); a
+        // felled one about all of it.
+        assert!(stump.mass.total() < standing.mass.total(), "{name}");
+        let felled_share = felled.mass.total() / standing.mass.total();
+        assert!(
+            (0.8..=1.01).contains(&felled_share),
+            "{name}: felled weighs {felled_share}"
+        );
+
+        assert!(
+            fallen
+                .parts
+                .iter()
+                .all(|p| matches!(p.name, "bark" | "stems" | "twigs" | "cut")),
+            "{name}: a fallen trunk keeps {:?}",
+            fallen.parts.iter().map(|p| p.name).collect::<Vec<_>>()
+        );
+        assert!(
+            fallen.mass.leaves == 0.0 && fallen.mass.fruits == 0.0,
+            "{name}"
+        );
+    }
+}
+
+/// Standing is what a plant always was, whatever its cut; the remains survive a
+/// parameter file, and a file from before them grows a standing plant.
+#[test]
+fn standing_plants_ignore_the_cut() {
+    let (kind, preset) = remains_cases()[0];
+    let plain = generate(&PlantSpec::preset(kind, preset, 7));
+    let mut spec = cut_down(kind, preset, 7, Remains::Standing);
+    if let PlantParams::Tree(p) = &mut spec.params {
+        p.wood.cut = 2.0;
+        p.wood.thinnest = 0.9;
+        p.wood.face = Face::Broken;
+        p.wood.years = 6.0;
+    }
+    assert!(same(&plain, &generate(&spec)));
+
+    let felled = cut_down(kind, preset, 7, Remains::Felled);
+    let text = felled.to_json();
+    assert!(text.contains("\"remains\": \"felled\""), "{text}");
+    assert_eq!(PlantSpec::from_json(&text).unwrap(), felled);
+    let mut old: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let wood = old["params"]["Tree"]["wood"].as_object_mut().unwrap();
+    for name in ["remains", "cut", "thinnest", "face", "years"] {
+        wood.remove(name);
+    }
+    let loaded = PlantSpec::from_json(&old.to_string()).unwrap();
+    assert_eq!(loaded.params.remains(), Remains::Standing);
+}
+
+/// A broken stump is splintered, higher than the cut; the years grey the wood, take
+/// the leaves within the first, then the thin wood, and sink what lies.
+#[test]
+fn remains_weather_with_the_years() {
+    use verdant::texture::TextureSpec;
+    for (kind, preset) in [remains_cases()[0], remains_cases()[4]] {
+        let name = format!("{} / {}", kind.label(), kind.presets()[preset]);
+        let make =
+            |remains, face, years| generate(&weathered(kind, preset, 3, remains, face, years));
+        let cut = 0.4;
+        let top = |plant: &Plant| bounds(plant).1[1];
+        let sawn = make(Remains::Stump, Face::Sawn, 0.0);
+        let broken = make(Remains::Stump, Face::Broken, 0.0);
+        assert!((top(&sawn) - cut).abs() < 1e-3, "{name}: {}", top(&sawn));
+        assert!(
+            top(&broken) > cut + 0.02,
+            "{name}: broken stump {} m",
+            top(&broken)
+        );
+
+        let textures = |plant: &Plant| -> Vec<&'static str> {
+            plant
+                .parts
+                .iter()
+                .map(|p| p.material.texture.name())
+                .collect()
+        };
+        assert!(!textures(&sawn).contains(&"deadwood"), "{name}");
+        let old = make(Remains::Stump, Face::Sawn, 6.0);
+        assert!(
+            textures(&old).contains(&"deadwood"),
+            "{name}: {:?}",
+            textures(&old)
+        );
+        // The heart of an old stump has rotted into a hollow.
+        let face = old.parts.iter().find(|p| p.name == "cut").unwrap();
+        let low = face
+            .mesh
+            .positions
+            .iter()
+            .map(|p| p[1])
+            .fold(f32::MAX, f32::min);
+        assert!(low < cut - 0.01, "{name}: old stump's face {low} m");
+        for part in &old.parts {
+            if let TextureSpec::EndGrain { years, .. } = part.material.texture {
+                assert_eq!(years, 6.0);
+            }
+        }
+
+        let fresh = make(Remains::Felled, Face::Sawn, 0.0);
+        let withering = make(Remains::Felled, Face::Sawn, 0.5);
+        let bare = make(Remains::Felled, Face::Sawn, 1.5);
+        assert!(fresh.mass.leaves > 0.0, "{name}");
+        assert!(withering.mass.leaves > 0.0, "{name}");
+        assert_eq!(bare.mass.leaves, 0.0, "{name}");
+        let leaf = |plant: &Plant| {
+            plant.parts.iter().find_map(|p| match p.material.texture {
+                TextureSpec::Leaf { color, .. } => Some(color),
+                _ => None,
+            })
+        };
+        assert_ne!(
+            leaf(&fresh),
+            leaf(&withering),
+            "{name}: the leaves don't wither"
+        );
+
+        let fallen = make(Remains::Fallen, Face::Sawn, 0.0);
+        let rotten = make(Remains::Fallen, Face::Sawn, 10.0);
+        assert!(
+            rotten.mass.wood < fallen.mass.wood,
+            "{name}: {} kg of wood after ten years, {} kg fresh",
+            rotten.mass.wood,
+            fallen.mass.wood
+        );
+        assert!(
+            bounds(&rotten).0[1] < bounds(&fallen).0[1],
+            "{name}: it doesn't sink"
         );
     }
 }

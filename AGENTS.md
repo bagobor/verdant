@@ -201,6 +201,8 @@ default camera unless flags say otherwise.
 | `collision` | `--kind tree --preset oak --collision-leaves --show-collision`, shrunk to 800×450 |
 | `broken` | `--kind tree --preset oak --no-ui --wind 0` without and with `--broken 0.35`, each shrunk to 800×450, side by side: 1600×450 |
 | `age` | `--kind tree --preset oak` and `--kind conifer --preset scots`, each `--no-ui --wind 0` with `--age 0`, `0.35`, `0.7`, `0.85`, `1`; columns 400–1200 of each, shrunk to 320×360, two rows of five with the age under each: 1600×760 |
+| `remains` | `--kind tree --preset oak` with no `--remains`, then `stump`, `felled`, `fallen`, each shrunk to 800×450, laid out 2×2: 1600×900 |
+| `remains-years` | `--kind tree --preset oak` with `--remains stump --face broken`, `--remains stump --years 1`, `--remains stump --face broken --years 8`, `--remains felled --years 0.5`, `--remains felled --years 3`, `--remains fallen --years 10`, each shrunk to 533×300, laid out 3×2: 1599×600 |
 | `organs-tips` | the Finger tree's parameter file (`export --save-params`) with `organs.tip.kind` set to `Orb`, `Bulb`, `Pod`, `Cap`, `Bell`, `Blossom` (size 0.5 to 0.6, width 0.8 to 1.0, `organs.fringe.density` 0), each `--params file.json --glow 0 --zoom 2.0 --look 0.72` |
 | `recipes` | `--kind recipe --preset 0` to `7`, each cropped to columns 320–1280, shrunk to 480×450, laid out 4×2 with its name under it: 1600×750 |
 | `recipes-night` | `--kind recipe --preset 0`, `1`, `5`, `7` with `--scene night`, the same crop, one row of four shrunk to 1600×375 |
@@ -981,6 +983,36 @@ further in the wind, an old crown shades itself and sheds more.
   saplings at least 1.5 times as slender, nothing borne by a sapling.
   `every_age_holds_together` grows every aging preset at `VERDANT_AGES` (0, 0.2, 1)
   and checks floating parts and its last level.
+
+## Remains
+
+`plant/remains.rs`. Off by default (`Remains::Standing`); a standing plant ignores
+`cut`, `face`, `years` and `thinnest`, and no old plant changes.
+
+- The plant grows standing, cards and voxels off, and is cut after simplify, glow
+  and tint, while the tubes still say where every ring is (`MeshData::tube_layout`).
+  `compact` and `optimize` forget them, so everything that needs rings (the crush,
+  `Break`) runs before the split at the cut.
+- `Pose` is worked out on the full level and handed to every lower one through
+  `Plant.pose`: where the log lies, the standing height (lower levels grow their
+  leaves as the standing plant does) and the remains' own height (the cleanup's
+  touching distance). A lower level that worked out its own pose would lie elsewhere.
+- The way it falls comes from its own generator (`REMAINS_SEED`); the roll is the one
+  of twelve that brings the weight of the wood lowest.
+- The trunk's foot is set for the coarsest ring, six faces, and the ground clip at
+  `-bury` takes off what a finer ring has below that. Set for the true circle, a
+  coarse level's foot stood above the ground and its whole log was taken away.
+- `Crush` moves every vertex and ring centre of what falls into a layer on the ground
+  by how thin its wood is. It moves nothing on a triangle that reaches below the cut,
+  so a felled tree's stump is the stump on its own to the vertex.
+- `Break` cuts thin wood between rings, where the radius crosses `thinnest`, so every
+  level breaks a limb at the same place; cutting at the first thin ring made coarse
+  levels a metre longer.
+- The cleanup (`grounded`) is the tests' float test. Its touching distance goes by
+  the height of what is left, so it runs again until nothing more goes; measured
+  before taking things away, it kept a stub the tests found floating. Leaves rest on
+  the stump only through twigs, not the trunk: a coarse willow's big leaves touch
+  the stump from above.
 
 ## Recipes
 

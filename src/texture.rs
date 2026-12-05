@@ -177,6 +177,26 @@ pub enum TextureSpec {
     Centre {
         color: Rgb,
     },
+    /// The face where a trunk or limb was cut or broke: the growth rings of `wood`,
+    /// cracks running out from the middle, and a rim of `bark`. The middle of the face is
+    /// at the middle of the picture, the bark at its edge.
+    /// `years` after the cut, the face greys, cracks open further, and from about two
+    /// years on rots from the middle out and grows moss.
+    EndGrain {
+        wood: Rgb,
+        bark: Rgb,
+        seed: u32,
+        #[serde(default)]
+        years: f32,
+    },
+    /// The bark of wood dead `years` years: greyed, peeled off in patches down to the
+    /// bare wood, mossy and, from about six years on, rotting.
+    Deadwood {
+        style: BarkStyle,
+        color: Rgb,
+        seed: u32,
+        years: f32,
+    },
     /// The picture on the cards of a lower level of detail, drawn from the full plant:
     /// see [`CardAtlas`]. It is made while the plant grows and never stored.
     #[serde(skip)]
@@ -208,6 +228,8 @@ impl TextureSpec {
             | TextureSpec::Blossom { color, .. }
             | TextureSpec::Fruit { color, .. }
             | TextureSpec::Centre { color } => color,
+            TextureSpec::EndGrain { wood, .. } => wood,
+            TextureSpec::Deadwood { color, years, .. } => weathered(color, years),
             TextureSpec::Blade { base, tip, .. } => mix3(base, tip, 0.5),
             TextureSpec::Cards(ref atlas) => atlas.main_color(),
             TextureSpec::Voxels(ref palette) => palette.main_color(),
@@ -216,7 +238,10 @@ impl TextureSpec {
 
     /// Whether the image repeats seamlessly.
     pub fn tiles(&self) -> bool {
-        matches!(self, TextureSpec::Bark { .. } | TextureSpec::Fruit { .. })
+        matches!(
+            self,
+            TextureSpec::Bark { .. } | TextureSpec::Deadwood { .. } | TextureSpec::Fruit { .. }
+        )
     }
 
     pub fn name(&self) -> &'static str {
@@ -228,6 +253,8 @@ impl TextureSpec {
             TextureSpec::Blossom { .. } => "blossom",
             TextureSpec::Fruit { .. } => "fruit",
             TextureSpec::Centre { .. } => "centre",
+            TextureSpec::EndGrain { .. } => "end-grain",
+            TextureSpec::Deadwood { .. } => "deadwood",
             TextureSpec::Cards(_) => "cards",
             TextureSpec::Voxels(_) => "voxels",
         }
@@ -344,7 +371,7 @@ pub fn render_with(spec: &TextureSpec, paint: &Paint, size: u32) -> TextureData 
     }
     let tiles = spec.tiles();
     let strength = match spec {
-        TextureSpec::Bark { .. } => 5.0,
+        TextureSpec::Bark { .. } | TextureSpec::Deadwood { .. } => 5.0,
         TextureSpec::Centre { .. } => 3.0,
         _ => 1.6,
     };
@@ -413,7 +440,11 @@ fn far_end(spec: &TextureSpec, uv: Vec2) -> Option<(f32, Rgb)> {
     let rim = |reach: f32| ((uv - Vec2::splat(0.5)).length() / reach).min(1.0);
     match *spec {
         // The cards' picture has its gradients drawn in already.
-        TextureSpec::Bark { .. } | TextureSpec::Cards(_) | TextureSpec::Voxels(_) => None,
+        TextureSpec::Bark { .. }
+        | TextureSpec::Deadwood { .. }
+        | TextureSpec::EndGrain { .. }
+        | TextureSpec::Cards(_)
+        | TextureSpec::Voxels(_) => None,
         TextureSpec::Leaf { color, .. } => Some((1.0 - uv.y, color)),
         TextureSpec::Blade { base, tip, .. } => {
             let t = 1.0 - uv.y;
@@ -429,6 +460,18 @@ fn far_end(spec: &TextureSpec, uv: Vec2) -> Option<(f32, Rgb)> {
 fn shade_plain(spec: &TextureSpec, cells: f32, uv: Vec2, texel: f32) -> Texel {
     match *spec {
         TextureSpec::Bark { style, color, seed } => bark(style, color, seed, uv),
+        TextureSpec::EndGrain {
+            wood,
+            bark,
+            seed,
+            years,
+        } => end_grain(wood, bark, seed, years, uv),
+        TextureSpec::Deadwood {
+            style,
+            color,
+            seed,
+            years,
+        } => deadwood(style, color, seed, years, uv),
         TextureSpec::Leaf {
             shape,
             color,
@@ -471,6 +514,139 @@ fn shade_plain(spec: &TextureSpec, cells: f32, uv: Vec2, texel: f32) -> Texel {
             alpha: 1.0,
             height: 0.5,
         },
+    }
+}
+
+/// How much wood dead `years` years has greyed in sun and rain, 0 to 1: most of the
+/// way within the first year.
+fn greyed(years: f32) -> f32 {
+    1.0 - (-years.max(0.0) / 0.8).exp()
+}
+
+/// How far wood dead `years` years has rotted, 0 to 1: it starts after two years and
+/// is far gone after twelve.
+fn rotted(years: f32) -> f32 {
+    smoothstep(2.0, 12.0, years)
+}
+
+/// The colour `color` turns to as wood weathers for `years` years: towards silver
+/// grey, keeping a little of what it was.
+fn weathered(color: Rgb, years: f32) -> Rgb {
+    let silver = scale3([0.6, 0.58, 0.54], 0.55 + 0.9 * luma(color));
+    mix3(color, silver, greyed(years) * 0.75)
+}
+
+/// Moss on wood: its colour at `fine`, a noise from 0 to 1.
+fn moss(fine: f32) -> Rgb {
+    mix3([0.2, 0.3, 0.08], [0.42, 0.52, 0.16], fine)
+}
+
+/// Rotten wood: its colour at `fine`, a noise from 0 to 1.
+fn rot(fine: f32) -> Rgb {
+    mix3([0.16, 0.11, 0.07], [0.36, 0.25, 0.15], fine)
+}
+
+/// The cut face of a trunk, see [`TextureSpec::EndGrain`].
+fn end_grain(wood: Rgb, bark_color: Rgb, seed: u32, years: f32, uv: Vec2) -> Texel {
+    let from = (uv - Vec2::splat(0.5)) * 2.0;
+    let angle = from.y.atan2(from.x) / std::f32::consts::TAU + 0.5;
+    // Rings are not quite round: they wander a little around the face.
+    let wobble = noise(Vec2::new(angle, 0.0), (7, 1), seed) - 0.5;
+    let r = from.length() * (1.0 + 0.06 * wobble);
+    let (grey, rotten) = (greyed(years), rotted(years));
+    let mossy = smoothstep(2.0, 8.0, years) * smoothstep(0.55, 0.7, fbm(uv, (6, 6), 3, seed + 61));
+    let fine = fbm(Vec2::new(angle, r), (48, 3), 3, seed + 5);
+    if r > 0.88 {
+        // The bark, rough, and the pale cambium just inside it.
+        let edge = smoothstep(0.88, 0.92, r);
+        let h = 0.6 + 0.4 * fine * edge;
+        let color = mix3(
+            mix3(wood, [1.0, 0.95, 0.85], 0.25),
+            scale3(bark_color, 0.55 + 0.6 * fine),
+            edge,
+        );
+        let color = mix3(weathered(color, years), moss(fine), mossy);
+        return Texel {
+            color,
+            alpha: 1.0,
+            height: h + 0.2 * mossy,
+        };
+    }
+    // Wider rings near the middle, where the tree grew fastest.
+    const RINGS: f32 = 22.0;
+    let year = (1.0 - (1.0 - r / 0.88).powf(1.3)) * RINGS;
+    let late = smoothstep(0.7, 0.95, year.fract());
+    // The heartwood is darker than the sapwood around it.
+    let heart = 1.0 - smoothstep(0.5, 0.62, r);
+    let mut color = mix3(wood, scale3(wood, 0.78), heart * 0.8);
+    color = mix3(color, scale3(color, 0.62), late * 0.8);
+    let fibre = fbm(uv, (64, 64), 2, seed + 11);
+    color = scale3(color, 0.92 + 0.16 * fibre);
+    color = weathered(color, years);
+    // A few checks run out from the middle, as the wood dried: more, wider and longer
+    // the longer it lies.
+    let checks = 4 + (years.max(0.0) * 1.5).min(6.0) as usize;
+    let mut crack = 0.0f32;
+    for k in 0..checks {
+        let at = noise(Vec2::new(k as f32 * 0.1, 0.5), (10, 1), seed + 17);
+        let reach =
+            0.35 + 0.5 * noise(Vec2::new(k as f32 * 0.1, 0.25), (10, 1), seed + 23) + 0.3 * grey;
+        let off = ((angle - at + 0.5).rem_euclid(1.0) - 0.5).abs() * std::f32::consts::TAU * r;
+        let width = 0.012 * (1.0 + 1.5 * grey) * (1.0 - r / reach).max(0.0);
+        crack = crack.max(1.0 - smoothstep(width * 0.3, width, off));
+    }
+    color = mix3(color, scale3(color, 0.3), crack);
+    let mut height = 0.5 - 0.15 * late - 0.4 * crack + 0.05 * fibre;
+    // The heart rots first, soft and dark, its edge ragged.
+    let ragged = fbm(uv, (9, 9), 3, seed + 67);
+    let soft = 1.0 - smoothstep(-0.05, 0.05, r - (0.1 + 0.6 * rotten) * (0.7 + 0.6 * ragged));
+    let soft = soft * smoothstep(0.0, 0.15, rotten);
+    color = mix3(color, rot(fibre), soft);
+    height -= 0.35 * soft;
+    color = mix3(
+        color,
+        moss(fine),
+        mossy * smoothstep(0.5, 0.8, r + 0.4 * soft),
+    );
+    Texel {
+        color,
+        alpha: 1.0,
+        height,
+    }
+}
+
+/// Bark dead `years` years, see [`TextureSpec::Deadwood`].
+fn deadwood(style: BarkStyle, color: Rgb, seed: u32, years: f32, uv: Vec2) -> Texel {
+    let living = bark(style, color, seed, uv);
+    let mut color = weathered(living.color, years);
+    let mut height = living.height;
+    // The bark comes away in patches, more of them every year, down to grey wood
+    // streaked along its grain.
+    let peeled = smoothstep(0.8, 8.0, years);
+    let patches = fbm(uv, (3, 5), 3, seed + 41);
+    let bare = smoothstep(0.78 - 0.45 * peeled, 0.82 - 0.45 * peeled, patches)
+        * smoothstep(0.0, 0.1, peeled);
+    let grain = fbm(uv, (40, 2), 2, seed + 43);
+    let wood = weathered(scale3([0.62, 0.52, 0.4], 0.8 + 0.35 * grain), years);
+    color = mix3(color, wood, bare);
+    height = mix(height, 0.15 + 0.15 * grain, bare);
+    // Moss on what holds water.
+    let fine = fbm(uv, (20, 20), 2, seed + 47);
+    let mossy = smoothstep(2.0, 10.0, years)
+        * smoothstep(
+            0.52,
+            0.68,
+            fbm(uv, (4, 4), 3, seed + 59) + 0.15 * (1.0 - height),
+        );
+    color = mix3(color, moss(fine), mossy);
+    height = mix(height, 0.7 + 0.2 * fine, mossy);
+    // Rot darkens it in soft patches.
+    let soft = smoothstep(6.0, 20.0, years) * smoothstep(0.55, 0.75, fbm(uv, (5, 3), 3, seed + 71));
+    color = mix3(color, rot(fine), soft * 0.8);
+    Texel {
+        color,
+        alpha: 1.0,
+        height: height - 0.2 * soft,
     }
 }
 
@@ -1301,8 +1477,11 @@ fn dots(uv: Vec2, cells: i32, seed: u32) -> f32 {
 fn glow_at(spec: &TextureSpec, cells: f32, pattern: GlowPattern, uv: Vec2, texel: f32) -> f32 {
     use GlowPattern::*;
     match *spec {
-        // Cards don't glow.
-        TextureSpec::Cards(_) | TextureSpec::Voxels(_) => 0.0,
+        // Cards and cut faces don't glow.
+        TextureSpec::Cards(_)
+        | TextureSpec::Voxels(_)
+        | TextureSpec::EndGrain { .. }
+        | TextureSpec::Deadwood { .. } => 0.0,
         TextureSpec::Bark { style, color, seed } => match pattern {
             Spots => dots(uv, 7, seed + 53),
             _ => {

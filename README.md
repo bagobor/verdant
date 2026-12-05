@@ -770,6 +770,59 @@ An oak and a Scots pine at ages 0, 0.35, 0.7 (the preset), 0.85 and 1, each pict
 framed to the plant. The oak is 1.0, 4.6, 9.5, 12.5 and 14.2 m tall, the pine 1.9,
 9.9, 17.4, 20.9 and 23.2 m.
 
+### Stumps, felled trees and fallen trunks
+
+`wood.remains` (`--remains`, trees, bushes, conifers, palms and recipe plants) leaves
+what is left of the plant once it is cut down or has fallen. Verdant grows the plant
+standing, as ever, and cuts it `wood.cut` metres above the ground (`--cut`, 0.4 by
+default), so the stump, the felled tree and the fallen trunk of one seed match.
+
+- **Stump.** The trunk below the cut, with the cut face on top: growth rings,
+  heartwood, a few cracks and the bark round it (the `cut` part, texture
+  `EndGrain`).
+- **Felled.** The stump, and the rest of the plant lying beside it with its leaves.
+  The seed picks the way it fell. The trunk rolls over to bring its weight lowest, its
+  foot rests on the ground clear of the stump, and its crown holds it up by half the
+  angle that would keep every branch under it whole. The crown gives way where it hits
+  the ground: leaves and twigs that would go into it are pressed flat on it and pushed
+  aside, thicker limbs less, and the trunk and its thick limbs not at all; what of
+  those would reach deep into the ground broke off.
+- **Fallen trunk.** The trunk and its thick limbs lying flat, bare and dead. Wood
+  thinner than `wood.thinnest` of the trunk's radius at the break (`--thinnest`, 0.15)
+  is gone; a limb at least 0.3 of that thickness leaves a stub four times as long as it is
+  thick, and so does a limb that would reach into the ground under the trunk. Every
+  limb that broke ends in a splintered face.
+
+`wood.face` (`--face`) says how the trunk parted from its stump: `sawn`, a flat cut
+(the default), or `broken` by wind or age, a splintered face that stands highest on
+the side the tree fell towards.
+
+`wood.years` (`--years`, 0 by default) says how long ago it came down:
+
+- In the first year the leaves of a felled tree wither brown and drop, and the bark and
+  the cut faces grey. Cracks in the cut face open wider and run further. The crown,
+  rotting, holds the trunk up less every year; by the fourth it lies flat.
+- From the second year the thin wood of a felled tree goes the way a fallen trunk's
+  does.
+- From about five years the bark peels to bare grey wood, moss grows on it and on the
+  cut faces, and the heart of the wood rots dark, then out into a hollow. Splinters
+  wear down, a fallen trunk keeps less of its thin wood, and what lies sinks into the
+  ground, up to 0.4 of its radius after fifteen years.
+
+Remains don't move in the wind and get no cards or voxels. Every level of detail lies
+where the full plant lies, and anything a cut leaves touching nothing is taken away.
+`--remains`, `--cut`, `--face`, `--years` and `--thinnest` apply to `--params` files
+too.
+
+![An oak standing, its stump, felled, and its fallen trunk](docs/remains.png)
+
+The oak standing, its stump, felled, and as a fallen trunk.
+
+![The oak's remains broken and over the years](docs/remains-years.png)
+
+Top: a broken stump, a stump a year old, a broken stump eight years old. Bottom: the
+felled oak half a year on, three years on, and its fallen trunk after ten years.
+
 ### Branch thickness
 
 Only the trunk's radius at the ground is a parameter. Every other radius follows from
