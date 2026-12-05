@@ -186,6 +186,10 @@ The Bevy equivalents of the VSM advice:
 - Wind stops casting past a distance: far shadows come from still geometry (a shadow
   variant with the wind weights zeroed, or a shader branch on distance).
 - Target: shadows on cost at most 30% over shadows off (today they cost about 80%).
+- Status (2026-12-05): the voxel stand-in is built in the forest example
+  (`--shadow-proxy`); at 500 000 taiga trees it takes about two thirds off the
+  shadows' cost, which is still about 70% over off at p5. AGENTS.md, "Shadow proxies",
+  has the numbers and what is left (a coarser far proxy, fewer cascades).
 
 ### 3. Assemblies: shared parts, placed per instance
 

@@ -1016,6 +1016,53 @@ that isn't obvious:
     both passes (normals in the prepass, `@invariant` positions) or leaves show white
     holes, and opaque bark cannot dither in a prepass that has no fragment shader.
   - Bevy's occlusion culling of whole trees: slower.
+- **Shadow proxies** (`--shadow-proxy`, H cycles off / every level / proxy). Every
+  plant within `SHADOW_REACH` (the last cascade's 250 m, plus the streaming margin)
+  gets a copy of its voxels mode's last level (a plain last level for kinds without
+  voxels) on render layer `PROXY_LAYER`. The sun's `RenderLayers` hold layers 0 and 1
+  and the camera's only 0, so Bevy draws the copy into the shadow maps and nowhere
+  else; the levels drawn get `NotShadowCaster`. `PROXY_BIT` marks the variant grown
+  for it and the plants that have one spawned. Things learnt:
+  - A proxy where the crown is shades the crown: every needle inside a cube lies
+    behind the cube's sunward face. The taiga came out 6 levels of 255 darker than
+    with every level casting. `--proxy-push` (default `PROXY_PUSH`, 1 m) moves the
+    copy along the sun's rays. Seen from the sun its shadow falls where it did, and
+    the sunlit needles at the crown's edge come out in front of it. Errors against
+    every level casting (2000 trees, as in "Measuring a switch", over the forest
+    below the horizon; two runs of one setting differ by 0):
+
+    | Shadows | Mean | RMS | Strong |
+    |---|---|---|---|
+    | none | +12.1 | 16.9 | 13.5% |
+    | proxy, no push | −6.3 | 11.9 | 6.5% |
+    | proxy, 0.5 m | −3.2 | 9.2 | 3.6% |
+    | proxy, 1 m | −0.6 | 8.5 | 2.9% |
+    | proxy, 2 m | +2.2 | 9.9 | 4.2% |
+
+    Looking down at 45° into the gaps (`--at 0,40,60 --look-at 0,0,0`), 1 m gives
+    −0.1, 11.1 and 5.7% against none's +21.5, 28.6 and 34.6%. Under a closed canopy
+    both are equally dark.
+  - Cost (taiga, 500 000 trees, voxels, a machine under a load of 50 to 185, so
+    good to tens of milliseconds; best of three rounds taken in turn): p5 / p50 ms
+
+    | Shadows | p5 | p50 |
+    |---|---|---|
+    | off | 61 | 84 |
+    | every level | 210 | 395 |
+    | proxy | 106 | 198 |
+    | proxy, `--shadow-filter hardware` | 105 | 155 |
+    | every level, hardware | 198 | 354 |
+
+    About 18 000 proxies with 15M triangles are spawned. With `--only none` (no
+    plants drawn) the proxies alone cost about 20 ms and no less with `--still`: the
+    cost is their triangles, not the wind. The rest of what proxy shadows cost is
+    receiving them: every needle fragment samples the cascades. The hardware 2×2
+    filter moves the error by 0.1 to 0.2 RMS.
+  - Not done: a coarser proxy for the far cascades, where most of the 15M triangles
+    are (the voxel grid is chosen by a triangle budget in `voxels::plan`; a shadow
+    proxy could take a smaller one), and fewer or shorter cascades. Proxies have no
+    crossfade and no level of their own, so nothing pops in the shadows when a plant
+    switches levels.
 - **Crossfades are not dithered.** The plant fragment shader never calls
   `visibility_range_dither`, so inside a crossfade band both levels are drawn whole.
   Fixing it changes the pictures in the bands and saves their double drawing.
@@ -1083,7 +1130,8 @@ that isn't obvious:
   M5 Air at 1920×1080 with shadows off (the default) in 2.6 GB, 3.5 GB while it
   grows. The clearing's 31–34 fps and 7.2 GB were measured before headless runs
   waited for the GPU and aren't measured again. Shadows double the frame time and
-  are off by default. `NANITE_PLAN.md` is the plan (opaque
+  are off by default; shadow proxies take about two thirds off that (see "Shadow
+  proxies" above, measured on a busy machine). `NANITE_PLAN.md` is the plan (opaque
   needles, shared parts, bone wind).
 - **Ferns, grass, flowers and palms get no cards or voxels.** They return the plain
   level (`grow()`, `PlantKind::has_cards`).
