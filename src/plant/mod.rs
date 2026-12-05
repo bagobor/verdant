@@ -13,6 +13,7 @@ use crate::{
 };
 
 pub(crate) mod cards;
+pub mod collision;
 mod conifer;
 mod flower;
 mod frond;
@@ -24,6 +25,7 @@ pub(crate) mod voxels;
 mod woody;
 
 pub use cards::CardAtlas;
+pub use collision::{Capsule, Collision, CollisionOptions, Sphere};
 pub use organs::{Beard, Flesh, Fringe, OrganKind, Organs, Strands, Thorns, TipOrgan};
 pub use recipe::{Attach, AxisRule, Grows, LeafRule, Place, RecipeParams};
 pub use voxels::{Brick, BrickLevel, Bricks, VoxelPalette};
@@ -2928,6 +2930,10 @@ pub struct PlantLook {
     pub flowers: Look,
     /// Fruits, berries, cones and seed heads.
     pub fruits: Look,
+    /// How much the inside of the crown is darkened in the light from the sky, 0 to 1:
+    /// each place takes the share of the sky that the leaves above and around it leave
+    /// open, and ambient light is multiplied by it. 0 lights the inside as the outside.
+    pub crown_shade: f32,
 }
 
 impl PlantLook {
@@ -3048,6 +3054,9 @@ pub struct Plant {
     /// A voxel level's voxels as bricks, for a renderer that traces them; `None` on
     /// every other level.
     pub bricks: Option<std::sync::Arc<Bricks>>,
+    /// The centre and radius of every ring of every limb of bark, limb by limb, for
+    /// [`Plant::collision`].
+    pub(crate) wood: Vec<Vec<(Vec3, f32)>>,
 }
 
 impl Plant {
@@ -3058,11 +3067,54 @@ impl Plant {
         if lod.is_full() {
             return self.clone();
         }
-        Plant {
+        let mut level = Plant {
             height: self.height,
             radius: self.radius,
             mass: self.mass,
             ..grow(&self.spec, lod, Some(self.height))
+        };
+        // Every level is shaded by the crown of the full plant.
+        if let Some(canopy) = self.crown() {
+            level.shade_crown(&canopy);
+        }
+        level
+    }
+
+    /// The light in the crown, from the foliage of this plant; `None` when the plant
+    /// has no crown shade or no foliage.
+    fn crown(&self) -> Option<light::Canopy> {
+        if self.spec.params.look().crown_shade <= 0.0 {
+            return None;
+        }
+        let mut foliage = Vec::new();
+        for part in self.parts.iter().filter(|p| p.material.thin) {
+            let mesh = &part.mesh;
+            for t in mesh.indices.as_chunks::<3>().0 {
+                let [a, b, c] = t.map(|i| Vec3::from_array(mesh.positions[i as usize]));
+                let area = 0.5 * (b - a).cross(c - a).length();
+                if area > 0.0 {
+                    foliage.push(light::Foliage {
+                        pos: (a + b + c) / 3.0,
+                        area,
+                        twig: 0,
+                    });
+                }
+            }
+        }
+        (!foliage.is_empty()).then(|| light::Canopy::new(&foliage, |_| false))
+    }
+
+    /// Sets how much sky light reaches every vertex past `canopy`, see
+    /// [`PlantLook::crown_shade`].
+    fn shade_crown(&mut self, canopy: &light::Canopy) {
+        let strength = self.spec.params.look().crown_shade.clamp(0.0, 1.0);
+        for part in &mut self.parts {
+            part.mesh.shade = part
+                .mesh
+                .positions
+                .iter()
+                .map(|p| 1.0 - strength * (1.0 - canopy.light_at(Vec3::from_array(*p))))
+                .collect();
         }
     }
 
@@ -3377,7 +3429,11 @@ impl Lod {
 
 /// Builds the plant described by `spec`.
 pub fn generate(spec: &PlantSpec) -> Plant {
-    grow(spec, &Lod::FULL, None)
+    let mut plant = grow(spec, &Lod::FULL, None);
+    if let Some(canopy) = plant.crown() {
+        plant.shade_crown(&canopy);
+    }
+    plant
 }
 
 /// Builds one level of detail of the plant described by `spec`, see [`Plant::at_lod`].
@@ -3518,6 +3574,12 @@ fn grow_with(
     } else {
         Vec::new()
     };
+    // The limbs, for collision shapes; optimizing the meshes forgets them.
+    let wood: Vec<Vec<(Vec3, f32)>> = parts
+        .iter()
+        .filter(|p| matches!(p.material.texture, TextureSpec::Bark { .. }))
+        .flat_map(|p| p.mesh.tube_paths().map(<[_]>::to_vec))
+        .collect();
     for part in &mut parts {
         part.mesh.bake_bend(height);
         // A lower level loses the triangles that can't be told apart at its distance.
@@ -3592,6 +3654,7 @@ fn grow_with(
         wind,
         mass,
         bricks,
+        wood,
     }
 }
 

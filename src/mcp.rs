@@ -243,6 +243,8 @@ fn tools() -> Value {
                 "lod": { "type": "integer", "minimum": 0, "description": "The level shown (0, the full plant)" },
                 "cards": { "type": "boolean", "description": "Small branches as cards in the last two levels" },
                 "voxels": { "type": "boolean", "description": "Small branches as voxels in the last level" },
+                "collision": { "type": "boolean", "description": "Draw the collision shapes an export with collision makes over the plant" },
+                "collision_leaves": { "type": "boolean", "description": "With collision: the spheres over the foliage too" },
                 "width": {
                     "type": "integer",
                     "minimum": 200,
@@ -267,6 +269,9 @@ fn tools() -> Value {
                 "texture_size": { "type": "integer", "minimum": 16, "description": "Texture width and height, pixels (512)" },
                 "wind_as_color": { "type": "boolean", "description": "Wind weights in COLOR_0 instead of _WIND" },
                 "save_params": { "type": "boolean", "description": "Also write the parameter file beside the model" },
+                "collision": { "type": "boolean", "description": "Add collision shapes: capsules along the trunk and limbs (KHR_implicit_shapes, KHR_physics_rigid_bodies)" },
+                "collision_leaves": { "type": "boolean", "description": "Add spheres over the foliage as well; implies collision" },
+                "collision_thinnest": { "type": "number", "description": "The thinnest limb, by radius in metres, that gets capsules (0.04); implies collision" },
             }),
         ),
     ])
@@ -355,7 +360,11 @@ fn call(name: &str, arguments: &Value) -> Result<Vec<Value>, String> {
                 "--out".into(),
                 out.into(),
             ];
-            numbers(arguments, &["lods", "texture_size"], &mut command)?;
+            numbers(
+                arguments,
+                &["lods", "texture_size", "collision_thinnest"],
+                &mut command,
+            )?;
             switches(
                 arguments,
                 &[
@@ -364,6 +373,8 @@ fn call(name: &str, arguments: &Value) -> Result<Vec<Value>, String> {
                     "voxels",
                     "wind_as_color",
                     "save_params",
+                    "collision",
+                    "collision_leaves",
                 ],
                 &mut command,
             )?;
@@ -775,9 +786,20 @@ fn render(arguments: &Value) -> Result<Vec<Value>, String> {
     )?;
     switches(
         arguments,
-        &["patch", "weights", "cards", "voxels"],
+        &[
+            "patch",
+            "weights",
+            "cards",
+            "voxels",
+            "collision",
+            "collision_leaves",
+        ],
         &mut command,
     )?;
+    // Shown in the picture, where an export writes them into the file.
+    if arguments["collision"] == true || arguments["collision_leaves"] == true {
+        command.push("--show-collision".into());
+    }
     run(&command, &work)?;
     let mut said = String::new();
     if let Some(path) = &keep {

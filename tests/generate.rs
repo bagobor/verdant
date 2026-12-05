@@ -1746,6 +1746,10 @@ impl Fnv {
             if !mesh.tint.is_empty() {
                 self.floats(&mesh.tint);
             }
+            // And for crown shade.
+            if !mesh.shade.is_empty() {
+                self.floats(&mesh.shade);
+            }
             self.u32(mesh.indices.len() as u32);
             for i in &mesh.indices {
                 self.u32(*i);
@@ -3348,4 +3352,108 @@ fn every_parameter_is_described() {
         assert!(names.contains(&format!("{head:?}").as_str()), "{head:?}");
     }
     assert_eq!(names.len(), verdant::plant::SeedHead::ALL.len());
+}
+
+/// Crown shade: off, no plant carries any; on, every vertex of every level gets the
+/// share of the sky the full plant's crown leaves it, and the inside of the crown and
+/// the trunk under it get less than the top.
+#[test]
+fn crown_shade_darkens_the_inside_of_the_crown_at_every_level() {
+    for (_, level) in generate_lods(&PlantSpec::preset(PlantKind::Bush, 0, 1), 4) {
+        assert!(level.parts.iter().all(|p| p.mesh.shade.is_empty()));
+    }
+    let mut spec = PlantSpec::preset(PlantKind::Bush, 0, 1);
+    spec.params.look_mut().crown_shade = 1.0;
+    let levels = generate_lods(&spec, 4);
+    // Mean shade of the leaves in the top and the bottom fifth of the plant.
+    let band = |plant: &Plant, lo: f32, hi: f32| {
+        let (mut sum, mut n) = (0.0, 0);
+        for part in plant.parts.iter().filter(|p| p.material.thin) {
+            for (p, s) in part.mesh.positions.iter().zip(&part.mesh.shade) {
+                let up = p[1] / plant.height;
+                if (lo..hi).contains(&up) {
+                    sum += s;
+                    n += 1;
+                }
+            }
+        }
+        sum / n.max(1) as f32
+    };
+    let (full_top, full_low) = (band(&levels[0].1, 0.8, 1.01), band(&levels[0].1, 0.0, 0.4));
+    assert!(full_top > full_low + 0.15, "top {full_top}, low {full_low}");
+    for (lod, level) in &levels {
+        for part in &level.parts {
+            assert_eq!(
+                part.mesh.shade.len(),
+                part.mesh.positions.len(),
+                "{}",
+                part.name
+            );
+            assert!(part.mesh.shade.iter().all(|s| (0.0..=1.0).contains(s)));
+        }
+        // A lower level is shaded by the full plant's crown, so it is about as dark.
+        // Its fewer, larger leaves reach further out of the crown, into more light:
+        // the Berry bush's last level is 0.12 brighter at the top and 0.13 at the foot.
+        let (top, low) = (band(level, 0.8, 1.01), band(level, 0.0, 0.4));
+        assert!(
+            (top - full_top).abs() < 0.15 && (low - full_low).abs() < 0.15,
+            "{lod:?}: top {top} against {full_top}, low {low} against {full_low}"
+        );
+        assert!(top > low + 0.15, "{lod:?}: top {top}, low {low}");
+    }
+    let json = glb_json(&glb(&levels[0].1, &ExportOptions::default()).unwrap());
+    let attributes = &json["meshes"][0]["primitives"][0]["attributes"];
+    assert!(attributes["_SHADE"].is_u64(), "{attributes}");
+    assert_eq!(
+        json["nodes"][0]["extras"]["verdant"]["shade_attribute"],
+        "_SHADE"
+    );
+}
+
+/// Collision shapes go into the file only when asked for, as `KHR_implicit_shapes`
+/// on collider nodes under one node in the scene.
+#[test]
+fn glb_holds_collision_shapes_when_asked() {
+    use verdant::plant::CollisionOptions;
+    let full = generate(&PlantSpec::preset(PlantKind::Tree, 0, 1));
+    let plain = glb_json(&glb(&full, &ExportOptions::default()).unwrap());
+    assert!(plain["extensions"].is_null());
+    assert_eq!(plain["scenes"][0]["nodes"], serde_json::json!([0]));
+
+    let asked = CollisionOptions {
+        foliage: true,
+        ..CollisionOptions::default()
+    };
+    let shapes = full.collision(&asked);
+    assert!(shapes.capsules.len() > 5 && !shapes.spheres.is_empty());
+    let options = ExportOptions {
+        collision: Some(asked),
+        ..ExportOptions::default()
+    };
+    let json = glb_json(&glb(&full, &options).unwrap());
+    let all = json["extensions"]["KHR_implicit_shapes"]["shapes"]
+        .as_array()
+        .unwrap();
+    assert_eq!(all.len(), shapes.capsules.len() + shapes.spheres.len());
+    let root = json["nodes"][0]["extras"]["verdant"]["collision"]["node"]
+        .as_u64()
+        .unwrap() as usize;
+    assert_eq!(json["scenes"][0]["nodes"], serde_json::json!([0, root]));
+    let children = json["nodes"][root]["children"].as_array().unwrap();
+    assert_eq!(children.len(), all.len());
+    // The first capsule stands on the ground at the foot of the trunk, upright.
+    let first = &json["nodes"][children[0].as_u64().unwrap() as usize];
+    let shape = first["extensions"]["KHR_physics_rigid_bodies"]["collider"]["geometry"]["shape"]
+        .as_u64()
+        .unwrap() as usize;
+    assert_eq!(all[shape]["type"], "capsule");
+    let c = shapes.capsules[0];
+    assert!(c.a.y.abs() < 0.2 && c.a.x.hypot(c.a.z) < 0.5, "{c:?}");
+    let used: Vec<&str> = json["extensionsUsed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|e| e.as_str())
+        .collect();
+    assert!(used.contains(&"KHR_implicit_shapes") && used.contains(&"KHR_physics_rigid_bodies"));
 }

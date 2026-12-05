@@ -20,11 +20,15 @@ pub const ATTRIBUTE_LIMB_DIAGONAL: MeshVertexAttribute =
 /// The xy, xz and yz of a vertex's limb matrix.
 pub const ATTRIBUTE_LIMB_ACROSS: MeshVertexAttribute =
     MeshVertexAttribute::new("Limb_Across", 0x7665_7264_0002, VertexFormat::Float32x3);
+/// How much of the sky's light reaches a vertex past the crown, see
+/// [`MeshData::shade`]; 1 where the plant has no crown shade.
+pub const ATTRIBUTE_SHADE: MeshVertexAttribute =
+    MeshVertexAttribute::new("Shade", 0x7665_7264_0003, VertexFormat::Float32);
 
 /// A Bevy mesh with the wind weights in the colour attribute, the limb matrix in two
 /// attributes of its own, how much each vertex glows in the x of the second texture
-/// coordinate and how far it has turned to the gradient colour in its y, and tangents
-/// for normal maps.
+/// coordinate and how far it has turned to the gradient colour in its y, the crown
+/// shade in an attribute of its own, and tangents for normal maps.
 pub fn mesh(data: &MeshData) -> Mesh {
     // Always there, so that one shader serves every plant: the vertex shader writes the
     // pulse into it.
@@ -47,6 +51,12 @@ pub fn mesh(data: &MeshData) -> Mesh {
     .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, data.wind.clone())
     .with_inserted_attribute(ATTRIBUTE_LIMB_DIAGONAL, data.limb_diagonal())
     .with_inserted_attribute(ATTRIBUTE_LIMB_ACROSS, data.limb_across())
+    .with_inserted_attribute(
+        ATTRIBUTE_SHADE,
+        (0..data.positions.len())
+            .map(|i| data.shade.get(i).copied().unwrap_or(1.0))
+            .collect::<Vec<f32>>(),
+    )
     .with_inserted_indices(Indices::U32(data.indices.clone()));
     if let Err(error) = mesh.generate_tangents() {
         warn!("no tangents: {error}");
