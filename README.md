@@ -877,7 +877,7 @@ a node of its own with a `KHR_physics_rigid_bodies` collider and no motion, so t
 `name_collision`, which stands in the scene beside the plant;
 `extras.verdant.collision` gives its node and the number of capsules and spheres. A
 file without `--collision` is what it was before. In the viewer, `--show-collision`
-(or "show them" in the panel) draws the shapes over the plant.
+(or "show the collision shapes" in the panel) draws the shapes over the plant.
 
 ## Glow
 

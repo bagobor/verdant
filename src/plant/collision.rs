@@ -93,14 +93,26 @@ impl Plant {
 
 /// Capsules along one limb, given as the centre and radius of each of its rings.
 fn limb_capsules(path: &[(Vec3, f32)], thinnest: f32, out: &mut Vec<Capsule>) {
-    // The limb as far as it is thick enough, to the first ring that is not: a limb
-    // that thins below `thinnest` right after its foot still gets one capsule.
-    let end = match path.iter().position(|&(_, r)| r < thinnest) {
-        Some(0) => 0,
-        Some(i) => i + 1,
-        None => path.len(),
-    };
-    let path = &path[..end];
+    // Each stretch of the limb that is thick enough, to the first ring after it that
+    // is not: a stretch of one ring still gets a capsule. A limb that thins and
+    // swells again gets capsules on both sides of the narrow part.
+    let mut i = 0;
+    while i < path.len() {
+        if path[i].1 < thinnest {
+            i += 1;
+            continue;
+        }
+        let mut j = i;
+        while j < path.len() && path[j].1 >= thinnest {
+            j += 1;
+        }
+        fit_capsules(&path[i..(j + 1).min(path.len())], out);
+        i = j;
+    }
+}
+
+/// Capsules from end to end of `path`.
+fn fit_capsules(path: &[(Vec3, f32)], out: &mut Vec<Capsule>) {
     let mut start = 0;
     while start + 1 < path.len() {
         let mut last = start + 1;
@@ -239,6 +251,19 @@ mod tests {
                     .any(|c| distance_to_segment(p, c.a, c.b) + r <= c.radius + 1e-5)
             );
         }
+
+        // A limb that narrows and swells again: capsules on both thick stretches.
+        let waisted: Vec<(Vec3, f32)> = (0..7)
+            .map(|i| {
+                (
+                    Vec3::new(0.0, i as f32, 0.0),
+                    if i == 3 { 0.01 } else { 0.1 },
+                )
+            })
+            .collect();
+        let mut out = Vec::new();
+        limb_capsules(&waisted, 0.04, &mut out);
+        assert!(out.iter().any(|c| c.b.y >= 6.0), "{out:?}");
 
         // Thinner than asked for: nothing.
         let mut out = Vec::new();

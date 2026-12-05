@@ -27,10 +27,11 @@ use bevy_egui::{
 use verdant::{
     export::{ExportOptions, write_glb},
     plant::{
-        Along, Attach, AxisRule, CollisionOptions, ConiferHabit, ConiferParams, FernParams,
-        FlowerParams, GlowGroup, GlowPlace, GrassFlower, GrassParams, Grows, LeafRule, Lod, Mass,
-        OrganKind, Organs, PalmParams, Phyllotaxis, Place, Plant, PlantGlow, PlantKind, PlantLook,
-        PlantParams, PlantSpec, RecipeParams, SeedHead, TipOrgan, Wood, WoodyParams, generate,
+        Along, Attach, AxisRule, Collision, CollisionOptions, ConiferHabit, ConiferParams,
+        FernParams, FlowerParams, GlowGroup, GlowPlace, GrassFlower, GrassParams, Grows, LeafRule,
+        Lod, Mass, OrganKind, Organs, PalmParams, Phyllotaxis, Place, Plant, PlantGlow, PlantKind,
+        PlantLook, PlantParams, PlantSpec, RecipeParams, SeedHead, TipOrgan, Wood, WoodyParams,
+        generate,
     },
     render,
     rng::Rng,
@@ -66,7 +67,8 @@ OPTIONS
                          last level as solid voxels (instead of cards there)
   --texture-size <n>     texture width and height in pixels (512)
   --crown-shade <f>      how much darker the inside of the crown is in the light from
-                         the sky, 0 to 1 (the preset's value, 0 for every preset)
+                         the sky, 0 to 1 (the preset's or the file's value; 0 for
+                         every preset); applies to --params too
   --json                 list and export print JSON instead of text
 
   wood of trees, bushes, conifers and palms (the preset's values by default)
@@ -183,7 +185,11 @@ impl Args {
     /// The preset with the options of the command line applied.
     fn spec(&self, kind: PlantKind, preset: usize) -> PlantSpec {
         if let Some(spec) = &self.loaded {
-            return spec.clone();
+            let mut spec = spec.clone();
+            if let Some(shade) = self.crown_shade {
+                spec.params.look_mut().crown_shade = shade.clamp(0.0, 1.0);
+            }
+            return spec;
         }
         let mut spec = PlantSpec::preset(kind, preset, self.seed);
         spec.detail = self.detail;
@@ -1196,7 +1202,13 @@ impl Viewer {
 }
 
 /// Draws the collision shapes of the plant on show as lines over it.
-fn draw_collision(viewer: Res<Viewer>, mut gizmos: Gizmos) {
+fn draw_collision(
+    viewer: Res<Viewer>,
+    mut gizmos: Gizmos,
+    // The shapes last drawn, and the plant and options they were made for: fitting
+    // the spheres walks every leaf, too much to do every frame.
+    mut shown: Local<Option<(PlantSpec, CollisionOptions, Collision)>>,
+) {
     if !viewer.show_collision || viewer.patch {
         return;
     }
@@ -1207,7 +1219,12 @@ fn draw_collision(viewer: Res<Viewer>, mut gizmos: Gizmos) {
         foliage: viewer.collision_leaves,
         ..CollisionOptions::default()
     });
-    let shapes = plant.collision(&options);
+    if !matches!(&*shown, Some((spec, o, _)) if *spec == plant.spec && *o == options) {
+        *shown = Some((plant.spec.clone(), options, plant.collision(&options)));
+    }
+    let Some((.., shapes)) = &*shown else {
+        return;
+    };
     let wood = Color::srgb(1.0, 0.35, 0.1);
     for c in &shapes.capsules {
         let axis = c.b - c.a;
@@ -2811,9 +2828,9 @@ fn controls(
                         egui::Slider::new(&mut viewer.collision_thinnest, 0.005..=0.3)
                             .text("thinnest limb, m"),
                     );
-                    ui.checkbox(&mut viewer.show_collision, "show them");
                 });
             }
+            ui.checkbox(&mut viewer.show_collision, "show the collision shapes");
             if ui.button("Export .glb").clicked()
                 && let Some(plant) = &viewer.plant
             {

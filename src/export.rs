@@ -66,7 +66,8 @@ pub struct ExportOptions {
     /// [`write_glb`] looks at this.
     pub params_file: bool,
     /// Add collision shapes for a physics engine, see [`Plant::collision`]; `None`
-    /// writes none.
+    /// writes none. With [`ExportOptions::lod_files`], only the full plant's file has
+    /// them.
     pub collision: Option<CollisionOptions>,
 }
 
@@ -580,7 +581,16 @@ pub fn write_glb(plant: &Plant, path: &Path, options: &ExportOptions) -> io::Res
             } else {
                 path.with_file_name(format!("{stem}_lod{index}.glb"))
             };
-            std::fs::write(&file, glb_levels(&[(lod, plant.at_lod(&lod))], options)?)?;
+            // Collision shapes are the full plant's: they go into its file only, not
+            // fitted again to each lower level.
+            let level_options = ExportOptions {
+                collision: options.collision.filter(|_| index == 0),
+                ..options.clone()
+            };
+            std::fs::write(
+                &file,
+                glb_levels(&[(lod, plant.at_lod(&lod))], &level_options)?,
+            )?;
             written.push(file);
         }
     } else {
