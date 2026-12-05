@@ -141,6 +141,14 @@ fn tools() -> Value {
         },
         "seed": { "type": "integer", "minimum": 0, "description": "Random seed (1)" },
         "detail": { "type": "number", "description": "Mesh detail, 1 by default" },
+        "age": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "Trees, bushes, conifers and palms: 0 a sapling, 1 a very \
+                            old plant. A preset is the plant at 0.7; its growth.ranges say \
+                            what changes.",
+        },
         "params": {
             "type": "object",
             "description": "A whole parameter file in place of kind and preset, as the \
@@ -517,6 +525,20 @@ fn plant(arguments: &Value) -> Result<PlantSpec, String> {
             }
         }
         other => return Err(format!("detail: {other} is not a number")),
+    }
+    match &arguments["age"] {
+        Value::Null => {}
+        Value::Number(n) => {
+            let age = n.as_f64().unwrap_or(f64::NAN) as f32;
+            if !(0.0..=1.0).contains(&age) {
+                return Err(format!("age: {n} is not between 0 and 1"));
+            }
+            match spec.params.growth_mut() {
+                Some(growth) => growth.age = age,
+                None => return Err(format!("age: a {} does not age", spec.kind().slug())),
+            }
+        }
+        other => return Err(format!("age: {other} is not a number")),
     }
     match &arguments["changes"] {
         Value::Null => Ok(spec),
@@ -988,6 +1010,16 @@ mod tests {
     }
 
     #[test]
+    fn an_age_is_given_to_what_ages() {
+        let spec = plant(&json!({ "kind": "conifer", "age": 0.2 })).unwrap();
+        assert_eq!(spec.params.growth().unwrap().age, 0.2);
+        let fails = |arguments| plant(&arguments).unwrap_err();
+        assert!(fails(json!({ "kind": "grass", "age": 0.2 })).contains("does not age"));
+        assert!(fails(json!({ "age": 2 })).contains("between 0 and 1"));
+        assert!(fails(json!({ "age": "old" })).contains("not a number"));
+    }
+
+    #[test]
     fn changes_are_made_by_path_and_checked() {
         let spec = plant(&json!({
             "kind": "tree",
@@ -1072,7 +1104,7 @@ mod tests {
     fn a_misspelt_argument_is_refused() {
         let error = call("params", &json!({ "kid": "tree" })).unwrap_err();
         assert!(
-            error.starts_with("params takes no 'kid'; it takes changes, detail, kind"),
+            error.starts_with("params takes no 'kid'; it takes age, changes, detail, kind"),
             "{error}"
         );
         let error = call("list_presets", &json!({ "kind": "tree" })).unwrap_err();

@@ -14,7 +14,7 @@ use super::{
 use crate::{
     meshdata::{Leaf, Limb, TubePoint, Wind, perpendicular},
     rng::Rng,
-    texture::{TextureSpec, leaf_card_aspect},
+    texture::{BarkStyle, Rgb, TextureSpec, leaf_card_aspect},
 };
 
 const GOLDEN_ANGLE: f32 = 2.399_963;
@@ -61,6 +61,28 @@ const BROKEN_SEED: u64 = 0x4252_4f4b_454e;
 const BROKEN_LEFT: (f32, f32) = (0.15, 0.45);
 /// How far a broken branch hangs down, radians, at most.
 const BROKEN_DROOP: f32 = 0.5;
+/// Dead limbs and withered leaves draw from generators of their own, seeded by these
+/// and the seed, so that a plant without them draws exactly what it did.
+const DEAD_SEED: u64 = 0x4445_4144_4c49;
+const WITHERED_SEED: u64 = 0x5749_5448_4552;
+/// How much more often than on average a limb dies or a leaf withers at `top` of the
+/// crown (0 its foot, 1 its top). An old tree's roots fail first, and what is furthest
+/// from them dies back first: the top of the crown thins and the lower limbs stay
+/// green. 2.5 t^1.5 averages 1 over the crown.
+fn dieback(top: f32) -> f32 {
+    2.5 * top.clamp(0.0, 1.0).powf(1.5)
+}
+
+/// How often a main limb dies, against a smaller one.
+const MAIN_LIMB_DEATHS: f32 = 0.4;
+/// What dead wood weathers to once its bark has gone.
+const WEATHERED: Rgb = [0.66, 0.64, 0.6];
+/// A dead leaf, brown, and darker at its curled edges.
+const DEAD_LEAF: Rgb = [0.45, 0.31, 0.15];
+const DEAD_LEAF_EDGE: Rgb = [0.3, 0.19, 0.09];
+/// The shortest a young shoot is drawn, as a share of its full length: shorter ones
+/// would be leaves on a point.
+const SHORTEST_SHOOT: f32 = 0.1;
 
 /// The push of a fresh breeze (wind of strength 1, about 10 m/s) on what stands square
 /// to it: ½ ρ v² with air at 1.2 kg/m³, N/m².
@@ -189,6 +211,13 @@ struct Branch {
     nominal: f32,
     /// Broken off: a stub with nothing growing from it.
     broken: bool,
+    /// Dead, or growing from a dead limb: grey wood with nothing green on it.
+    dead: bool,
+    /// How high in the crown it grows, 0 at the lowest limb and 1 at the top, by where
+    /// its limb leaves the stem; the same in every pass, bent or not.
+    top: f32,
+    /// How far a young twig has grown, 0 to 1 (see `WoodyParams::shoots`).
+    shoot: f32,
 }
 
 pub(crate) fn build(
@@ -336,6 +365,9 @@ fn pass(
             collar: f32::INFINITY,
             nominal: length,
             broken: false,
+            dead: false,
+            top: 1.0,
+            shoot: 1.0,
         };
         grower.grow(&branch, &mut r);
     }
@@ -564,27 +596,24 @@ impl Grower<'_> {
             ),
             None => None,
         };
+        let (bark, bark_of) = self.bark_of(b);
         match &drawn {
             None => {
-                self.out
-                    .part("bark", || bark_material(p.bark, p.bark_color, self.seed))
-                    .tube_sunk(
-                        &path,
-                        &rough,
-                        sides,
-                        Vec2::new(around, self.bark_v),
-                        b.phase,
-                        b.v_start,
-                        sink,
-                    );
+                self.out.part(bark, bark_of).tube_sunk(
+                    &path,
+                    &rough,
+                    sides,
+                    Vec2::new(around, self.bark_v),
+                    b.phase,
+                    b.v_start,
+                    sink,
+                );
             }
             Some(drawn) => {
                 // The wood inside is what it was; the flesh around it weighs on it.
                 weight.add(drawn.flesh * p.organs.flesh.density, drawn.centre);
                 drag.add(drawn.area * WOOD_DRAG, drawn.centre);
-                let mesh = self
-                    .out
-                    .part("bark", || bark_material(p.bark, p.bark_color, self.seed));
+                let mesh = self.out.part(bark, bark_of);
                 let before = mesh.volume;
                 for (i, (tube, rough)) in drawn.tubes.iter().enumerate() {
                     // Strands are thinner than the stem they wind about.
@@ -705,7 +734,9 @@ impl Grower<'_> {
                 * p.leaf_size
                 * leaf_card_aspect(p.leaf_shape, p.leaf_spray)
                 * LEAF_COVER;
-            // What grows from a broken branch is not there to shade anything.
+            // What grows from a broken branch is not there to shade anything. A dead
+            // twig still counts as it was when its limb grew: the crown took its shape
+            // while it was alive, and dying takes only its leaves.
             if self.broken == 0 {
                 for t in [0.4, 0.7, 1.0] {
                     self.foliage.push(Foliage {
@@ -715,10 +746,13 @@ impl Grower<'_> {
                     });
                 }
             }
-            let (leaves, catch) = self.foliage(b, &at, r);
-            weight.merge(leaves);
-            drag.merge(catch);
-            if let Some(dice) = &mut dice {
+            // A dead twig bears nothing.
+            if !b.dead {
+                let (leaves, catch) = self.foliage(b, index, &at, r);
+                weight.merge(leaves);
+                drag.merge(catch);
+            }
+            if let (Some(dice), false) = (&mut dice, b.dead) {
                 let seed = self.seed;
                 let carried = organs::tip(
                     &p.organs.tip,
@@ -749,9 +783,11 @@ impl Grower<'_> {
         }
 
         // Child branches.
-        let count = ((p.branches as f32) * 0.62f32.powi(b.level as i32))
-            .round()
-            .max(2.0) as u32;
+        let count = ((p.branches as f32)
+            * 0.62f32.powi(b.level as i32)
+            * if b.level == 0 { 1.0 } else { p.ramify.max(0.0) })
+        .round()
+        .max(2.0) as u32;
         let start = if b.level == 0 {
             p.branch_start.clamp(0.02, 0.9)
         } else {
@@ -787,7 +823,14 @@ impl Grower<'_> {
             if nominal < 0.02 {
                 continue;
             }
-            let length = b.length * grown;
+            // A young plant's newest shoots are still short. Which twigs there are is
+            // still decided on their full length, so they lengthen as the plant ages.
+            let shoot = if b.level + 1 >= p.levels && p.shoots < 1.0 {
+                p.shoots.max(SHORTEST_SHOOT)
+            } else {
+                1.0
+            };
+            let length = b.length * grown * shoot;
             let child_index = self.loads.len();
             // How thick this branch is where the child leaves it, bark included.
             let collar = {
@@ -822,6 +865,30 @@ impl Grower<'_> {
                 breaks.then_some((left, droop))
             });
             let broken = broken.flatten();
+            // How high in the crown the child grows: a limb by where it leaves the
+            // stem, what grows from it a little above or below that.
+            let top = if b.level == 0 {
+                tn
+            } else {
+                (b.top + (tn - 0.5) * 0.15).clamp(0.0, 1.0)
+            };
+            // Limbs die the same way, by number; a broken one is gone already. `dead`
+            // is about the share of the crown that dies, so each order of limbs that
+            // can die takes its root of it; a main limb dies less often than that and
+            // takes a large piece of the crown with it when it does.
+            let dies = !b.dead
+                && broken.is_none()
+                && p.dead > 0.0
+                && b.level + 1 < p.levels
+                && Rng::new(
+                    (u64::from(self.seed) << 32)
+                        ^ (child_index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                        ^ DEAD_SEED,
+                )
+                .f32()
+                    < (1.0 - (1.0 - p.dead.min(1.0)).powf(1.0 / (p.levels - 1).max(1) as f32))
+                        * if b.level == 0 { MAIN_LIMB_DEATHS } else { 1.0 }
+                        * dieback(top);
             let (length, dir) = match broken {
                 Some((left, droop)) => {
                     // It hangs a little lower than it grew, about where it leaves.
@@ -861,12 +928,16 @@ impl Grower<'_> {
                 collar,
                 nominal,
                 broken: broken.is_some(),
+                dead: b.dead || dies,
+                top,
+                shoot,
             };
             // A lower level of detail leaves out some twigs with all they carry.
             let bare = !p.leaves && !p.flowers && !p.organs.dress_twigs();
             let left_out = child.level >= p.levels && !self.out.keeps_twig(bare);
             // A branch that is left out or was shed is still grown, so that the random
-            // numbers stay the same, but nothing of it is built.
+            // numbers stay the same, but nothing of it is built. A dead limb keeps its
+            // twigs, bare: an old oak's dead top stands above its living crown.
             let muted = left_out || shed;
             if muted {
                 self.muted += 1;
@@ -912,6 +983,22 @@ impl Grower<'_> {
         (weight, drag)
     }
 
+    /// The part a branch's wood is drawn in, and its material: dead wood is grey and
+    /// smooth, its bark gone.
+    fn bark_of(&self, b: &Branch) -> (&'static str, impl FnOnce() -> MaterialSpec + use<>) {
+        let (p, seed) = (self.p, self.seed);
+        let (style, color, dead) = (p.bark, p.bark_color, b.dead);
+        let name = if dead { "dead wood" } else { "bark" };
+        (name, move || {
+            if dead {
+                let grey = [0, 1, 2].map(|i| color[i] + (WEATHERED[i] - color[i]) * 0.85);
+                bark_material(BarkStyle::Smooth, grey, seed)
+            } else {
+                bark_material(style, color, seed)
+            }
+        })
+    }
+
     /// Adds what organs weigh and catch of the wind to the branch they sit on.
     fn carry(&mut self, weight: &mut Weight, drag: &mut Weight, carried: organs::Carried) {
         weight.0 += carried.mass;
@@ -925,13 +1012,21 @@ impl Grower<'_> {
 
     /// How many places along a twig carry leaves, blossoms and fruits.
     fn leaf_nodes(&self, b: &Branch) -> u32 {
-        ((self.p.leaf_density * b.length * self.detail.clamp(0.5, 1.5)).round() as u32).max(2)
+        // A young shoot has most of its leaves already, crowded on it before it
+        // lengthens.
+        let length = if b.shoot < 1.0 {
+            b.length / b.shoot * b.shoot.powf(0.25)
+        } else {
+            b.length
+        };
+        ((self.p.leaf_density * length * self.detail.clamp(0.5, 1.5)).round() as u32).max(2)
     }
 
     /// Leaves, blossoms and fruits along one twig.
     fn foliage(
         &mut self,
         b: &Branch,
+        index: usize,
         at: &dyn Fn(f32) -> (Vec3, Vec3, f32, f32, Limb),
         r: &mut Rng,
     ) -> (Weight, Weight) {
@@ -986,18 +1081,34 @@ impl Grower<'_> {
                 }
                 let tip = self.sway(swing + LEAF_SWING * length);
                 let facing = (Vec3::Y * 0.8 + outward * 0.6 + r.unit_vec3() * 0.35).normalize();
+                let bend = -p.leaf_droop * r.range(0.4, 1.0);
+                // A dead leaf hangs on, brown, curled about its midrib and drooping.
+                let withered = p.withered > 0.0
+                    && Rng::new(
+                        (u64::from(self.seed) << 32)
+                            ^ (index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                            ^ u64::from(i).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
+                            ^ WITHERED_SEED,
+                    )
+                    .f32()
+                        < p.withered.min(1.0) * dieback(b.top);
+                let (part, color, accent) = if withered {
+                    ("dead leaves", DEAD_LEAF, DEAD_LEAF_EDGE)
+                } else {
+                    ("leaves", p.leaf_color, p.leaf_accent)
+                };
                 self.out
-                    .part("leaves", || {
-                        leaf_material(p.leaf_shape, p.leaf_color, p.leaf_accent, p.leaf_spray)
+                    .part(part, || {
+                        leaf_material(p.leaf_shape, color, accent, p.leaf_spray)
                     })
                     .leaf(&Leaf {
                         base: pos,
                         dir,
                         normal: facing,
-                        length,
-                        width: length * leaf_aspect,
-                        bend: -p.leaf_droop * r.range(0.4, 1.0),
-                        fold: 0.0,
+                        length: if withered { length * 0.85 } else { length },
+                        width: length * leaf_aspect * if withered { 0.8 } else { 1.0 },
+                        bend: if withered { bend - 0.6 } else { bend },
+                        fold: if withered { 0.7 } else { 0.0 },
                         segments,
                         wind: Wind::new(sway, 0.8, phase).with_limb(limb),
                         sway_gain: tip - sway,

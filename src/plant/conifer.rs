@@ -1077,19 +1077,26 @@ fn fork(
     }
 }
 
+/// The share of a shoot, at its end, whose needles are this year's.
+const NEEDLE_NEW: f32 = 0.4;
+
 /// Which of the shades of [`NEEDLE_SHADES`] a needle `along` its shoot (0 at the
-/// oldest joint) takes, for a draw `roll` in 0..1: silvery and fresh ones most, dark
-/// ones a fair share, yellowing and dead ones mostly on old wood.
+/// oldest joint) takes, for a draw `roll` in 0..1. This year's needles at the end of
+/// the shoot are mostly fresh, a brighter green, and never yellowing or dead: those
+/// grow on the older part of the shoot only, most of them on the oldest wood.
 fn needle_shade(along: f32, roll: f32) -> u32 {
-    let old = 1.0 - along.clamp(0.0, 1.0);
+    let along = along.clamp(0.0, 1.0);
+    let old = 1.0 - along;
+    // 1 at the oldest joint, 0 over the newest NEEDLE_NEW of the shoot.
+    let worn = (1.0 - along / (1.0 - NEEDLE_NEW)).max(0.0);
     // Fresh, silvery, pale, dark, yellowing, dead.
     let weights = [
-        0.26,
+        0.06 + 0.6 * along * along,
         0.24,
         0.16,
-        0.22,
-        0.03 + 0.07 * old,
-        0.01 + 0.07 * old * old,
+        0.08 + 0.22 * old,
+        0.1 * worn,
+        0.08 * worn * worn,
     ];
     let mut left = roll * weights.iter().sum::<f32>();
     for (i, w) in weights.iter().enumerate() {
@@ -1139,5 +1146,26 @@ fn tuft(
             puff: Some((at.pos - axis * size * 0.3, 0.55)),
             ..Leaf::default()
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_needles_are_never_yellow_or_brown() {
+        for a in 0..=100 {
+            let along = a as f32 / 100.0;
+            for r in 0..1000 {
+                let shade = needle_shade(along, r as f32 / 1000.0);
+                assert!(
+                    along < 1.0 - NEEDLE_NEW || shade < 4,
+                    "shade {shade} at {along}"
+                );
+            }
+        }
+        // The old wood still yellows.
+        assert!((0..1000).any(|r| needle_shade(0.0, r as f32 / 1000.0) >= 4));
     }
 }

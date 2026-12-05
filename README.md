@@ -192,8 +192,9 @@ tip. The older wood below is bare. Each year's growth sets off a little askew fr
 last, and forks into a candelabra of grey twigs with needles of their own; the shoots
 and twigs are grey-brown and scaly where the limbs and trunk are orange. No two
 neighbouring needles need be the same green: each takes one of six shades (fresh,
-silvery, pale, dark, yellowing, dead), with the yellowing and dead ones mostly on the
-older wood. The lower levels keep the tufts. The Scots pine's full level is then about
+silvery, pale, dark, yellowing, dead). This year's needles, at the end of each shoot,
+are mostly the fresh shade, a brighter and more vivid green, and never yellow or brown;
+yellowing and dead needles grow only further back, most of them on the oldest wood. The lower levels keep the tufts. The Scots pine's full level is then about
 200 000 triangles (9 100 at the next level), shown only while the tree fills half the
 screen or more. The needles are a blue-green sage, lighter than a spruce's. The
 `forest` example switches them off: a few hundred pines at that size would take minutes
@@ -686,6 +687,65 @@ its leaves by age, not by shade.
 ![Oak without and with broken limbs](docs/broken.png)
 
 The oak, and the oak with `--broken 0.35`.
+
+Any tree or bush can also carry dead limbs and withered leaves without aging:
+`--dead` is about the share of the crown that has died (grey, bare wood, its twigs
+fallen), `--withered` the share of leaves that are dead. Both lean towards the top of
+the crown, and a main limb dies less often than a small one. The panel has them as
+"dead limbs" and "withered leaves".
+
+### Age
+
+Trees, bushes, conifers and palms have an age, from a sapling (0) to a very old plant
+(1), set by the `age` slider at the top of the panel, `--age` on the command line, or
+`age` in the MCP tools. A preset is the plant at maturity, 0.7: a tree is mature at
+about seven tenths of its life. Each seed matures a little earlier or later, between
+0.66 and 0.74. That spread fades in over the first tenth away from 0.7, so the slider
+has no step and 0.7 itself is always the preset.
+
+Each preset stores how its species changes with age as a list of ranges in its
+parameter file (`growth.ranges`): a parameter's path, its value for a sapling and its
+value for a very old plant, with how it gets there. In between, the value passes
+through the preset's own at maturity. Edit the list in a file to make a plant age
+differently.
+
+The ranges change the plant's proportions, and the grower does the rest:
+
+- **A sapling** is a whip, sixty times as tall as its trunk is thick, leafy almost
+  to the ground, with short side shoots pointing steeply up and a conical outline.
+  Its thin trunk bends further in the wind. It bears no fruit, blossom or cones.
+  Its leaves are smaller, never longer than a fifth of it, and so are the organs of
+  a fantasy tree: a Finger sapling's clubs, a Thorn-moss sapling's curls and thorns.
+  Lanterns, pods and other borne organs and strings of beads come with age, as fruit
+  does.
+- **Growing up**, the trunk thickens after it has grown tall (radius as the square of
+  age, from elastic similarity). A new order of branches comes out short, with most
+  of its leaves crowded on it, and lengthens. Fruit and blossom start late.
+- **Past maturity a tree never stops growing**, but ever more slowly. Its height goes
+  on at about the pace it grew up at and adds little in its last years; its crown
+  gains another order of branches and more side branches on every limb (the limbs off
+  the trunk keep their places); its trunk keeps thickening evenly, to 2.4 times the
+  preset's at 1, and the limbs with it. It sheds its shaded lower limbs, loses a few
+  to storms, and its wood grows crooked and its bark thick. The oak is about 45%
+  taller at 1 than at 0.7. Old conifers lose their lower branches and carry stubs on
+  a bare trunk. An old pine stands on a tall bare trunk under a broad, flat-topped
+  crown of a few long limbs that rise and spread level, as in an open pine stand. A young palm is a
+  rosette on the ground.
+- **A very old tree** (towards 1) dies back from the top, where its failing roots
+  reach least: some limbs die and stand grey and bare, often above the living crown,
+  and some leaves wither on the twig, curled and brown, more of both high in the
+  crown, while the lower limbs stay green. Old bushes get dead stems and withered
+  leaves the same way. The panel names the stretches of the slider: sapling, young,
+  mature, old and very old.
+
+Species differ: a birch stays smaller when old, willows weep more as they age, an
+old apple is low and broad, and a cypress keeps its branches to the ground.
+
+![An oak and a Scots pine at five ages](docs/age.png)
+
+An oak and a Scots pine at ages 0, 0.35, 0.7 (the preset), 0.85 and 1, each picture
+framed to the plant. The oak is 1.0, 4.6, 9.5, 12.5 and 14.2 m tall, the pine 1.9,
+9.9, 17.4, 20.9 and 23.2 m.
 
 ### Branch thickness
 

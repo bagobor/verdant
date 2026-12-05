@@ -85,6 +85,12 @@ OPTIONS
   --light <f>            how strongly branches compete for light; 0 turns it off
   --shed <f>             twigs with less than this share of full light are shed
   --broken <f>           chance that a limb has broken off, leaving a stub
+  --dead <f>             chance that a limb has died: grey, bare wood
+  --withered <f>         share of the leaves that are dead, curled and brown
+
+  trees, bushes, conifers and palms
+  --age <f>              0 a sapling, 1 a very old plant; the preset is 0.7.
+                         Applies to --params too
 
   grass (the preset's values by default)
   --seed-head <type>     spike, bearded, panicle, oat, cattail or plume
@@ -168,6 +174,10 @@ struct Args {
     light: Option<f32>,
     shed: Option<f32>,
     broken: Option<f32>,
+    dead: Option<f32>,
+    withered: Option<f32>,
+    /// The plant's age, if given.
+    age: Option<f32>,
     seed_head: Option<SeedHead>,
     seed_heads: Option<f32>,
     grass_flower: Option<GrassFlower>,
@@ -185,6 +195,12 @@ struct Args {
 }
 
 impl Args {
+    fn set_age(&self, spec: &mut PlantSpec) {
+        if let (Some(age), Some(growth)) = (self.age, spec.params.growth_mut()) {
+            growth.age = age.clamp(0.0, 1.0);
+        }
+    }
+
     /// The preset with the options of the command line applied.
     fn spec(&self, kind: PlantKind, preset: usize) -> PlantSpec {
         if let Some(spec) = &self.loaded {
@@ -192,6 +208,7 @@ impl Args {
             if let Some(shade) = self.crown_shade {
                 spec.params.look_mut().crown_shade = shade.clamp(0.0, 1.0);
             }
+            self.set_age(&mut spec);
             return spec;
         }
         let mut spec = PlantSpec::preset(kind, preset, self.seed);
@@ -199,6 +216,7 @@ impl Args {
         if let Some(shade) = self.crown_shade {
             spec.params.look_mut().crown_shade = shade.clamp(0.0, 1.0);
         }
+        self.set_age(&mut spec);
         if let PlantParams::Grass(p) = &mut spec.params {
             // Naming a type is asking to see it, so a preset without any gets some.
             if let Some(head) = self.seed_head {
@@ -216,6 +234,8 @@ impl Args {
             p.light = self.light.unwrap_or(p.light).max(0.0);
             p.shed = self.shed.unwrap_or(p.shed).clamp(0.0, 1.0);
             p.broken = self.broken.unwrap_or(p.broken).clamp(0.0, 1.0);
+            p.dead = self.dead.unwrap_or(p.dead).clamp(0.0, 1.0);
+            p.withered = self.withered.unwrap_or(p.withered).clamp(0.0, 1.0);
         }
         let wood = match &mut spec.params {
             PlantParams::Bush(p) | PlantParams::Tree(p) => &mut p.wood,
@@ -252,6 +272,9 @@ fn parse_args() -> Result<Args, String> {
         light: None,
         shed: None,
         broken: None,
+        dead: None,
+        withered: None,
+        age: None,
         seed_head: None,
         seed_heads: None,
         grass_flower: None,
@@ -326,6 +349,9 @@ fn parse_args() -> Result<Args, String> {
             "--light" => args.light = Some(number(&arg, value(&arg)?)?),
             "--shed" => args.shed = Some(number(&arg, value(&arg)?)?),
             "--broken" => args.broken = Some(number(&arg, value(&arg)?)?),
+            "--dead" => args.dead = Some(number(&arg, value(&arg)?)?),
+            "--withered" => args.withered = Some(number(&arg, value(&arg)?)?),
+            "--age" => args.age = Some(number(&arg, value(&arg)?)?),
             "--seed-head" => {
                 let v = value(&arg)?;
                 args.seed_head =
@@ -2051,7 +2077,9 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
         e.f("upward / weeping", &mut p.upward, -1.5..=1.5);
         e.f("competition for light", &mut p.light, 0.0..=2.0);
         e.f("shed below light", &mut p.shed, 0.0..=0.6);
+        e.f("side branches", &mut p.ramify, 0.3..=3.0);
         e.f("broken limbs", &mut p.broken, 0.0..=0.6);
+        e.f("dead limbs", &mut p.dead, 0.0..=0.6);
         e.f("crown taper", &mut p.crown_taper, 0.0..=1.0);
         e.pick("bark", &mut p.bark, &BarkStyle::ALL, BarkStyle::label);
         e.color("bark colour", &mut p.bark_color);
@@ -2071,6 +2099,7 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
         e.f("droop", &mut p.leaf_droop, 0.0..=2.0);
         e.color("leaf", &mut p.leaf_color);
         e.color("leaf edge", &mut p.leaf_accent);
+        e.f("withered leaves", &mut p.withered, 0.0..=1.0);
     });
     e.section("Flowers", |e| {
         e.check("flowers", &mut p.flowers);
@@ -2643,6 +2672,9 @@ fn ui(
 /// The controls of one plant's parameters. True when one of them was changed.
 fn plant_controls(ui: &mut egui::Ui, params: &mut PlantParams, groups: &[GlowGroup]) -> bool {
     let mut editor = Editor { ui, changed: false };
+    if let Some(growth) = params.growth_mut().filter(|g| !g.ranges.is_empty()) {
+        growth_controls(&mut editor, growth);
+    }
     match params {
         PlantParams::Grass(p) => grass_controls(&mut editor, p),
         PlantParams::Flower(p) => flower_controls(&mut editor, p),
@@ -2656,6 +2688,17 @@ fn plant_controls(ui: &mut egui::Ui, params: &mut PlantParams, groups: &[GlowGro
     look_controls(&mut editor, params.look_mut(), groups);
     glow_controls(&mut editor, params.glow_mut(), groups);
     editor.changed
+}
+
+/// The age slider: the other controls are the plant at the age its preset describes.
+fn growth_controls(e: &mut Editor, growth: &mut verdant::plant::Growth) {
+    e.f("age", &mut growth.age, 0.0..=1.0);
+    e.note(&format!(
+        "{}; the controls below are the plant at {:.2}",
+        verdant::plant::age::stage(growth.age),
+        growth.mature
+    ));
+    e.separator();
 }
 
 fn controls(
@@ -3042,11 +3085,18 @@ mod tests {
         let bark = field("params.Palm.wood.bark_base");
         assert_eq!(bark.label.as_deref(), Some("bark at the ground (m)"));
         assert_eq!(ends(bark), (json!(0.0), json!(0.12)));
+        let age = field("params.Palm.growth.age");
+        assert_eq!(
+            (age.label.as_deref(), ends(age)),
+            (Some("age"), (json!(0.0), json!(1.0)))
+        );
         // The palm does not glow, and the controls of a glow are hidden: the reach
         // comes out two moves deep, with the glow on and its place not even.
         assert_eq!(field("params.Palm.glow.leaves.reach").max, Some(json!(1.0)));
-        let labelled = fields.iter().filter(|f| f.label.is_some()).count();
-        let values = fields.iter().filter(|f| f.value.is_some()).count();
+        // The age ranges are data a file carries; no slider sets them.
+        let shown = || fields.iter().filter(|f| !f.path.contains(".growth.ranges"));
+        let labelled = shown().filter(|f| f.label.is_some()).count();
+        let values = shown().filter(|f| f.value.is_some()).count();
         assert!(labelled * 5 > values * 4, "{labelled} of {values}");
         // Going through the panel left no probe behind to silence the real one.
         assert!(PROBE.with_borrow(Option::is_none));
