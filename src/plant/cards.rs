@@ -237,7 +237,7 @@ impl Builder {
     pub(crate) fn ring_level(&self) -> bool {
         match &self.recording {
             Some(recording) => recording.rings,
-            None => self.lod.cards >= 2 && !self.lod.voxels,
+            None => self.lod.rings && !self.lod.voxels,
         }
     }
 
@@ -346,29 +346,30 @@ pub(crate) fn record(spec: &PlantSpec, depth: u32, rings: bool) -> Option<(Recor
 }
 
 /// Grows the full plant of `spec` once more, noting what every cluster of the order
-/// `depth` cards stand for builds, and lays the cards over them.
-pub(crate) fn plan(spec: &PlantSpec, depth: u32) -> Option<Arc<Plan>> {
+/// `depth` cards stand for builds (each ring of a conifer's branches, with `rings`),
+/// and lays the cards over them.
+pub(crate) fn plan(spec: &PlantSpec, depth: u32, rings: bool) -> Option<Arc<Plan>> {
     // The levels of one plant are grown one after another, and two levels with the same
     // clusters have the same cards: the last plan is kept, so they share it and its
     // atlas instead of growing the plant and laying the cards once more.
     thread_local! {
-        static LAST: std::cell::RefCell<Option<(PlantSpec, u32, Option<Arc<Plan>>)>> =
+        static LAST: std::cell::RefCell<Option<(PlantSpec, u32, bool, Option<Arc<Plan>>)>> =
             const { std::cell::RefCell::new(None) };
     }
     if let Some(plan) = LAST.with_borrow(|last| match last {
-        Some((s, d, plan)) if *d == depth && s == spec => Some(plan.clone()),
+        Some((s, d, r, plan)) if *d == depth && *r == rings && s == spec => Some(plan.clone()),
         _ => None,
     }) {
         return plan;
     }
-    let plan = lay(spec, depth);
-    LAST.set(Some((spec.clone(), depth, plan.clone())));
+    let plan = lay(spec, depth, rings);
+    LAST.set(Some((spec.clone(), depth, rings, plan.clone())));
     plan
 }
 
 /// [`plan`], laid afresh.
-fn lay(spec: &PlantSpec, depth: u32) -> Option<Arc<Plan>> {
-    let rings = depth >= 2 && spec.kind() == PlantKind::Conifer;
+fn lay(spec: &PlantSpec, depth: u32, rings: bool) -> Option<Arc<Plan>> {
+    let rings = rings && spec.kind() == PlantKind::Conifer;
     // A ring is seen whole from above and from its sides: one plane and its views.
     let most_cards = if rings { RING_CARDS } else { MOST_CARDS };
     let (recording, parts) = record(spec, depth, rings)?;

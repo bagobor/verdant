@@ -3256,14 +3256,17 @@ pub struct Lod {
     /// How many orders of branches up from the twigs are drawn as cards: 0 draws the
     /// plant as built, 1 draws every branch that carries twigs as its wood with a card
     /// or two showing all it carries, 2 does so one order further down. Trees, bushes
-    /// and conifers only. A conifer has one order of branches: 1 draws each branch off
-    /// the trunk as cards, 2 each ring of branches, its cards fixed to the trunk
-    /// (voxels stay with the branches, whatever the depth).
+    /// and conifers only (a conifer's branches off the trunk, whatever the depth).
     #[serde(default)]
     pub cards: u32,
     /// Draws what `cards` picks as solid voxels on a grid instead of cards.
     #[serde(default)]
     pub voxels: bool,
+    /// A conifer with cards draws each ring of branches as one cluster, its cards fixed
+    /// to the trunk, instead of each branch: a fifth of the triangles, for far away.
+    /// Voxels stay with the branches. Off in every level [`Lod::levels_for`] makes.
+    #[serde(default)]
+    pub rings: bool,
 }
 
 impl Default for Lod {
@@ -3284,6 +3287,7 @@ impl Lod {
         simplify: 0.0,
         cards: 0,
         voxels: false,
+        rings: false,
     };
 
     /// `count` levels (1 to 6) from the full plant down to one with about an eighth of
@@ -3314,6 +3318,7 @@ impl Lod {
                     },
                     cards: 0,
                     voxels: false,
+                    rings: false,
                 }
             })
             .collect()
@@ -3424,6 +3429,7 @@ fn grow(spec: &PlantSpec, lod: &Lod, full_height: Option<f32>) -> Plant {
         &Lod {
             cards: 0,
             voxels: false,
+            rings: false,
             ..*lod
         },
         full_height,
@@ -3468,7 +3474,7 @@ fn grow_with(
             _ => None,
         },
         cards: (spec.kind().has_cards() && lod.cards > 0 && !lod.voxels)
-            .then(|| cards::plan(spec, lod.cards))
+            .then(|| cards::plan(spec, lod.cards, lod.rings))
             .flatten(),
         voxels: voxels.is_some(),
         split: matches!(spec.params, PlantParams::Recipe(_)),

@@ -3171,17 +3171,18 @@ fn conifer_cards_show_from_the_side_and_rings_take_fewer() {
         let name = PlantKind::Conifer.presets()[i];
         let full = generate(&PlantSpec::preset(PlantKind::Conifer, i, 7));
         let level = Lod::levels(4)[2];
-        let cards_of = |depth: u32| {
+        let cards_of = |rings: bool| {
             let plant = full.at_lod(&Lod {
-                cards: depth,
+                cards: 1,
                 keep: 1.0,
+                rings,
                 ..level
             });
             let cards = plant
                 .parts
                 .iter()
                 .find(|p| p.name == "cards")
-                .unwrap_or_else(|| panic!("{name}: no cards at depth {depth}"));
+                .unwrap_or_else(|| panic!("{name}: no cards (rings {rings})"));
             // Five vertices a card, all with the card's normal.
             let all = cards.mesh.normals.len() / 5;
             let upright = cards
@@ -3192,8 +3193,8 @@ fn conifer_cards_show_from_the_side_and_rings_take_fewer() {
                 .count();
             (all, upright, plant.triangle_count())
         };
-        let (branch_cards, branch_upright, branch_triangles) = cards_of(1);
-        let (ring_cards, ring_upright, ring_triangles) = cards_of(2);
+        let (branch_cards, branch_upright, branch_triangles) = cards_of(false);
+        let (ring_cards, ring_upright, ring_triangles) = cards_of(true);
         // The spruce's branches are the flat ones; a pine's rise, and its cards with them.
         assert!(
             i > 0 || (branch_upright * 5 > branch_cards && ring_upright * 3 > ring_cards),
@@ -3206,6 +3207,23 @@ fn conifer_cards_show_from_the_side_and_rings_take_fewer() {
              branch cards ({branch_triangles})"
         );
     }
+}
+
+/// Rings are asked for: the levels `Lod::levels_for` makes draw a conifer's branches as
+/// cards whatever the depth, as they did before rings.
+#[test]
+fn default_card_levels_keep_a_conifers_branch_cards() {
+    let full = generate(&PlantSpec::preset(PlantKind::Conifer, 0, 7));
+    let levels = Lod::levels_for(4, true, false);
+    let last = levels.last().unwrap();
+    assert!(last.cards >= 2 && !last.rings);
+    let branch = full.at_lod(&Lod { cards: 1, ..*last });
+    assert_eq!(
+        full.at_lod(last).triangle_count(),
+        branch.triangle_count(),
+        "a conifer's cards at depth {} are not its branch cards",
+        last.cards
+    );
 }
 
 #[test]

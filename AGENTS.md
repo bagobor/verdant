@@ -432,9 +432,10 @@ conifers read it (`PlantKind::has_cards`).
   fails the alpha cut of 0.5, so thin foliage vanished from small tiles. `render`
   scales each tile's alpha up until as many texels pass the cut as the picture
   covers. It never lowers alpha.
-- **Rings.** A conifer has one order of branches. At `cards: 1` each branch off the
-  trunk is a cluster on a stick of its own wood. At `cards: 2` each ring of branches
-  is one cluster (`Builder::ring_level`, `ringed` in `conifer.rs`): `RING_CARDS` (one)
+- **Rings.** A conifer has one order of branches: with cards, each branch off the
+  trunk is a cluster on a stick of its own wood, whatever the depth. With `rings: true`
+  (a `Lod` field, off in every level `Lod::levels_for` makes, so no old plant changes)
+  each ring of branches is one cluster (`Builder::ring_level`, `ringed` in `conifer.rs`): `RING_CARDS` (one)
   plane and its view cards, fixed to the trunk where the ring leaves it, and nothing
   of the branches' wood is drawn. A spruce goes from 327 cards and 3081 triangles to
   51 and 309. Voxels stay with the branches whatever the depth
@@ -951,7 +952,7 @@ that isn't obvious:
   Fixing it changes the pictures in the bands and saves their double drawing.
 - **Conifers are cards from level 1.** `grow()` in the example changes a conifer's
   levels (`near`): level 1 draws every branch as cards (`cards: 1`, `keep: 1`), level
-  2 every ring (`cards: 2`), level 3 stays voxel bricks. The needles were 60 to 80%
+  2 every ring (`rings: true`), level 3 stays voxel bricks. The needles were 60 to 80%
   of the plain levels. Triangles in view at 500 000 trees: level 1 from 7.2M to 2.5M,
   level 2 from 5.7M to 1.5M, the whole frame from 18.0M to 8.2M. The atlas is 512
   pixels (`--atlas-size`); 1024 changes the switch errors by under 3%. The whole frame,

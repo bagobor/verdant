@@ -410,6 +410,15 @@ impl Args {
                 args.lods - 1
             ));
         }
+        if let Some(level) = args.only
+            && level != u8::MAX
+            && level as usize >= args.lods
+        {
+            return Err(format!(
+                "--only {level}: the forest has levels 0 to {}, or none",
+                args.lods - 1
+            ));
+        }
         if let Some(path) = &args.frame_log {
             if !args.profile {
                 return Err("--frame-log needs --profile".into());
@@ -431,7 +440,7 @@ struct Spot {
     position: Vec3,
     yaw: f32,
     scale: f32,
-    /// What to grow, for the spots that grow their own plant. Boxed: a spec is 800
+    /// What to grow, for the spots that grow their own plant. Boxed: a spec is 864
     /// bytes, and of 750,000 spots a hundred or so have one.
     spec: Option<Box<PlantSpec>>,
     /// What sort of plant it is (a preset, or a role in the scene): copies are only
@@ -736,7 +745,7 @@ impl Grower {
                         // Past it a ring of branches is one cluster: a fifth of the
                         // triangles, and less of the screen drawn over twice.
                         if i >= 2 && !lod.voxels {
-                            lod.cards = 2;
+                            lod.rings = true;
                         }
                     }
                 }
@@ -3052,7 +3061,7 @@ fn main() -> ExitCode {
             u8::MAX
         } else if args.screenshot.is_some() {
             args.mode.bit()
-        } else if args.profile {
+        } else if args.profile && args.headless {
             args.modes.iter().fold(0, |bits, m| bits | m.bit())
         } else {
             u8::MAX
