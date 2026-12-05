@@ -302,6 +302,7 @@ fn green_wood() -> Wood {
         bark_falloff: 1.0,
         reaction: 1.0,
         sink: 0.0,
+        ..Wood::default()
     }
 }
 
@@ -1563,6 +1564,7 @@ impl RecipeParams {
                     bark_falloff: 1.5,
                     reaction: 2.0,
                     sink: 0.0,
+                    ..Wood::default()
                 },
                 rules: vec![
                     AxisRule {
