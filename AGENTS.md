@@ -355,8 +355,11 @@ Pines, gaps, hanging shoots and stubs came later (`ConiferParams::habit`, `gaps`
   under the needles; 0.6 albedo reads as lichen grey.
 - The `LeafShape::Needle` texture holds `NEEDLE_SHADES` (6) needles side by side
   (fresh, silvery, pale, dark, yellowing, dead); each needle picks one through
-  `Leaf::u_range` (`needle_shade_u`, weights in `needle_shade`, the last two mostly on
-  old wood).
+  `Leaf::u_range` (`needle_shade_u`, weights in `needle_shade`). The fresh shade is
+  mixed halfway to `YOUNG_NEEDLE` (a vivid green, no yellow) and dominates the shoot's
+  end; yellowing and dead are 0 over its newest `NEEDLE_NEW` (0.4) and most at the
+  oldest joint (`new_needles_are_never_yellow_or_brown`). Only the full level shows
+  it: the tufts of lower levels are one texture.
 - The Norway spruce's trunk is 0.36 m at 20 m: at 0.3 it stood only 2.8 times below
   buckling, and `trunks_stand_well_below_their_buckling_height` wants 3.
 
@@ -866,6 +869,13 @@ further in the wind, an old crown shades itself and sheds more.
 - **More side branches** (`WoodyParams::ramify`, default 1, `x * 1.0` keeps the old
   count bit for bit): multiplies the branch count of every branch but the stems, so
   the limbs off the trunk keep their number and places. Old trees 1.35, bushes 1.25.
+- **Organs age too** (`organs()` in `age.rs`, for trees and bushes, only for an
+  organ that is on). A sapling's twig ends, strings, thorns and bristles are
+  `young` (0.3 tree, 0.5 bush) of their size, a twig end no longer than a fifth of
+  the sapling's height; borne twig ends (not clubs or curls) and strings come in with
+  `JUVENILE`. The sapling's leaves are capped the same way. Before that, the Lantern
+  tree's sapling stood under a lantern bigger than itself, the Finger sapling was two
+  clubs on a stick and the Glassleaf's was a heap of three metre-long leaves.
 - **Age 1 is very old.** `stage()` names the panel's stretches: sapling under 0.1,
   young under 0.45, mature under 0.8, old under 0.92, very old above. Bark goes to
   2.2 times the preset's, shed 1.6 times, broken limbs to at least 0.1, dead to
@@ -898,8 +908,10 @@ further in the wind, an old crown shades itself and sheds more.
   by twig length thinned the crown to two leaves a twig just past each new order;
   shedding at 1.8 times the preset's left the old oak thinner than the mature one.
 - `a_sapling_is_not_a_small_old_tree` holds the shapes: taller and heavier at every
-  step, broad-leaved crowns widening by at least 1.4, conifers and palms narrowing
-  as much, a conifer's needles moving up by at least a tenth of the height,
+  step, broad-leaved crowns widening by at least 1.4, spruces and palms narrowing
+  as much, a pine ending no narrower than its sapling (its old crown spreads into a
+  broad top: crown base +0.12, limbs 1.7 times as long, upper limbs nearly as long
+  as the lower, fewer rings), a conifer's needles moving up by at least a tenth of the height,
   saplings at least 1.5 times as slender, nothing borne by a sapling.
   `every_age_holds_together` grows every aging preset at `VERDANT_AGES` (0, 0.2, 1)
   and checks floating parts and its last level.

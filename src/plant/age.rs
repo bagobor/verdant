@@ -364,6 +364,68 @@ fn set(ranges: &mut Vec<AgeRange>, with: AgeRange) {
     }
 }
 
+/// The organs a tree or bush carries, scaled to a young plant: what a sapling grows
+/// is `young` of their size, a twig end no longer than a fifth of the sapling (a lantern a third of a metre long on a sapling half a
+/// metre tall read as a lamp with a twig on it). Twig ends that are the twig itself
+/// (clubs, curls) are there from the first year; what is borne (orbs, bulbs, pods,
+/// caps, bells, blossoms) and strings of beads come with age, as fruits do. An organ
+/// that is off gets no ranges.
+fn organs(p: &WoodyParams, young: f32, sapling_height: f32) -> Vec<AgeRange> {
+    use super::organs::OrganKind;
+    let o = &p.organs;
+    let mut ranges = Vec::new();
+    if o.tip.kind != OrganKind::None {
+        // Like a leaf, no longer than a fifth of the sapling.
+        let size = (o.tip.size * young).min(sapling_height * 0.2);
+        ranges.push(range("organs.tip.size", size, o.tip.size));
+        ranges.push(range("organs.tip.hang", o.tip.hang * young, o.tip.hang));
+        if !matches!(o.tip.kind, OrganKind::Club | OrganKind::Curl) {
+            ranges.push(curved("organs.tip.share", 0.0, o.tip.share, JUVENILE));
+        }
+    }
+    if o.beard.density > 0.0 {
+        ranges.push(curved("organs.beard.density", 0.0, o.beard.density, 2.0));
+        ranges.push(range(
+            "organs.beard.length",
+            o.beard.length * young,
+            o.beard.length,
+        ));
+        ranges.push(range(
+            "organs.beard.bead_size",
+            o.beard.bead_size * 0.5,
+            o.beard.bead_size,
+        ));
+    }
+    if o.thorns.density > 0.0 {
+        let small = young.max(0.4);
+        ranges.push(range(
+            "organs.thorns.length",
+            o.thorns.length * small,
+            o.thorns.length,
+        ));
+        ranges.push(range(
+            "organs.thorns.width",
+            o.thorns.width * small,
+            o.thorns.width,
+        ));
+    }
+    if o.fringe.density > 0.0 {
+        // Bristles: on the Finger tree's sapling half-length ones stood out like a
+        // bottle brush.
+        ranges.push(range(
+            "organs.fringe.length",
+            o.fringe.length * young,
+            o.fringe.length,
+        ));
+        ranges.push(range(
+            "organs.fringe.width",
+            o.fringe.width * young.max(0.5),
+            o.fringe.width,
+        ));
+    }
+    ranges
+}
+
 /// A tree. A sapling is a slender whip, about sixty times as tall as it is thick,
 /// leafy almost to the ground, with one order of short side shoots steeply up and a
 /// conical outline; it bears nothing. An old tree is taller and much thicker, has
@@ -429,7 +491,13 @@ fn tree(p: &WoodyParams, name: &str) -> Vec<AgeRange> {
         // Death comes with great age: hardly any before it, and then fast.
         late(range("dead", 0.0, p.dead.max(0.25)), 2.5),
         late(range("withered", 0.0, p.withered.max(0.25)), 3.0),
-        range("leaf_size", p.leaf_size * 0.3, p.leaf_size),
+        // A sapling's leaves are smaller, and never longer than a fifth of it: the
+        // Glassleaf's metre-long leaves hid a sapling under a heap of three.
+        range(
+            "leaf_size",
+            (p.leaf_size * 0.3).min(h * 0.12 * 0.2),
+            p.leaf_size,
+        ),
         range("leaf_density", p.leaf_density * 0.8, p.leaf_density * 1.1),
         range(
             "wood.bark_base",
@@ -453,6 +521,7 @@ fn tree(p: &WoodyParams, name: &str) -> Vec<AgeRange> {
             JUVENILE,
         ));
     }
+    ranges.extend(organs(p, 0.3, h * 0.12));
     match name {
         // Birch: a pioneer that grows fast and dies young; an old one is no giant.
         "Birch" => set(
@@ -522,6 +591,7 @@ fn bush(p: &WoodyParams, _name: &str) -> Vec<AgeRange> {
             JUVENILE,
         ));
     }
+    ranges.extend(organs(p, 0.5, p.height * 0.25));
     ranges
 }
 
@@ -563,11 +633,49 @@ fn conifer(p: &ConiferParams, name: &str) -> Vec<AgeRange> {
         ranges.push(curved("cone_density", 0.0, p.cone_density * 1.2, JUVENILE));
     }
     match name {
-        // An old Scots pine stands on a long bare trunk under a flat top.
-        "Scots pine" | "Pine" => set(
-            &mut ranges,
-            range("crown_start", 0.02, (p.crown_start + 0.3).min(0.8)),
-        ),
+        // An old pine stands on a tall bare trunk under a broad, flat-topped crown:
+        // the top third or so of the tree, a few long limbs that rise and then spread
+        // level, the upper ones as long as the lower, the needles in clumps at their
+        // ends. A young one is a low, dense cone of short limbs reaching up.
+        "Scots pine" | "Pine" => {
+            set(
+                &mut ranges,
+                range("crown_start", 0.02, (p.crown_start + 0.12).min(0.7)),
+            );
+            set(
+                &mut ranges,
+                late(
+                    range(
+                        "branch_length",
+                        p.branch_length * 1.1,
+                        p.branch_length * 1.7,
+                    ),
+                    CROWN_SLOWING,
+                ),
+            );
+            set(
+                &mut ranges,
+                range(
+                    "whorls",
+                    (p.whorls as f32 * 0.35).max(4.0),
+                    p.whorls as f32 * 0.9,
+                ),
+            );
+            set(&mut ranges, range("droop", p.droop * 1.2, p.droop * 0.85));
+            set(
+                &mut ranges,
+                range("crown_shape", p.crown_shape * 1.4, p.crown_shape * 0.3),
+            );
+            set(
+                &mut ranges,
+                range(
+                    "sprig_density",
+                    p.sprig_density * 0.8,
+                    p.sprig_density * 1.3,
+                ),
+            );
+            set(&mut ranges, range("gaps", 0.0, (p.gaps + 0.15).min(0.8)));
+        }
         // A cypress keeps its branches to the ground all its life.
         "Cypress" => set(&mut ranges, range("crown_start", 0.0, p.crown_start)),
         _ => {}

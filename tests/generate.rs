@@ -3698,15 +3698,22 @@ fn foliage_middle(plant: &Plant) -> f32 {
 
 #[test]
 fn a_sapling_is_not_a_small_old_tree() {
-    // Broad-leaved trees spread with age; conifers and palms grow up out of a wide
-    // young form, and a conifer's crown climbs its trunk.
-    for (kind, preset, spreads) in [
-        (PlantKind::Tree, 0, true),
-        (PlantKind::Tree, 1, true),
-        (PlantKind::Tree, 2, true),
-        (PlantKind::Conifer, 0, false),
-        (PlantKind::Conifer, 4, false),
-        (PlantKind::Palm, 0, false),
+    // Broad-leaved trees spread with age; spruces and palms grow up out of a wide
+    // young form; a pine's crown climbs its trunk and spreads into a broad top, so it
+    // ends no narrower than its sapling. A conifer's crown climbs its trunk.
+    #[derive(PartialEq)]
+    enum Width {
+        Spreads,
+        Narrows,
+        Holds,
+    }
+    for (kind, preset, width) in [
+        (PlantKind::Tree, 0, Width::Spreads),
+        (PlantKind::Tree, 1, Width::Spreads),
+        (PlantKind::Tree, 2, Width::Spreads),
+        (PlantKind::Conifer, 0, Width::Narrows),
+        (PlantKind::Conifer, 4, Width::Holds),
+        (PlantKind::Palm, 0, Width::Narrows),
     ] {
         let plants: Vec<Plant> = [0.0, 0.25, 0.5, 0.75, 1.0]
             .into_iter()
@@ -3722,13 +3729,13 @@ fn a_sapling_is_not_a_small_old_tree() {
         let (sapling, old) = (&plants[0], &plants[4]);
         // Not the same shape at another scale.
         let wide = |plant: &Plant| plant.radius / plant.height;
-        let (young, aged) = if spreads {
-            (wide(old), wide(sapling))
-        } else {
-            (wide(sapling), wide(old))
+        let (more, less, by) = match width {
+            Width::Spreads => (wide(old), wide(sapling), 1.4),
+            Width::Narrows => (wide(sapling), wide(old), 1.4),
+            Width::Holds => (wide(old), wide(sapling), 1.0),
         };
         assert!(
-            young > 1.4 * aged,
+            more > by * less,
             "{name}: {} against {}",
             wide(sapling),
             wide(old)

@@ -944,6 +944,10 @@ pub fn needle_shade_u(shade: u32) -> (f32, f32) {
     (c * w, (c + 1.0) * w)
 }
 
+/// The green of the needles a shoot grew this year, and of their tips.
+const YOUNG_NEEDLE: Rgb = [0.27, 0.56, 0.17];
+const YOUNG_NEEDLE_TIP: Rgb = [0.38, 0.68, 0.24];
+
 /// A single-needle texture: [`NEEDLE_SHADES`] needles side by side, from fresh
 /// through silvery, pale and dark to yellowing and dead, so that no two neighbours
 /// on a shoot need be the same green.
@@ -953,8 +957,12 @@ fn needle(color: Rgb, accent: Rgb, cells: f32, uv: Vec2, texel: f32) -> Texel {
     let local = Vec2::new(uv.x * n - column, uv.y);
     let grey = [0.5, 0.55, 0.52];
     let (c, a) = match column as u32 {
-        // Fresh.
-        0 => (color, accent),
+        // Fresh: this year's needles at the end of a shoot, a brighter, more vivid
+        // green than the rest, with no yellow in it.
+        0 => (
+            scale3(mix3(color, YOUNG_NEEDLE, 0.5), 1.1),
+            mix3(accent, YOUNG_NEEDLE_TIP, 0.5),
+        ),
         // Silvery: the waxy bloom of a pine's needles.
         1 => (
             mix3(mix3(color, accent, 0.55), grey, 0.3),
