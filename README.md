@@ -687,6 +687,39 @@ its leaves by age, not by shade.
 
 The oak, and the oak with `--broken 0.35`.
 
+### Age
+
+Trees, bushes, conifers and palms have an age, from a sapling (0) to an old plant (1),
+set by the `age` slider at the top of the panel, `--age` on the command line, or
+`age` in the MCP tools. A preset is the plant at 0.5.
+
+Each preset stores how its species changes with age as a list of ranges in its
+parameter file (`growth.ranges`): a parameter's path, its value for a sapling and its
+value for an old plant. In between, the value passes through the preset's own at 0.5.
+Edit the list in a file to make a plant age differently.
+
+The ranges change the plant's proportions, and the grower does the rest:
+
+- **A sapling** is a whip, sixty times as tall as its trunk is thick, leafy almost
+  to the ground, with short side shoots pointing steeply up and a conical outline.
+  Its thin trunk bends further in the wind. It bears no fruit, blossom or cones.
+- **Growing up**, the trunk thickens after it has grown tall (radius as the square of
+  age, from elastic similarity). A new order of branches starts short, with most
+  of its leaves crowded on it, and lengthens. Fruit and blossom start late.
+- **An old tree** has one more order of branches, a crown that spreads wider, lower
+  limbs shed and a few broken, crooked wood and thick bark. Old conifers lose their
+  lower branches and carry stubs on a bare trunk; a Scots pine ends with a flat top
+  on a long trunk. A young palm is a rosette on the ground.
+
+Species differ: a birch stays smaller when old, willows weep more as they age, an
+old apple is low and broad, and a cypress keeps its branches to the ground.
+
+![An oak and a Scots pine at five ages](docs/age.png)
+
+An oak and a Scots pine at ages 0, 0.25, 0.5, 0.75 and 1, each picture framed to the
+plant. The oak is 1.0, 4.4, 9.5, 11.5 and 14.1 m tall, the pine 1.9, 9.6, 17.4, 20.3
+and 23.3 m.
+
 ### Branch thickness
 
 Only the trunk's radius at the ground is a parameter. Every other radius follows from
