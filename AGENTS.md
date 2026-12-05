@@ -1058,11 +1058,41 @@ that isn't obvious:
     cost is their triangles, not the wind. The rest of what proxy shadows cost is
     receiving them: every needle fragment samples the cascades. The hardware 2×2
     filter moves the error by 0.1 to 0.2 RMS.
-  - Not done: a coarser proxy for the far cascades, where most of the 15M triangles
-    are (the voxel grid is chosen by a triangle budget in `voxels::plan`; a shadow
-    proxy could take a smaller one), and fewer or shorter cascades. Proxies have no
-    crossfade and no level of their own, so nothing pops in the shadows when a plant
-    switches levels.
+  - **Far proxies** (`--proxy-far`, default `PROXY_FAR` 60 m; `--proxy-copy`). Past
+    the split a plant casts with a coarser copy of its bricks (`Bricks::levels`, cells
+    2 or 4 times the voxels'), built by `brick_cubes` as still cubes (no wind) in one
+    plain `StandardMaterial`; plants without bricks (the understory) cast nothing
+    there. The push is scaled by the copy's cell size: with the 1 m push a copy 1
+    split at 60 m came out 1.9 levels dark and copy 2 4.2, with it 0.7 and 1.7.
+    Errors against every level casting, aerial view / looking down:
+
+    | Split | RMS | Strong | RMS down | Strong down |
+    |---|---|---|---|---|
+    | none | 8.5 | 2.9% | 11.1 | 5.7% |
+    | 30 m, copy 1 | 11.2 | 5.4% | 14.0 | 8.8% |
+    | 60 m, copy 1 | 9.7 | 4.1% | 11.1 | 5.8% |
+    | 60 m, copy 2 | 10.8 | 5.2% | 11.2 | 5.9% |
+
+    Cost (500 000 trees, alpha to coverage on, load 40 to 155, best of three, p5 /
+    p50 ms): no split 174 / 280 with 15M shadow triangles, copy 1 155 / 239 with 4M,
+    copy 2 129 / 265 with 1.8M. Copy 1 is the default for its picture.
+  - Not done: fewer or shorter cascades. Proxies have no crossfade and switch from
+    near to far only when the camera crosses a `CELL`, so a shadow can change shape
+    then.
+- **Anti-aliasing of cut-outs.** 4× MSAA smooths triangle edges but not the edges a
+  mask cuts out of a needle or card. The forest draws masked materials with alpha to
+  coverage (`Grower::coverage`, on with `--msaa 2|4`, off with `--no-coverage`):
+  `plant_fragment.wesl` sharpens the alpha to a pixel's width about the cutoff, so
+  the covered samples follow the mask's edge (a mip level's blurred alpha would
+  thin the needles with distance) and drops pixels it leaves uncovered. Brightness
+  moves by 0.5 of 255 or less. It costs about 30 ms a frame at 500 000 trees (p5 74
+  → 103, three rounds, the same in each), with or without the drop: the coverage
+  itself is the cost on this GPU, not shading empty pixels. `--fxaa` (Bevy's FXAA
+  on top of the samples) costs nothing measurable (p5 72.2 → 70.8, p50 79 → 80)
+  and smooths the cut edges too, a little softer, without the coverage's fixed
+  sample pattern that shows when zoomed. Bevy's shadow prepass cuts an
+  alpha-to-coverage material at alpha 0.05, not its cutoff: with `--shadows` the
+  cut-outs cast slightly heavier shadows than before. The viewer still cuts.
 - **Crossfades are not dithered.** The plant fragment shader never calls
   `visibility_range_dither`, so inside a crossfade band both levels are drawn whole.
   Fixing it changes the pictures in the bands and saves their double drawing.

@@ -104,7 +104,13 @@ The sun's shadows are off unless `--shadows` is given: they double the frame tim
 more. `--shadow-proxy` casts them from each plant's voxel level instead of from the
 levels drawn, which takes about two thirds off their cost in the taiga for a picture
 within about one level of brightness of the real shadows; `--shadow-filter hardware`
-samples them more cheaply. H cycles off, every level and proxy.
+samples them more cheaply. H cycles off, every level and proxy. Past `--proxy-far`
+(60 m) a plant casts with a coarser, still copy of its voxels.
+
+Needles, leaves and cards are cut out of their textures, and multisampling doesn't
+smooth a cut edge. The forest draws them with alpha to coverage, which does, at
+about 30 ms a frame for the taiga's 500 000 trees; `--no-coverage` cuts them as
+before, and `--fxaa` smooths the finished picture instead at no measurable cost.
 
 Right-drag looks around, WASD and Q/E move, Shift moves faster and the wheel changes
 the speed. Tab cycles through full detail, plain levels, cards and voxels. 1 to 6 show
