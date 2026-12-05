@@ -109,8 +109,10 @@ samples them more cheaply. H cycles off, every level and proxy. Past `--proxy-fa
 
 Needles, leaves and cards are cut out of their textures, and multisampling doesn't
 smooth a cut edge. The forest draws them with alpha to coverage, which does, at
-about 30 ms a frame for the taiga's 500 000 trees; `--no-coverage` cuts them as
-before, and `--fxaa` smooths the finished picture instead at no measurable cost.
+about 30 ms a frame for the taiga's 500 000 trees, and smooths the finished picture
+with FXAA, which costs nothing measurable. `--no-coverage` cuts them as before and
+`--no-fxaa` leaves FXAA out; FXAA alone comes within half a level of both together
+against a picture of 36 samples a pixel.
 
 Right-drag looks around, WASD and Q/E move, Shift moves faster and the wheel changes
 the speed. Tab cycles through full detail, plain levels, cards and voxels. 1 to 6 show

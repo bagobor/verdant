@@ -121,8 +121,8 @@ USAGE: cargo run --release --example forest -- [options]
   --no-coverage        cut needles, leaves and cards out at their alpha's midpoint
                        instead of covering samples by alpha (alpha to coverage, on
                        by default with --msaa 2 or 4), which smooths their edges
-  --fxaa               smooths the finished picture's edges (FXAA), on top of the
-                       samples
+  --no-fxaa            leaves out FXAA, which smooths the finished picture's edges
+                       on top of the samples (on by default)
   --msaa N             samples per pixel, 1, 2 or 4 (default 4); foliage is where
                        the samples cost: 1 takes a fifth to a third off a level
   --assets DIR         load the shaders from DIR instead of this checkout's assets:
@@ -303,7 +303,7 @@ impl Args {
             proxy_copy: 1,
             shadow_filter: ShadowFilteringMethod::Gaussian,
             coverage: true,
-            fxaa: false,
+            fxaa: true,
         };
         let mut it = std::env::args().skip(1);
         fn value<T: std::str::FromStr>(
@@ -412,6 +412,7 @@ impl Args {
                 }
                 "--no-coverage" => args.coverage = false,
                 "--fxaa" => args.fxaa = true,
+                "--no-fxaa" => args.fxaa = false,
                 "--proxy-far" => args.proxy_far = value::<f32>(&mut it, &flag)?.max(0.0),
                 "--proxy-copy" => {
                     args.proxy_copy = value::<usize>(&mut it, &flag)?.clamp(1, FAR_PROXY_COPIES)

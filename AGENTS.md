@@ -1087,10 +1087,26 @@ that isn't obvious:
   thin the needles with distance) and drops pixels it leaves uncovered. Brightness
   moves by 0.5 of 255 or less. It costs about 30 ms a frame at 500 000 trees (p5 74
   → 103, three rounds, the same in each), with or without the drop: the coverage
-  itself is the cost on this GPU, not shading empty pixels. `--fxaa` (Bevy's FXAA
-  on top of the samples) costs nothing measurable (p5 72.2 → 70.8, p50 79 → 80)
-  and smooths the cut edges too, a little softer, without the coverage's fixed
-  sample pattern that shows when zoomed. Bevy's shadow prepass cuts an
+  itself is the cost on this GPU, not shading empty pixels. Bevy's FXAA on top of the
+  samples (on by default, `--no-fxaa`) costs nothing measurable (p5 72.2 → 70.8, p50
+  79 → 80). Both are on by default at the user's choice (2026-12-05), for the
+  picture: of the four ways, coverage + FXAA came closest to a reference of 36
+  samples a pixel (3× the size each way with 4 samples, shrunk in linear light)
+  without the bright needle pixels FXAA alone leaves, though FXAA alone was within
+  half a level of it in every measure. Luminance RMS against the reference over the
+  forest, with the blurred part taken out ("fine"), and under a camera move of a
+  third of a pixel in still air (the error in how the picture changes, and the
+  share of pixels off by more than 24):
+
+  | Way | Fine, aerial | Fine, looking down | Change error | Off by 24 |
+  |---|---|---|---|---|
+  | cut-outs | 11.6 | 12.4 | 16.9 | 10.0% |
+  | coverage | 11.0 | 10.8 | 14.4 | 8.7% |
+  | FXAA | 8.9 | 9.7 | 12.5 | 6.6% |
+  | coverage + FXAA | 9.4 | 9.2 | 12.4 | 6.6% |
+
+  Coverage alone also shows its fixed sample pattern as a cross-hatch when
+  zoomed. Bevy's shadow prepass cuts an
   alpha-to-coverage material at alpha 0.05, not its cutoff: with `--shadows` the
   cut-outs cast slightly heavier shadows than before. The viewer still cuts.
 - **Crossfades are not dithered.** The plant fragment shader never calls
