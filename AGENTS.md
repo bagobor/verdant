@@ -954,7 +954,7 @@ that isn't obvious:
   2 every ring (`cards: 2`), level 3 stays voxel bricks. The needles were 60 to 80%
   of the plain levels. Triangles in view at 500 000 trees: level 1 from 7.2M to 2.5M,
   level 2 from 5.7M to 1.5M, the whole frame from 18.0M to 8.2M. The atlas is 512
-  pixels (`--atlas`); 1024 changes the switch errors by under 3%. The whole frame,
+  pixels (`--atlas-size`); 1024 changes the switch errors by under 3%. The whole frame,
   main against this on a quiet machine, both waiting for the GPU, three rounds taken
   in turn: p50 58.0, 59.0 and 67.0 ms before, 46.9, 49.5 and 52.0 after (17 fps to
   21 in the first round; later rounds are warmer). Each level alone was only timed

@@ -231,9 +231,9 @@ impl Builder {
         cluster_level(depth, levels)
     }
 
-    /// Whether a conifer's clusters are its rings of branches at this level, each ring
-    /// with all its branches carry drawn by cards fixed to the trunk: where cards go
-    /// two orders up. Voxels stay with the branches.
+    /// Whether a conifer's clusters are its rings of branches at this level: where
+    /// cards go two orders up, a ring and all its branches carry are drawn by cards
+    /// fixed to the trunk. Voxels stay with the branches.
     pub(crate) fn ring_level(&self) -> bool {
         match &self.recording {
             Some(recording) => recording.rings,

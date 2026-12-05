@@ -402,6 +402,21 @@ impl Args {
         if args.screenshot.is_some() || args.compare.is_some() {
             args.headless = true;
         }
+        if let Some(level) = args.level
+            && level >= args.lods
+        {
+            return Err(format!(
+                "--level {level}: the forest has levels 0 to {}",
+                args.lods - 1
+            ));
+        }
+        if let Some(path) = &args.frame_log {
+            if !args.profile {
+                return Err("--frame-log needs --profile".into());
+            }
+            // Now, not after the flights.
+            std::fs::write(path, "").map_err(|e| format!("{}: {e}", path.display()))?;
+        }
         Ok(args)
     }
 }
