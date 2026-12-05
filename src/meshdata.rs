@@ -256,6 +256,11 @@ pub struct MeshData {
     /// when no gradient runs along the plant. Set by `grow` like `glow`, see
     /// [`crate::plant::Look::tint`].
     pub tint: Vec<f32>,
+    /// How much of the light from the sky reaches each vertex past the plant's own
+    /// crown, 0 to 1, to multiply the ambient light by; empty when the plant has no
+    /// crown shade. Set once the vertices are final, see
+    /// [`crate::plant::PlantLook::crown_shade`].
+    pub shade: Vec<f32>,
     /// How leaves built from here on are shaped.
     pub form: LeafForm,
     /// Volume of the solid shapes in the mesh (tubes, ellipsoids, domes), m³. Weights
@@ -373,6 +378,12 @@ impl MeshData {
     ///
     /// This is [meshoptimizer](https://github.com/zeux/meshoptimizer)'s indexing, vertex
     /// cache, overdraw and vertex fetch passes. Call it after [`MeshData::bake_bend`].
+    /// The centre and radius of every ring of every tube, tube by tube. Empty once the
+    /// mesh is optimized.
+    pub(crate) fn tube_paths(&self) -> impl Iterator<Item = &[(Vec3, f32)]> {
+        self.tubes.iter().map(|t| t.path.as_slice())
+    }
+
     pub fn optimize(&mut self) {
         // Vertex numbers change, so what was pinned can no longer be found.
         self.pinned.clear();

@@ -158,6 +158,15 @@ impl Canopy {
         (-EXTINCTION * (self.shade(f.pos) + 0.5 * beside.max(0.0))).exp()
     }
 
+    /// The share of the open sky's light, 0 to 1, that reaches the point `pos`: what the
+    /// foliage above it lets through, and half of what shares its cell.
+    pub fn light_at(&self, pos: Vec3) -> f32 {
+        // Below the crown, the trunk is in the shade of all of it.
+        let pos = pos.max(Vec3::new(f32::MIN, self.min.y + 0.5 * self.cell, f32::MIN));
+        let beside = self.own[self.index(self.cell_of(pos))];
+        (-EXTINCTION * (self.shade(pos) + 0.5 * beside)).exp()
+    }
+
     /// Where it gets brighter from `pos`: a vector towards less shade, as long as the
     /// share of the light (0 to 1) that is gained over the width of one cell.
     pub fn brighter(&self, pos: Vec3) -> Vec3 {
@@ -212,6 +221,11 @@ mod tests {
         // Without the top layer the bottom one is as bright as the top one was.
         let alone = Canopy::new(&foliage, |f| f.twig == 0);
         assert!((alone.light_on(&middle(1)) - top).abs() < 0.05);
+        // A point well below both layers is in the shade of both, as the trunk under
+        // a crown is; one above them is in the open.
+        let under = canopy.light_at(Vec3::new(0.0, -3.0, 0.0));
+        assert!(under < bottom, "{under} {bottom}");
+        assert!(canopy.light_at(Vec3::new(0.0, 5.0, 0.0)) > 0.99);
         // Under the edge of the top layer it gets brighter outwards.
         let towards = canopy.brighter(Vec3::new(0.9, 1.5, 0.0));
         assert!(towards.x > 0.01, "{towards}");

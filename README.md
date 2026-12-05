@@ -256,6 +256,11 @@ One `.glb` holds one plant:
   colour in the material's `extras.verdant.tint`. Gradients along each leaf and the
   cells of membrane leaves are in the colour texture. See
   [Colour and surface](#colour-and-surface).
+- For a plant with [crown shade](#colour-and-surface): one float per vertex in
+  `_SHADE`, the share of the sky's light that reaches it, for the ambient light. glTF
+  has no slot for ambient occlusion per vertex, so an engine needs a shader that
+  reads it; `extras.verdant.shade_attribute` names it.
+- With `--collision`: shapes for a physics engine, see [Collision](#collision).
 - The plant's height, radius, estimated weight (`mass`: `wood`, `leaves`, `flowers`,
   `fruits`, in kg), wind response and full parameters in the node's `extras.verdant`, so
   a file can be regenerated or re-edited.
@@ -831,6 +836,9 @@ fn spawn_tree(
 
 Add `WindPlugin`, copy `assets/shaders/` into the game's assets, and change
 `Res<Wind>` (direction, strength, gusts) at run time. Shadows move with the plants.
+`render::mesh` carries the crown shade, and the material darkens the ambient light by
+it. `plant.collision(&CollisionOptions::default())` gives the capsules (and, with
+`foliage`, spheres) to build colliders from in the physics engine of the game.
 
 For glowing plants give the camera `Hdr` and `Bloom` (the viewer's settings are `bloom`
 in `src/main.rs`); without them the glow is drawn but has no halo. `Res<GlowView>` scales
@@ -838,6 +846,38 @@ all glow at run time.
 
 The generator modules (`plant`, `meshdata`, `texture`, `export`) don't touch the GPU, so
 they also run in build scripts and asset pipelines.
+
+## Collision
+
+An export can carry shapes for a physics engine (`--collision`, the "collision shapes"
+box in the panel, or `Plant::collision` in code):
+
+- **Capsules along the trunk and limbs.** A capsule follows a limb as long as the limb
+  stays within 0.3 of its radius of a straight line and keeps at least 0.6 of its
+  thickness; a bent limb gets several, end to end. Each is wide enough for the
+  thickest ring it covers. Limbs thinner than `--collision-thinnest` (0.015 m of
+  radius, a limb 3 cm thick) get none, so twigs, leaves and grass stalks are left to
+  pass through.
+- **Spheres over the foliage** (`--collision-leaves`). The leaves are cut into cells,
+  three across the widest side of the crown; a cell with at least 2% of the leaf area
+  gets a sphere at the middle of its leaves, wide enough for 80% of their area.
+
+![Oak with its collision shapes](docs/collision.png)
+
+The oak with `--collision-leaves --show-collision`: capsules in orange, spheres in blue.
+
+```bash
+cargo run --release -- export --kind tree --preset oak --collision --collision-leaves
+```
+
+The shapes are made from the full plant in still air and shared by every level of
+detail. In the file they are capsules and spheres of
+`KHR_implicit_shapes` (a capsule lies along its node's Y axis, centred on it), each on
+a node of its own with a `KHR_physics_rigid_bodies` collider and no motion, so the plant is static. Those nodes are the children of
+`name_collision`, which stands in the scene beside the plant;
+`extras.verdant.collision` gives its node and the number of capsules and spheres. A
+file without `--collision` is what it was before. In the viewer, `--show-collision`
+(or "show the collision shapes" in the panel) draws the shapes over the plant.
 
 ## Glow
 
@@ -925,12 +965,25 @@ the Crystal spruce.
   edges, for leaves, petals, fronds, blades and needles. A shaped leaf is built from
   more strips (`columns` sets how many across), so a leaf a metre wide stays round.
   Where a leaf stands on the plant does not change, so nothing comes off.
+- **Crown shade.** How much darker the inside of a crown is in the light from the sky
+  (`look.crown_shade`, 0 to 1, the "crown shade" slider at the top of the Look section,
+  `--crown-shade`). Every vertex takes the share of the open sky that the leaves above
+  and around it let through, worked out on the same grid as
+  [competition for light](#competition-for-light), and the ambient light on it is
+  multiplied by that. Direct sunlight is left to the shadows. Every level of detail
+  is shaded by the crown of the full plant, so cards, voxels and fewer, larger leaves
+  stay as dark inside as the full plant. It is 0 for every preset.
 - **Skins.** Five bark types that are not bark: smooth, scales, stripes, crystal facets
   and spiral ridges. Each has its own relief and its own cracks for the glow.
 
 ![Smooth, scales, stripes, crystal, spiral ridges](docs/skins.png)
 
 The five skins: for each, colour, normal map and the cracks that light up.
+
+![Berry bush without and with crown shade](docs/crown-shade.png)
+
+The Berry bush without crown shade and with `--crown-shade 1`: the leaves inside the
+crown and at its foot get less of the sky.
 
 Seven presets use these: Glassleaf tree, Flame fern, Opal lily, Scarab bush, Aurora
 grass, Crystal spruce and Sunset palm.
@@ -1084,7 +1137,7 @@ This is the fourth step of [FANTASY_PLAN.md](FANTASY_PLAN.md).
 
 | Path | Contents |
 |---|---|
-| `src/plant/` | parameters, presets and the generators for each kind; `light.rs` is the light inside a crown, `organs.rs` what a woody plant carries besides leaves and fruits, `recipe.rs` plants from recipes |
+| `src/plant/` | parameters, presets and the generators for each kind; `light.rs` is the light inside a crown (for competition for light and crown shade), `collision.rs` the collision shapes, `organs.rs` what a woody plant carries besides leaves and fruits, `recipe.rs` plants from recipes |
 | `src/meshdata.rs` | mesh building blocks: tubes, leaves, cards, ellipsoids, turned shapes; the simplifier and mesh optimizer passes |
 | `src/texture.rs` | procedural bark, skin, leaf, petal, blossom and fruit textures, their gradients and cells, and their glow maps |
 | `src/export.rs` | the `.glb` writer |
@@ -1093,7 +1146,7 @@ This is the fourth step of [FANTASY_PLAN.md](FANTASY_PLAN.md).
 | `src/main.rs` | the viewer and the command line |
 | `src/mcp.rs` | `verdant mcp`, the tools for an agent |
 | `tests/mcp.rs` | starts `verdant mcp` and speaks to it as a client does |
-| `tests/generate.rs` | checks every preset: sound meshes, bounds, determinism, glTF round trip, parameter files, levels of detail, the simplifier and optimizer passes, glow, looks, organs, recipes (the presets and random ones), that no part comes off the plant, in still air or in wind, and that every preset is still the plant stored in `tests/presets.snapshot` |
+| `tests/generate.rs` | checks every preset: sound meshes, bounds, determinism, glTF round trip, parameter files, levels of detail, the simplifier and optimizer passes, glow, looks, organs, recipes (the presets and random ones), crown shade, collision shapes in the file, that no part comes off the plant, in still air or in wind, and that every preset is still the plant stored in `tests/presets.snapshot` |
 
 ## Sources
 
@@ -1159,8 +1212,17 @@ The rules above come from these works:
 - Branches turn about their feet by a shift across each stretch of limb, not by a true
   rotation, so a limb that swings far still gets a little longer: in wind of strength
   2.5, most edges by under 7%, old palm fronds by up to 11%, the most by 15%.
-- The wind is a vertex shader effect; plants don't collide with anything or react to
-  characters walking through them.
+- The wind is a vertex shader effect; plants don't react to characters walking
+  through them. Collision shapes are those of the plant in still air: a limb that
+  swings in the wind leaves its capsule behind. They follow the plain tube of each
+  limb, not a swollen or strand trunk's outline, and a capsule along a tapering limb
+  is as wide as its thickest ring.
+- Crown shade looks at the plant's own leaves only, as competition for light does: a
+  plant in a forest is lit as if it stood alone. It darkens the ambient light, not the
+  sun, and cards and voxels take it as the leaves they stand for. The larger leaves
+  of a lower level reach further out of the crown, into more light: the Berry bush's
+  last level is about an eighth brighter inside than its full level. The voxel bricks of
+  the forest example have none.
 - The shaders read the wind's clock from Bevy's `globals.time`, so materials only change
   when a wind setting does. That clock wraps after an hour, and the wind jumps then.
 - The levels of detail are meshes, with optional branch cards on the last two (trees

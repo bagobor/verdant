@@ -20,6 +20,14 @@
 //! Iridescence is `KHR_materials_iridescence`, and a translucency other than a plain
 //! leaf's is `KHR_materials_diffuse_transmission` (not ratified when this was written).
 //!
+//! A plant with crown shade ([`PlantLook::crown_shade`](crate::plant::PlantLook)) gets
+//! the custom attribute `_SHADE`: one float per vertex, 0 to 1, the share of the sky's
+//! light that reaches it past the crown, for an engine to multiply its ambient light by.
+//!
+//! Collision shapes ([`ExportOptions::collision`]) go out as `KHR_implicit_shapes`
+//! capsules and spheres on nodes with `KHR_physics_rigid_bodies` colliders, all under
+//! one node (`name_collision`) that is in the scene beside the plant.
+//!
 //! Levels of detail ([`Lod`]) are further meshes in the same file that share the
 //! materials and textures of the full one, tied together with the `MSFT_lod` extension,
 //! or a file each ([`ExportOptions::lod_files`]).
@@ -33,7 +41,7 @@ use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
 use serde_json::{Value, json};
 
 use crate::{
-    plant::{Lod, Look, MaterialSpec, Plant, cards, voxels},
+    plant::{CollisionOptions, Lod, Look, MaterialSpec, Plant, cards, voxels},
     texture::{self, GlowPattern, Paint, TextureSpec},
 };
 
@@ -57,6 +65,10 @@ pub struct ExportOptions {
     /// Also write the plant's parameters next to the model, as `name.json`. Only
     /// [`write_glb`] looks at this.
     pub params_file: bool,
+    /// Add collision shapes for a physics engine, see [`Plant::collision`]; `None`
+    /// writes none. With [`ExportOptions::lod_files`], only the full plant's file has
+    /// them.
+    pub collision: Option<CollisionOptions>,
 }
 
 impl Default for ExportOptions {
@@ -69,6 +81,7 @@ impl Default for ExportOptions {
             cards: false,
             voxels: false,
             params_file: false,
+            collision: None,
         }
     }
 }
@@ -191,6 +204,7 @@ pub fn glb_levels(levels: &[(Lod, Plant)], options: &ExportOptions) -> io::Resul
     let mut glow_maps: Vec<(&TextureSpec, Paint, GlowPattern, usize)> = Vec::new();
     let mut glows = false;
     let (mut tinted, mut iridescent, mut translucent) = (false, false, false);
+    let mut shaded = false;
     let wind_attribute = if options.wind_as_color {
         "COLOR_0"
     } else {
@@ -367,6 +381,11 @@ pub fn glb_levels(levels: &[(Lod, Plant)], options: &ExportOptions) -> io::Resul
                 let tint: Vec<[f32; 1]> = mesh.tint.iter().map(|&t| [t]).collect();
                 attributes["_TINT"] = json!(doc.floats(&tint, false));
             }
+            if !mesh.shade.is_empty() {
+                shaded = true;
+                let shade: Vec<[f32; 1]> = mesh.shade.iter().map(|&t| [t]).collect();
+                attributes["_SHADE"] = json!(doc.floats(&shade, false));
+            }
             primitives.push(json!({
                 "attributes": attributes,
                 "indices": indices,
@@ -437,6 +456,9 @@ pub fn glb_levels(levels: &[(Lod, Plant)], options: &ExportOptions) -> io::Resul
     if tinted {
         nodes[0]["extras"]["verdant"]["tint_attribute"] = json!("_TINT");
     }
+    if shaded {
+        nodes[0]["extras"]["verdant"]["shade_attribute"] = json!("_SHADE");
+    }
     if iridescent {
         extensions.push("KHR_materials_iridescence");
     }
@@ -456,6 +478,61 @@ pub fn glb_levels(levels: &[(Lod, Plant)], options: &ExportOptions) -> io::Resul
                 .collect::<Vec<_>>()
         );
         extensions.push("MSFT_lod");
+    }
+    if let Some(collision) = options.collision.map(|o| plant.collision(&o))
+        && !collision.is_empty()
+    {
+        // KHR_implicit_shapes gives a capsule along its node's Y axis, centred on the
+        // node, `height` long between the centres of its round ends.
+        let mut shapes = Vec::new();
+        let mut children = Vec::new();
+        let mut collider = |nodes: &mut Vec<Value>, node: Value| {
+            nodes.push(node);
+            children.push(nodes.len() - 1);
+        };
+        for (i, c) in collision.capsules.iter().enumerate() {
+            let axis = c.b - c.a;
+            let rotation = bevy::math::Quat::from_rotation_arc(
+                bevy::math::Vec3::Y,
+                axis.normalize_or(bevy::math::Vec3::Y),
+            );
+            shapes.push(json!({ "type": "capsule", "capsule": {
+                "height": axis.length(), "radiusBottom": c.radius, "radiusTop": c.radius,
+            } }));
+            collider(
+                &mut nodes,
+                json!({
+                    "name": format!("{name}_capsule{i}"),
+                    "translation": ((c.a + c.b) * 0.5).to_array(),
+                    "rotation": rotation.to_array(),
+                    "extensions": { "KHR_physics_rigid_bodies": {
+                        "collider": { "geometry": { "shape": shapes.len() - 1 } }
+                    } },
+                }),
+            );
+        }
+        for (i, s) in collision.spheres.iter().enumerate() {
+            shapes.push(json!({ "type": "sphere", "sphere": { "radius": s.radius } }));
+            collider(
+                &mut nodes,
+                json!({
+                    "name": format!("{name}_sphere{i}"),
+                    "translation": s.centre.to_array(),
+                    "extensions": { "KHR_physics_rigid_bodies": {
+                        "collider": { "geometry": { "shape": shapes.len() - 1 } }
+                    } },
+                }),
+            );
+        }
+        nodes.push(json!({ "name": format!("{name}_collision"), "children": children }));
+        root["scenes"][0]["nodes"] = json!([0, nodes.len() - 1]);
+        root["extensions"] = json!({ "KHR_implicit_shapes": { "shapes": shapes } });
+        nodes[0]["extras"]["verdant"]["collision"] = json!({
+            "node": nodes.len() - 1,
+            "capsules": collision.capsules.len(),
+            "spheres": collision.spheres.len(),
+        });
+        extensions.extend(["KHR_implicit_shapes", "KHR_physics_rigid_bodies"]);
     }
     if !extensions.is_empty() {
         root["extensionsUsed"] = json!(extensions);
@@ -504,7 +581,16 @@ pub fn write_glb(plant: &Plant, path: &Path, options: &ExportOptions) -> io::Res
             } else {
                 path.with_file_name(format!("{stem}_lod{index}.glb"))
             };
-            std::fs::write(&file, glb_levels(&[(lod, plant.at_lod(&lod))], options)?)?;
+            // Collision shapes are the full plant's: they go into its file only, not
+            // fitted again to each lower level.
+            let level_options = ExportOptions {
+                collision: options.collision.filter(|_| index == 0),
+                ..options.clone()
+            };
+            std::fs::write(
+                &file,
+                glb_levels(&[(lod, plant.at_lod(&lod))], &level_options)?,
+            )?;
             written.push(file);
         }
     } else {
