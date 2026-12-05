@@ -301,6 +301,7 @@ fn green_wood() -> Wood {
         bark_top: 0.0005,
         bark_falloff: 1.0,
         reaction: 1.0,
+        sink: 0.0,
     }
 }
 
@@ -806,18 +807,21 @@ impl Grower<'_> {
             ..Organs::default()
         };
         let drawn = organs::wood(&shape, &mut dice.wood, true, true, &path, &rough);
+        // A stem goes on into the ground if the wood says so.
+        let sink = if b.depth == 0 { p.wood.sink } else { 0.0 };
         let seed = self.seed;
         let skin = || bark_material(rule.bark, rule.color, seed);
         let around = (foot / stem_radius * 3.0).round().clamp(1.0, 3.0);
         match &drawn {
             None => {
-                self.out.part("bark", skin).tube_rough(
+                self.out.part("bark", skin).tube_sunk(
                     &path,
                     &rough,
                     sides,
                     Vec2::new(around, self.bark_v),
                     b.phase,
                     b.v_start,
+                    sink,
                 );
             }
             Some(drawn) => {
@@ -831,13 +835,14 @@ impl Grower<'_> {
                     } else {
                         (sides * 2 / 3).max(4)
                     };
-                    mesh.tube_rough(
+                    mesh.tube_sunk(
                         tube,
                         rough,
                         sides,
                         Vec2::new(around, self.bark_v),
                         b.phase,
                         b.v_start,
+                        sink,
                     );
                 }
                 mesh.volume = before
@@ -1557,6 +1562,7 @@ impl RecipeParams {
                     bark_top: 0.002,
                     bark_falloff: 1.5,
                     reaction: 2.0,
+                    sink: 0.0,
                 },
                 rules: vec![
                     AxisRule {

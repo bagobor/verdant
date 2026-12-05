@@ -91,13 +91,14 @@ pub(crate) fn build(
         .collect();
     let rough = add_bark(&p.wood, &mut trunk, p.height);
     let (drawn, drawn_rough) = shown_trunk(out, &trunk, &rough, p.height);
-    out.part("bark", bark).tube_rough(
+    out.part("bark", bark).tube_sunk(
         &drawn,
         &drawn_rough,
         detailed(9.0, detail, 5),
         Vec2::new(2.0, bark_v),
         0.0,
         0.0,
+        p.wood.sink,
     );
     let trunk_at = |t: f32| -> (Vec3, f32) {
         let f = t.clamp(0.0, 1.0) * segments as f32;
@@ -576,13 +577,14 @@ fn pine(
         .collect();
     let rough = add_bark(&p.wood, &mut trunk, p.height);
     let (drawn, drawn_rough) = shown_trunk(out, &trunk, &rough, p.height);
-    out.part("bark", bark).tube_rough(
+    out.part("bark", bark).tube_sunk(
         &drawn,
         &drawn_rough,
         detailed(9.0, detail, 5),
         Vec2::new(2.0, bark_v),
         0.0,
         0.0,
+        p.wood.sink,
     );
     let trunk_at = |t: f32| -> (Vec3, f32) {
         let f = t.clamp(0.0, 1.0) * segments as f32;

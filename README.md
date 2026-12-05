@@ -669,6 +669,24 @@ The plant only competes with itself: it does not know about its neighbours. Coni
 and palms don't use this: a conifer's shape comes from its parameters, and a palm sheds
 its leaves by age, not by shade.
 
+### Broken limbs and sunk trunks
+
+- **Broken limbs** (`broken`, `--broken`, trees and bushes). Each limb breaks off with
+  this chance and leaves a stub of 15 to 45% of its length, hanging up to 0.5 radians
+  lower, that ends blunt. Nothing grows on a stub, and its lost leaves shade nothing,
+  so the limbs around it get more light and grow on. Twigs and stems don't break. The
+  same seed breaks the same limbs at every level of detail, and a plant with `broken`
+  0 is grown from the same numbers as before.
+- **Sunk trunks** (`wood.sink`, `--sink`, trees, bushes, conifers, palms and recipe
+  stems). The trunk goes on straight down below the ground by this many metres, as
+  thick as at its foot, so a plant set on a slope or on uneven ground stands in it.
+  The bark above the ground, the plant's height and its mass are what they were, and
+  the collision capsules reach down with the trunk.
+
+![Oak without and with broken limbs](docs/broken.png)
+
+The oak, and the oak with `--broken 0.35`.
+
 ### Branch thickness
 
 Only the trunk's radius at the ground is a parameter. Every other radius follows from
@@ -1217,6 +1235,8 @@ The rules above come from these works:
   swings in the wind leaves its capsule behind. They follow the plain tube of each
   limb, not a swollen or strand trunk's outline, and a capsule along a tapering limb
   is as wide as its thickest ring.
+- A sunk trunk goes straight down from its foot, whichever way the trunk leans above
+  the ground; a strand trunk sinks each strand.
 - Crown shade looks at the plant's own leaves only, as competition for light does: a
   plant in a forest is lit as if it stood alone. It darkens the ambient light, not the
   sun, and cards and voxels take it as the leaves they stand for. The larger leaves

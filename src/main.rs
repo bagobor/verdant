@@ -79,10 +79,12 @@ OPTIONS
   --bark-top <cm>        bark thickness at the top
   --bark-gradient <f>    1 thins evenly with height; more keeps thick bark low
   --reaction <MPa>       bending stress a branch offsets as it grows; 0 lets it hang
+  --sink <m>             how far the trunk goes on below the ground
 
   trees and bushes (the preset's values by default)
   --light <f>            how strongly branches compete for light; 0 turns it off
   --shed <f>             twigs with less than this share of full light are shed
+  --broken <f>           chance that a limb has broken off, leaving a stub
 
   grass (the preset's values by default)
   --seed-head <type>     spike, bearded, panicle, oat, cattail or plume
@@ -161,10 +163,11 @@ struct Args {
     collision: Option<CollisionOptions>,
     show_collision: bool,
     /// Changes to the preset's wood: density, flexibility, strength, bark at the
-    /// ground and at the top (cm), bark gradient, reaction wood.
-    wood: [Option<f32>; 7],
+    /// ground and at the top (cm), bark gradient, reaction wood, sink (m).
+    wood: [Option<f32>; 8],
     light: Option<f32>,
     shed: Option<f32>,
+    broken: Option<f32>,
     seed_head: Option<SeedHead>,
     seed_heads: Option<f32>,
     grass_flower: Option<GrassFlower>,
@@ -212,6 +215,7 @@ impl Args {
         if let PlantParams::Bush(p) | PlantParams::Tree(p) = &mut spec.params {
             p.light = self.light.unwrap_or(p.light).max(0.0);
             p.shed = self.shed.unwrap_or(p.shed).clamp(0.0, 1.0);
+            p.broken = self.broken.unwrap_or(p.broken).clamp(0.0, 1.0);
         }
         let wood = match &mut spec.params {
             PlantParams::Bush(p) | PlantParams::Tree(p) => &mut p.wood,
@@ -228,6 +232,7 @@ impl Args {
             bark_top,
             bark_falloff,
             reaction,
+            sink,
         ] = self.wood;
         wood.density = density.unwrap_or(wood.density);
         wood.flexibility = flexibility.unwrap_or(wood.flexibility);
@@ -236,15 +241,17 @@ impl Args {
         wood.bark_top = bark_top.map_or(wood.bark_top, |cm| cm / 100.0);
         wood.bark_falloff = bark_falloff.unwrap_or(wood.bark_falloff);
         wood.reaction = reaction.unwrap_or(wood.reaction).max(0.0);
+        wood.sink = sink.unwrap_or(wood.sink).max(0.0);
         spec
     }
 }
 
 fn parse_args() -> Result<Args, String> {
     let mut args = Args {
-        wood: [None; 7],
+        wood: [None; 8],
         light: None,
         shed: None,
+        broken: None,
         seed_head: None,
         seed_heads: None,
         grass_flower: None,
@@ -315,8 +322,10 @@ fn parse_args() -> Result<Args, String> {
             "--bark-top" => args.wood[4] = Some(number(&arg, value(&arg)?)?),
             "--bark-gradient" => args.wood[5] = Some(number(&arg, value(&arg)?)?),
             "--reaction" => args.wood[6] = Some(number(&arg, value(&arg)?)?),
+            "--sink" => args.wood[7] = Some(number(&arg, value(&arg)?)?),
             "--light" => args.light = Some(number(&arg, value(&arg)?)?),
             "--shed" => args.shed = Some(number(&arg, value(&arg)?)?),
+            "--broken" => args.broken = Some(number(&arg, value(&arg)?)?),
             "--seed-head" => {
                 let v = value(&arg)?;
                 args.seed_head =
@@ -2013,6 +2022,7 @@ fn wood_controls(e: &mut Editor, wood: &mut Wood) {
         e.cm("bark at the ground (cm)", &mut wood.bark_base, 0.0..=12.0);
         e.cm("bark at the top (cm)", &mut wood.bark_top, 0.0..=3.0);
         e.f("bark gradient", &mut wood.bark_falloff, 0.3..=4.0);
+        e.f("sink into the ground (m)", &mut wood.sink, 0.0..=2.0);
     });
 }
 
@@ -2041,6 +2051,7 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
         e.f("upward / weeping", &mut p.upward, -1.5..=1.5);
         e.f("competition for light", &mut p.light, 0.0..=2.0);
         e.f("shed below light", &mut p.shed, 0.0..=0.6);
+        e.f("broken limbs", &mut p.broken, 0.0..=0.6);
         e.f("crown taper", &mut p.crown_taper, 0.0..=1.0);
         e.pick("bark", &mut p.bark, &BarkStyle::ALL, BarkStyle::label);
         e.color("bark colour", &mut p.bark_color);

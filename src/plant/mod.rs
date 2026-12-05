@@ -1118,6 +1118,9 @@ pub struct WoodyParams {
     /// them the branches that have nothing else left. 0 keeps every twig.
     #[serde(default)]
     pub shed: f32,
+    /// Chance that a limb has broken off: a short stub is left, hanging a little,
+    /// with nothing growing from it. Twigs and stems don't break. 0 breaks nothing.
+    pub broken: f32,
     /// 0: a round crown; 1: a conical one, widest at the bottom.
     pub crown_taper: f32,
     pub bark: BarkStyle,
@@ -1190,6 +1193,7 @@ impl Default for WoodyParams {
             upward: 0.45,
             light: 0.7,
             shed: 0.12,
+            broken: 0.0,
             crown_taper: 0.15,
             bark: BarkStyle::Furrowed,
             bark_color: [0.36, 0.27, 0.2],
@@ -1355,6 +1359,7 @@ impl WoodyParams {
                     bark_top: 0.001,
                     bark_falloff: 2.0,
                     reaction: 0.0,
+                    sink: 0.0,
                 },
                 height: 6.0,
                 trunk_radius: 0.26,
@@ -2081,6 +2086,7 @@ impl Default for PalmParams {
                 bark_falloff: 1.0,
                 // Palms make no reaction wood: a frond is held up by its stalk alone.
                 reaction: 0.0,
+                sink: 0.0,
             },
             height: 7.5,
             trunk_radius: 0.17,
@@ -2336,6 +2342,9 @@ pub struct Wood {
     /// bends it with beyond that. 0 leaves every branch to hang as a dead beam would.
     #[serde(default)]
     pub reaction: f32,
+    /// How far the trunk reaches on below the ground, metres, so that a plant set on a
+    /// slope or on uneven ground stands in it rather than on it. 0 ends it at the ground.
+    pub sink: f32,
 }
 
 impl Default for Wood {
@@ -2348,6 +2357,7 @@ impl Default for Wood {
             bark_top: 0.002,
             bark_falloff: 1.5,
             reaction: 2.0,
+            sink: 0.0,
         }
     }
 }
