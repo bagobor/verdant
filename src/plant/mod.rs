@@ -1135,8 +1135,8 @@ pub struct WoodyParams {
     /// leaves, blossoms or fruits, nor does anything that grows from it. Twigs and
     /// stems don't die. 0 kills nothing.
     pub dead: f32,
-    /// Share of the leaves that have died on the twig, curled and brown. 0 keeps every
-    /// leaf green.
+    /// Share of the leaves that are dying on the twig: yellowing, then curled and
+    /// brown. 0 keeps every leaf green.
     pub withered: f32,
     /// 0: a round crown; 1: a conical one, widest at the bottom.
     pub crown_taper: f32,
@@ -1871,6 +1871,13 @@ pub struct ConiferParams {
     /// Pines only: the full level of detail draws every needle of the shoots as a
     /// blade of its own, as virtual geometry would; the other levels keep the tufts.
     pub real_needles: bool,
+    /// Share of the branches that have died, most at the foot of the crown, shaded by
+    /// those above: grey wood with no needles or cones. 0 (the default) kills none;
+    /// `gaps` (an older setting) leaves gaps in the lower crown instead.
+    pub dead: f32,
+    /// Share of the sprigs and tufts whose needles have yellowed or browned on the
+    /// branch, more of them high in the crown. 0 (the default) keeps every one green.
+    pub withered: f32,
     /// How the plant changes with age, from a sapling to a very old plant.
     pub growth: Growth,
 }
@@ -1937,6 +1944,8 @@ impl Default for ConiferParams {
             stubs: 0,
             needle_shape: LeafShape::Needles,
             real_needles: false,
+            dead: 0.0,
+            withered: 0.0,
             growth: Growth::default(),
         }
     }
@@ -2092,6 +2101,9 @@ pub struct PalmParams {
     /// Dead fronds that stay hanging below the crown. Palms that shed their old leaves
     /// cleanly (coconut) have none; others keep a skirt of them.
     pub dead_fronds: u32,
+    /// Share of the living fronds yellowing before they die, beyond the oldest tenth
+    /// that always are. 0 (the default) adds none; an old palm has more.
+    pub withered: f32,
     pub wood: Wood,
     /// Light the plant gives off; off unless set.
     #[serde(default)]
@@ -2133,6 +2145,7 @@ impl Default for PalmParams {
             coconut_size: 0.13,
             coconut_color: [0.36, 0.25, 0.12],
             dead_fronds: 0,
+            withered: 0.0,
             growth: Growth::default(),
         }
     }
@@ -2736,9 +2749,8 @@ impl GlowGroup {
     pub fn of(name: &str) -> Option<GlowGroup> {
         match name {
             "bark" | "dead wood" | "stems" | "thorns" | "beards" | "twigs" => Some(GlowGroup::Wood),
-            "leaves" | "dead leaves" | "blades" | "fronds" | "needles" | "hairs" | "moss" => {
-                Some(GlowGroup::Leaves)
-            }
+            "leaves" | "yellowing leaves" | "dead leaves" | "blades" | "fronds" | "needles"
+            | "dead needles" | "hairs" | "moss" => Some(GlowGroup::Leaves),
             "flowers" | "petals" | "centres" => Some(GlowGroup::Flowers),
             "fruits" | "seeds" | "cones" | "awns" | "pods" | "beads" => Some(GlowGroup::Fruits),
             _ => None,
@@ -3467,9 +3479,8 @@ impl Lod {
             self.keep
         };
         match name {
-            "leaves" | "dead leaves" | "needles" | "flowers" => {
-                Thinning::fewer(self.mesh, keep, self.keep, false)
-            }
+            "leaves" | "yellowing leaves" | "dead leaves" | "needles" | "dead needles"
+            | "flowers" => Thinning::fewer(self.mesh, keep, self.keep, false),
             // Bristles and moss are slivers like grass: fewer and wider.
             "blades" | "hairs" | "moss" => Thinning::fewer(self.mesh, keep, self.keep, true),
             // Petals, fronds and seed heads are few and each one shows: they only get

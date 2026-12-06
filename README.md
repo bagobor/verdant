@@ -689,10 +689,20 @@ its leaves by age, not by shade.
 The oak, and the oak with `--broken 0.35`.
 
 Any tree or bush can also carry dead limbs and withered leaves without aging:
-`--dead` is about the share of the crown that has died (grey, bare wood, its twigs
-fallen), `--withered` the share of leaves that are dead. Both lean towards the top of
-the crown, and a main limb dies less often than a small one. The panel has them as
-"dead limbs" and "withered leaves".
+`--dead` is about the share of the crown that has died (grey wood, its twigs bare),
+`--withered` the share of leaves that are withering. A withering leaf yellows first,
+in a yellow of its species' own (a birch's clear, an oak's duller, a red maple's
+orange), then turns brown and curls; higher in the crown more have gone brown. Both
+lean towards the top of the crown, and a main limb dies less often than a small one.
+The panel has them as "dead limbs" and "withered leaves".
+
+Conifers take the same two settings. `--dead` kills branches, most at the foot of the
+crown where those above shade them (grey wood, no needles or cones), so an old spruce
+holds dead branches under its green. `--withered` turns sprigs and tufts rusty brown,
+more of them high up; on the Scots pine's full level a withered shoot's needles are yellowing
+and dead ones. The panel has them as "dead branches" and "withered sprigs". For a
+palm `--withered` adds yellowing fronds to the oldest tenth that always are
+("yellowing fronds").
 
 ### Age
 
@@ -733,9 +743,10 @@ The ranges change the plant's proportions, and the grower does the rest:
   rosette on the ground.
 - **A very old tree** (towards 1) dies back from the top, where its failing roots
   reach least: some limbs die and stand grey and bare, often above the living crown,
-  and some leaves wither on the twig, curled and brown, more of both high in the
-  crown, while the lower limbs stay green. Old bushes get dead stems and withered
-  leaves the same way. The panel names the stretches of the slider: sapling, young,
+  and some leaves wither on the twig, yellow and then curled and brown, more of both
+  high in the crown, while the lower limbs stay green. Old bushes get dead stems and
+  withered leaves the same way, old conifers grey dead branches under the living crown
+  and rusty sprigs near the top, and old palms more yellowing fronds. The panel names the stretches of the slider: sapling, young,
   mature, old and very old.
 
 Species differ: a birch stays smaller when old, willows weep more as they age, an

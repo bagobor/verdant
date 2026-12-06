@@ -6,11 +6,12 @@ use std::f32::consts::{PI, TAU};
 
 use bevy::math::{Vec2, Vec3};
 
-use crate::texture::{LeafShape, NEEDLE_SHADES, needle_shade_u};
+use crate::texture::{LeafShape, NEEDLE_SHADES, mix3, needle_shade_u};
 
 use super::{
     Builder, CONE_KG_PER_M3, ConiferHabit, ConiferParams, GRAVITY, MaterialSpec, NEEDLE_KG_PER_M2,
     Taper, WindResponse, add_bark, bark_material, detailed, leaf_material, voxels,
+    woody::{WEATHERED, dieback},
 };
 use crate::{
     meshdata::{Leaf, Limb, TubePoint, Wind},
@@ -31,6 +32,36 @@ const FULL_SWAY_LENGTH: f32 = 0.26;
 /// stubs). They come from their own generator so that a tree without them draws
 /// exactly what it always did.
 const RAGGED_SEED: u64 = 0x5241_4747_4544;
+
+/// Dead branches and withered sprigs of an old conifer are decided by generators of
+/// their own, seeded by these, the seed and where the branch is, so a tree without
+/// them draws exactly what it did and every level and pass agrees.
+const DEAD_SEED: u64 = 0x4445_4144_434f;
+const WITHERED_SEED: u64 = 0x5749_5448_434f;
+/// What withered needles turn to, `RUST_SHARE` of the way from their green: the
+/// rusty brown of a dying spruce's sprigs.
+const RUST: [f32; 3] = [0.56, 0.31, 0.11];
+const RUST_EDGE: [f32; 3] = [0.66, 0.45, 0.17];
+const RUST_SHARE: f32 = 0.8;
+
+/// How often a conifer branch at `tn` (0 the foot of the crown, 1 its top) dies
+/// against the crown's mean. An old conifer's branches die from the foot of its crown
+/// up, shaded by the ones above: an old spruce holds grey dead branches under its
+/// green, and its living crown climbs the trunk. `dieback` turned upside down.
+fn conifer_dieback(tn: f32) -> f32 {
+    dieback(1.0 - tn)
+}
+
+/// A number in 0..1 of its own for the branch (or shoot) `a`, `b` of a tree.
+fn fate(seed: u32, salt: u64, a: u32, b: u32) -> f32 {
+    Rng::new(
+        (u64::from(seed) << 32)
+            ^ u64::from(a).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            ^ u64::from(b).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
+            ^ salt,
+    )
+    .f32()
+}
 
 /// Xored with the seed for the generator of a pine's single needles.
 const NEEDLE_SEED: u64 = 0x4e45_4544_4c45;
@@ -55,6 +86,7 @@ pub(crate) fn build(
     }
     let bark = || bark_material(p.bark, p.bark_color, seed);
     let needles = || leaf_material(p.needle_shape, p.needle_color, p.needle_accent, 1);
+    let (grey, dry) = old_age(p, seed);
     let aspect = p.needle_shape.aspect();
     let bark_v = 1.0 / (TAU * p.trunk_radius).max(0.05);
     let mut ragged = Rng::new(u64::from(seed) ^ RAGGED_SEED);
@@ -163,6 +195,10 @@ pub(crate) fn build(
             if dead {
                 length *= 0.7;
             }
+            // An old crown's lowest branches die, shaded by those above.
+            let dies = p.dead > 0.0
+                && !(lost || dead)
+                && fate(seed, DEAD_SEED, w, b) < p.dead.min(1.0) * conifer_dieback(tn);
             let phase = r.f32();
             // Hanging branches lift again at the tip; upswept ones stay close to the trunk.
             let angle = -droop * r.range(0.8, 1.2);
@@ -244,15 +280,25 @@ pub(crate) fn build(
             } else {
                 (path.clone(), detailed(4.0, detail, 3))
             };
-            out.part("bark", bark)
-                .tube(&wood, sides, Vec2::new(1.0, bark_v), phase, r.f32());
+            let (wood_part, wood_material): (_, &dyn Fn() -> MaterialSpec) = if dies {
+                ("dead wood", &grey)
+            } else {
+                ("bark", &bark)
+            };
+            out.part(wood_part, wood_material).tube(
+                &wood,
+                sides,
+                Vec2::new(1.0, bark_v),
+                phase,
+                r.f32(),
+            );
             if carded {
                 out.mute(true);
             }
 
             // Sprigs: pairs to either side of the branch, and one at the tip. A dead
             // branch keeps its wood and loses its needles and cones.
-            if dead {
+            if dead || dies {
                 out.mute(true);
             }
             for k in 0..=pairs {
@@ -290,7 +336,20 @@ pub(crate) fn build(
                         normal = normal.lerp(facing, hang.min(1.0)).normalize_or(facing);
                         size *= 1.0 + 0.35 * hang;
                     }
-                    out.part("needles", needles).leaf(&Leaf {
+                    // Withered sprigs, more of them high in an old crown.
+                    let withers = p.withered > 0.0
+                        && fate(
+                            seed,
+                            WITHERED_SEED,
+                            w * 256 + b,
+                            k * 2 + u32::from(side > 0.0),
+                        ) < p.withered.min(1.0) * dieback(tn);
+                    let (part, material): (_, &dyn Fn() -> MaterialSpec) = if withers {
+                        ("dead needles", &dry)
+                    } else {
+                        ("needles", &needles)
+                    };
+                    out.part(part, material).leaf(&Leaf {
                         base,
                         dir,
                         normal,
@@ -321,7 +380,7 @@ pub(crate) fn build(
                         );
                 }
             }
-            if dead || lost || carded {
+            if dead || lost || carded || dies {
                 out.mute(muted);
             }
             if cluster {
@@ -534,6 +593,7 @@ fn pine(
 ) -> WindResponse {
     let bark = || bark_material(p.bark, p.bark_color, seed);
     let needles = || leaf_material(p.needle_shape, p.needle_color, p.needle_accent, 1);
+    let (grey, dry) = old_age(p, seed);
     let aspect = p.needle_shape.aspect();
     let bark_v = 1.0 / (TAU * p.trunk_radius).max(0.05);
     let mut ragged = Rng::new(u64::from(seed) ^ RAGGED_SEED);
@@ -553,6 +613,12 @@ fn pine(
     let brush = Brush {
         length: p.sprig_size * 0.56,
         count: detailed(20.0, detail, 6),
+        withered: false,
+    };
+    // A withered shoot's single needles take the yellowing and dead shades.
+    let dry_brush = Brush {
+        withered: true,
+        ..brush
     };
     // Shoots with single needles get more joints to hang them on, at every level, so
     // the levels stay one plant.
@@ -661,6 +727,11 @@ fn pine(
             let muted = ring_carded || (!kept && !voxelled(out));
             // Lost limbs, most of them low down: grown unseen to keep the numbers.
             let lost = r.chance(p.gaps * (0.4 + 0.6 * (1.0 - tn)));
+            // An old crown's lowest limbs die, shaded by those above: the limb keeps
+            // its wood and shoots, grey and bare.
+            let dies = p.dead > 0.0
+                && !lost
+                && fate(seed, DEAD_SEED, w, b) < p.dead.min(1.0) * conifer_dieback(tn);
             out.mute(muted || lost);
             let a = spin + (b as f32 + r.signed() * 0.35) / per_whorl as f32 * TAU;
             let outward = Vec3::new(a.cos(), 0.0, a.sin());
@@ -728,10 +799,22 @@ fn pine(
             } else {
                 (path.clone(), detailed(5.0, detail, 3))
             };
-            out.part("bark", bark)
-                .tube(&wood, sides, Vec2::new(1.0, bark_v), phase, r.f32());
-            // Unseen: thinned out, lost, or drawn by cards or voxels.
+            let (wood_part, wood_material): (_, &dyn Fn() -> MaterialSpec) = if dies {
+                ("dead wood", &grey)
+            } else {
+                ("bark", &bark)
+            };
+            out.part(wood_part, wood_material).tube(
+                &wood,
+                sides,
+                Vec2::new(1.0, bark_v),
+                phase,
+                r.f32(),
+            );
+            // Unseen: thinned out, lost, or drawn by cards or voxels. Bare: that, or
+            // dead.
             let unseen = muted || lost || carded;
+            let bare = unseen || dies;
             out.mute(unseen);
 
             // Shoots fork off the outer part of the limb, to alternate sides.
@@ -771,7 +854,14 @@ fn pine(
                         + r.unit_vec3() * (0.15 * step_share.sqrt() + kink))
                         .normalize();
                 }
-                out.part(shoot_part, shoot_bark).tube(
+                // A dead limb's needles were muted after the last shoot; its shoots show.
+                out.mute(unseen);
+                let (twig_part, twig_material): (_, &dyn Fn() -> MaterialSpec) = if dies {
+                    ("dead wood", &grey)
+                } else {
+                    (shoot_part, &shoot_bark)
+                };
+                out.part(twig_part, twig_material).tube(
                     &shoot,
                     detailed(3.0, detail, 3),
                     Vec2::new(1.0, bark_v),
@@ -780,12 +870,22 @@ fn pine(
                 );
                 let size = p.sprig_size * r.range(0.8, 1.15);
                 let mid = last / 2;
-                if real {
+                // Withered shoots, more of them high in an old crown.
+                let withers = p.withered > 0.0
+                    && fate(seed, WITHERED_SEED, w * 256 + b, k)
+                        < p.withered.min(1.0) * dieback(tn);
+                let (tufted, tuft_material): (_, &dyn Fn() -> MaterialSpec) = if withers {
+                    ("dead needles", &dry)
+                } else {
+                    ("needles", &needles)
+                };
+                let shoot_brush = if withers { &dry_brush } else { &brush };
+                if real || dies {
                     out.mute(true);
                 }
                 tuft(
                     out,
-                    needles,
+                    (tufted, tuft_material),
                     aspect,
                     &shoot[last],
                     shoot_dirs[last],
@@ -796,7 +896,7 @@ fn pine(
                 );
                 tuft(
                     out,
-                    needles,
+                    (tufted, tuft_material),
                     aspect,
                     &shoot[mid],
                     shoot_dirs[mid],
@@ -805,8 +905,10 @@ fn pine(
                     phase,
                     &mut r,
                 );
+                if real || dies {
+                    out.mute(bare);
+                }
                 if real {
-                    out.mute(unseen);
                     if !(muted || lost) {
                         // The last years' growth forks, a candelabra of twigs.
                         for (y, &j) in YEAR_JOINTS.iter().enumerate() {
@@ -820,7 +922,7 @@ fn pine(
                                     out,
                                     (shoot_part, shoot_bark),
                                     single,
-                                    &brush,
+                                    shoot_brush,
                                     &Fork {
                                         at: shoot[j],
                                         heading: shoot_dirs[j],
@@ -843,7 +945,7 @@ fn pine(
                         let first = YEAR_JOINTS[0];
                         for j in first..=last {
                             let along = (j - first) as f32 / (last - first) as f32;
-                            brush.whorl(
+                            shoot_brush.whorl(
                                 out,
                                 single,
                                 &shoot[j],
@@ -873,12 +975,21 @@ fn pine(
             // The limb's own end carries the largest tufts, and the joint before it one more.
             let end = steps as usize;
             let size = p.sprig_size * r.range(0.95, 1.25);
-            if real {
+            let withers = p.withered > 0.0
+                && fate(seed, WITHERED_SEED, w * 256 + b, shoots)
+                    < p.withered.min(1.0) * dieback(tn);
+            let (tufted, tuft_material): (_, &dyn Fn() -> MaterialSpec) = if withers {
+                ("dead needles", &dry)
+            } else {
+                ("needles", &needles)
+            };
+            let end_brush = if withers { &dry_brush } else { &brush };
+            if real || dies {
                 out.mute(true);
             }
             tuft(
                 out,
-                needles,
+                (tufted, tuft_material),
                 aspect,
                 &path[end],
                 dirs[end],
@@ -889,7 +1000,7 @@ fn pine(
             );
             tuft(
                 out,
-                needles,
+                (tufted, tuft_material),
                 aspect,
                 &path[end - 1],
                 dirs[end - 1],
@@ -898,11 +1009,13 @@ fn pine(
                 phase,
                 &mut r,
             );
+            if real || dies {
+                out.mute(bare);
+            }
             if real {
-                out.mute(unseen);
                 if !(muted || lost) {
                     for (j, along) in [(end - 1, 0.6), (end, 1.0)] {
-                        brush.whorl(
+                        end_brush.whorl(
                             out,
                             single,
                             &path[j],
@@ -935,7 +1048,7 @@ fn pine(
     out.mute(real || carded);
     tuft(
         out,
-        needles,
+        ("needles", needles),
         aspect,
         &top,
         Vec3::Y,
@@ -966,6 +1079,8 @@ struct Brush {
     length: f32,
     /// Needles round one joint of a shoot.
     count: u32,
+    /// The needles of a withered shoot: yellowing and dead, whatever their age.
+    withered: bool,
 }
 
 impl Brush {
@@ -1002,7 +1117,12 @@ impl Brush {
                     .normalize();
             let normal = (radial - dir * radial.dot(dir)).normalize_or(Vec3::Y);
             let length = reach * r.range(0.75, 1.1);
-            let shade = needle_shade(along, r.f32());
+            let roll = r.f32();
+            let shade = if self.withered {
+                if roll < 0.35 { 4 } else { 5 }
+            } else {
+                needle_shade(along, roll)
+            };
             out.part("needles", needles).leaf(&Leaf {
                 base: at.pos,
                 dir,
@@ -1108,12 +1228,34 @@ fn needle_shade(along: f32, roll: f32) -> u32 {
     NEEDLE_SHADES - 1
 }
 
+/// The materials of an old conifer's dead wood (its bark worn smooth and weathered
+/// grey) and withered needles (rusty brown).
+fn old_age(
+    p: &ConiferParams,
+    seed: u32,
+) -> (
+    impl Fn() -> MaterialSpec + Copy + '_,
+    impl Fn() -> MaterialSpec + Copy + '_,
+) {
+    (
+        move || bark_material(BarkStyle::Smooth, mix3(p.bark_color, WEATHERED, 0.85), seed),
+        move || {
+            leaf_material(
+                p.needle_shape,
+                mix3(p.needle_color, RUST, RUST_SHARE),
+                mix3(p.needle_accent, RUST_EDGE, RUST_SHARE),
+                1,
+            )
+        },
+    )
+}
+
 /// A tuft of `count` needle cards fanning up and out from the joint `at` of a shoot
 /// heading `heading`, shaded as a ball so the clump reads as one mass.
 #[allow(clippy::too_many_arguments)]
 fn tuft(
     out: &mut Builder,
-    needles: impl Fn() -> MaterialSpec + Copy,
+    (part, needles): (&'static str, impl Fn() -> MaterialSpec + Copy),
     aspect: f32,
     at: &TubePoint,
     heading: Vec3,
@@ -1132,7 +1274,7 @@ fn tuft(
         let dir = (axis * 0.75 + radial * 0.7 + r.unit_vec3() * 0.15).normalize();
         let normal = radial.cross(dir).normalize_or(Vec3::Y).lerp(Vec3::Y, 0.25);
         let length = size * r.range(0.8, 1.1);
-        out.part("needles", needles).leaf(&Leaf {
+        out.part(part, needles).leaf(&Leaf {
             base: at.pos,
             dir,
             normal: normal.normalize_or(Vec3::Y),

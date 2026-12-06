@@ -86,7 +86,7 @@ pub(crate) fn build_palm(
                 length,
                 width: length * aspect * (0.14 + 0.86 * open),
                 droop: droop * open,
-                stage: (age > 1.0 - YELLOWING && living > 4) as u8,
+                stage: (age > 1.0 - (YELLOWING + p.withered.max(0.0)).min(0.9) && living > 4) as u8,
                 below: 0.0,
             }
         })

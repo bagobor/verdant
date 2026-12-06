@@ -291,7 +291,7 @@ fn mix(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
-fn mix3(a: Rgb, b: Rgb, t: f32) -> Rgb {
+pub(crate) fn mix3(a: Rgb, b: Rgb, t: f32) -> Rgb {
     [mix(a[0], b[0], t), mix(a[1], b[1], t), mix(a[2], b[2], t)]
 }
 
@@ -435,6 +435,12 @@ fn shade_plain(spec: &TextureSpec, cells: f32, uv: Vec2, texel: f32) -> Texel {
             accent,
             spray,
         } if shape == LeafShape::Needle && spray <= 1 => needle(color, accent, cells, uv, texel),
+        TextureSpec::Leaf {
+            shape,
+            color,
+            accent,
+            spray,
+        } if shape == LeafShape::Tuft && spray <= 1 => tuft_texel(color, accent, cells, uv, texel),
         TextureSpec::Leaf {
             shape,
             color,
@@ -759,27 +765,77 @@ fn shoot(q: Vec2, aspect: f32) -> (f32, f32) {
 /// Long needles fanning out from a point near the base, of uneven length and spread,
 /// over a short stub of shoot.
 fn tuft(q: Vec2, aspect: f32) -> (f32, f32) {
-    const COUNT: u32 = 34;
-    let half = aspect * 0.5 * 0.97;
-    let root = Vec2::new(0.0, 0.1);
+    let root = TUFT_ROOT;
     let shoot = segment(q, Vec2::ZERO, root + Vec2::new(0.0, 0.06)).0;
     let mut best = 0.016 * (1.0 - q.y * 2.0).max(0.4) - shoot;
     let mut vein = shoot;
-    for i in 0..COUNT {
-        let k = i as f32;
-        // A fixed scatter: every tuft is the same picture, the plant turns them.
-        let jitter = (k * 12.9898).sin() * 43_758.547;
-        let jitter = jitter - jitter.floor();
-        let spread = (k + 0.5) / COUNT as f32 * 2.0 - 1.0 + (jitter - 0.5) * 0.06;
-        let length = 0.62 + 0.3 * jitter;
-        let dir = Vec2::new(spread * half / length.max(0.1), 1.0).normalize();
-        let tip = root + dir * length * (1.0 - 0.1 * spread.abs());
+    for i in 0..TUFT_NEEDLES {
+        let (tip, _) = tuft_needle(i, aspect);
         let (d, along) = segment(q, root, tip);
         let w = 0.0055 * (1.0 - along * 0.85);
         best = best.max(w - d);
         vein = vein.min(d);
     }
     (best, vein)
+}
+
+/// Needles in a tuft, and where they fan out from.
+const TUFT_NEEDLES: u32 = 34;
+const TUFT_ROOT: Vec2 = Vec2::new(0.0, 0.1);
+
+/// The tip of needle `i` of a tuft, and how old it is: 0 for this year's in the
+/// middle of the fan, pointing on along the shoot, to 1 for the oldest at its sides.
+fn tuft_needle(i: u32, aspect: f32) -> (Vec2, f32) {
+    let half = aspect * 0.5 * 0.97;
+    let k = i as f32;
+    // A fixed scatter: every tuft is the same picture, the plant turns them.
+    let jitter = (k * 12.9898).sin() * 43_758.547;
+    let jitter = jitter - jitter.floor();
+    let spread = (k + 0.5) / TUFT_NEEDLES as f32 * 2.0 - 1.0 + (jitter - 0.5) * 0.06;
+    let length = 0.62 + 0.3 * jitter;
+    let dir = Vec2::new(spread * half / length.max(0.1), 1.0).normalize();
+    let tip = TUFT_ROOT + dir * length * (1.0 - 0.1 * spread.abs());
+    let age = (spread.abs() + (jitter - 0.5) * 0.3).clamp(0.0, 1.0);
+    (tip, age)
+}
+
+/// A tuft of needles, each its own shade by its age (see [`tuft_needle`]): the young
+/// ones in the middle brighter and, on a green tuft, a more vivid green; the old ones
+/// at the sides darker, the very oldest yellowing a little. A tuft that is not green
+/// (a withered one) only gets lighter and darker.
+fn tuft_texel(color: Rgb, accent: Rgb, cells: f32, uv: Vec2, texel: f32) -> Texel {
+    let aspect = LeafShape::Tuft.aspect();
+    let p = Vec2::new(uv.x * 2.0 - 1.0, 1.0 - uv.y);
+    let q = Vec2::new(p.x * aspect * 0.5, p.y);
+    let mut nearest = (f32::MAX, 0.5);
+    for i in 0..TUFT_NEEDLES {
+        let (tip, age) = tuft_needle(i, aspect);
+        let d = segment(q, TUFT_ROOT, tip).0;
+        if d < nearest.0 {
+            nearest = (d, age);
+        }
+    }
+    let age = nearest.1;
+    let green = ((color[1] - color[0].max(color[2])) * 8.0).clamp(0.0, 1.0);
+    let young = smoothstep(0.4, 0.1, age);
+    let fresh = mix3(
+        scale3(color, 1.15),
+        scale3(mix3(color, YOUNG_NEEDLE, 0.5), 1.1),
+        green,
+    );
+    let fresh_tip = mix3(
+        scale3(accent, 1.1),
+        mix3(accent, YOUNG_NEEDLE_TIP, 0.5),
+        green,
+    );
+    let mut c = mix3(color, fresh, young);
+    let mut a = mix3(accent, fresh_tip, young);
+    let old = smoothstep(0.6, 1.0, age);
+    c = scale3(c, 1.0 - 0.25 * old);
+    a = scale3(a, 1.0 - 0.15 * old);
+    let yellowing = smoothstep(0.9, 1.0, age) * green * 0.4;
+    c = mix3(c, [0.5, 0.46, 0.2], yellowing);
+    leaf(LeafShape::Tuft, c, a, 1, cells, uv, texel)
 }
 
 /// A central rib with `count` leaflets on each side. `forward` is how far each leaflet
@@ -1384,4 +1440,45 @@ pub fn mip_chain(rgba: &[u8], size: u32, masked: bool) -> (Vec<u8>, u32) {
         count += 1;
     }
     (out, count)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The colour of a tuft texel halfway along needle `i`.
+    fn on_needle(i: u32, color: Rgb, accent: Rgb) -> Rgb {
+        let aspect = LeafShape::Tuft.aspect();
+        let (tip, _) = tuft_needle(i, aspect);
+        let q = TUFT_ROOT.lerp(tip, 0.5);
+        let uv = Vec2::new((q.x / (aspect * 0.5) + 1.0) * 0.5, 1.0 - q.y);
+        tuft_texel(color, accent, 0.0, uv, 0.001).color
+    }
+
+    #[test]
+    fn a_tufts_young_needles_are_greener_and_withered_ones_stay_brown() {
+        let age = |i: u32| tuft_needle(i, LeafShape::Tuft.aspect()).1;
+        let by_age = |a: &u32, b: &u32| age(*a).total_cmp(&age(*b));
+        let middle = (0..TUFT_NEEDLES).min_by(by_age).unwrap();
+        let side = (0..TUFT_NEEDLES).max_by(by_age).unwrap();
+        assert!(age(middle) < 0.1 && age(side) > 0.9);
+        // A green tuft: the young needles are brighter and greener.
+        let (green, accent) = ([0.2, 0.33, 0.27], [0.3, 0.42, 0.33]);
+        let (young, old) = (
+            on_needle(middle, green, accent),
+            on_needle(side, green, accent),
+        );
+        let vivid = |c: Rgb| c[1] - c[0].max(c[2]);
+        assert!(
+            vivid(young) > vivid(old) + 0.03,
+            "{young:?} against {old:?}"
+        );
+        assert!(young[1] > old[1]);
+        // A withered tuft gets no green in it.
+        let (rust, edge) = ([0.48, 0.3, 0.14], [0.56, 0.4, 0.18]);
+        for i in [middle, side] {
+            let c = on_needle(i, rust, edge);
+            assert!(c[0] > c[1] && c[1] > c[2], "needle {i}: {c:?}");
+        }
+    }
 }

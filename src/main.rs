@@ -85,8 +85,10 @@ OPTIONS
   --light <f>            how strongly branches compete for light; 0 turns it off
   --shed <f>             twigs with less than this share of full light are shed
   --broken <f>           chance that a limb has broken off, leaving a stub
-  --dead <f>             chance that a limb has died: grey, bare wood
-  --withered <f>         share of the leaves that are dead, curled and brown
+  --dead <f>             chance that a limb (a conifer's branch) has died: grey,
+                         bare wood, more of them high in the crown
+  --withered <f>         share of the leaves withered, yellowing then brown (a
+                         conifer's sprigs rusty; a palm's extra yellowing fronds)
 
   trees, bushes, conifers and palms
   --age <f>              0 a sapling, 1 a very old plant; the preset is 0.7.
@@ -235,6 +237,13 @@ impl Args {
             p.shed = self.shed.unwrap_or(p.shed).clamp(0.0, 1.0);
             p.broken = self.broken.unwrap_or(p.broken).clamp(0.0, 1.0);
             p.dead = self.dead.unwrap_or(p.dead).clamp(0.0, 1.0);
+            p.withered = self.withered.unwrap_or(p.withered).clamp(0.0, 1.0);
+        }
+        if let PlantParams::Conifer(p) = &mut spec.params {
+            p.dead = self.dead.unwrap_or(p.dead).clamp(0.0, 1.0);
+            p.withered = self.withered.unwrap_or(p.withered).clamp(0.0, 1.0);
+        }
+        if let PlantParams::Palm(p) = &mut spec.params {
             p.withered = self.withered.unwrap_or(p.withered).clamp(0.0, 1.0);
         }
         let wood = match &mut spec.params {
@@ -2479,6 +2488,8 @@ fn conifer_controls(e: &mut Editor, p: &mut ConiferParams) {
         e.f("crown shape", &mut p.crown_shape, 0.2..=2.0);
         e.f("lost and dead branches", &mut p.gaps, 0.0..=1.0);
         e.u("stubs on the trunk", &mut p.stubs, 0..=30);
+        e.f("dead branches", &mut p.dead, 0.0..=0.6);
+        e.f("withered sprigs", &mut p.withered, 0.0..=1.0);
         e.pick("bark", &mut p.bark, &BarkStyle::ALL, BarkStyle::label);
         e.color("bark colour", &mut p.bark_color);
     });
@@ -2518,6 +2529,7 @@ fn palm_controls(e: &mut Editor, p: &mut PalmParams) {
         e.f("length (m)", &mut p.frond_length, 0.4..=6.0);
         e.f("droop", &mut p.frond_droop, 0.0..=2.6);
         e.u("dead fronds kept", &mut p.dead_fronds, 0..=30);
+        e.f("yellowing fronds", &mut p.withered, 0.0..=0.8);
         e.color("frond", &mut p.frond_color);
         e.color("frond tips", &mut p.frond_accent);
     });
