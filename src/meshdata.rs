@@ -536,23 +536,24 @@ impl MeshData {
     }
 
     /// Adds the triangles of `other` to this mesh. Per-vertex lists that only one of
-    /// the two has are filled with 0 for the other's vertices.
+    /// the two has are filled for the other's vertices with what an empty list stands
+    /// for: glow and shade 1, tint 0.
     pub(crate) fn append(&mut self, other: &MeshData) {
         let offset = self.positions.len() as u32;
         let (mine, theirs) = (self.positions.len(), other.positions.len());
-        for (list, more) in [
-            (&mut self.glow, &other.glow),
-            (&mut self.tint, &other.tint),
-            (&mut self.shade, &other.shade),
+        for (list, more, none) in [
+            (&mut self.glow, &other.glow, 1.0),
+            (&mut self.tint, &other.tint, 0.0),
+            (&mut self.shade, &other.shade, 1.0),
         ] {
             if list.is_empty() && more.is_empty() {
                 continue;
             }
-            list.resize(mine, 0.0);
+            list.resize(mine, none);
             if more.len() == theirs {
                 list.extend_from_slice(more);
             } else {
-                list.resize(mine + theirs, 0.0);
+                list.resize(mine + theirs, none);
             }
         }
         self.positions.extend_from_slice(&other.positions);

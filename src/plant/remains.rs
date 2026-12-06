@@ -177,6 +177,7 @@ pub(crate) fn cut(
             thinnest,
             level: h,
             trunk: radius,
+            stump: !fallen,
             lay: pose,
             bury,
             shape: snapped,
@@ -601,9 +602,6 @@ fn shares(mesh: &MeshData, y: f32, thinnest: Option<f32>) -> (f32, f32) {
             let ((p, rp), (q, rq)) = (pair[0], pair[1]);
             let volume = (q - p).length() * (rp * rp + rp * rq + rq * rq);
             total += volume;
-            if k + 1 >= stop {
-                continue;
-            }
             let low = if p.y < y && q.y < y {
                 1.0
             } else if p.y >= y && q.y >= y {
@@ -614,7 +612,10 @@ fn shares(mesh: &MeshData, y: f32, thinnest: Option<f32>) -> (f32, f32) {
                 (y - q.y) / (p.y - q.y)
             };
             below += volume * low;
-            above += volume * (1.0 - low);
+            // Only what is above the cut breaks off.
+            if k + 1 < stop {
+                above += volume * (1.0 - low);
+            }
         }
     }
     if total > 0.0 {
@@ -953,6 +954,8 @@ struct Break {
     level: f32,
     /// The radius of the trunk there, which tells the trunk from its limbs.
     trunk: f32,
+    /// Whether the stump stays: then nothing below the cut breaks.
+    stump: bool,
     /// Where it lies, and how deep into the ground.
     lay: Affine3A,
     bury: f32,
@@ -987,12 +990,26 @@ impl Break {
             let t = ((self.level - p.y) / (q.y - p.y)).clamp(0.0, 1.0);
             rp + (rq - rp) * t > self.trunk * 0.5
         });
+        // A limb besides the trunk that starts below the cut belongs to the stump up to
+        // it. On a felled tree it breaks only clear above the cut, so that the stump is
+        // the stump on its own; what lies of it is cut off by the ground.
+        let rooted = self.stump && !trunk && path[0].0.y < self.level;
         // A limb that would reach into the ground where the trunk lies broke under it.
         let crushed = !trunk
+            && !rooted
             && path.iter().any(|(c, r)| {
                 c.y >= self.level && self.lay.transform_point3(*c).y - r < -self.bury
             });
-        let thin = path.iter().position(|(_, r)| *r < self.thinnest);
+        let thin = if rooted {
+            // The two rings before the break are clear of the cut, so the triangles the
+            // break cuts across (see `strip`) are too.
+            (2..path.len()).find(|&k| {
+                path[k].1 < self.thinnest
+                    && path[k - 2..k].iter().all(|(c, r)| c.y - r >= self.level)
+            })
+        } else {
+            path.iter().position(|(_, r)| *r < self.thinnest)
+        };
         let foot = path[0].1;
         if crushed || thin.is_some_and(|k| k <= 1) {
             if foot < self.thinnest * STUB_FROM || path.len() < 2 {
@@ -1052,7 +1069,10 @@ impl Break {
                     // Beyond the ring after the break nothing is left; up to it the
                     // tube is cut across.
                     gone[(first + *ring as usize * (k + 1)).min(end)..end].fill(true);
-                    breaks.insert(t, (point, along));
+                    // Only the rings round the break are cut across: a limb that curves
+                    // back keeps its wood further down whole.
+                    let near = (first + *ring as usize * k.saturating_sub(1)) as u32;
+                    breaks.insert(t, (point, along, near));
                 }
                 Left::Nothing => gone[first..end].fill(true),
             }
@@ -1064,7 +1084,11 @@ impl Break {
                 continue;
             }
             let owner = tube_of[t[0] as usize];
-            if breaks.contains_key(&owner) && t.iter().all(|&i| tube_of[i as usize] == owner) {
+            if breaks
+                .get(&owner)
+                .is_some_and(|&(_, _, near)| t.iter().any(|&i| i >= near))
+                && t.iter().all(|&i| tube_of[i as usize] == owner)
+            {
                 broken.entry(owner).or_default().extend_from_slice(t);
             } else {
                 rest.extend_from_slice(t);
@@ -1073,7 +1097,7 @@ impl Break {
         let mut owners: Vec<usize> = broken.keys().copied().collect();
         owners.sort_unstable();
         for t in owners {
-            let (point, along) = breaks[&t];
+            let (point, along, _) = breaks[&t];
             let plane = Plane {
                 normal: along,
                 offset: along.dot(point),

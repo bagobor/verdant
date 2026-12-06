@@ -236,7 +236,6 @@ impl PlantParams {
         }
     }
 
-    /// Colour gradients, iridescence, translucency and leaf shaping.
     /// The wood the plant is built from; `None` for plants without any.
     pub fn wood(&self) -> Option<&Wood> {
         match self {
@@ -254,6 +253,7 @@ impl PlantParams {
         self.wood().map_or(Remains::Standing, |w| w.remains)
     }
 
+    /// Colour gradients, iridescence, translucency and leaf shaping.
     pub fn look(&self) -> &PlantLook {
         match self {
             PlantParams::Grass(p) => &p.look,

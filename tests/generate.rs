@@ -4277,6 +4277,31 @@ fn remains_are_cut_from_the_plant_that_stood() {
             missing, 0,
             "{name}: the felled tree's stump is not the stump"
         );
+        // Still so once the thin wood of what lies has gone.
+        let old_stump = generate(&weathered(kind, preset, 1, Remains::Stump, Face::Sawn, 3.0));
+        let old_felled = generate(&weathered(
+            kind,
+            preset,
+            1,
+            Remains::Felled,
+            Face::Sawn,
+            3.0,
+        ));
+        let on_old_felled: HashSet<[i64; 3]> = old_felled
+            .parts
+            .iter()
+            .flat_map(|p| p.mesh.positions.iter().map(key))
+            .collect();
+        let missing = old_stump
+            .parts
+            .iter()
+            .flat_map(|p| p.mesh.positions.iter())
+            .filter(|p| !on_old_felled.contains(&key(p)))
+            .count();
+        assert_eq!(
+            missing, 0,
+            "{name}: three years on, the felled tree's stump is not the stump"
+        );
 
         // Flat on top, at the height of the cut.
         let cut = Wood::default().cut;
