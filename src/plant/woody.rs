@@ -14,7 +14,7 @@ use super::{
 use crate::{
     meshdata::{Leaf, Limb, TubePoint, Wind, perpendicular},
     rng::Rng,
-    texture::{BarkStyle, Rgb, TextureSpec, leaf_card_aspect},
+    texture::{BarkStyle, Rgb, TextureSpec, leaf_card_aspect, mix3},
 };
 
 const GOLDEN_ANGLE: f32 = 2.399_963;
@@ -69,17 +69,28 @@ const WITHERED_SEED: u64 = 0x5749_5448_4552;
 /// crown (0 its foot, 1 its top). An old tree's roots fail first, and what is furthest
 /// from them dies back first: the top of the crown thins and the lower limbs stay
 /// green. 2.5 t^1.5 averages 1 over the crown.
-fn dieback(top: f32) -> f32 {
+pub(super) fn dieback(top: f32) -> f32 {
     2.5 * top.clamp(0.0, 1.0).powf(1.5)
 }
 
 /// How often a main limb dies, against a smaller one.
 const MAIN_LIMB_DEATHS: f32 = 0.4;
 /// What dead wood weathers to once its bark has gone.
-const WEATHERED: Rgb = [0.66, 0.64, 0.6];
-/// A dead leaf, brown, and darker at its curled edges.
+pub(super) const WEATHERED: Rgb = [0.66, 0.64, 0.6];
+/// A dead leaf, brown, and darker at its curled edges; each species' own a little,
+/// `DEAD_LEAF_OWN` of the way to its green.
 const DEAD_LEAF: Rgb = [0.45, 0.31, 0.15];
 const DEAD_LEAF_EDGE: Rgb = [0.3, 0.19, 0.09];
+const DEAD_LEAF_OWN: f32 = 0.2;
+/// What a withering leaf yellows towards before it browns, `YELLOWING_OWN` of the way
+/// from its own green: a birch goes a clear yellow, an oak a duller one, a red maple
+/// orange.
+const YELLOWING_LEAF: Rgb = [0.8, 0.64, 0.14];
+const YELLOWING_EDGE: Rgb = [0.62, 0.4, 0.1];
+const YELLOWING_OWN: f32 = 0.75;
+/// The share of withered leaves still yellow at the foot of the crown, and at its top:
+/// higher up they have gone further.
+const STILL_YELLOW: (f32, f32) = (0.6, 0.3);
 /// The shortest a young shoot is drawn, as a share of its full length: shorter ones
 /// would be leaves on a point.
 const SHORTEST_SHOOT: f32 = 0.1;
@@ -1082,20 +1093,36 @@ impl Grower<'_> {
                 let tip = self.sway(swing + LEAF_SWING * length);
                 let facing = (Vec3::Y * 0.8 + outward * 0.6 + r.unit_vec3() * 0.35).normalize();
                 let bend = -p.leaf_droop * r.range(0.4, 1.0);
-                // A dead leaf hangs on, brown, curled about its midrib and drooping.
-                let withered = p.withered > 0.0
-                    && Rng::new(
+                // A withering leaf yellows on the twig, then hangs on, brown, curled
+                // about its midrib and drooping. Both numbers come from the leaf's own
+                // generator, drawn whether it withers or not.
+                let (withered, yellow) = if p.withered > 0.0 {
+                    let mut dice = Rng::new(
                         (u64::from(self.seed) << 32)
                             ^ (index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
                             ^ u64::from(i).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
                             ^ WITHERED_SEED,
-                    )
-                    .f32()
-                        < p.withered.min(1.0) * dieback(b.top);
-                let (part, color, accent) = if withered {
-                    ("dead leaves", DEAD_LEAF, DEAD_LEAF_EDGE)
+                    );
+                    let withers = dice.f32() < p.withered.min(1.0) * dieback(b.top);
+                    let still =
+                        STILL_YELLOW.0 + (STILL_YELLOW.1 - STILL_YELLOW.0) * b.top.clamp(0.0, 1.0);
+                    (withers, dice.f32() < still)
                 } else {
-                    ("leaves", p.leaf_color, p.leaf_accent)
+                    (false, false)
+                };
+                let dry = withered && !yellow;
+                let (part, color, accent) = match (withered, yellow) {
+                    (true, true) => (
+                        "yellowing leaves",
+                        mix3(p.leaf_color, YELLOWING_LEAF, YELLOWING_OWN),
+                        mix3(p.leaf_accent, YELLOWING_EDGE, YELLOWING_OWN),
+                    ),
+                    (true, false) => (
+                        "dead leaves",
+                        mix3(DEAD_LEAF, p.leaf_color, DEAD_LEAF_OWN),
+                        mix3(DEAD_LEAF_EDGE, p.leaf_accent, DEAD_LEAF_OWN),
+                    ),
+                    _ => ("leaves", p.leaf_color, p.leaf_accent),
                 };
                 self.out
                     .part(part, || {
@@ -1105,10 +1132,19 @@ impl Grower<'_> {
                         base: pos,
                         dir,
                         normal: facing,
-                        length: if withered { length * 0.85 } else { length },
-                        width: length * leaf_aspect * if withered { 0.8 } else { 1.0 },
-                        bend: if withered { bend - 0.6 } else { bend },
-                        fold: if withered { 0.7 } else { 0.0 },
+                        // A yellowing leaf has only begun to curl.
+                        length: if dry { length * 0.85 } else { length },
+                        width: length * leaf_aspect * if dry { 0.8 } else { 1.0 },
+                        bend: match (withered, dry) {
+                            (_, true) => bend - 0.6,
+                            (true, false) => bend - 0.2,
+                            _ => bend,
+                        },
+                        fold: match (withered, dry) {
+                            (_, true) => 0.7,
+                            (true, false) => 0.25,
+                            _ => 0.0,
+                        },
                         segments,
                         wind: Wind::new(sway, 0.8, phase).with_limb(limb),
                         sway_gain: tip - sway,

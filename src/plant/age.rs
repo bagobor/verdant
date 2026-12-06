@@ -14,7 +14,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{ConiferParams, PalmParams, PlantKind, PlantParams, WoodyParams};
+use super::{ConiferHabit, ConiferParams, PalmParams, PlantKind, PlantParams, WoodyParams};
 
 /// How a plant changes with age.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -618,6 +618,10 @@ fn conifer(p: &ConiferParams, name: &str) -> Vec<AgeRange> {
         range("sprig_size", p.sprig_size * 0.35, p.sprig_size),
         range("gaps", 0.0, (p.gaps + 0.3).min(0.8)),
         range("stubs", 0.0, p.stubs as f32 + 7.0),
+        // As a broad-leaved tree does, a very old conifer dies back from the top:
+        // grey branches, and sprigs gone rusty brown. Hardly any before great age.
+        late(range("dead", 0.0, p.dead.max(0.15)), 2.5),
+        late(range("withered", 0.0, p.withered.max(0.2)), 3.0),
         range(
             "wood.bark_base",
             p.wood.bark_base * 0.12,
@@ -637,7 +641,9 @@ fn conifer(p: &ConiferParams, name: &str) -> Vec<AgeRange> {
         // the top third or so of the tree, a few long limbs that rise and then spread
         // level, the upper ones as long as the lower, the needles in clumps at their
         // ends. A young one is a low, dense cone of short limbs reaching up.
-        "Scots pine" | "Pine" => {
+        // Only a pine built as one (`ConiferHabit::Pine`): the ringed Pine preset
+        // spread into a wheel of long bare spokes.
+        "Scots pine" | "Pine" if p.habit == ConiferHabit::Pine => {
             set(
                 &mut ranges,
                 range("crown_start", 0.02, (p.crown_start + 0.12).min(0.7)),
@@ -701,6 +707,8 @@ fn palm(p: &PalmParams, _name: &str) -> Vec<AgeRange> {
         range("frond_droop", p.frond_droop * 0.6, p.frond_droop * 1.1),
         curved("coconuts", 0.0, p.coconuts as f32, JUVENILE),
         range("dead_fronds", 0.0, p.dead_fronds as f32 * 1.3),
+        // A failing old palm yellows: more of its fronds turn before they die.
+        late(range("withered", 0.0, p.withered.max(0.25)), 3.0),
     ];
     if p.coconuts == 0 {
         ranges.retain(|r| r.path != "coconuts");

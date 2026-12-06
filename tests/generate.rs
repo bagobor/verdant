@@ -771,6 +771,15 @@ fn part<'a>(plant: &'a Plant, name: &str) -> &'a verdant::meshdata::MeshData {
         .mesh
 }
 
+/// The colour of the leaf texture of the part `name`.
+fn leaf_color(plant: &Plant, name: &str) -> [f32; 3] {
+    let found = plant.parts.iter().find(|p| p.name == name).expect(name);
+    match found.material.texture {
+        verdant::texture::TextureSpec::Leaf { color, .. } => color,
+        _ => panic!("{name} is not a leaf"),
+    }
+}
+
 fn mean_height(mesh: &verdant::meshdata::MeshData) -> f32 {
     mesh.positions.iter().map(|p| p[1]).sum::<f32>() / mesh.positions.len() as f32
 }
@@ -3918,11 +3927,20 @@ fn a_very_old_tree_dies_back_from_the_top() {
     let has = |plant: &Plant, name: &str| plant.parts.iter().any(|p| p.name == name);
     for seed in [1, 7, 23] {
         let mature = generate(&aged(PlantKind::Tree, 0, seed, 0.7));
-        assert!(!has(&mature, "dead wood") && !has(&mature, "dead leaves"));
+        assert!(
+            !has(&mature, "dead wood")
+                && !has(&mature, "dead leaves")
+                && !has(&mature, "yellowing leaves")
+        );
         let old = generate(&aged(PlantKind::Tree, 0, seed, 1.0));
         assert!(has(&old, "dead wood"), "seed {seed}: no dead limb");
-        let (green, brown) = (part(&old, "leaves"), part(&old, "dead leaves"));
-        let share = brown.area() / (brown.area() + green.area());
+        let (green, yellow, brown) = (
+            part(&old, "leaves"),
+            part(&old, "yellowing leaves"),
+            part(&old, "dead leaves"),
+        );
+        let withered = yellow.area() + brown.area();
+        let share = withered / (withered + green.area());
         assert!(
             (0.1..0.4).contains(&share),
             "seed {seed}: {share:.2} withered"
@@ -3930,6 +3948,15 @@ fn a_very_old_tree_dies_back_from_the_top() {
         assert!(
             mean_height(brown) > mean_height(green),
             "seed {seed}: withered leaves sit lower than green ones"
+        );
+        // A leaf yellows before it browns.
+        let (g, y) = (
+            leaf_color(&old, "leaves"),
+            leaf_color(&old, "yellowing leaves"),
+        );
+        assert!(
+            y[0] > g[0] + 0.2 && y[1] > y[2] + 0.2,
+            "seed {seed}: yellowing leaves are {y:?}"
         );
         // What dies keeps its wood and loses everything green on it.
         assert!(part(&old, "dead wood").volume > 0.0);
@@ -3942,6 +3969,69 @@ fn a_very_old_tree_dies_back_from_the_top() {
         };
         assert_eq!((p.dead, p.withered), (0.0, 0.0));
     }
+}
+
+/// A very old conifer has grey dead branches with no needles, low in the crown where
+/// those above shade them, and rusty withered sprigs, more of them high up. A very old
+/// palm has more yellowing fronds than a mature one.
+#[test]
+fn an_old_conifer_dies_back_and_an_old_palm_yellows() {
+    let has = |plant: &Plant, name: &str| plant.parts.iter().any(|p| p.name == name);
+    for (preset, name) in [(0, "Spruce"), (4, "Scots pine")] {
+        for seed in [1, 7, 23] {
+            let mature = generate(&aged(PlantKind::Conifer, preset, seed, 0.7));
+            assert!(!has(&mature, "dead wood") && !has(&mature, "dead needles"));
+            let old = generate(&aged(PlantKind::Conifer, preset, seed, 1.0));
+            assert!(has(&old, "dead wood"), "{name} seed {seed}: no dead branch");
+            // The Scots pine's full level gives a withered shoot's single needles the
+            // yellowing and dead shades; its tufts are on the next level.
+            let old = if preset == 4 {
+                generate_lods(&aged(PlantKind::Conifer, preset, seed, 1.0), 2)
+                    .swap_remove(1)
+                    .1
+            } else {
+                old
+            };
+            let (green, rust) = (part(&old, "needles"), part(&old, "dead needles"));
+            let share = rust.area() / (rust.area() + green.area());
+            assert!(
+                (0.03..0.4).contains(&share),
+                "{name} seed {seed}: {share:.2} withered"
+            );
+            assert!(
+                mean_height(rust) > mean_height(green),
+                "{name} seed {seed}: withered needles sit lower than green ones"
+            );
+            assert!(
+                mean_height(part(&old, "dead wood")) < mean_height(green),
+                "{name} seed {seed}: dead branches sit higher than the needles"
+            );
+            let c = leaf_color(&old, "dead needles");
+            assert!(
+                c[0] > c[1] && c[1] > c[2],
+                "{name}: withered needles are {c:?}"
+            );
+        }
+    }
+    let yellowing = |age: f32| {
+        let plant = generate(&aged(PlantKind::Palm, 1, 1, age));
+        let (green, old) = (part(&plant, "fronds"), part(&plant, "old fronds"));
+        old.area() / (old.area() + green.area())
+    };
+    let (mature, old) = (yellowing(0.7), yellowing(1.0));
+    assert!(
+        old > mature * 1.8,
+        "date palm: {mature:.2} yellowing at 0.7, {old:.2} at 1"
+    );
+    // The presets have none of it.
+    let PlantParams::Conifer(p) = PlantSpec::preset(PlantKind::Conifer, 0, 1).params else {
+        panic!("a conifer")
+    };
+    assert_eq!((p.dead, p.withered), (0.0, 0.0));
+    let PlantParams::Palm(p) = PlantSpec::preset(PlantKind::Palm, 1, 1).params else {
+        panic!("a palm")
+    };
+    assert_eq!(p.withered, 0.0);
 }
 
 /// A tree never stops growing: past maturity it is taller at every step, more

@@ -358,8 +358,15 @@ Pines, gaps, hanging shoots and stubs came later (`ConiferParams::habit`, `gaps`
   `Leaf::u_range` (`needle_shade_u`, weights in `needle_shade`). The fresh shade is
   mixed halfway to `YOUNG_NEEDLE` (a vivid green, no yellow) and dominates the shoot's
   end; yellowing and dead are 0 over its newest `NEEDLE_NEW` (0.4) and most at the
-  oldest joint (`new_needles_are_never_yellow_or_brown`). Only the full level shows
-  it: the tufts of lower levels are one texture.
+  oldest joint (`new_needles_are_never_yellow_or_brown`).
+- The lower levels' `LeafShape::Tuft` texture shades each of its 34 needles by its
+  age (`tuft_needle`, `tuft_texel`): the middle of the fan, pointing on along the
+  shoot, is this year's (brighter, and halfway to `YOUNG_NEEDLE` on a green tuft),
+  the sides older and darker, the very edge yellowing a little. Only a green colour
+  is shifted towards green (`green` in `tuft_texel`): a withered tuft uses the same
+  texture in rust and must stay brown
+  (`a_tufts_young_needles_are_greener_and_withered_ones_stay_brown`). The stored
+  hashes cover the full level's textures only, so this changed none of them.
 - The Norway spruce's trunk is 0.36 m at 20 m: at 0.3 it stood only 2.8 times below
   buckling, and `trunks_stand_well_below_their_buckling_height` wants 3.
 
@@ -838,14 +845,42 @@ files are unchanged and the stored hashes hold).
   living wood grow differently (the canopy changed) and lowered the oak's top by up
   to a metre between ages 0.9 and 1.
 - **A withered leaf** is decided per leaf by its own generator (`WITHERED_SEED`, the
-  branch's number and the leaf's) and drawn in the part `dead leaves`: `DEAD_LEAF`
-  brown with darker edges, 0.85 as long, 0.8 as wide, folded 0.7 and drooping 0.6
-  more. Its weight and drag are those of a green leaf.
-- Both part names are in `GlowGroup::of` (wood and leaves) and `dead leaves` thins
-  with the leaves at lower levels.
+  branch's number and the leaf's); a second draw from it says whether it is still
+  yellow (`STILL_YELLOW`: 0.6 at the foot of the crown, 0.3 at its top). Yellowing
+  leaves are the part `yellowing leaves`, their colour `YELLOWING_OWN` (0.75) of the
+  way from the species' green to `YELLOWING_LEAF`, folded 0.25 and drooping 0.2 more.
+  Brown ones are `dead leaves`: `DEAD_LEAF` brown, `DEAD_LEAF_OWN` (0.2) of the way
+  to the species' green, with darker edges, 0.85 as long, 0.8 as wide, folded 0.7
+  and drooping 0.6 more. Their weight and drag are those of a green leaf.
+- The part names are in `GlowGroup::of` (wood and leaves) and the withered leaf and
+  needle parts thin with the leaves at lower levels.
+- **Conifers** (`ConiferParams::dead`, `withered`, `conifer.rs`) decide by `fate`, a
+  generator of their own per branch (`DEAD_SEED`, `WITHERED_SEED`, ring and branch,
+  and sprig or shoot). Withered sprigs take `dieback` of the ring's height up the
+  crown, dead branches `conifer_dieback`, the same turned upside down: an old
+  conifer's lowest branches die, shaded by those above. Dying from the top as a
+  broad-leaved tree does lowered the old spruce's foliage until its crown no longer
+  climbed (`a_sapling_is_not_a_small_old_tree`); sparing the top fifth was not
+  enough. A dead
+  branch is drawn in `dead wood` (`old_age`: smooth bark weathered grey) with its
+  sprigs, tufts, single needles and cones muted; a pine's dead limb keeps its shoots
+  as grey twigs. The muting is set back to `unseen` before each shoot, or one dead
+  limb's mute carried onto the next shoot's twig. `gaps` is the older, separate
+  shade death of the lower crown and still draws in `bark`, so old files grow what
+  they did. A withered sprig or tuft is the part `dead needles` (the needle texture
+  `RUST_SHARE` of the way to `RUST`); on the Scots pine's full level a withered
+  shoot's single needles stay in `needles` and take the yellowing and dead shades
+  (`Brush::withered`), drawing the same numbers.
+- **Palms** (`PalmParams::withered`) add to `YELLOWING`, the oldest tenth of the
+  living fronds that is always yellowing (`old fronds`); an old palm's crown yellows
+  from below.
 - `a_very_old_tree_dies_back_from_the_top` holds it: the oak at 1 has dead wood and
-  10–40% of its leaf area withered, sitting higher than the green leaves; at 0.7
-  neither.
+  10–40% of its leaf area withered (yellowing and brown), sitting higher than the
+  green leaves, the yellowing ones yellow; at 0.7 neither.
+  `an_old_conifer_dies_back_and_an_old_palm_yellows` does the same for the spruce
+  and the Scots pine (its tuft level), with the dead wood lower than the needles and
+  the withered sprigs higher, and holds the date palm's yellowing share at 1
+  to at least 1.8 times that at 0.7.
 
 ## Age
 
@@ -906,7 +941,11 @@ further in the wind, an old crown shades itself and sheds more.
 - **Age 1 is very old.** `stage()` names the panel's stretches: sapling under 0.1,
   young under 0.45, mature under 0.8, old under 0.92, very old above. Bark goes to
   2.2 times the preset's, shed 1.6 times, broken limbs to at least 0.1, dead to
-  0.25, withered to 0.25, leaf density 1.1 times. Tried and dropped: lowering
+  0.25, withered to 0.25, leaf density 1.1 times. A conifer's dead goes to 0.15 and
+  withered to 0.2, a palm's withered to 0.25, all held back to great age (`late`
+  2.5 and 3). The old-pine shape (`"Scots pine" | "Pine"`) applies only to a
+  `ConiferHabit::Pine`: the ringed Pine preset, stretched the same way, became a
+  wheel of long bare spokes. Tried and dropped: lowering
   `wood.strength` for thicker old limbs (strength is only a lower limit and changed
   nothing you could see); `dead` as a chance per limb at every order (0.3 compounded
   over three orders killed two thirds of the crown).
@@ -1324,9 +1363,6 @@ that isn't obvious:
   are off by default; shadow proxies take about two thirds off that (see "Shadow
   proxies" above, measured on a busy machine). `NANITE_PLAN.md` is the plan (opaque
   needles, shared parts, bone wind).
-- **Conifers and palms have no dead limbs or withered needles.** An old conifer gets
-  more stubs and gaps, an old palm more dead fronds. Withered leaves are one brown
-  for every species, with no yellow stage between.
 - **Grass, flowers, ferns and recipes don't age.** `PlantParams::growth` is `None`
   for them. Enums don't age either: a birch is white from its first year, and no
   range turns smooth bark into furrowed.
