@@ -1161,6 +1161,99 @@ that isn't obvious:
     both passes (normals in the prepass, `@invariant` positions) or leaves show white
     holes, and opaque bark cannot dither in a prepass that has no fragment shader.
   - Bevy's occlusion culling of whole trees: slower.
+- **Shadow proxies** (`--shadow-proxy`, H cycles off / every level / proxy). Every
+  plant within `SHADOW_REACH` (the last cascade's 250 m, plus the streaming margin)
+  gets a copy of its voxels mode's last level (a plain last level for kinds without
+  voxels) on render layer `PROXY_LAYER`. The sun's `RenderLayers` hold layers 0 and 1
+  and the camera's only 0, so Bevy draws the copy into the shadow maps and nowhere
+  else; the levels drawn get `NotShadowCaster`. `PROXY_BIT` marks the variant grown
+  for it and the plants that have one spawned. Things learnt:
+  - A proxy where the crown is shades the crown: every needle inside a cube lies
+    behind the cube's sunward face. The taiga came out 6 levels of 255 darker than
+    with every level casting. `--proxy-push` (default `PROXY_PUSH`, 1 m) moves the
+    copy along the sun's rays. Seen from the sun its shadow falls where it did, and
+    the sunlit needles at the crown's edge come out in front of it. Errors against
+    every level casting (2000 trees, as in "Measuring a switch", over the forest
+    below the horizon; two runs of one setting differ by 0):
+
+    | Shadows | Mean | RMS | Strong |
+    |---|---|---|---|
+    | none | +12.1 | 16.9 | 13.5% |
+    | proxy, no push | −6.3 | 11.9 | 6.5% |
+    | proxy, 0.5 m | −3.2 | 9.2 | 3.6% |
+    | proxy, 1 m | −0.6 | 8.5 | 2.9% |
+    | proxy, 2 m | +2.2 | 9.9 | 4.2% |
+
+    Looking down at 45° into the gaps (`--at 0,40,60 --look-at 0,0,0`), 1 m gives
+    −0.1, 11.1 and 5.7% against none's +21.5, 28.6 and 34.6%. Under a closed canopy
+    both are equally dark.
+  - Cost (taiga, 500 000 trees, voxels, a machine under a load of 50 to 185, so
+    good to tens of milliseconds; best of three rounds taken in turn): p5 / p50 ms
+
+    | Shadows | p5 | p50 |
+    |---|---|---|
+    | off | 61 | 84 |
+    | every level | 210 | 395 |
+    | proxy | 106 | 198 |
+    | proxy, `--shadow-filter hardware` | 105 | 155 |
+    | every level, hardware | 198 | 354 |
+
+    About 18 000 proxies with 15M triangles are spawned. With `--only none` (no
+    plants drawn) the proxies alone cost about 20 ms and no less with `--still`: the
+    cost is their triangles, not the wind. The rest of what proxy shadows cost is
+    receiving them: every needle fragment samples the cascades. The hardware 2×2
+    filter moves the error by 0.1 to 0.2 RMS.
+  - **Far proxies** (`--proxy-far`, default `PROXY_FAR` 60 m; `--proxy-copy`). Past
+    the split a plant casts with a coarser copy of its bricks (`Bricks::levels`, cells
+    2 or 4 times the voxels'), built by `brick_cubes` as still cubes (no wind) in one
+    plain `StandardMaterial`; plants without bricks (the understory) cast nothing
+    there. The push is scaled by the copy's cell size: with the 1 m push a copy 1
+    split at 60 m came out 1.9 levels dark and copy 2 4.2, with it 0.7 and 1.7.
+    Errors against every level casting, aerial view / looking down:
+
+    | Split | RMS | Strong | RMS down | Strong down |
+    |---|---|---|---|---|
+    | none | 8.5 | 2.9% | 11.1 | 5.7% |
+    | 30 m, copy 1 | 11.2 | 5.4% | 14.0 | 8.8% |
+    | 60 m, copy 1 | 9.7 | 4.1% | 11.1 | 5.8% |
+    | 60 m, copy 2 | 10.8 | 5.2% | 11.2 | 5.9% |
+
+    Cost (500 000 trees, alpha to coverage on, load 40 to 155, best of three, p5 /
+    p50 ms): no split 174 / 280 with 15M shadow triangles, copy 1 155 / 239 with 4M,
+    copy 2 129 / 265 with 1.8M. Copy 1 is the default for its picture.
+  - Not done: fewer or shorter cascades. Proxies have no crossfade and switch from
+    near to far only when the camera crosses a `CELL`, so a shadow can change shape
+    then.
+- **Anti-aliasing of cut-outs.** 4× MSAA smooths triangle edges but not the edges a
+  mask cuts out of a needle or card. The forest draws masked materials with alpha to
+  coverage (`Grower::coverage`, on with `--msaa 2|4`, off with `--no-coverage`):
+  `plant_fragment.wesl` sharpens the alpha to a pixel's width about the cutoff, so
+  the covered samples follow the mask's edge (a mip level's blurred alpha would
+  thin the needles with distance) and drops pixels it leaves uncovered. Brightness
+  moves by 0.5 of 255 or less. It costs about 30 ms a frame at 500 000 trees (p5 74
+  → 103, three rounds, the same in each), with or without the drop: the coverage
+  itself is the cost on this GPU, not shading empty pixels. Bevy's FXAA on top of the
+  samples (on by default, `--no-fxaa`) costs nothing measurable (p5 72.2 → 70.8, p50
+  79 → 80). Both are on by default at the user's choice (2026-12-05), for the
+  picture: of the four ways, coverage + FXAA came closest to a reference of 36
+  samples a pixel (3× the size each way with 4 samples, shrunk in linear light)
+  without the bright needle pixels FXAA alone leaves, though FXAA alone was within
+  half a level of it in every measure. Luminance RMS against the reference over the
+  forest, with the blurred part taken out ("fine"), and under a camera move of a
+  third of a pixel in still air (the error in how the picture changes, and the
+  share of pixels off by more than 24):
+
+  | Way | Fine, aerial | Fine, looking down | Change error | Off by 24 |
+  |---|---|---|---|---|
+  | cut-outs | 11.6 | 12.4 | 16.9 | 10.0% |
+  | coverage | 11.0 | 10.8 | 14.4 | 8.7% |
+  | FXAA | 8.9 | 9.7 | 12.5 | 6.6% |
+  | coverage + FXAA | 9.4 | 9.2 | 12.4 | 6.6% |
+
+  Coverage alone also shows its fixed sample pattern as a cross-hatch when
+  zoomed. Bevy's shadow prepass cuts an
+  alpha-to-coverage material at alpha 0.05, not its cutoff: with `--shadows` the
+  cut-outs cast slightly heavier shadows than before. The viewer still cuts.
 - **Crossfades are not dithered.** The plant fragment shader never calls
   `visibility_range_dither`, so inside a crossfade band both levels are drawn whole.
   Fixing it changes the pictures in the bands and saves their double drawing.
@@ -1228,7 +1321,8 @@ that isn't obvious:
   M5 Air at 1920×1080 with shadows off (the default) in 2.6 GB, 3.5 GB while it
   grows. The clearing's 31–34 fps and 7.2 GB were measured before headless runs
   waited for the GPU and aren't measured again. Shadows double the frame time and
-  are off by default. `NANITE_PLAN.md` is the plan (opaque
+  are off by default; shadow proxies take about two thirds off that (see "Shadow
+  proxies" above, measured on a busy machine). `NANITE_PLAN.md` is the plan (opaque
   needles, shared parts, bone wind).
 - **Conifers and palms have no dead limbs or withered needles.** An old conifer gets
   more stubs and gaps, an old palm more dead fronds. Withered leaves are one brown

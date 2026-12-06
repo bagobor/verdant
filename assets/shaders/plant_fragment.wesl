@@ -10,7 +10,11 @@ import bevy_pbr::render::{
     forward_io::{VertexOutput, FragmentOutput},
     pbr_fragment::pbr_input_from_standard_material,
     pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing},
-    pbr_types::STANDARD_MATERIAL_FLAGS_UNLIT_BIT,
+    pbr_types::{
+        STANDARD_MATERIAL_FLAGS_UNLIT_BIT,
+        STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS,
+        STANDARD_MATERIAL_FLAGS_ALPHA_MODE_ALPHA_TO_COVERAGE,
+    },
 };
 import super::wind::{gradient, sheen, film, lightness, card_kept};
 
@@ -36,6 +40,22 @@ fn fragment(
         discard;
     }
 }
+    // Alpha to coverage: the mask's edge sharpened to the width of a pixel, so the
+    // samples a pixel covers follow the cut-out's edge at the cutoff instead of the
+    // blurred alpha of a mip level, which would thin needles with distance. Without
+    // multisampling Bevy cuts at the cutoff, and the cut falls where it did.
+    let alpha = pbr_input.material.base_color.a;
+    let width = max(fwidth(alpha), 1e-4);
+    let mode = pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS;
+    if mode == STANDARD_MATERIAL_FLAGS_ALPHA_MODE_ALPHA_TO_COVERAGE {
+        let covered = (alpha - pbr_input.material.alpha_cutoff) / width + 0.5;
+        // No sample covered: dropped, as a cut-out drops it. Without this every pixel
+        // of a mostly empty needle card is shaded, which cost the taiga a third more.
+        if covered <= 0.0 {
+            discard;
+        }
+        pbr_input.material.base_color.a = min(covered, 1.0);
+    }
     pbr_input.material.base_color = alpha_discard(
         pbr_input.material.flags,
         pbr_input.material.alpha_cutoff,

@@ -100,14 +100,26 @@ Up to 2000 trees each grow from their own seed. A bigger forest grows 128 of the
 plants turned and scaled copies everywhere, sharing meshes and materials
 (`--archetypes N` sets how many), so 500 000 trees grow in about 9 seconds. Plants are
 streamed in as the camera moves, each with only the levels it can show from there.
-The sun's shadows are off unless `--shadows` is given: they double the frame time.
+The sun's shadows are off unless `--shadows` is given: they double the frame time or
+more. `--shadow-proxy` casts them from each plant's voxel level instead of from the
+levels drawn, which takes about two thirds off their cost in the taiga for a picture
+within about one level of brightness of the real shadows; `--shadow-filter hardware`
+samples them more cheaply. H cycles off, every level and proxy. Past `--proxy-far`
+(60 m) a plant casts with a coarser, still copy of its voxels.
+
+Needles, leaves and cards are cut out of their textures, and multisampling doesn't
+smooth a cut edge. The forest draws them with alpha to coverage, which does, at
+about 30 ms a frame for the taiga's 500 000 trees, and smooths the finished picture
+with FXAA, which costs nothing measurable. `--no-coverage` cuts them as before and
+`--no-fxaa` leaves FXAA out; FXAA alone comes within half a level of both together
+against a picture of 36 samples a pixel.
 
 Right-drag looks around, WASD and Q/E move, Shift moves faster and the wheel changes
 the speed. Tab cycles through full detail, plain levels, cards and voxels. 1 to 6 show
 only that level and 0 goes back to switching by distance. T tints each plant by the
 level it is drawn with (green, blue, yellow, red, from the nearest). Holding Space
 shows full detail. K turns off the culling past the last level, F the far forest's
-columns, and `[` and `]` scale every switch distance. The panel shows the frame time, the plants drawn at each level
+columns, B the voxel bricks, H the shadows, and `[` and `]` scale every switch distance. The panel shows the frame time, the plants drawn at each level
 and the triangles in view against full detail.
 
 Two runs print numbers and quit:

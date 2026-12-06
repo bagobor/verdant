@@ -24,11 +24,11 @@ use bevy::{
     camera::{
         Hdr, RenderTarget,
         primitives::{Aabb, Frustum, Sphere},
-        visibility::VisibilityRange,
+        visibility::{RenderLayers, VisibilityRange},
     },
     core_pipeline::tonemapping::Tonemapping,
     input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit},
-    light::{CascadeShadowConfigBuilder, NotShadowCaster, NotShadowReceiver},
+    light::{CascadeShadowConfigBuilder, NotShadowCaster, NotShadowReceiver, ShadowFilteringMethod},
     pbr::{DistanceFog, FogFalloff},
     post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter},
     prelude::*,
@@ -73,7 +73,20 @@ USAGE: cargo run --release --example forest -- [options]
   --bias F             multiplies every switch distance (default 1)
   --no-fade            switch levels at once instead of crossfading
   --no-cull            keep the last level at any distance
-  --shadows            sun shadows (off by default: they double the frame time)
+  --shadows            sun shadows cast by every level drawn (off by default: they
+                       double the frame time)
+  --shadow-proxy       sun shadows cast by a stand-in: every plant within the
+                       shadows' reach casts its voxel level, unseen, and the levels
+                       drawn cast nothing
+  --shadow-filter F    hardware (2x2), gaussian (the default) or temporal: how the
+                       shadow maps are sampled where shadows fall
+  --proxy-push M       moves the proxies M metres along the sun's rays, out of the
+                       crowns they stand in for (default 1)
+  --proxy-far M        past M metres a plant's proxy is a coarser copy of its voxels,
+                       standing still, and plants without voxels cast nothing
+                       (default 60; 0 keeps the voxel level at every distance)
+  --proxy-copy N       which coarser copy the far proxies are: 1 has cells twice
+                       the voxels' size, 2 four times (default 1)
   --archetypes N       grow N plants and plant copies of them everywhere, turned and
                        scaled at random, sharing meshes and materials (default: every
                        plant its own up to 2000 plants, 128 past that)
@@ -105,6 +118,11 @@ USAGE: cargo run --release --example forest -- [options]
                        plants at all: what one level costs (with --profile)
   --brick-detail PX    pixels a brick cell covers before a coarser copy is drawn
                        (default 1)
+  --no-coverage        cut needles, leaves and cards out at their alpha's midpoint
+                       instead of covering samples by alpha (alpha to coverage, on
+                       by default with --msaa 2 or 4), which smooths their edges
+  --no-fxaa            leaves out FXAA, which smooths the finished picture's edges
+                       on top of the samples (on by default)
   --msaa N             samples per pixel, 1, 2 or 4 (default 4); foliage is where
                        the samples cost: 1 takes a fifth to a third off a level
   --assets DIR         load the shaders from DIR instead of this checkout's assets:
@@ -115,7 +133,8 @@ USAGE: cargo run --release --example forest -- [options]
 KEYS: right mouse drag looks, WASD moves, Q/E down/up, Shift faster, wheel
 changes speed; Tab next way of drawing, 1-6 show only that level, 0 back to
 automatic, T tints plants by level, Space (held) shows full detail, K culling,
-F the far forest's columns, B voxel bricks, [ and ] bias.
+F the far forest's columns, B voxel bricks, H shadows (off, every level, proxy),
+[ and ] bias.
 ";
 
 /// The vertical field of view: the switch distances follow from it.
@@ -209,7 +228,7 @@ struct Args {
     bias: f32,
     fade: bool,
     cull: bool,
-    shadows: bool,
+    shadows: Shadows,
     archetypes: Option<usize>,
     still: bool,
     threads: usize,
@@ -230,6 +249,12 @@ struct Args {
     only: Option<u8>,
     level: Option<usize>,
     msaa: u32,
+    proxy_push: f32,
+    proxy_far: f32,
+    proxy_copy: usize,
+    shadow_filter: ShadowFilteringMethod,
+    coverage: bool,
+    fxaa: bool,
 }
 
 impl Args {
@@ -250,7 +275,7 @@ impl Args {
             bias: 1.0,
             fade: true,
             cull: true,
-            shadows: false,
+            shadows: Shadows::Off,
             archetypes: None,
             still: false,
             threads: std::thread::available_parallelism()
@@ -273,6 +298,12 @@ impl Args {
             only: None,
             level: None,
             msaa: 4,
+            proxy_push: PROXY_PUSH,
+            proxy_far: PROXY_FAR,
+            proxy_copy: 1,
+            shadow_filter: ShadowFilteringMethod::Gaussian,
+            coverage: true,
+            fxaa: true,
         };
         let mut it = std::env::args().skip(1);
         fn value<T: std::str::FromStr>(
@@ -341,8 +372,9 @@ impl Args {
                 "--bias" => args.bias = value::<f32>(&mut it, &flag)?.max(0.05),
                 "--no-fade" => args.fade = false,
                 "--no-cull" => args.cull = false,
-                "--shadows" => args.shadows = true,
-                "--no-shadows" => args.shadows = false,
+                "--shadows" => args.shadows = Shadows::All,
+                "--shadow-proxy" => args.shadows = Shadows::Proxy,
+                "--no-shadows" => args.shadows = Shadows::Off,
                 "--archetypes" => args.archetypes = Some(value::<usize>(&mut it, &flag)?.max(1)),
                 "--still" => args.still = true,
                 "--threads" => args.threads = value::<usize>(&mut it, &flag)?.max(1),
@@ -366,6 +398,26 @@ impl Args {
                 "--look-at" => args.look_at = Some(vec3(&mut it, &flag)?),
                 "--far" => args.far = Some(value::<f32>(&mut it, &flag)?.max(0.0)),
                 "--no-bricks" => args.bricks = false,
+                "--shadow-filter" => {
+                    args.shadow_filter = match value::<String>(&mut it, &flag)?.as_str() {
+                        "hardware" => ShadowFilteringMethod::Hardware2x2,
+                        "gaussian" => ShadowFilteringMethod::Gaussian,
+                        "temporal" => ShadowFilteringMethod::Temporal,
+                        other => {
+                            return Err(format!(
+                                "--shadow-filter takes hardware, gaussian or temporal, not {other}"
+                            ));
+                        }
+                    }
+                }
+                "--no-coverage" => args.coverage = false,
+                "--fxaa" => args.fxaa = true,
+                "--no-fxaa" => args.fxaa = false,
+                "--proxy-far" => args.proxy_far = value::<f32>(&mut it, &flag)?.max(0.0),
+                "--proxy-copy" => {
+                    args.proxy_copy = value::<usize>(&mut it, &flag)?.clamp(1, FAR_PROXY_COPIES)
+                }
+                "--proxy-push" => args.proxy_push = value::<f32>(&mut it, &flag)?.max(0.0),
                 "--level" => args.level = Some(value(&mut it, &flag)?),
                 "--only" => {
                     let v: String = value(&mut it, &flag)?;
@@ -672,6 +724,12 @@ struct Variant {
     parts: Vec<BuiltPart>,
 }
 
+struct BuiltProxy {
+    mesh: Mesh,
+    aabb: Aabb,
+    triangles: usize,
+}
+
 struct BuiltPart {
     mesh: Mesh,
     aabb: Aabb,
@@ -693,6 +751,8 @@ struct Built {
     profile: Profile,
     /// The voxel level as bricks, for the renderer that draws them without triangles.
     bricks: Option<Arc<Bricks>>,
+    /// Far shadow proxies: the bricks' coarser copies as still cubes, from the second.
+    far_proxies: Vec<BuiltProxy>,
     seconds: f32,
 }
 
@@ -706,6 +766,9 @@ struct SharedTextures {
 
 struct Grower {
     lods: usize,
+    /// Cut-outs (needles, leaves, cards) cover samples by their alpha instead of
+    /// being cut: multisampling then smooths their edges as it does a triangle's.
+    coverage: bool,
     /// The modes to grow levels for, as their bits.
     modes: u8,
     texture_size: u32,
@@ -761,15 +824,21 @@ impl Grower {
                     Mode::Voxels.bit(),
                     near(Lod::levels_for(self.lods, true, true)),
                 ),
+                // The shadow proxy: the voxels mode's last level.
+                (PROXY_BIT, near(Lod::levels_for(self.lods, true, true))),
             ]
         } else {
             let all = Mode::Plain.bit() | Mode::Cards.bit() | Mode::Voxels.bit();
-            vec![(all, Lod::levels(self.lods))]
+            vec![(all, Lod::levels(self.lods)), (PROXY_BIT, Lod::levels(self.lods))]
         };
         let modes = modes.into_iter().filter(|(bit, _)| bit & self.modes != 0);
         let mut levels: Vec<(usize, Lod, u8)> = Vec::new();
         for (bit, lods) in modes {
+            let last = lods.len() - 1;
             for (level, lod) in lods.into_iter().enumerate() {
+                if bit == PROXY_BIT && level != last {
+                    continue;
+                }
                 match levels.iter_mut().find(|(l, x, _)| *l == level && *x == lod) {
                     Some(found) => found.2 |= bit,
                     None => levels.push((level, lod, bit)),
@@ -783,6 +852,7 @@ impl Grower {
         let mut variants = Vec::new();
         let mut profile = Profile::default();
         let mut bricks = None;
+        let mut far_proxies = Vec::new();
         for (vi, (level, lod, bits)) in levels.into_iter().enumerate() {
             let plant = if level == 0 && lod.is_full() {
                 full.clone()
@@ -791,6 +861,13 @@ impl Grower {
             };
             if bits & Mode::Voxels.bit() != 0 && plant.bricks.is_some() {
                 bricks = plant.bricks.clone();
+            }
+            if bits & PROXY_BIT != 0
+                && let Some(set) = &plant.bricks
+            {
+                far_proxies = (1..set.levels.len().min(FAR_PROXY_COPIES + 1))
+                    .map(|copy| brick_cubes(set, copy))
+                    .collect();
             }
             if level + 1 == self.lods && bits & Mode::Plain.bit() != 0 {
                 profile = Profile::of(&plant);
@@ -863,8 +940,12 @@ impl Grower {
                 let material = match material_keys.iter().position(|k| *k == material_key) {
                     Some(i) => i,
                     None => {
+                        let mut base = render::standard_material(spec, color, normal, glow_map);
+                        if self.coverage && matches!(base.alpha_mode, AlphaMode::Mask(_)) {
+                            base.alpha_mode = AlphaMode::AlphaToCoverage;
+                        }
                         materials.push(PlantMaterial {
-                            base: render::standard_material(spec, color, normal, glow_map),
+                            base,
                             extension: WindExtension::new(plant.wind, plant.height)
                                 .with_pulse(pulse)
                                 .with_look(spec),
@@ -930,6 +1011,7 @@ impl Grower {
             variants,
             profile,
             bricks,
+            far_proxies,
             seconds: started.elapsed().as_secs_f32(),
         }
     }
@@ -948,6 +1030,7 @@ fn start_growing(
 ) {
     let grower = Arc::new(Grower {
         lods: config.lods,
+        coverage: config.coverage && config.msaa > 1,
         texture_size: config.texture_size,
         atlas_size: config.atlas_size,
         modes: config.modes,
@@ -998,6 +1081,10 @@ struct Config {
     frames: u32,
     /// Samples per pixel: 1, 2 or 4.
     msaa: u32,
+    shadow_filter: ShadowFilteringMethod,
+    /// Cut-outs drawn with alpha to coverage.
+    coverage: bool,
+    fxaa: bool,
 }
 
 /// One plant as the level choice sees it.
@@ -1021,9 +1108,17 @@ fn rounded(height: f32) -> f32 {
 /// A grown plant: meshes and materials shared by every spot drawing it.
 struct Prototype {
     variants: Vec<ProtoVariant>,
+    /// [`BuiltProxy`]s as meshes: copy 1 of the bricks first.
+    far_proxies: Vec<FarProxy>,
     profile: Profile,
     /// Index into [`Forest::brick_sets`] of its voxel level as bricks.
     bricks: Option<u32>,
+}
+
+struct FarProxy {
+    mesh: Handle<Mesh>,
+    aabb: Aabb,
+    triangles: usize,
 }
 
 struct ProtoVariant {
@@ -1041,6 +1136,21 @@ struct ProtoPart {
 }
 
 impl Prototype {
+    fn proxy_triangles(&self) -> usize {
+        self.variants
+            .iter()
+            .find(|v| v.modes & PROXY_BIT != 0)
+            .map_or(0, |v| v.triangles)
+    }
+
+    /// The far proxy of bricks copy `copy` (1 is the first coarser one), or the
+    /// coarsest there is.
+    fn far_proxy(&self, copy: usize) -> Option<&FarProxy> {
+        self.far_proxies
+            .get(copy.saturating_sub(1))
+            .or(self.far_proxies.last())
+    }
+
     fn triangles(&self, level: usize, mode: Mode) -> usize {
         self.variants
             .iter()
@@ -1094,6 +1204,8 @@ struct Forest {
     far_material: Option<Handle<StandardMaterial>>,
     /// The voxel levels as bricks, one per prototype that has one.
     brick_sets: Vec<Arc<Bricks>>,
+    /// The far shadow proxies' material: only its depth is ever drawn.
+    proxy_material: Option<Handle<StandardMaterial>>,
 }
 
 /// How the forest is drawn.
@@ -1117,6 +1229,13 @@ struct Settings {
     only: Option<u8>,
     /// Space held: full detail for a moment.
     hold_full: bool,
+    shadows: Shadows,
+    /// Metres the shadow proxies are moved along the sun's rays.
+    proxy_push: f32,
+    /// Past this distance the shadow proxies are the far ones; 0 never.
+    proxy_far: f32,
+    /// The bricks' copy the far proxies are made of.
+    proxy_copy: usize,
 }
 
 impl Settings {
@@ -1233,6 +1352,15 @@ fn plant(
                         .collect(),
                 })
                 .collect(),
+            far_proxies: built
+                .far_proxies
+                .into_iter()
+                .map(|p| FarProxy {
+                    mesh: meshes.add(p.mesh),
+                    aabb: p.aabb,
+                    triangles: p.triangles,
+                })
+                .collect(),
             profile: built.profile,
             bricks: built.bricks.map(|b| {
                 forest.brick_sets.push(b);
@@ -1308,6 +1436,7 @@ fn stream(
     mut standard: ResMut<Assets<StandardMaterial>>,
     camera: Single<&GlobalTransform, With<Camera3d>>,
     mut bricks: ResMut<BrickScene>,
+    scene: Res<Scene>,
     mut state: Local<StreamState>,
 ) {
     let eye = camera.translation();
@@ -1322,6 +1451,9 @@ fn stream(
             || old.far != settings.far
             || old.bricks != settings.bricks
             || old.only != settings.only
+            || (old.shadows == Shadows::Proxy) != (settings.shadows == Shadows::Proxy)
+            || old.proxy_far != settings.proxy_far
+            || old.proxy_copy != settings.proxy_copy
     });
     if !respawn && state.cell == Some(cell) && state.planted == forest.planted {
         return;
@@ -1332,6 +1464,8 @@ fn stream(
     state.settings = Some(*settings);
     let forest = &mut *forest;
     let (bit, forced) = settings.drawn();
+    let proxy = settings.shadows == Shadows::Proxy;
+    let push = sun(*scene).forward() * settings.proxy_push;
     let last = forest.screen_heights.len() - 1;
     let margin = 2.0 * CELL;
     // Visibility ranges reach 10% past a switch when they crossfade.
@@ -1391,6 +1525,15 @@ fn stream(
                 })
                 .fold(0, |mask, level| mask | 1 << level)
         } & only;
+        // The proxy, whatever is drawn: shadows fall into view from plants out of it.
+        let far_proxy = settings.proxy_far > 0.0 && distance > settings.proxy_far;
+        let wanted = if !proxy || distance - margin >= SHADOW_REACH {
+            wanted
+        } else if far_proxy {
+            wanted | FAR_PROXY_BIT
+        } else {
+            wanted | PROXY_BIT
+        };
         if wanted == streamed.levels && !respawn {
             continue;
         }
@@ -1441,8 +1584,45 @@ fn stream(
                 if p.voxels {
                     entity.insert(NotShadowReceiver);
                 }
+                if proxy {
+                    entity.insert(NotShadowCaster);
+                }
                 streamed.entities.push(entity.id());
             }
+        }
+        if wanted & PROXY_BIT != 0
+            && let Some(variant) = prototype.variants.iter().find(|v| v.modes & PROXY_BIT != 0)
+        {
+            for p in &variant.parts {
+                let entity = commands.spawn((
+                    transform.with_translation(transform.translation + push),
+                    Visibility::Inherited,
+                    Mesh3d(p.mesh.clone()),
+                    MeshMaterial3d(p.material.clone()),
+                    p.aabb,
+                    RenderLayers::layer(PROXY_LAYER),
+                ));
+                streamed.entities.push(entity.id());
+            }
+        }
+        if wanted & FAR_PROXY_BIT != 0
+            && let Some(far) = prototype.far_proxy(settings.proxy_copy)
+        {
+            let material = forest
+                .proxy_material
+                .get_or_insert_with(|| standard.add(StandardMaterial::default()))
+                .clone();
+            // Its cells are 2^copy times the voxels': it is pushed that much further.
+            let push = push * (1u32 << settings.proxy_copy) as f32;
+            let entity = commands.spawn((
+                transform.with_translation(transform.translation + push),
+                Visibility::Inherited,
+                Mesh3d(far.mesh.clone()),
+                MeshMaterial3d(material),
+                far.aabb,
+                RenderLayers::layer(PROXY_LAYER),
+            ));
+            streamed.entities.push(entity.id());
         }
     }
 }
@@ -1840,6 +2020,19 @@ fn tiles(spots: &[Spot]) -> (Vec<FarTile>, Vec<u32>) {
     (tiles, tile_of)
 }
 
+/// Turns the sun's shadows on or off as the settings say; `stream` spawns the proxies.
+fn apply_shadows(settings: Res<Settings>, mut suns: Query<&mut DirectionalLight>) {
+    if !settings.is_changed() {
+        return;
+    }
+    let on = settings.shadows != Shadows::Off;
+    for mut sun in &mut suns {
+        if sun.shadow_maps_enabled != on {
+            sun.shadow_maps_enabled = on;
+        }
+    }
+}
+
 fn apply_settings(
     settings: Res<Settings>,
     mut last: Local<Option<Settings>>,
@@ -1904,7 +2097,7 @@ fn setup(
     config: Res<Config>,
     forest: Res<Forest>,
     view: Res<StartView>,
-    shadows: Res<Shadows>,
+    settings: Res<Settings>,
     scene: Res<Scene>,
 ) {
     let extent = forest.spots.iter().fold(0.0f32, |e, s| {
@@ -1912,6 +2105,7 @@ fn setup(
     });
     let mut camera = commands.spawn((
         Camera3d::default(),
+        config.shadow_filter,
         Projection::Perspective(PerspectiveProjection {
             fov: FOV,
             far: 4000.0,
@@ -1930,6 +2124,9 @@ fn setup(
         },
         Transform::from_translation(view.at).looking_at(view.look_at, Vec3::Y),
     ));
+    if config.fxaa {
+        camera.insert(bevy::anti_alias::fxaa::Fxaa::default());
+    }
     camera.insert(match config.msaa {
         1 => Msaa::Off,
         2 => Msaa::Sample2,
@@ -1964,13 +2161,7 @@ fn setup(
         camera.insert(RenderTarget::Image(target.clone().into()));
         commands.insert_resource(Target(target));
     }
-    let sun = if taiga {
-        // Low and to the right of the view into the forest, so the trunks catch it and
-        // the haze glows on that side.
-        Transform::from_translation(Vec3::new(0.75, 0.42, -0.5)).looking_at(Vec3::ZERO, Vec3::Y)
-    } else {
-        Transform::from_rotation(Quat::from_euler(EulerRot::YXZ, 2.3, -0.85, 0.0))
-    };
+    let sun = sun(*scene);
     commands.spawn((
         DirectionalLight {
             illuminance: if taiga { 12_000.0 } else { 11_000.0 },
@@ -1979,13 +2170,15 @@ fn setup(
             } else {
                 Color::WHITE
             },
-            shadow_maps_enabled: shadows.0,
+            shadow_maps_enabled: settings.shadows != Shadows::Off,
             ..default()
         },
+        // The sun also sees the shadow proxies, which the camera does not.
+        RenderLayers::from_layers(&[0, PROXY_LAYER]),
         sun,
         CascadeShadowConfigBuilder {
             num_cascades: 4,
-            maximum_distance: 250.0,
+            maximum_distance: SHADOW_REACH,
             first_cascade_far_bound: 15.0,
             ..default()
         }
@@ -2065,6 +2258,17 @@ fn sky(
 /// Keeps the sky centred on the camera.
 #[derive(Component)]
 struct SkyDome;
+
+/// The sun's place; its forward is the way its light goes.
+fn sun(scene: Scene) -> Transform {
+    if scene == Scene::Taiga {
+        // Low and to the right of the view into the forest, so the trunks catch it and
+        // the haze glows on that side.
+        Transform::from_translation(Vec3::new(0.75, 0.42, -0.5)).looking_at(Vec3::ZERO, Vec3::Y)
+    } else {
+        Transform::from_rotation(Quat::from_euler(EulerRot::YXZ, 2.3, -0.85, 0.0))
+    }
+}
 
 fn follow_sky(
     camera: Query<&Transform, (With<FlyCamera>, Without<SkyDome>)>,
@@ -2220,8 +2424,110 @@ struct StartView {
     look_at: Vec3,
 }
 
-#[derive(Resource)]
-struct Shadows(bool);
+/// Who casts the sun's shadows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shadows {
+    Off,
+    /// Every level drawn, as drawn.
+    All,
+    /// A stand-in for every plant within [`SHADOW_REACH`]: its voxel level (its last
+    /// level when it has none), on [`PROXY_LAYER`], which only the sun sees. The levels
+    /// drawn cast nothing.
+    Proxy,
+}
+
+impl Shadows {
+    fn next(self) -> Shadows {
+        match self {
+            Shadows::Off => Shadows::All,
+            Shadows::All => Shadows::Proxy,
+            Shadows::Proxy => Shadows::Off,
+        }
+    }
+}
+
+/// The render layer of the shadow proxies: the sun's, not the camera's.
+const PROXY_LAYER: usize = 1;
+/// The variants grown as shadow proxies carry this bit beside their [`Mode::bit`]s, and
+/// a plant's [`Streamed::levels`] carries it while its proxy is spawned.
+const PROXY_BIT: u8 = 1 << 7;
+/// How far the sun's shadows reach: the last cascade's far bound.
+const SHADOW_REACH: f32 = 250.0;
+/// Metres a proxy is moved along the sun's rays. Seen from the sun its shadow falls
+/// where it did, but the sunlit needles at the crown's edge come out in front of the
+/// cubes instead of inside them.
+const PROXY_PUSH: f32 = 1.0;
+/// The bit of a plant's [`Streamed::levels`] while its far proxy is spawned.
+const FAR_PROXY_BIT: u8 = 1 << 6;
+/// Metres past which a plant casts with its far proxy.
+const PROXY_FAR: f32 = 60.0;
+/// Coarser copies of the bricks grown as far proxies.
+const FAR_PROXY_COPIES: usize = 2;
+
+/// Copy `copy` of `bricks` as cubes: a quad wherever a filled cell meets an empty one,
+/// in the plant's own space. No wind: far shadows stand still.
+fn brick_cubes(bricks: &Bricks, copy: usize) -> BuiltProxy {
+    let level = &bricks.levels[copy];
+    let cell = bricks.cell * (1u32 << copy) as f32;
+    let mut filled = std::collections::HashSet::new();
+    for brick in &level.bricks {
+        for bit in 0..64i32 {
+            if brick.mask & 1u64 << bit != 0 {
+                let local = IVec3::new(bit % 4, bit / 4 % 4, bit / 16);
+                filled.insert(brick.at * 4 + local);
+            }
+        }
+    }
+    let (mut positions, mut normals, mut indices) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+    for &c in &filled {
+        for axis in 0..3 {
+            for side in [-1, 1] {
+                let mut step = IVec3::ZERO;
+                step[axis] = side;
+                if filled.contains(&(c + step)) {
+                    continue;
+                }
+                let normal = step.as_vec3();
+                // The face's corners, wound to face out.
+                let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+                let base = c.as_vec3() + Vec3::splat(0.5) + normal * 0.5;
+                let (mut du, mut dv) = (Vec3::ZERO, Vec3::ZERO);
+                du[u] = 0.5;
+                dv[v] = 0.5;
+                if side < 0 {
+                    std::mem::swap(&mut du, &mut dv);
+                }
+                let first = positions.len() as u32;
+                for corner in [-du - dv, du - dv, du + dv, -du + dv] {
+                    let p = bricks.origin + (base + corner) * cell;
+                    lo = lo.min(p);
+                    hi = hi.max(p);
+                    positions.push(p.to_array());
+                    normals.push(normal.to_array());
+                }
+                indices.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+            }
+        }
+    }
+    let triangles = indices.len() / 3;
+    let mut mesh = Mesh::new(
+        bevy::mesh::PrimitiveTopology::TriangleList,
+        RenderAssetUsages::RENDER_WORLD,
+    );
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    mesh.insert_indices(bevy::mesh::Indices::U32(indices));
+    BuiltProxy {
+        mesh,
+        aabb: if triangles == 0 {
+            Aabb::from_min_max(Vec3::ZERO, Vec3::ZERO)
+        } else {
+            Aabb::from_min_max(lo, hi)
+        },
+        triangles,
+    }
+}
 
 /// The image the camera draws into when there is no window.
 #[derive(Resource)]
@@ -2310,6 +2616,9 @@ fn keys(keys: Res<ButtonInput<KeyCode>>, mut settings: ResMut<Settings>, config:
     if keys.just_pressed(KeyCode::KeyB) {
         next.bricks = !next.bricks;
     }
+    if keys.just_pressed(KeyCode::KeyH) {
+        next.shadows = next.shadows.next();
+    }
     if keys.just_pressed(KeyCode::BracketLeft) {
         next.bias = (next.bias / 1.25).max(0.05);
     }
@@ -2340,6 +2649,9 @@ struct Stats {
     triangles: usize,
     /// Triangles the plants in view would have at full detail.
     full_triangles: usize,
+    /// Shadow proxies spawned, in view or not, and their triangles.
+    proxies: usize,
+    proxy_triangles: usize,
 }
 
 impl Stats {
@@ -2386,6 +2698,20 @@ fn tally(
     let mut per_level = vec![0; forest.screen_heights.len()];
     let mut level_triangles = vec![0; forest.screen_heights.len()];
     let (mut culled, mut in_view, mut triangles, mut full, mut far) = (0, 0, 0, 0, 0);
+    let (mut proxies, mut proxy_triangles) = (0, 0);
+    for (planted, streamed) in forest.plants.iter().zip(&forest.streamed) {
+        let Some(planted) = planted else { continue };
+        let prototype = &forest.prototypes[planted.prototype as usize];
+        if streamed.levels & PROXY_BIT != 0 {
+            proxies += 1;
+            proxy_triangles += prototype.proxy_triangles();
+        } else if streamed.levels & FAR_PROXY_BIT != 0
+            && let Some(far) = prototype.far_proxy(settings.proxy_copy)
+        {
+            proxies += 1;
+            proxy_triangles += far.triangles;
+        }
+    }
     for tile in &forest.tiles {
         if let (Some(_), Some(mesh)) = (tile.entity, &tile.mesh) {
             let center = (tile.key.as_vec2() + 0.5) * TILE;
@@ -2443,6 +2769,8 @@ fn tally(
     stats.culled = culled;
     stats.in_view = in_view;
     stats.full_triangles = full;
+    stats.proxies = proxies;
+    stats.proxy_triangles = proxy_triangles;
 }
 
 fn ui(
@@ -2540,6 +2868,19 @@ fn ui(
                 }
             });
             ui.checkbox(&mut next.bricks, "voxels as bricks (no triangles)");
+            ui.horizontal(|ui| {
+                ui.label("shadows");
+                ui.selectable_value(&mut next.shadows, Shadows::Off, "off");
+                ui.selectable_value(&mut next.shadows, Shadows::All, "every level");
+                ui.selectable_value(&mut next.shadows, Shadows::Proxy, "proxy");
+                if stats.proxies > 0 {
+                    ui.label(format!(
+                        "{} proxies, {:.2} M triangles",
+                        stats.proxies,
+                        stats.proxy_triangles as f64 / 1e6
+                    ));
+                }
+            });
             if let Some(mut wind) = wind {
                 let mut strength = wind.strength;
                 ui.add(egui::Slider::new(&mut strength, 0.0..=3.0).text("wind"));
@@ -2551,7 +2892,7 @@ fn ui(
             ui.small(
                 "right drag look · WASD QE move · Shift fast · wheel speed\n\
                  Tab mode · 1-6 level · 0 auto · T tint · Space full · K cull · F far\n\
-                 [ ] bias",
+                 B bricks · H shadows · [ ] bias",
             );
         });
     next.hold_full = settings.hold_full;
@@ -2574,7 +2915,8 @@ struct Script {
     waiting: bool,
     samples: Vec<f32>,
     triangles: Vec<usize>,
-    /// Plants and triangles at each level, then in the columns, summed over the flight.
+    /// Plants and triangles at each level, then in the columns, then the shadow proxies,
+    /// summed over the flight.
     levels: Vec<[usize; 2]>,
     rows: Vec<String>,
     flight: Option<(Vec3, Vec3)>,
@@ -2712,8 +3054,11 @@ fn run_script(
                 .iter()
                 .zip(&stats.level_triangles)
                 .map(|(&p, &t)| [p, t])
-                .chain([[stats.far, stats.far_triangles]]);
-            script.levels.resize(stats.per_level.len() + 1, [0, 0]);
+                .chain([
+                    [stats.far, stats.far_triangles],
+                    [stats.proxies, stats.proxy_triangles],
+                ]);
+            script.levels.resize(stats.per_level.len() + 2, [0, 0]);
             for (sum, [p, t]) in script.levels.iter_mut().zip(now) {
                 sum[0] += p;
                 sum[1] += t;
@@ -2766,14 +3111,17 @@ fn run_script(
                 script.rows.push(row);
                 // Where the triangles go, on average over the flight.
                 let frames = s.len().max(1) as f64;
-                let last = script.levels.len().saturating_sub(1);
+                let columns = script.levels.len().saturating_sub(2);
                 let levels: Vec<String> = script
                     .levels
                     .iter()
                     .enumerate()
+                    .filter(|&(l, [p, _])| l <= columns || *p > 0)
                     .map(|(l, [p, t])| {
-                        let name = if l == last {
+                        let name = if l == columns {
                             "columns".to_string()
+                        } else if l > columns {
+                            "shadow proxies".to_string()
                         } else {
                             format!("L{l}")
                         };
@@ -3040,6 +3388,11 @@ fn main() -> ExitCode {
     };
     let count = spots.len();
     let (far_tiles, tile_of) = tiles(&spots);
+    let proxies = if args.shadows == Shadows::Proxy {
+        PROXY_BIT
+    } else {
+        0
+    };
     let mut copies: std::collections::BTreeMap<usize, Vec<usize>> = Default::default();
     for (i, spot) in spots.iter().enumerate() {
         copies.entry(spot.source).or_default().push(i);
@@ -3060,9 +3413,9 @@ fn main() -> ExitCode {
         modes: if args.compare.is_some() {
             u8::MAX
         } else if args.screenshot.is_some() {
-            args.mode.bit()
+            args.mode.bit() | proxies
         } else if args.profile && args.headless {
-            args.modes.iter().fold(0, |bits, m| bits | m.bit())
+            args.modes.iter().fold(proxies, |bits, m| bits | m.bit())
         } else {
             u8::MAX
         },
@@ -3071,6 +3424,9 @@ fn main() -> ExitCode {
         headless: args.headless,
         frames: args.frames,
         msaa: args.msaa,
+        shadow_filter: args.shadow_filter,
+        coverage: args.coverage,
+        fxaa: args.fxaa,
     })
     .insert_resource(Forest {
         spots: Arc::new(spots),
@@ -3099,6 +3455,7 @@ fn main() -> ExitCode {
         tile_of,
         far_material: None,
         brick_sets: Vec::new(),
+        proxy_material: None,
     })
     .insert_resource(Settings {
         mode: args.mode,
@@ -3111,9 +3468,12 @@ fn main() -> ExitCode {
         bricks: args.bricks,
         only: args.only,
         hold_full: false,
+        shadows: args.shadows,
+        proxy_push: args.proxy_push,
+        proxy_far: args.proxy_far,
+        proxy_copy: args.proxy_copy,
     })
     .insert_resource(StartView { at, look_at })
-    .insert_resource(Shadows(args.shadows))
     .insert_resource(Script {
         task,
         // Into the forest from its edge, at most 600 m: a big forest is flown at the
@@ -3131,7 +3491,7 @@ fn main() -> ExitCode {
     .add_systems(Startup, (setup, start_growing))
     .add_systems(
         Update,
-        (plant, apply_settings, stream, tally, run_script).chain(),
+        (plant, apply_settings, apply_shadows, stream, tally, run_script).chain(),
     )
     .run();
     ExitCode::SUCCESS
