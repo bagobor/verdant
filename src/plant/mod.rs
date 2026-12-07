@@ -22,6 +22,7 @@ mod grass;
 mod light;
 mod organs;
 pub mod recipe;
+mod remains;
 pub(crate) mod voxels;
 mod woody;
 
@@ -233,6 +234,23 @@ impl PlantParams {
             PlantParams::Fern(p) => &mut p.glow,
             PlantParams::Recipe(p) => &mut p.glow,
         }
+    }
+
+    /// The wood the plant is built from; `None` for plants without any.
+    pub fn wood(&self) -> Option<&Wood> {
+        match self {
+            PlantParams::Bush(p) | PlantParams::Tree(p) => Some(&p.wood),
+            PlantParams::Conifer(p) => Some(&p.wood),
+            PlantParams::Palm(p) => Some(&p.wood),
+            PlantParams::Recipe(p) => Some(&p.wood),
+            _ => None,
+        }
+    }
+
+    /// What is left of the plant, see [`Wood::remains`]: standing for plants without
+    /// wood.
+    pub fn remains(&self) -> Remains {
+        self.wood().map_or(Remains::Standing, |w| w.remains)
     }
 
     /// Colour gradients, iridescence, translucency and leaf shaping.
@@ -1387,6 +1405,7 @@ impl WoodyParams {
                     bark_falloff: 2.0,
                     reaction: 0.0,
                     sink: 0.0,
+                    ..Wood::default()
                 },
                 height: 6.0,
                 trunk_radius: 0.26,
@@ -2131,6 +2150,7 @@ impl Default for PalmParams {
                 // Palms make no reaction wood: a frond is held up by its stalk alone.
                 reaction: 0.0,
                 sink: 0.0,
+                ..Wood::default()
             },
             height: 7.5,
             trunk_radius: 0.17,
@@ -2391,6 +2411,103 @@ pub struct Wood {
     /// How far the trunk reaches on below the ground, metres, so that a plant set on a
     /// slope or on uneven ground stands in it rather than on it. 0 ends it at the ground.
     pub sink: f32,
+    /// What is left of the plant: the whole of it standing, or what is left once it is
+    /// cut down or has fallen. All of them are cut from the plant the seed grows, so a
+    /// stump, the tree felled from it and the trunk that fell match one another.
+    pub remains: Remains,
+    /// How high above the ground the trunk is cut or broke, metres.
+    pub cut: f32,
+    /// The thinnest wood a fallen trunk keeps, as a share of the trunk's radius where it
+    /// broke: thinner limbs have broken off or rotted away. More goes the longer it lies
+    /// (see `years`), and a felled tree loses its thin wood the same way from its second
+    /// year on.
+    pub thinnest: f32,
+    /// How the trunk parted from its stump: sawn through, or broken by wind or age.
+    pub face: Face,
+    /// How long ago the plant came down, years. Within a year the wood greys and the
+    /// leaves wither and drop; after a few years the bark peels, moss grows and the
+    /// heart of the wood rots, the thin wood is gone and what is left sinks into the
+    /// ground.
+    pub years: f32,
+}
+
+/// How a trunk parted from its stump, see [`Wood::face`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Face {
+    /// Cut flat with a saw.
+    #[default]
+    Sawn,
+    /// Snapped: splintered, higher on one side where the last wood tore.
+    Broken,
+}
+
+impl Face {
+    pub const ALL: [Face; 2] = [Face::Sawn, Face::Broken];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Face::Sawn => "Sawn",
+            Face::Broken => "Broken",
+        }
+    }
+
+    pub fn slug(self) -> &'static str {
+        match self {
+            Face::Sawn => "sawn",
+            Face::Broken => "broken",
+        }
+    }
+
+    pub fn from_slug(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|f| f.slug() == s)
+    }
+}
+
+/// What is left of a plant, see [`Wood::remains`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Remains {
+    /// The whole plant, standing.
+    #[default]
+    Standing,
+    /// The stump left in the ground, with the cut face on top.
+    Stump,
+    /// The stump, and the rest of the plant lying beside it where it fell.
+    Felled,
+    /// The trunk and its thick limbs lying on the ground, bare and broken.
+    Fallen,
+}
+
+impl Remains {
+    pub const ALL: [Remains; 4] = [
+        Remains::Standing,
+        Remains::Stump,
+        Remains::Felled,
+        Remains::Fallen,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Remains::Standing => "Standing",
+            Remains::Stump => "Stump",
+            Remains::Felled => "Felled",
+            Remains::Fallen => "Fallen trunk",
+        }
+    }
+
+    pub fn slug(self) -> &'static str {
+        match self {
+            Remains::Standing => "standing",
+            Remains::Stump => "stump",
+            Remains::Felled => "felled",
+            Remains::Fallen => "fallen",
+        }
+    }
+
+    pub fn from_slug(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|r| r.slug() == s)
+    }
 }
 
 impl Default for Wood {
@@ -2404,6 +2521,11 @@ impl Default for Wood {
             bark_falloff: 1.5,
             reaction: 2.0,
             sink: 0.0,
+            remains: Remains::Standing,
+            cut: 0.4,
+            thinnest: 0.15,
+            face: Face::Sawn,
+            years: 0.0,
         }
     }
 }
@@ -3112,6 +3234,8 @@ pub struct Plant {
     /// The centre and radius of every ring of every limb of bark, limb by limb, for
     /// [`Plant::collision`].
     pub(crate) wood: Vec<Vec<(Vec3, f32)>>,
+    /// Where a felled or fallen plant lies, for its levels of detail.
+    pub(crate) pose: Option<remains::Pose>,
 }
 
 impl Plant {
@@ -3126,7 +3250,7 @@ impl Plant {
             height: self.height,
             radius: self.radius,
             mass: self.mass,
-            ..grow(&self.spec, lod, Some(self.height))
+            ..grow(&self.spec, lod, Some(self.height), self.pose)
         };
         // Every level is shaded by the crown of the full plant.
         if let Some(canopy) = self.crown() {
@@ -3504,7 +3628,7 @@ pub fn generate(spec: &PlantSpec) -> Plant {
             &aged
         }
     };
-    let mut plant = grow(spec, &Lod::FULL, None);
+    let mut plant = grow(spec, &Lod::FULL, None, None);
     if let Some(canopy) = plant.crown() {
         plant.shade_crown(&canopy);
     }
@@ -3541,9 +3665,25 @@ fn build(spec: &PlantSpec, rng: &mut Rng, builder: &mut Builder) -> WindResponse
     }
 }
 
-fn grow(spec: &PlantSpec, lod: &Lod, full_height: Option<f32>) -> Plant {
+/// One level of the plant of `spec`. A lower level gets the full plant's height and,
+/// if it was felled or has fallen, where it lies.
+fn grow(
+    spec: &PlantSpec,
+    lod: &Lod,
+    full_height: Option<f32>,
+    pose: Option<remains::Pose>,
+) -> Plant {
+    // Remains have no cards or voxels: those are drawn for a standing crown.
+    if spec.params.remains() != Remains::Standing {
+        let lod = Lod {
+            cards: 0,
+            voxels: false,
+            ..*lod
+        };
+        return grow_with(spec, &lod, full_height, None, None, pose);
+    }
     if !(spec.kind().has_cards() && lod.cards > 0) {
-        return grow_with(spec, lod, full_height, None, None);
+        return grow_with(spec, lod, full_height, None, None, None);
     }
     // The level as it would be without cards or voxels. What stays of the branches is
     // drawn as there, with its glow and gradient towards the tips measured against
@@ -3559,34 +3699,45 @@ fn grow(spec: &PlantSpec, lod: &Lod, full_height: Option<f32>) -> Plant {
         full_height,
         None,
         None,
+        None,
     );
     if !lod.voxels {
-        return grow_with(spec, lod, full_height, None, Some(&plain));
+        return grow_with(spec, lod, full_height, None, Some(&plain), None);
     }
     // The voxels stand in for the clusters' branches and leaves, so they may take
     // most of the triangles those take at this level, and no more.
-    let without = grow_with(spec, lod, full_height, Some(None), None);
+    let without = grow_with(spec, lod, full_height, Some(None), None, None);
     let budget = plain
         .triangle_count()
         .saturating_sub(without.triangle_count())
         * 3
         / 4;
     match voxels::plan(spec, lod.cards, budget, &without) {
-        Some(plan) => grow_with(spec, lod, full_height, Some(Some(plan)), Some(&plain)),
+        Some(plan) => grow_with(spec, lod, full_height, Some(Some(plan)), Some(&plain), None),
         None => plain,
     }
 }
 
 /// [`grow`]: with `voxels`, leaving out the clusters' branches and leaves, and
 /// drawing the voxels given instead, if any; with `plain`, measuring glow and
-/// gradients towards the tips against that level's parts.
+/// gradients towards the tips against that level's parts; with `pose`, laying what
+/// fell where the full plant's lies.
 fn grow_with(
     spec: &PlantSpec,
     lod: &Lod,
     full_height: Option<f32>,
     voxels: Option<Option<std::sync::Arc<voxels::Plan>>>,
     plain: Option<&Plant>,
+    pose_given: Option<remains::Pose>,
 ) -> Plant {
+    let pose = pose_given;
+    // Remains are grown standing first, as tall as the full plant stood.
+    let remains = spec.params.remains();
+    let full_height = match pose {
+        Some(pose) => Some(pose.standing),
+        None if remains != Remains::Standing => None,
+        None => full_height,
+    };
     let mut rng = Rng::new(spec.seed as u64 ^ ((spec.kind() as u64) << 40));
     let mut builder = Builder {
         lod: *lod,
@@ -3632,7 +3783,7 @@ fn grow_with(
             radius = radius.max(p.x.hypot(p.z));
         }
     }
-    let height = full_height.unwrap_or(height).max(0.01);
+    let mut height = full_height.unwrap_or(height).max(0.01);
     let mut wind = wind;
     if matches!(
         spec.params,
@@ -3651,7 +3802,7 @@ fn grow_with(
         Vec::new()
     };
     // The limbs, for collision shapes; optimizing the meshes forgets them.
-    let wood: Vec<Vec<(Vec3, f32)>> = parts
+    let mut wood: Vec<Vec<(Vec3, f32)>> = parts
         .iter()
         .filter(|p| matches!(p.material.texture, TextureSpec::Bark { .. }))
         .flat_map(|p| p.mesh.tube_paths().map(<[_]>::to_vec))
@@ -3666,7 +3817,10 @@ fn grow_with(
             part.mesh.simplify(lod.simplify * height, &anchors);
         }
         // Every level is reordered for the graphics card once its vertices are final.
-        part.mesh.optimize();
+        // Remains are cut first, which needs the tubes the reordering forgets.
+        if remains == Remains::Standing {
+            part.mesh.optimize();
+        }
         let furthest = plain
             .and_then(|plain| plain.parts.iter().find(|p| p.name == part.name))
             .map_or_else(|| furthest_sway(&part.mesh), |p| furthest_sway(&p.mesh));
@@ -3681,6 +3835,31 @@ fn grow_with(
             part.material
                 .look
                 .tint_to(&part.mesh, height, &part.material.texture, furthest);
+    }
+    let mut pose = None;
+    if let Some(w) = spec.params.wood().filter(|_| remains != Remains::Standing) {
+        let cut = remains::cut(parts, wood, w, spec.seed, height, pose_given);
+        (parts, wood, pose) = (cut.parts, cut.wood, Some(cut.pose));
+        for part in &mut parts {
+            part.mesh.optimize();
+        }
+        // What is left lies or stands still in the wind.
+        wind = WindResponse {
+            bend: 0.0,
+            sway: 0.0,
+            flutter: 0.0,
+            rate: 1.0,
+            limbs: false,
+        };
+        // Its size is what it is now: lying, it is not as tall.
+        (height, radius) = (0.0, 0.0);
+        for part in &parts {
+            for p in &part.mesh.positions {
+                height = height.max(p[1]);
+                radius = radius.max(p[0].hypot(p[2]));
+            }
+        }
+        height = height.max(0.01);
     }
     let wood_density = match &spec.params {
         PlantParams::Bush(p) | PlantParams::Tree(p) => p.wood.density,
@@ -3708,7 +3887,9 @@ fn grow_with(
             // Bristles and plumes are part of the seed heads.
             _ if part.name == "awns" => mass.fruits += area * LEAF_KG_PER_M2 * 0.5,
             _ if part.name == "pods" => mass.fruits += volume * organs::POD_KG_PER_M3,
-            TextureSpec::Bark { .. } => mass.wood += volume * wood_density,
+            TextureSpec::Bark { .. } | TextureSpec::Deadwood { .. } => {
+                mass.wood += volume * wood_density
+            }
             TextureSpec::Leaf { .. } | TextureSpec::Blade { .. } => {
                 mass.leaves += area * leaf_kg_per_m2 + volume * GREEN_KG_PER_M3
             }
@@ -3720,6 +3901,8 @@ fn grow_with(
             TextureSpec::Fruit { .. } => mass.fruits += volume * FRUIT_KG_PER_M3,
             // What cards show is weighed with the full plant, see `Plant::at_lod`.
             TextureSpec::Cards(_) | TextureSpec::Voxels(_) => {}
+            // A cut face is the end of wood that is weighed already.
+            TextureSpec::EndGrain { .. } => {}
         }
     }
     Plant {
@@ -3731,6 +3914,7 @@ fn grow_with(
         mass,
         bricks,
         wood,
+        pose,
     }
 }
 

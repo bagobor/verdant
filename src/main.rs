@@ -27,11 +27,11 @@ use bevy_egui::{
 use verdant::{
     export::{ExportOptions, write_glb},
     plant::{
-        Along, Attach, AxisRule, Collision, CollisionOptions, ConiferHabit, ConiferParams,
+        Along, Attach, AxisRule, Collision, CollisionOptions, ConiferHabit, ConiferParams, Face,
         FernParams, FlowerParams, GlowGroup, GlowPlace, GrassFlower, GrassParams, Grows, LeafRule,
         Lod, Mass, OrganKind, Organs, PalmParams, Phyllotaxis, Place, Plant, PlantGlow, PlantKind,
-        PlantLook, PlantParams, PlantSpec, RecipeParams, SeedHead, TipOrgan, Wood, WoodyParams,
-        generate,
+        PlantLook, PlantParams, PlantSpec, RecipeParams, Remains, SeedHead, TipOrgan, Wood,
+        WoodyParams, generate,
     },
     render,
     rng::Rng,
@@ -80,6 +80,18 @@ OPTIONS
   --bark-gradient <f>    1 thins evenly with height; more keeps thick bark low
   --reaction <MPa>       bending stress a branch offsets as it grows; 0 lets it hang
   --sink <m>             how far the trunk goes on below the ground
+  --remains <what>       standing, stump, felled (the stump and the rest lying beside
+                         it) or fallen (the trunk and thick limbs lying, bare); every
+                         one is cut from the plant of the same seed. Applies to
+                         --params too, as do the next four
+  --cut <m>              how high the trunk is cut or broke (0.4)
+  --face <how>           sawn (flat, the default) or broken (splintered, by wind
+                         or age)
+  --years <n>            how long ago it came down: in a year the wood greys and
+                         the leaves are gone; from about five years on the bark
+                         peels, moss grows, thin wood is gone and the heart rots (0)
+  --thinnest <f>         the thinnest wood a fallen trunk keeps, as a share of the
+                         trunk where it broke (0.15); more of it goes with the years
 
   trees and bushes (the preset's values by default)
   --light <f>            how strongly branches compete for light; 0 turns it off
@@ -173,6 +185,13 @@ struct Args {
     /// Changes to the preset's wood: density, flexibility, strength, bark at the
     /// ground and at the top (cm), bark gradient, reaction wood, sink (m).
     wood: [Option<f32>; 8],
+    /// What is left of the plant, where it is cut and the thinnest wood a fallen trunk
+    /// keeps; these apply to a parameter file too.
+    remains: Option<Remains>,
+    cut: Option<f32>,
+    face: Option<Face>,
+    years: Option<f32>,
+    thinnest: Option<f32>,
     light: Option<f32>,
     shed: Option<f32>,
     broken: Option<f32>,
@@ -211,6 +230,7 @@ impl Args {
                 spec.params.look_mut().crown_shade = shade.clamp(0.0, 1.0);
             }
             self.set_age(&mut spec);
+            self.cut_down(&mut spec);
             return spec;
         }
         let mut spec = PlantSpec::preset(kind, preset, self.seed);
@@ -271,13 +291,36 @@ impl Args {
         wood.bark_falloff = bark_falloff.unwrap_or(wood.bark_falloff);
         wood.reaction = reaction.unwrap_or(wood.reaction).max(0.0);
         wood.sink = sink.unwrap_or(wood.sink).max(0.0);
+        self.cut_down(&mut spec);
         spec
+    }
+
+    /// Applies `--remains`, `--cut`, `--face`, `--years` and `--thinnest` to the
+    /// plant, if it has wood.
+    fn cut_down(&self, spec: &mut PlantSpec) {
+        let wood = match &mut spec.params {
+            PlantParams::Bush(p) | PlantParams::Tree(p) => &mut p.wood,
+            PlantParams::Conifer(p) => &mut p.wood,
+            PlantParams::Palm(p) => &mut p.wood,
+            PlantParams::Recipe(p) => &mut p.wood,
+            _ => return,
+        };
+        wood.remains = self.remains.unwrap_or(wood.remains);
+        wood.cut = self.cut.unwrap_or(wood.cut).max(0.0);
+        wood.thinnest = self.thinnest.unwrap_or(wood.thinnest).max(0.0);
+        wood.face = self.face.unwrap_or(wood.face);
+        wood.years = self.years.unwrap_or(wood.years).max(0.0);
     }
 }
 
 fn parse_args() -> Result<Args, String> {
     let mut args = Args {
         wood: [None; 8],
+        remains: None,
+        cut: None,
+        face: None,
+        years: None,
+        thinnest: None,
         light: None,
         shed: None,
         broken: None,
@@ -373,6 +416,20 @@ fn parse_args() -> Result<Args, String> {
                     Some(GrassFlower::from_slug(&v).ok_or(format!("unknown flower '{v}'"))?);
             }
             "--flowers" => args.flowers = Some(number(&arg, value(&arg)?)?),
+            "--remains" => {
+                let v = value(&arg)?;
+                args.remains = Some(Remains::from_slug(&v).ok_or(format!(
+                    "unknown remains '{v}': standing, stump, felled or fallen"
+                ))?);
+            }
+            "--cut" => args.cut = Some(number(&arg, value(&arg)?)?),
+            "--thinnest" => args.thinnest = Some(number(&arg, value(&arg)?)?),
+            "--face" => {
+                let v = value(&arg)?;
+                args.face =
+                    Some(Face::from_slug(&v).ok_or(format!("unknown face '{v}': sawn or broken"))?);
+            }
+            "--years" => args.years = Some(number(&arg, value(&arg)?)?),
             "--wind" => args.wind = number("--wind", value("--wind")?)?,
             "--wind-time" => args.wind_time = Some(number("--wind-time", value("--wind-time")?)?),
             "--scene" => {
@@ -1481,8 +1538,17 @@ fn regenerate(
         } else {
             0.0
         };
-        let size = plant.height.max(plant.radius * 2.0).max(spread * 1.6);
+        let mut size = plant.height.max(plant.radius * 2.0).max(spread * 1.6);
         orbit.target = Vec3::Y * plant.height * viewer.look;
+        // What is felled or fallen lies off to one side: look at the middle of it.
+        if plant.spec.params.remains() != Remains::Standing && !viewer.patch {
+            let bounds = plant.parts.iter().filter_map(|p| p.mesh.bounds());
+            if let Some((lo, hi)) = bounds.reduce(|(a, b), (c, d)| (a.min(c), b.max(d))) {
+                let middle = (lo + hi) * 0.5;
+                orbit.target += Vec3::new(middle.x, 0.0, middle.z);
+                size = plant.height.max((hi - lo).x).max((hi - lo).z);
+            }
+        }
         orbit.distance = (size * 1.5 + 0.1) / viewer.zoom;
     }
     viewer.plant = Some(full);
@@ -2058,6 +2124,16 @@ fn wood_controls(e: &mut Editor, wood: &mut Wood) {
         e.cm("bark at the top (cm)", &mut wood.bark_top, 0.0..=3.0);
         e.f("bark gradient", &mut wood.bark_falloff, 0.3..=4.0);
         e.f("sink into the ground (m)", &mut wood.sink, 0.0..=2.0);
+        e.pick("remains", &mut wood.remains, &Remains::ALL, Remains::label);
+        if wood.remains != Remains::Standing {
+            e.f("cut at (m)", &mut wood.cut, 0.0..=3.0);
+            e.pick("face", &mut wood.face, &Face::ALL, Face::label);
+            e.f("years since", &mut wood.years, 0.0..=30.0);
+        }
+        if wood.remains == Remains::Fallen || (wood.remains == Remains::Felled && wood.years > 1.0)
+        {
+            e.f("thinnest wood kept", &mut wood.thinnest, 0.05..=1.0);
+        }
     });
 }
 

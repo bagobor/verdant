@@ -307,7 +307,7 @@ pub(crate) struct Tube {
 /// One vertex with all it carries, laid out for the mesh optimizer.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
-struct Packed([f32; 18]);
+struct Packed([f32; 20]);
 
 impl meshopt::DecodePosition for Packed {
     fn decode_position(&self) -> [f32; 3] {
@@ -392,6 +392,13 @@ impl MeshData {
         if self.indices.is_empty() {
             return;
         }
+        // Glow and tint are carried along when they are set already (a plant's remains
+        // are cut after they are); otherwise they are 0 for every vertex, which changes
+        // nothing.
+        let (glows, tints) = (
+            self.glow.len() == self.positions.len(),
+            self.tint.len() == self.positions.len(),
+        );
         let packed: Vec<Packed> = (0..self.positions.len())
             .map(|i| {
                 let (p, n, uv, w, l) = (
@@ -401,11 +408,13 @@ impl MeshData {
                     self.wind[i],
                     self.limb[i],
                 );
+                let glow = if glows { self.glow[i] } else { 0.0 };
+                let tint = if tints { self.tint[i] } else { 0.0 };
                 // Zero and minus zero are the same place.
                 Packed(
                     [
                         p[0], p[1], p[2], n[0], n[1], n[2], uv[0], uv[1], w[0], w[1], w[2], w[3],
-                        l[0], l[1], l[2], l[3], l[4], l[5],
+                        l[0], l[1], l[2], l[3], l[4], l[5], glow, tint,
                     ]
                     .map(|v| v + 0.0),
                 )
@@ -430,6 +439,131 @@ impl MeshData {
             .iter()
             .map(|v| std::array::from_fn(|i| v.0[12 + i]))
             .collect();
+        if glows {
+            self.glow = packed.iter().map(|v| v.0[18]).collect();
+        }
+        if tints {
+            self.tint = packed.iter().map(|v| v.0[19]).collect();
+        }
+    }
+
+    /// The centre and radius of every ring of every tube, to move them with the mesh.
+    pub(crate) fn tube_paths_mut(&mut self) -> impl Iterator<Item = &mut Vec<(Vec3, f32)>> {
+        self.tubes.iter_mut().map(|t| &mut t.path)
+    }
+
+    /// Every tube: its first vertex, the vertices to a ring, and the centre and radius
+    /// of every ring. The ring after the last is the vertex that closes its end.
+    pub(crate) fn tube_layout(&self) -> impl Iterator<Item = (u32, u32, &[(Vec3, f32)])> {
+        self.tubes
+            .iter()
+            .map(|t| (t.first, t.ring, t.path.as_slice()))
+    }
+
+    /// A new vertex `t` of the way from vertex `a` to vertex `b`, with all that they
+    /// carry in between.
+    pub(crate) fn between(&mut self, a: u32, b: u32, t: f32) -> u32 {
+        let (a, b) = (a as usize, b as usize);
+        let index = self.positions.len() as u32;
+        let lerp = |x: f32, y: f32| x + (y - x) * t;
+        let pos: [f32; 3] =
+            std::array::from_fn(|k| lerp(self.positions[a][k], self.positions[b][k]));
+        let normal = Vec3::from_array(self.normals[a])
+            .lerp(Vec3::from_array(self.normals[b]), t)
+            .normalize_or(Vec3::from_array(self.normals[a]));
+        let uv = std::array::from_fn(|k| lerp(self.uvs[a][k], self.uvs[b][k]));
+        let wind: [f32; 4] = std::array::from_fn(|k| lerp(self.wind[a][k], self.wind[b][k]));
+        let limb = std::array::from_fn(|k| lerp(self.limb[a][k], self.limb[b][k]));
+        self.positions.push(pos);
+        self.normals.push(normal.to_array());
+        self.uvs.push(uv);
+        // A phase is not a quantity in between: keep the nearer one.
+        self.wind.push(if t < 0.5 {
+            [wind[0], wind[1], wind[2], self.wind[a][3]]
+        } else {
+            [wind[0], wind[1], wind[2], self.wind[b][3]]
+        });
+        self.limb.push(limb);
+        for list in [&mut self.glow, &mut self.tint, &mut self.shade] {
+            if list.len() > a.max(b) {
+                let value = lerp(list[a], list[b]);
+                list.push(value);
+            }
+        }
+        index
+    }
+
+    /// Drops the vertices no triangle uses and keeps the order of the rest. What was
+    /// noted by vertex number (tubes, pins, fixed vertices) and the anchors are
+    /// forgotten: call it only once the mesh is simplified.
+    pub(crate) fn compact(&mut self) {
+        let mut new = vec![u32::MAX; self.positions.len()];
+        let mut kept = 0u32;
+        for &i in &self.indices {
+            if new[i as usize] == u32::MAX {
+                new[i as usize] = 0;
+            }
+        }
+        let used: Vec<usize> = (0..self.positions.len())
+            .filter(|&i| new[i] != u32::MAX)
+            .collect();
+        for &i in &used {
+            new[i] = kept;
+            kept += 1;
+        }
+        fn pick<T: Copy>(list: &[T], used: &[usize]) -> Vec<T> {
+            if list.is_empty() {
+                Vec::new()
+            } else {
+                used.iter().map(|&i| list[i]).collect()
+            }
+        }
+        self.positions = pick(&self.positions, &used);
+        self.normals = pick(&self.normals, &used);
+        self.uvs = pick(&self.uvs, &used);
+        self.wind = pick(&self.wind, &used);
+        self.limb = pick(&self.limb, &used);
+        self.glow = pick(&self.glow, &used);
+        self.tint = pick(&self.tint, &used);
+        self.shade = pick(&self.shade, &used);
+        for i in &mut self.indices {
+            *i = new[*i as usize];
+        }
+        self.tubes.clear();
+        self.pinned.clear();
+        self.fixed.clear();
+        self.anchors.clear();
+    }
+
+    /// Adds the triangles of `other` to this mesh. Per-vertex lists that only one of
+    /// the two has are filled for the other's vertices with what an empty list stands
+    /// for: glow and shade 1, tint 0.
+    pub(crate) fn append(&mut self, other: &MeshData) {
+        let offset = self.positions.len() as u32;
+        let (mine, theirs) = (self.positions.len(), other.positions.len());
+        for (list, more, none) in [
+            (&mut self.glow, &other.glow, 1.0),
+            (&mut self.tint, &other.tint, 0.0),
+            (&mut self.shade, &other.shade, 1.0),
+        ] {
+            if list.is_empty() && more.is_empty() {
+                continue;
+            }
+            list.resize(mine, none);
+            if more.len() == theirs {
+                list.extend_from_slice(more);
+            } else {
+                list.resize(mine + theirs, none);
+            }
+        }
+        self.positions.extend_from_slice(&other.positions);
+        self.normals.extend_from_slice(&other.normals);
+        self.uvs.extend_from_slice(&other.uvs);
+        self.wind.extend_from_slice(&other.wind);
+        self.limb.extend_from_slice(&other.limb);
+        self.indices
+            .extend(other.indices.iter().map(|i| i + offset));
+        self.volume += other.volume;
     }
 
     /// Takes triangles out of the mesh where that moves its surface by no more than
