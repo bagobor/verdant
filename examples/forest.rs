@@ -28,7 +28,9 @@ use bevy::{
     },
     core_pipeline::tonemapping::Tonemapping,
     input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit},
-    light::{CascadeShadowConfigBuilder, NotShadowCaster, NotShadowReceiver, ShadowFilteringMethod},
+    light::{
+        CascadeShadowConfigBuilder, NotShadowCaster, NotShadowReceiver, ShadowFilteringMethod,
+    },
     pbr::{DistanceFog, FogFalloff},
     post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter},
     prelude::*,
@@ -829,7 +831,10 @@ impl Grower {
             ]
         } else {
             let all = Mode::Plain.bit() | Mode::Cards.bit() | Mode::Voxels.bit();
-            vec![(all, Lod::levels(self.lods)), (PROXY_BIT, Lod::levels(self.lods))]
+            vec![
+                (all, Lod::levels(self.lods)),
+                (PROXY_BIT, Lod::levels(self.lods)),
+            ]
         };
         let modes = modes.into_iter().filter(|(bit, _)| bit & self.modes != 0);
         let mut levels: Vec<(usize, Lod, u8)> = Vec::new();
@@ -3491,7 +3496,15 @@ fn main() -> ExitCode {
     .add_systems(Startup, (setup, start_growing))
     .add_systems(
         Update,
-        (plant, apply_settings, apply_shadows, stream, tally, run_script).chain(),
+        (
+            plant,
+            apply_settings,
+            apply_shadows,
+            stream,
+            tally,
+            run_script,
+        )
+            .chain(),
     )
     .run();
     ExitCode::SUCCESS
