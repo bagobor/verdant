@@ -1771,8 +1771,6 @@ fn tinted(
         .clone()
 }
 
-/// Tints the parts by level, or not, as the settings say. Everything else a setting
-/// changes is spawned again by `stream`.
 // ---------------------------------------------------------------------------------------
 // The far forest
 // ---------------------------------------------------------------------------------------
@@ -2038,6 +2036,8 @@ fn apply_shadows(settings: Res<Settings>, mut suns: Query<&mut DirectionalLight>
     }
 }
 
+/// Tints the parts by level, or not, as the settings say. Everything else a setting
+/// changes is spawned again by `stream`.
 fn apply_settings(
     settings: Res<Settings>,
     mut last: Local<Option<Settings>>,

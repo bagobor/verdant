@@ -115,7 +115,7 @@ fn solid_parts_face_outwards() {
             let m = &part.mesh;
             let mut outward = 0usize;
             let mut total = 0usize;
-            for t in m.indices.chunks_exact(3) {
+            for t in m.indices.as_chunks::<3>().0 {
                 let [a, b, c] =
                     [0, 1, 2].map(|i| bevy::math::Vec3::from_array(m.positions[t[i] as usize]));
                 let face = (b - a).cross(c - a);
@@ -2435,7 +2435,7 @@ fn every_skin_has_relief_and_cracks_to_light() {
         BarkStyle, GlowPattern, LeafShape, Paint, TextureSpec, render_glow, render_with,
     };
     let lit = |map: &[u8]| {
-        map.chunks_exact(4).filter(|p| p[0] > 128).count() as f32 / (map.len() / 4) as f32
+        map.as_chunks::<4>().0.iter().filter(|p| p[0] > 128).count() as f32 / (map.len() / 4) as f32
     };
     for style in BarkStyle::ALL {
         let spec = TextureSpec::Bark {
@@ -2446,7 +2446,9 @@ fn every_skin_has_relief_and_cracks_to_light() {
         let texture = render_with(&spec, &Paint::default(), 64);
         let (least, most) = texture
             .rgba
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|p| p[0] as u32 + p[1] as u32 + p[2] as u32)
             .fold((u32::MAX, 0), |(a, b), v| (a.min(v), b.max(v)));
         assert!(most > least + 30, "{}: flat colour", style.label());
@@ -2476,8 +2478,20 @@ fn every_skin_has_relief_and_cracks_to_light() {
     let plain = render_glow(&leaf, &Paint::default(), GlowPattern::Veins, 128).unwrap();
     let glass = render_glow(&leaf, &membrane, GlowPattern::Veins, 128).unwrap();
     assert!(lit(&glass) > lit(&plain) * 1.3, "cells add no walls");
-    assert!(plain.chunks_exact(4).all(|p| p[0] == p[1] && p[1] == p[2]));
-    assert!(glass.chunks_exact(4).any(|p| p[0].abs_diff(p[1]) > 20));
+    assert!(
+        plain
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|p| p[0] == p[1] && p[1] == p[2])
+    );
+    assert!(
+        glass
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| p[0].abs_diff(p[1]) > 20)
+    );
     assert_ne!(
         render_with(&leaf, &membrane, 64).rgba,
         render_with(&leaf, &Paint::default(), 64).rgba
@@ -2501,7 +2515,9 @@ fn swatches() {
         let texture = render_with(spec, paint, size);
         let glow = render_glow(spec, paint, pattern, size).unwrap();
         let lit = glow
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|p| p[0] as f32 / 255.0)
             .sum::<f32>()
             / (size * size) as f32;
