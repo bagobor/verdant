@@ -16,6 +16,7 @@ Run everything from the repository root; shaders load from `assets/`.
 | Every parameter of a plant | `cargo run --release -- describe --kind tree --preset oak` (see below) |
 | The tools for an agent | `target/release/verdant mcp` (see below) |
 | Tests | `cargo test --release` (about a minute; a debug run takes four) |
+| The library without the viewer | `cargo test --release --no-default-features` (no egui, no Bevy `ui`) |
 | One test | `cargo test --release -- nothing_floats` |
 | More seeds, more levels | `VERDANT_SEEDS=1-100 VERDANT_LODS=6 cargo test --release` (see below) |
 | Only some presets | `VERDANT_PRESETS=lantern,finger cargo test --release` (see below) |

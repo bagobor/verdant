@@ -954,8 +954,17 @@ other shading languages.
 
 ### Using the plants in a Bevy game
 
-Verdant is also a library. `WindPlugin` registers the material and updates it from the
-`Wind` resource:
+Verdant is also a library. The default `editor` feature brings in the viewer, its egui
+panel and Bevy's `ui` feature. A game with its own interface can leave them out:
+
+```toml
+verdant = { git = "https://github.com/bagobor/verdant", default-features = false }
+```
+
+Generation, meshes, textures, wind, collision shapes and export work the same without
+it; the `verdant` program, the `forest` example and the `mcp` test need it.
+
+`WindPlugin` registers the material and updates it from the `Wind` resource:
 
 ```rust
 use bevy::prelude::*;
