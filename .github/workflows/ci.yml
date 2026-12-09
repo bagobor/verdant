@@ -21,10 +21,10 @@ env:
   # Raise it on purpose, with the fixes in the same change.
   RUST_TOOLCHAIN: "1.100.0"
 
-# Both jobs run on a fixed image, macos-26 on Apple silicon: the hashes in
+# The lint and test jobs run on a fixed image, macos-26 on Apple silicon: the hashes in
 # tests/presets.snapshot hold bit for bit only on the processor and maths library they
-# were written on (see AGENTS.md). Raise both runs-on lines together, on purpose, and
-# commit the snapshot the new image writes.
+# were written on (see AGENTS.md). Raise both of their runs-on lines together, on
+# purpose, and commit the snapshot the new image writes.
 jobs:
   lint:
     name: fmt and clippy
@@ -64,3 +64,35 @@ jobs:
           name: presets.snapshot
           path: target/tmp/presets.snapshot
           if-no-files-found: ignore
+
+  # Linux and Windows on x86: everything but the preset hashes, which hold only on the
+  # macOS runner above. These catch code that builds or behaves on one system only.
+  other:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux
+            os: ubuntu-24.04
+          - name: windows
+            os: windows-2025
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: clippy
+      - name: Bevy's system libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libx11-dev \
+            libxkbcommon-dev libwayland-dev libudev-dev libasound2-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.name }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo clippy --locked --release --all-targets -- -D warnings
+      - run: cargo test --locked --release -- --skip presets_are_what_they_were

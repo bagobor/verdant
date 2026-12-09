@@ -110,7 +110,9 @@ Run everything from the repository root; shaders load from `assets/`.
 - CI (`.github/workflows/ci.yml`) runs on every pull request and every push to main,
   on `macos-26` with Rust 1.100.0, both pinned: `cargo fmt --check`,
   `cargo clippy --release --all-targets -- -D warnings` and `cargo test --release`
-  (both with `--locked`). Run the three before a commit, with `cargo +1.100.0` to
+  (both with `--locked`). Two more jobs, on `ubuntu-24.04` and `windows-2025` (x86),
+  run clippy and the tests with `--skip presets_are_what_they_were`, since the hashes
+  hold only on the macOS runner. Run the three before a commit, with `cargo +1.100.0` to
   get exactly CI's lints; clippy must stay free of warnings. A newer toolchain
   or runner image is raised on purpose, with its lint fixes and, if the hashes moved,
   a new snapshot in the same change.
