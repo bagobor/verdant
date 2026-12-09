@@ -742,18 +742,22 @@ fn tree(p: &WoodyParams, name: &str) -> Vec<AgeRange> {
                 ),
                 late(range("ramify", 0.4, p.ramify), CROWN_SLOWING),
                 // Leaves are largest on the young tree and smallest on the old one.
-                // An old shoot carries ten leaves for its seven on a card a
-                // twentieth shorter, each 0.7 of the size.
+                // An old shoot card is a fifth longer and carries thirteen leaves
+                // for its seven, each 0.7 of the size, and a twig carries three
+                // cards where it carried four. The old crown has the leaf area of
+                // ten-leaf cards at 1.2 of the density on three fifths of the
+                // triangles: a card is four triangles whatever it draws, and a
+                // twig has a joint for every two cards.
                 through(
                     range(
                         "leaf_size",
                         (p.leaf_size * 1.2).min(h * 0.12 * 0.13),
-                        p.leaf_size * 0.95,
+                        p.leaf_size * 1.2,
                     ),
                     p.leaf_size * 1.2,
                 ),
-                range("leaf_spray", p.leaf_spray as f32, p.leaf_spray as f32 + 3.0),
-                range("leaf_density", p.leaf_density * 0.5, p.leaf_density * 1.2),
+                range("leaf_spray", p.leaf_spray as f32, p.leaf_spray as f32 + 6.0),
+                range("leaf_density", p.leaf_density * 0.5, p.leaf_density * 0.75),
                 // An alder's leaves fall green, and few wither on the tree.
                 late(range("dead", 0.0, p.dead.max(0.2)), 2.5),
                 late(range("withered", 0.0, p.withered.max(0.08)), 3.0),

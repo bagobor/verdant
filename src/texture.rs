@@ -1433,7 +1433,7 @@ fn stalked(shape: LeafShape) -> Option<Stalked> {
 
 /// How many leaves of `shape` a card draws when asked for `spray`. A zigzag shoot
 /// holds up to fifteen: an old hornbeam's grows to eleven, an old linden's to
-/// twelve and an old alder's to ten. The other sprays are full at nine. The editor offers as many.
+/// twelve and an old alder's to thirteen. The other sprays are full at nine. The editor offers as many.
 fn spray_count(shape: LeafShape, spray: u32) -> u32 {
     spray.min(if shape.zigzag() { 15 } else { 9 })
 }

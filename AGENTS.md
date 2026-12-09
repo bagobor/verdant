@@ -1169,10 +1169,10 @@ further in the wind, an old crown shades itself and sheds more.
   1.0); at the preset's age the limbs are level and shorten towards the top
   (70°, taper 0.75; 9.7 m by 5.9 m); an old one is broad and blunt on crooked
   limbs that turn up at their ends (gnarl 1.5, upward 0.1, limbs 0.46 of their
-  parent, taper 0.35; 12.4 m by 9.5 m at age 1). With gnarl 0.8 and limbs that
+  parent, taper 0.35; 12.4 m by 9.8 m at age 1). With gnarl 0.8 and limbs that
   sagged, the old tree was a larch: straight spokes hung with feathers. Leaves:
   seven on a card 32.5 cm long at the preset's age (7.5 cm each, 9 cm young),
-  ten on an old card 0.95 as long (5.3 cm). Cones are few (`fruit_density`
+  thirteen on an old card 1.2 as long (39 cm, 5.3 cm each). Cones are few (`fruit_density`
   0.017, clusters of three, 1.6 cm). Heights are about half a real alder's,
   like every tree here. Its twenty limbs are past the fourteen the editor
   offered, so the "branches" slider runs to 24
@@ -1193,8 +1193,8 @@ further in the wind, an old crown shades itself and sheds more.
   limbs out anew, so look at the ages between). Trunks here are life-size on
   trees half as tall, so the model's stems stay about twice as stout for
   their height as the figures: a young alder 32 times as tall as thick, a
-  mature one 23 times. Height, leaf mass, stem and triangles rise over 21
-  ages for seeds 1 to 5 but for two seeds that lose 3 to 4 cm of height
+  mature one 23 times. Height, stem and leaf mass rise over 21 ages for
+  seeds 1 to 5, but for one seed that loses 3 kg of its 173 kg of leaves
   between 0.95 and 1, and the limits thicken no trunk.
 - **The alder has two orders of branches, and count the triangles by part.**
   Its first version had three orders and 258,000 triangles at the preset's age
@@ -1207,10 +1207,26 @@ further in the wind, an old crown shades itself and sheds more.
   9, twice a real alder's). With two orders (`ramify` 2.8, `leaf_density` 18)
   the shoot cards stand along side branches up to a metre long, a card every
   5 cm, all round. That is how an alder carries its shoots, the crown is the
-  airy cone of the photographs, and the tree has 74,000 triangles (134,000 at
-  0.85, 180,000 at age 1): 41,000 twigs, 23,000 leaves, 5,000 cones, 5,000
+  airy cone of the photographs, and the tree has 74,000 triangles (108,000 at
+  0.85, 117,000 at age 1): 41,000 twigs, 23,000 leaves, 5,000 cones, 5,000
   bark. Check the parts of an export before trusting a total
   (`accessors[indices].count / 3` by material).
+- **An old tree's triangles follow its count of shoot cards, so give it
+  fewer, bigger cards.** A card is four triangles whatever it draws, and a
+  last twig has a joint for every two cards on it, ten triangles a joint: a
+  card costs nine triangles in all, and cards with their twigs are four
+  fifths of an old tree. The old alder had ten leaves on a card 31 cm long
+  at 21.6 cards a metre: 180,000 triangles. It now has thirteen leaves on a
+  card 39 cm long at 13.5 a metre: the same leaf area (159 kg, was 160 kg),
+  leaves of the same 5.3 cm, and 117,000 triangles. `toothed_shoot` gives
+  the leaf's length for a count of leaves, so pick the count that keeps the
+  leaf life-size on the longer card (a zigzag shoot draws up to fifteen).
+  The crown reads a little more open from afar, since fewer twig joints
+  mean fewer places for a card to start. Triangles no longer rise at every
+  step: on two seeds in five they fall by 2 to 6% over the last tenth, where
+  the cards thin out faster than the twigs lengthen. At age 1 the beech has 350,000
+  triangles, the hornbeam 412,000 and the linden 700,000, on the old
+  recipe of smaller cards at 1.2 of the density.
 - **Leaves jump where a branch order comes out.** Leaves sit only on the last
   order, twigs under 2% of the trunk are skipped, and a new order starts as
   short shoots with at least two cards each. So when `levels` steps, the leaves
