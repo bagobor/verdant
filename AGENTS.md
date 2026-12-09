@@ -111,7 +111,8 @@ Run everything from the repository root; shaders load from `assets/`.
 - CI (`.github/workflows/ci.yml`) runs on every pull request and every push to main,
   on `macos-26` with Rust 1.100.0, both pinned: `cargo fmt --check`,
   `cargo clippy --release --all-targets -- -D warnings` and `cargo test --release`
-  (both with `--locked`). Two more jobs, on `ubuntu-24.04` and `windows-2025` (x86),
+  (both with `--locked`), then clippy and the tests again with
+  `--no-default-features`, the library without the `editor` feature. Two more jobs, on `ubuntu-24.04` and `windows-2025` (x86),
   run clippy and the tests without `presets_are_what_they_were` and
   `default_card_levels_of_trees_and_bushes_are_what_they_were`: their hashes and
   triangle counts hold only on the macOS runner (on Linux the Tree's card level comes
