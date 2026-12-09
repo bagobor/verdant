@@ -42,10 +42,14 @@ pub enum LeafShape {
     /// fan, and a saw edge with a large tooth at each vein and small ones between.
     /// Its sprays are zigzag shoots like those of [`LeafShape::Toothed`].
     Pleated,
+    /// A linden leaf: a heart about as wide as long, notched at the stalk, with a
+    /// short drawn-out tip, a fine saw edge and its main veins spreading from the
+    /// stalk like fingers. Its sprays are zigzag shoots too.
+    Heart,
 }
 
 impl LeafShape {
-    pub const BROAD: [LeafShape; 7] = [
+    pub const BROAD: [LeafShape; 8] = [
         LeafShape::Ovate,
         LeafShape::Lanceolate,
         LeafShape::Round,
@@ -53,12 +57,16 @@ impl LeafShape {
         LeafShape::Maple,
         LeafShape::Toothed,
         LeafShape::Pleated,
+        LeafShape::Heart,
     ];
 
     /// Whether a spray of these leaves is a zigzag shoot with the leaves set apart on
     /// two sides, the oldest at its base and the newest at its tip.
     pub fn zigzag(self) -> bool {
-        matches!(self, LeafShape::Toothed | LeafShape::Pleated)
+        matches!(
+            self,
+            LeafShape::Toothed | LeafShape::Pleated | LeafShape::Heart
+        )
     }
 
     pub fn label(self) -> &'static str {
@@ -70,6 +78,7 @@ impl LeafShape {
             LeafShape::Maple => "Maple",
             LeafShape::Toothed => "Toothed (beech)",
             LeafShape::Pleated => "Pleated (hornbeam)",
+            LeafShape::Heart => "Heart (linden)",
             LeafShape::Needles => "Needles",
             LeafShape::PalmFrond => "Palm frond",
             LeafShape::FernFrond => "Fern frond",
@@ -89,6 +98,7 @@ impl LeafShape {
             LeafShape::Maple => 1.0,
             LeafShape::Toothed => 0.64,
             LeafShape::Pleated => 0.58,
+            LeafShape::Heart => 0.92,
             LeafShape::Needles => 0.55,
             LeafShape::PalmFrond => 0.42,
             LeafShape::FernFrond => 0.42,
@@ -968,6 +978,63 @@ fn leaf_outline(shape: LeafShape, p: Vec2) -> (f32, f32) {
                 side_veins(veins, slant),
             )
         }
+        LeafShape::Heart => {
+            // A heart with its point up, measured round the joint where the stalk
+            // meets the blade: full length towards the tip, nothing at the notch,
+            // so the two lobes hang down past the joint on either side of it.
+            let size = (1.0 - stalk) / (1.0 + HEART.tip + HEART.drop);
+            let joint = stalk + HEART.drop * size;
+            let x = q.x / (HEART.wide * size);
+            let y = (p.y - joint) / size;
+            let theta = x.abs().atan2(y);
+            let round = (1.0 + theta.cos()) * 0.5;
+            // The tip is drawn out of the rounded end, short and abrupt.
+            let tip = HEART.tip * (1.0 - theta / 0.24).clamp(0.0, 1.0).powi(2);
+            // The base is lopsided: one lobe is a little larger than the other.
+            let lobe = 1.0 + 0.1 * x.signum() * ((theta - 1.6) / 0.8).clamp(0.0, 1.0);
+            // A fine saw edge, every tooth pointing at the tip. The notch and the tip
+            // have none.
+            let phase = -theta * 46.0 / std::f32::consts::PI;
+            let tooth = 1.0 - (phase - phase.floor());
+            let toothed = (theta / 0.3).clamp(0.0, 1.0) * ((2.7 - theta) / 0.3).clamp(0.0, 1.0);
+            let edge = (round + tip) * lobe * (1.0 - 0.028 * tooth * toothed);
+            let d = (edge - x.hypot(y)) * size * 0.8;
+            // The stalk runs up the notch to the joint, and the veins start there:
+            // the midrib, three pairs fanning out beside it, the side veins of the
+            // midrib above and those the first pair sends to the edge.
+            let stem = segment(q, Vec2::ZERO, Vec2::new(0.0, joint)).0;
+            let rel = Vec2::new(q.x.abs(), q.y - joint);
+            let span = 1.0 - joint;
+            let turned = |degrees: f32| -> Vec2 {
+                let (sin, cos) = degrees.to_radians().sin_cos();
+                Vec2::new(rel.x * sin + rel.y * cos, rel.x * cos - rel.y * sin)
+            };
+            let ray = |degrees: f32| -> f32 {
+                let at = turned(degrees);
+                if at.x < 0.0 { rel.length() } else { at.y.abs() }
+            };
+            let fingers = ray(34.0).min(ray(68.0)).min(ray(108.0));
+            let k = (rel.y - rel.x) * 5.0 / span - 0.5;
+            let upper = if turned(34.0).y < 0.0 && k > 1.5 {
+                (k - k.round()).abs() / 5.0 * span * 0.7
+            } else {
+                f32::MAX
+            };
+            let first = turned(34.0);
+            let k = (first.x - first.y / 42f32.to_radians().tan()) * 5.0 / span - 0.25;
+            let branches = if first.y > 0.0 && turned(68.0).y < 0.0 && k > 0.5 && k < 3.5 {
+                (k - k.round()).abs() / 5.0 * span * 42f32.to_radians().sin()
+            } else {
+                f32::MAX
+            };
+            let midrib = if rel.y > 0.0 { rel.x } else { rel.length() };
+            (
+                d.max(0.011 - stem),
+                // The veins from the joint are finer than the midrib, and their own
+                // side veins finer again.
+                (fingers * 2.0).min(upper.min(branches) * 3.0).min(midrib),
+            )
+        }
         LeafShape::Needles => pinnate(q, aspect, 24.0, 0.035, 0.16, 0.012, |t| {
             0.75 + 0.25 * (t * 9.0).sin()
         }),
@@ -1162,11 +1229,32 @@ pub fn leaf_card_aspect(shape: LeafShape, spray: u32) -> f32 {
 
 const SPRAY_ASPECT: f32 = 0.9;
 
+/// The outline of a heart leaf.
+struct Heart {
+    /// How far the lobes hang below the joint of stalk and blade, and how far the
+    /// drawn-out tip reaches past the rounded end, both against the distance from
+    /// the joint to that end.
+    drop: f32,
+    tip: f32,
+    /// How wide the blade is against a plain heart of its length.
+    wide: f32,
+    /// A leaf's stalk on its shoot, in leaf lengths. A linden's is long and thin, so
+    /// its blades hang clear of the twig.
+    stalk: f32,
+}
+
+const HEART: Heart = Heart {
+    drop: 0.125,
+    tip: 0.17,
+    wide: 0.96,
+    stalk: 0.3,
+};
+
 /// How many leaves of `shape` a card draws when asked for `spray`. A zigzag shoot
-/// holds up to eleven, which an old hornbeam's grows to; the other sprays are full
-/// at nine, the most the editor offers.
+/// holds up to fifteen: an old hornbeam's grows to eleven and an old linden's to
+/// twelve. The other sprays are full at nine. The editor offers as many.
 fn spray_count(shape: LeafShape, spray: u32) -> u32 {
-    spray.min(if shape.zigzag() { 11 } else { 9 })
+    spray.min(if shape.zigzag() { 15 } else { 9 })
 }
 
 /// The side veins of a pleated leaf: how many pairs, and how steeply they rise.
@@ -1183,31 +1271,56 @@ fn pleat(p: Vec2) -> f32 {
     k - k.floor()
 }
 
-/// The shoot of a spray of `count` toothed leaves: where it ends, and how long its
-/// leaves are, in card lengths. The leaves of one side stand clear of one another, so
-/// the more of them there are the smaller each is.
-fn toothed_shoot(count: u32) -> (f32, f32) {
+/// The shoot of a spray of `count` leaves of `shape` on two sides: where it ends, and
+/// how long its leaves are, in card lengths. The leaves of one side stand clear of one
+/// another, so the more of them there are the smaller each is.
+fn toothed_shoot(shape: LeafShape, count: u32) -> (f32, f32) {
+    if shape == LeafShape::Heart {
+        // A heart is as wide as long and hangs out on its stalk at about sixty
+        // degrees, so two leaves of one side clear each other when twice the gap
+        // between leaves, seen across them, is a leaf's width and a little air.
+        // The shoot is what the tip leaf and its stalk leave of the card.
+        let (lean, fit) = (0.866, 0.96);
+        let reach = 1.0 + HEART.stalk;
+        let gaps = count.saturating_sub(1).max(1) as f32;
+        let len = (2.0 * lean * (0.99 - HEART_FIRST) / (gaps * fit + 2.0 * lean * reach)).min(0.36);
+        return (0.99 - reach * len, len);
+    }
     let between = 0.63 / count.saturating_sub(1).max(1) as f32;
-    let len = (between * 2.9).clamp(0.2, 0.36);
+    // Up to eleven leaves none is shorter than a fifth of the card. Past that they
+    // go on shrinking with the gap, which is how an old tree's shoot carries more
+    // and smaller leaves on a card of the same length.
+    let least = if count > 11 { 0.13 } else { 0.2 };
+    let len = (between * 2.9).clamp(least, 0.36);
     ((0.99 - len).min(0.72), len)
 }
 
-/// Where side leaf `i` (from 1) of a spray of `count` toothed leaves leaves its shoot,
-/// and on which side: the shoot turns at every leaf, away from it.
-fn toothed_node(count: u32, i: u32) -> (Vec2, f32) {
-    let (top, _) = toothed_shoot(count);
+/// How far up the card the lowest leaf of a heart shoot leaves it: its blade hangs
+/// back a little and needs the room.
+const HEART_FIRST: f32 = 0.06;
+
+/// Where side leaf `i` (from 1) of a spray of `count` leaves of `shape` leaves its
+/// shoot, and on which side: the shoot turns at every leaf, away from it. A linden's
+/// thin shoot turns half as far.
+fn toothed_node(shape: LeafShape, count: u32, i: u32) -> (Vec2, f32) {
+    let (top, _) = toothed_shoot(shape, count);
     let k = (i - 1) as f32 / count.saturating_sub(1).max(1) as f32;
     let sign = if i.is_multiple_of(2) { 1.0 } else { -1.0 };
-    (Vec2::new(sign * 0.022, 0.05 + (top - 0.05) * k), sign)
+    let (turn, first) = if shape == LeafShape::Heart {
+        (0.011, HEART_FIRST)
+    } else {
+        (0.022, 0.05)
+    };
+    (Vec2::new(sign * turn, first + (top - first) * k), sign)
 }
 
-/// How far `q` is from the zigzag shoot of a spray of `count` toothed leaves.
-fn toothed_twig(count: u32, q: Vec2) -> f32 {
-    let (top, _) = toothed_shoot(count);
+/// How far `q` is from the zigzag shoot of a spray of `count` leaves of `shape`.
+fn toothed_twig(shape: LeafShape, count: u32, q: Vec2) -> f32 {
+    let (top, _) = toothed_shoot(shape, count);
     let mut nearest = f32::MAX;
     let mut from = Vec2::ZERO;
     for i in 1..count {
-        let (to, _) = toothed_node(count, i);
+        let (to, _) = toothed_node(shape, count, i);
         nearest = nearest.min(segment(q, from, to).0);
         from = to;
     }
@@ -1227,27 +1340,60 @@ fn spray_outline(shape: LeafShape, count: u32, p: Vec2) -> (f32, f32) {
 fn spray_leaves(shape: LeafShape, count: u32, p: Vec2) -> (f32, f32, f32, Vec2) {
     let q = Vec2::new(p.x * SPRAY_ASPECT * 0.5, p.y);
     let apart = shape.zigzag();
+    let heart = shape == LeafShape::Heart;
     let (twig_top, apart_len) = if apart {
-        toothed_shoot(count)
+        toothed_shoot(shape, count)
     } else {
         (0.6, 0.4)
     };
     let twig = if apart {
-        toothed_twig(count, q)
+        toothed_twig(shape, count, q)
     } else {
         segment(q, Vec2::ZERO, Vec2::new(0.0, twig_top)).0
     };
-    let mut best = if apart { 0.006 } else { 0.011 } - twig;
+    let thick = if heart {
+        0.0038
+    } else if apart {
+        0.006
+    } else {
+        0.011
+    };
+    let mut best = thick - twig;
     let mut vein = f32::MAX;
     let mut up = 0.0;
     let mut within = Vec2::ZERO;
     let aspect = shape.aspect();
     let side_count = count.saturating_sub(1).max(1);
     for i in 0..count {
+        // A heart leaf hangs out on a stalk, and no two hang quite alike: the stalks
+        // differ in length and angle and the blades turn on them, as on a real
+        // shoot. Its larger lobe is the one towards the base of the shoot, on
+        // either side.
+        let mut stalk = 0.0;
+        let mut mirror = 1.0;
+        let mut turn = 0.0;
         let (base, dir, len) = if i == 0 {
+            if heart {
+                stalk = HEART.stalk * 0.8;
+            }
             (Vec2::new(0.0, twig_top), Vec2::Y, apart_len)
+        } else if heart {
+            let (base, sign) = toothed_node(shape, count, i);
+            let k = (i - 1) as f32 / side_count as f32;
+            let sway = ((i * 7) % 5) as f32 / 2.0 - 1.0;
+            let lean = (68.0 - 16.0 * k).to_radians() + 0.09 * sway;
+            stalk = HEART.stalk * (1.0 + 0.25 * (((i * 3) % 4) as f32 - 1.5) / 1.5);
+            mirror = sign;
+            // The blade hangs a little off the line of its stalk, mostly back
+            // towards the base of the shoot.
+            turn = 0.12 + 0.14 * (((i * 5) % 7) as f32 / 3.0 - 1.0);
+            (
+                base,
+                Vec2::new(sign * lean.sin(), lean.cos()),
+                apart_len * (1.0 - 0.07 * ((i - 1) % 3) as f32),
+            )
         } else if apart {
-            let (base, sign) = toothed_node(count, i);
+            let (base, sign) = toothed_node(shape, count, i);
             let lean = 1.0 - 0.2 * (i - 1) as f32 / side_count as f32;
             (
                 base,
@@ -1265,9 +1411,25 @@ fn spray_leaves(shape: LeafShape, count: u32, p: Vec2) -> (f32, f32, f32, Vec2) 
                 0.4 - 0.05 * (k % 3.0),
             )
         };
-        let rel = q - base;
+        let age = if i == 0 {
+            1.0
+        } else {
+            (i - 1) as f32 / side_count as f32
+        };
+        let blade = base + dir * stalk * apart_len;
+        if stalk > 0.0 {
+            let d = 0.0028 - segment(q, base, blade).0;
+            if d > best {
+                best = d;
+                vein = f32::MAX;
+                within = Vec2::ZERO;
+                up = age;
+            }
+        }
+        let dir = Vec2::from_angle(-mirror * turn).rotate(dir);
+        let rel = q - blade;
         let along = rel.dot(dir) / len;
-        let across = (rel.x * dir.y - rel.y * dir.x) / len;
+        let across = mirror * (rel.x * dir.y - rel.y * dir.x) / len;
         let local = Vec2::new(across / (aspect * 0.5), along);
         if !(0.0..=1.0).contains(&local.y) || local.x.abs() > 1.0 {
             continue;
@@ -1277,11 +1439,7 @@ fn spray_leaves(shape: LeafShape, count: u32, p: Vec2) -> (f32, f32, f32, Vec2) 
             best = d * len;
             vein = v * len;
             within = local;
-            up = if i == 0 {
-                1.0
-            } else {
-                (i - 1) as f32 / side_count as f32
-            };
+            up = age;
         }
     }
     (best, vein.min(twig + 0.004), up, within)
@@ -1359,8 +1517,19 @@ fn leaf(
         c = mix3(scale3(c, 0.86), mix3(c, accent, 0.75), fresh);
         // The shoot itself is a brown twig.
         let q = Vec2::new(p.x * SPRAY_ASPECT * 0.5, p.y);
-        let wood = 1.0 - smoothstep(0.004, 0.008, toothed_twig(spray_count(shape, spray), q));
-        c = mix3(c, SHOOT_BROWN, wood);
+        let wood = 1.0
+            - smoothstep(
+                0.004,
+                0.008,
+                toothed_twig(shape, spray_count(shape, spray), q),
+            );
+        // A linden's is red where the sun reaches it.
+        let bark = if shape == LeafShape::Heart {
+            LIME_SHOOT
+        } else {
+            SHOOT_BROWN
+        };
+        c = mix3(c, bark, wood);
     }
     // Pixels outside the outline keep the leaf colour so that filtering does not darken
     // the edge.
@@ -1376,6 +1545,8 @@ fn leaf(
 
 /// The colour of a shoot in its first years, before its bark has formed.
 pub const SHOOT_BROWN: Rgb = [0.3, 0.2, 0.13];
+/// The colour of a linden's shoot of the year.
+const LIME_SHOOT: Rgb = [0.36, 0.15, 0.1];
 
 /// How many needles of different shades sit side by side in a single-needle texture:
 /// a needle picks its own with [`needle_shade_u`].
