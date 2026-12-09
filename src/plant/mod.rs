@@ -1940,8 +1940,11 @@ impl WoodyParams {
                 young_bark: 0.04,
                 ..Self::default()
             },
-            // Lombardy poplar: a tall, narrow column of steep branches from near the
-            // ground, its round leaves hanging loose on long stalks.
+            // Lombardy poplar: a tall spindle of many limbs that leave the trunk from
+            // near the ground, bend up and run beside it, each set with upright leafy
+            // shoots. Its leaves are rounded rhombs drawn out to a tip, hanging on
+            // long flat stalks. Old bark is grey and furrowed in a net; young stems
+            // are smooth and grey-green.
             15 => Self {
                 wood: Wood {
                     density: 700.0,
@@ -1952,27 +1955,31 @@ impl WoodyParams {
                     bark_falloff: 2.0,
                     ..Wood::default()
                 },
-                height: 14.0,
-                trunk_radius: 0.28,
-                levels: 3,
-                branches: 14,
+                height: 12.5,
+                trunk_radius: 0.22,
+                levels: 2,
+                branches: 32,
                 branch_start: 0.03,
-                branch_angle: 18.0,
-                branch_length: 0.4,
+                branch_angle: 34.0,
+                branch_length: 0.55,
                 gnarl: 0.3,
-                upward: 1.0,
-                crown_taper: 0.4,
-                bark: BarkStyle::Furrowed,
-                bark_color: [0.44, 0.4, 0.34],
-                leaf_shape: LeafShape::Round,
-                leaf_size: 0.36,
-                leaf_density: 14.0,
-                leaf_color: [0.2, 0.4, 0.1],
-                leaf_accent: [0.36, 0.48, 0.14],
+                upward: 1.4,
+                crown_taper: 0.8,
+                bark: BarkStyle::Netted,
+                bark_color: [0.43, 0.41, 0.37],
+                leaf_shape: LeafShape::Rhombic,
+                leaf_size: 0.45,
+                leaf_density: 9.0,
+                leaf_color: [0.13, 0.33, 0.08],
+                leaf_accent: [0.3, 0.45, 0.12],
                 leaf_droop: 0.6,
-                ramify: 1.5,
+                ramify: 1.2,
                 shed: 0.0,
                 light: 0.3,
+                leaf_spray: 11,
+                young_wood: 0.8,
+                leader: 0.8,
+                young_bark: 0.035,
                 ..Self::default()
             },
             // Elm: a vase of long limbs rising steeply from the trunk and arching out,

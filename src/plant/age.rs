@@ -562,14 +562,58 @@ fn tree(p: &WoodyParams, name: &str) -> Vec<AgeRange> {
             &mut ranges,
             range("upward", (p.upward + 0.4).min(0.3), p.upward - 0.1),
         ),
-        // A Lombardy poplar is a column all its life: its limbs stay steep and start
-        // low, its crown narrow.
+        // A Lombardy poplar is a column all its life: its limbs leave the trunk
+        // near the ground, bend up and run beside it. It grows fast and has most
+        // of its height early. An old one is broader, most of all low down, with
+        // dead wood in its top.
         "Lombardy poplar" => {
             for r in [
+                through(late(range("height", h * 0.12, h * 1.2), SLOWING), h * 0.52),
+                // The largest are little over a metre through. A young one is a
+                // pole, slimmer for its height than the grown tree.
+                through(
+                    curved("trunk_radius", h * 0.12 / 70.0, p.trunk_radius * 1.8, 1.15),
+                    p.trunk_radius * 0.3,
+                ),
+                range("branches", 12.0, p.branches as f32),
                 range("branch_start", p.branch_start, p.branch_start),
-                range("branch_angle", p.branch_angle, p.branch_angle),
-                range("crown_taper", p.crown_taper, p.crown_taper),
+                late(range("branch_angle", 30.0, 36.0), CROWN_SLOWING),
                 range("upward", p.upward, p.upward),
+                late(
+                    range("branch_length", p.branch_length * 0.95, 0.6),
+                    CROWN_SLOWING,
+                ),
+                late(range("crown_taper", p.crown_taper, 0.7), CROWN_SLOWING),
+                range("gnarl", p.gnarl * 0.4, 0.8),
+                // Two orders of branches at every age, as on the alder: limbs, and
+                // the leafy shoots that stand along them. A young tree has few
+                // shoots on each limb and gains them with age.
+                through(
+                    late(range("levels", 1.35, p.levels as f32), CROWN_SLOWING),
+                    p.levels as f32,
+                ),
+                late(range("ramify", 0.4, p.ramify), CROWN_SLOWING),
+                // Leaves are largest on the young tree and smallest on the old one.
+                // An old shoot card is a sixth longer and carries twenty leaves for
+                // its eleven, each 0.7 of the size: more leaf on a card, so the old
+                // crown fills out on the cards and twig joints it had.
+                through(
+                    range(
+                        "leaf_size",
+                        (p.leaf_size * 1.2).min(h * 0.12 * 0.13),
+                        p.leaf_size * 1.18,
+                    ),
+                    p.leaf_size * 1.2,
+                ),
+                range("leaf_spray", p.leaf_spray as f32, p.leaf_spray as f32 + 9.0),
+                range("leaf_density", p.leaf_density * 0.5, p.leaf_density * 0.9),
+                // Canker kills an old poplar from the top down: slowly, or the tree
+                // would lose more leaf in its last years than it grows.
+                late(range("dead", 0.0, p.dead.max(0.12)), 2.0),
+                // Its dead top stands: a limb that broke out of the top would
+                // leave the tree shorter than it was.
+                range("broken", 0.0, 0.0),
+                late(range("withered", 0.0, p.withered.max(0.08)), 3.0),
             ] {
                 set(&mut ranges, r);
             }

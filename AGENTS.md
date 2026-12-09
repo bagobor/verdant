@@ -469,6 +469,29 @@ The alder brought the notched racquet:
   they were (`bark` returns before it draws any skin). A plant that needs
   smooth young stems (cherry, poplar, birch saplings) sets this one number.
 
+The Lombardy poplar brought the rhombic leaf and the netted bark:
+
+- `LeafShape::Rhombic` (last in the list and in `BROAD`, a zigzag shape) is 0.94
+  as wide as long and widest at 0.31 of its length (`RHOMBIC`): a wedge base
+  that rounds into the widest place, then a taper drawn hollow into a long tip,
+  with seventeen blunt teeth a side past the corner. Its first drawing had
+  straight sides and sharp corners and read as a triangle. Its `Stalked` shoot
+  is straight and yellow-brown (`POPLAR_SHOOT`), with stalks 0.6 of the blade
+  and `fit` 0.82. At `fit` 0.62 the leaves of one side overlapped, and where two
+  overlap the nearer one cuts a straight edge into the other: every leaf on the
+  card had a corner missing. Look at the card, not only at the tree.
+- A zigzag shoot now draws up to twenty leaves (`spray_count`, was fifteen), for
+  the old poplar's card. No other preset asks for more than thirteen.
+- `BarkStyle::Netted` (last in `ALL`) is black poplar bark: two families of
+  ridges lean across the stem, one twice as steeply as the other, and both
+  wander (`fbm` 3 by 4). The height is the higher of the two, so the ridges run
+  into each other and part again, and what neither covers is a lens-shaped
+  furrow. Eight ridges round the stem, cracks along the ridge tops (a ridged
+  `fbm`, 28 by 4), grain 72 by 9. The slants are whole turns per tile (2 and
+  -1), which keeps the picture tiling. With five ridges and a furrow below 0.42
+  of the wave the furrows were dark diamonds a hand wide: black poplar furrows
+  are slits. `Furrowed` on the same trunk was a blur beside the photographs.
+
 Pines, gaps, hanging shoots and stubs came later (`ConiferParams::habit`, `gaps`,
 `hang`, `stubs`, `needle_shape`; all off by default):
 
@@ -1220,13 +1243,38 @@ further in the wind, an old crown shades itself and sheds more.
   card 39 cm long at 13.5 a metre: the same leaf area (159 kg, was 160 kg),
   leaves of the same 5.3 cm, and 117,000 triangles. `toothed_shoot` gives
   the leaf's length for a count of leaves, so pick the count that keeps the
-  leaf life-size on the longer card (a zigzag shoot draws up to fifteen).
+  leaf life-size on the longer card (a zigzag shoot draws up to twenty).
   The crown reads a little more open from afar, since fewer twig joints
   mean fewer places for a card to start. Triangles no longer rise at every
   step: on two seeds in five they fall by 2 to 6% over the last tenth, where
   the cards thin out faster than the twigs lengthen. At age 1 the beech has 350,000
   triangles, the hornbeam 412,000 and the linden 700,000, on the old
   recipe of smaller cards at 1.2 of the density.
+- **The Lombardy poplar is a spindle of upright limbs, not a pole with a
+  ruff.** Until its own PR it had three orders of branches, fourteen limbs at
+  18° and a `crown_taper` of 0.4: a column 1 to 5.8 with a lighter clump low on
+  the trunk, 77,000 triangles at the preset's age and 618,000 at age 1 (448,000
+  at 0.85, a jump of six times in a seventh of its life), on a trunk 168 cm
+  thick. Winter photographs show the build: a short trunk, then thirty or more
+  limbs that leave it at a third of a right angle, bend up and run beside it,
+  the lowest the longest, so the crown is widest a third of the way up and
+  ends in a point. That is two orders: 32 limbs from 0.03 of the height at 34°
+  with `upward` 1.4, `crown_taper` 0.8 (longest at the bottom), `branch_length`
+  0.55, a `leader` of 0.8 and `ramify` 1.2 for the leafy shoots along each
+  limb. It is 14.7 m by 4.0 m at the preset's age (1 to 3.7; published pairs
+  give 1 to 4 up to 1 to 6) and 18.5 m by 6.0 m at age 1, on a stem of 56 cm
+  and then 104 cm (the largest measured are about 107 cm). Its ranges: 12
+  limbs on a sapling to 32, `ramify` 0.4 to 1.2, limbs at 30° to 36°, card 1.2
+  of the preset's on the young tree and 1.18 on the old one with twenty leaves
+  for eleven (each 0.7 of the size) at 0.9 of the cards a metre. Triangles:
+  103,000 at the preset's age (58,000 twigs, 40,000 leaves), 124,000 at 0.85,
+  130,000 at age 1. `broken` stays 0: a limb that breaks out of the top took
+  28 cm off the tree's height between 0.95 and 1 on one seed in five, and a
+  tree does not shrink. The dead top stands instead (`dead` to 0.12 on a
+  `late` of 2: at 0.2 on 2.5 the dying limbs took more leaf over the last
+  twentieth than the tree grew, on four seeds in five). Its
+  `young_bark` is 0.035. The mature crown is still more open at its edge than
+  the solid mass of the photographs, and the old tree more so.
 - **Leaves jump where a branch order comes out.** Leaves sit only on the last
   order, twigs under 2% of the trunk are skipped, and a new order starts as
   short shoots with at least two cards each. So when `levels` steps, the leaves
