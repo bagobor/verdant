@@ -70,7 +70,9 @@ three; the generator's code must never use Bevy.
   different environments, and each rebuilds the viewer after the other (two minutes).
   In scripts run `BEVY_ASSET_ROOT=$PWD target/release/verdant` instead.
 - `presets_are_what_they_were` compares every preset at seeds 1, 7 and 23 (meshes at four
-  levels, textures) with the hashes in `crates/verdant-plants/tests/presets.snapshot`.
+  levels, textures, and the `.glb` an export with cards, voxels and collision writes)
+  with the hashes in `crates/verdant-plants/tests/presets.snapshot`. A change to the
+  exported file alone, a new glTF field say, changes only the last column.
   When it fails, either the change was not meant to alter that plant, or it was: then
   write the file again with `VERDANT_BLESS=1` and read its diff, since each changed line
   is a changed plant. A new preset is a new line and needs the same. The hashes hold bit
@@ -117,11 +119,14 @@ three; the generator's code must never use Bevy.
 - CI (`.github/workflows/ci.yml`) runs on every pull request and every push to main,
   on `macos-26` with Rust 1.100.0, both pinned: `cargo fmt --all --check`,
   `cargo clippy --release --all-targets -- -D warnings` for the workspace and again
-  with `-p verdant-plants`, then `cargo test --release -p verdant-plants` and the rest
-  of the workspace's tests (all with `--locked`). `-p verdant-plants` builds the
-  generator on its own, so a Bevy feature it leans on without asking for it fails
-  there. Two more jobs, on `ubuntu-24.04` and `windows-2025` (x86), run both clippy
-  commands and the workspace's tests without `presets_are_what_they_were` and
+  with `-p verdant-plants`, a check that `cargo tree -p verdant-plants` holds no `bevy`,
+  `wgpu`, `winit` or `naga`, then `cargo test --release -p verdant-plants` and
+  `cargo test --release --workspace` (all with `--locked`). `-p verdant-plants` builds
+  the generator on its own, so a Bevy feature it leans on without asking for it fails
+  there; the workspace run tests it again with Bevy's features on its dependencies, so
+  a glam feature Bevy turns on that changes the maths fails the snapshot. Two more
+  jobs, on `ubuntu-24.04` and `windows-2025` (x86), run both clippy commands and the
+  workspace's tests without `presets_are_what_they_were` and
   `default_card_levels_of_trees_and_bushes_are_what_they_were`: their hashes and
   triangle counts hold only on the macOS runner (on Linux the Tree's card level comes
   out at 2706 triangles, not 2702). A new test that pins exact numbers needs the same

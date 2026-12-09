@@ -1,7 +1,7 @@
 //! Every preset of every kind must give a sound mesh and a glTF file that parses.
 
 use verdant_plants::{
-    export::{ExportOptions, glb, write_glb},
+    export::{ExportOptions, glb, glb_levels, write_glb},
     plant::{
         Face, Lod, Plant, PlantKind, PlantParams, PlantSpec, Remains, Wood, generate, generate_lods,
     },
@@ -1779,7 +1779,11 @@ impl Fnv {
 /// The meshes of the full plant, the meshes of its lower levels and its surfaces, each
 /// as one number.
 fn fingerprint(spec: &PlantSpec) -> String {
-    let levels = generate_lods(spec, 4);
+    let plant = generate(spec);
+    let levels: Vec<(Lod, Plant)> = Lod::levels(4)
+        .into_iter()
+        .map(|lod| (lod, plant.at_lod(&lod)))
+        .collect();
     let mut full = Fnv::new();
     full.mesh(&levels[0].1);
     let mut lower = Fnv::new();
@@ -1819,13 +1823,33 @@ fn fingerprint(spec: &PlantSpec) -> String {
             surface.bytes(format!("{look:?}").as_bytes());
         }
     }
-    format!("{:016x} {:016x} {:016x}", full.0, lower.0, surface.0)
+    // The file an export writes, with every option that adds to it: card and voxel
+    // levels, collision shapes, and small textures to keep the test fast. This pins the
+    // glTF the program and the library write, not only the meshes inside it.
+    let exported: Vec<(Lod, Plant)> = Lod::levels_for(4, true, true)
+        .into_iter()
+        .map(|lod| (lod, plant.at_lod(&lod)))
+        .collect();
+    let options = ExportOptions {
+        texture_size: 64,
+        cards: true,
+        voxels: true,
+        collision: Some(verdant_plants::plant::CollisionOptions::default()),
+        ..ExportOptions::default()
+    };
+    let mut file = Fnv::new();
+    file.bytes(&glb_levels(&exported, &options).unwrap());
+    format!(
+        "{:016x} {:016x} {:016x} {:016x}",
+        full.0, lower.0, surface.0, file.0
+    )
 }
 
 /// Every preset at seeds 1, 7 and 23 is the plant it was when
-/// `crates/verdant-plants/tests/presets.snapshot` was written: the same meshes at four levels of detail and the same textures. A change
-/// that is meant to alter a plant rewrites the file with `VERDANT_BLESS=1`; look at the
-/// diff of the file afterwards, since every line that changed is a plant that changed.
+/// `crates/verdant-plants/tests/presets.snapshot` was written: the same meshes at four
+/// levels of detail, the same textures and the same exported `.glb`. A change that is
+/// meant to alter a plant rewrites the file with `VERDANT_BLESS=1`; look at the diff of
+/// the file afterwards, since every line that changed is a plant that changed.
 ///
 /// The numbers hold bit for bit on one machine. Another processor or maths library may
 /// round a sine differently; if this fails on a fresh machine with untouched code,
@@ -1845,7 +1869,7 @@ fn presets_are_what_they_were() {
             }
         }
     }
-    let mut fresh = String::from("# plant: full mesh, lower levels, surfaces\n");
+    let mut fresh = String::from("# plant: full mesh, lower levels, surfaces, exported file\n");
     for (name, print) in &now {
         fresh += &format!("{name}: {print}\n");
     }
@@ -1865,7 +1889,7 @@ fn presets_are_what_they_were() {
         match was.get(name.as_str()) {
             None => wrong.push(format!("{name}: not in the snapshot")),
             Some(old) if old != print => {
-                let which: Vec<&str> = ["full mesh", "lower levels", "surfaces"]
+                let which: Vec<&str> = ["full mesh", "lower levels", "surfaces", "exported file"]
                     .into_iter()
                     .zip(old.split(' ').zip(print.split(' ')))
                     .filter(|(_, (a, b))| a != b)
