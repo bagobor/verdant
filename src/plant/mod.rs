@@ -1792,39 +1792,44 @@ impl WoodyParams {
                 young_wood: 0.8,
                 ..Self::default()
             },
-            // Hornbeam: a smaller, crooked tree on a grey trunk of twisting sinews with small
-            // leaves in two rows.
+            // Hornbeam: in the open a dense dome wider than it is tall, on a short grey trunk
+            // of twisting sinews. The limbs fan out from low on it and the lowest hang
+            // close to the ground. Small pleated leaves in two rows; the wood is the
+            // hardest and heaviest of these trees.
             12 => Self {
                 arrangement: Phyllotaxis::TwoRanked,
                 wood: Wood {
                     density: 1000.0,
-                    flexibility: 0.7,
+                    flexibility: 0.5,
                     strength: 65.0,
                     bark_base: 0.005,
                     bark_top: 0.001,
                     bark_falloff: 1.5,
                     ..Wood::default()
                 },
-                height: 7.0,
-                trunk_radius: 0.2,
-                levels: 3,
-                branches: 11,
-                branch_start: 0.22,
-                branch_angle: 50.0,
-                branch_length: 0.62,
-                gnarl: 0.65,
-                upward: 0.25,
-                shed: 0.04,
-                crown_taper: 0.1,
+                height: 7.2,
+                trunk_radius: 0.28,
+                levels: 4,
+                branches: 12,
+                branch_start: 0.08,
+                branch_angle: 62.0,
+                branch_length: 0.8,
+                gnarl: 0.3,
+                upward: 0.0,
+                shed: 0.0,
+                crown_taper: 0.7,
                 bark: BarkStyle::Fluted,
-                bark_color: [0.6, 0.61, 0.58],
-                leaf_shape: LeafShape::Ovate,
-                leaf_size: 0.36,
-                leaf_density: 13.0,
-                leaf_color: [0.18, 0.4, 0.1],
-                leaf_accent: [0.32, 0.48, 0.14],
-                leaf_droop: 0.3,
-                ramify: 1.4,
+                bark_color: [0.62, 0.63, 0.6],
+                leaf_shape: LeafShape::Pleated,
+                leaf_size: 0.32,
+                leaf_density: 22.0,
+                leaf_color: [0.2, 0.42, 0.1],
+                leaf_accent: [0.5, 0.72, 0.2],
+                leaf_droop: 0.5,
+                ramify: 1.15,
+                light: 0.0,
+                leaf_spray: 9,
+                young_wood: 0.8,
                 ..Self::default()
             },
             // Linden (small-leaved lime): a broad, tall dome of heart-shaped leaves in two

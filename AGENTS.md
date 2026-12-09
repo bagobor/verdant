@@ -373,6 +373,22 @@ The beech brought three things (all last in their lists or off by default):
   in `bark` and no old tree changes. `PlantLook::of` already keeps a gradient off
   `twigs` (the pine's rule).
 
+The hornbeam brought one more shape and a paler skin:
+
+- `LeafShape::Pleated` (last in the list and in `BROAD`) is the toothed leaf's
+  relative: an oval on a rounded base with twelve vein pairs (`PLEATS`), a large
+  tooth at each vein's end and two small ones between. `pleat()` gives the phase
+  between two side veins, and `leaf()` uses it to fold the blade: colour 20%
+  lighter on a ridge and darker in a furrow, the same wave in the height map.
+  `LeafShape::zigzag()` says which shapes draw the brown zigzag shoot with fresh
+  leaves at the tip (`Toothed` and `Pleated`); `spray_leaves` returns a fourth
+  number for it, the point's place within its leaf. No other shape's picture
+  changes (`presets_are_what_they_were`).
+- `BarkStyle::Fluted` keeps its ridges in the height map and lost most of them in
+  the colour: grooves a quarter darker (they were 45%) under pale streaks along the
+  stem. Hornbeam skin is one silver grey over ridge and groove; the old colour
+  drew a black-and-grey striped trunk. Only the hornbeam uses the style.
+
 Pines, gaps, hanging shoots and stubs came later (`ConiferParams::habit`, `gaps`,
 `hang`, `stubs`, `needle_shape`; all off by default):
 
@@ -1008,6 +1024,29 @@ further in the wind, an old crown shades itself and sheds more.
   the old crown was half bare. Its leaves are life-size (a 0.36 m shoot of nine,
   each about 8 cm), so the crown takes many twigs to fill: 134,000 triangles at the
   preset's age and 350,000 at age 1, most of them twig wood.
+- **The hornbeam has ranges of its own**, on the beech's pattern. A narrow cone of
+  steep limbs when young (angle 28°, upward 0.4, taper 0.8), an open-grown dome
+  wider than tall at the preset's age (angle 62°, taper 0.7, limbs from 0.08 of the
+  trunk) that only spreads when old (angle 66°, 1.25 times the preset's height).
+  No fifth order of twigs and `ramify` 1.05 times when old: at 1.12 the tree of age
+  0.85 had 387,000 triangles for 261,000 now. The crown's leaf mass must still
+  grow with age (217 kg at the preset's age, 281 kg at 0.85, 334 kg at 1). With
+  the beech's numbers (leaf size 0.7 times, density 1.6 times) the oldest tree
+  carried less leaf than the one of 0.85 and looked thinned. So an old shoot has
+  two more leaves (`leaf_spray` 9 to 11, a whole number, rounded on the way) on a
+  card 0.8 times as long: each leaf is 0.7 of its mature length (7.3 cm at the
+  preset's age, 8.8 cm young, 5.1 cm old) and the card keeps two thirds of its
+  area instead of half. `toothed_shoot` holds a leaf at a fifth of the card from
+  ten leaves on, so more than eleven would only crowd them. The texture draws up
+  to eleven leaves on a zigzag shoot (`spray_count`) and nine on every other
+  spray; the editor offers nine. Until `spray_count` the texture capped every
+  spray at nine, and the range drew nothing: check a leaf count on the card
+  itself, not in the saved parameters. `dead` and `withered`
+  reach 0.1 at age 1, not the default 0.25: veteran hornbeams in the reference
+  photographs keep full crowns. The wood is stiffer than the first preset's
+  (`flexibility` 0.5 from 0.7): with 0.7 the trunk limits thickened the preset at
+  its own age, which a preset must not need. Triangles: 172,000 at the preset's
+  age, 412,000 at age 1.
 - **A tree never stops growing.** Height (old 1.15 times the preset's) slows with
   `SLOWING` (0.5): it goes on at about the pace it grew up at (0.8 of it, held by
   `height_grows_on_past_maturity_ever_more_slowly`) and adds little near 1. The
