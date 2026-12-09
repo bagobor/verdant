@@ -8,7 +8,7 @@ the rules that must not break, the traps, and the approaches that were tried and
 
 Run everything from the repository root; shaders load from `assets/`. The repository is
 a Cargo workspace: `crates/verdant-plants` (generator and export, no Bevy),
-`crates/verdant-plants-bevy` (`render`, `wind`, `bricks`) and, at the root,
+`crates/verdant-plants-bevy` (`spawn`, `render`, `wind`, `bricks`) and, at the root,
 `verdant-plants-editor` (the `verdant` program, `src/main.rs` and `src/mcp.rs`, and the
 forest example). `cargo build`, `cargo test` and `cargo clippy` at the root cover all
 three; the generator's code must never use Bevy.
@@ -22,6 +22,8 @@ three; the generator's code must never use Bevy.
 | The tools for an agent | `target/release/verdant mcp` (see below) |
 | Tests | `cargo test --release` (about a minute; a debug run takes four) |
 | The generator alone, without Bevy | `cargo test --release -p verdant-plants` |
+| The spawn plugin, no GPU | `cargo test --release -p verdant-plants-bevy --test spawn` |
+| The spawn plugin on screen | `cargo run --release -p verdant-plants-bevy --example grove` (`-- --screenshot <file>` renders off screen and quits) |
 | One test | `cargo test --release -- nothing_floats` |
 | More seeds, more levels | `VERDANT_SEEDS=1-100 VERDANT_LODS=6 cargo test --release` (see below) |
 | Only some presets | `VERDANT_PRESETS=lantern,finger cargo test --release` (see below) |
@@ -1107,6 +1109,36 @@ first rule is the stems'. A rule may name itself.
 - **Tests**: `recipe_files_load_and_grow` (a hand-written file, its round trip, the
   float test), `random_recipes_hold_together`, and the eight presets in every test that
   goes through `all_plants` and in the stored hashes.
+
+## The spawn plugin
+
+`crates/verdant-plants-bevy/src/spawn.rs`: `PlantsPlugin` grows the plant of every new or
+changed `VerdantPlant` on Bevy's async compute pool and swaps its child parts when done.
+The viewer and the forest example don't use it: they keep their own caches and levels.
+
+- **`GrownPlant` means "shows what the component asks for".** `start_growing` takes it
+  off when the component changes and `finish_growing` puts it back with the new parts.
+  Tests and games wait on `Without<GrownPlant>`; keep that promise if the flow changes.
+- **A change regrows the whole plant**, even one that only swaps an override material.
+  Inserting a new `Growing` drops the old task, which cancels it.
+- **Only `PlantPart` children are replaced.** Children the game added stay. Removing the
+  component (`forget_removed`) despawns the parts and drops a growth still running.
+- **`finish_growing` skips a plant whose component changed since it last ran.** Otherwise
+  a change made after `start_growing` in the same frame would mark old parts grown and
+  hand them the new override materials; the next frame regrows it.
+- **Surfaces** (texture + paint + glow pattern) are shared through a `Mutex<Vec<Arc<Surface>>>`
+  the tasks see, least recently used first out: the first task to need one makes its
+  images, mip maps included, inside a `OnceLock` (off the main thread, where mip chains
+  would drop frames), and others wait on it. The first plant to appear takes those
+  images out and adds them to the app; the handles go in a second `OnceLock`. The images
+  use `RenderAssetUsages::RENDER_WORLD`, so a kept surface costs GPU memory only. Card
+  atlases and voxel palettes are one plant's pictures and never enter the list. Parts
+  drawn in an override material make no surface.
+- **Tests run without a GPU** (`MinimalPlugins`, assets, `MeshPlugin`, `ImagePlugin`).
+  `Assets<StandardMaterial>` comes from Bevy's PBR plugin, so a test that uses override
+  materials registers it with `init_asset`.
+- `examples/grove.rs` reads the shaders from `../../assets` (Bevy's asset root is the
+  crate folder under `cargo run`).
 
 ## Shaders
 
