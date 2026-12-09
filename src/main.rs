@@ -2210,7 +2210,9 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
             &LeafShape::BROAD,
             LeafShape::label,
         );
-        e.u("leaves per card", &mut p.leaf_spray, 1..=9);
+        // A zigzag shoot holds more leaves than the other sprays, see `spray_count`.
+        let most = if p.leaf_shape.zigzag() { 15 } else { 9 };
+        e.u("leaves per card", &mut p.leaf_spray, 1..=most);
         e.f("card size (m)", &mut p.leaf_size, 0.04..=1.2);
         e.f("density (per m)", &mut p.leaf_density, 1.0..=24.0);
         e.f("droop", &mut p.leaf_droop, 0.0..=2.0);
