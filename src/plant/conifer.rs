@@ -908,54 +908,52 @@ fn pine(
                 if real || dies {
                     out.mute(bare);
                 }
-                if real {
-                    if !(muted || lost) {
-                        // The last years' growth forks, a candelabra of twigs.
-                        for (y, &j) in YEAR_JOINTS.iter().enumerate() {
-                            let forks = if y == 0 {
-                                u32::from(nr.chance(0.35))
-                            } else {
-                                2
-                            };
-                            for f in 0..forks {
-                                fork(
-                                    out,
-                                    (shoot_part, shoot_bark),
-                                    single,
-                                    shoot_brush,
-                                    &Fork {
-                                        at: shoot[j],
-                                        heading: shoot_dirs[j],
-                                        // Out from the shoot, on either side.
-                                        turn: (f as f32 + nr.f32() * 0.5) * PI
-                                            + if y == 0 { nr.f32() * TAU } else { 0.0 },
-                                        length: slen * (last - j) as f32 / last as f32
-                                            * nr.range(0.7, 1.0),
-                                        sway_gain: sway_gain / last as f32,
-                                        amount: 0.5 * size / p.sprig_size.max(1e-3),
-                                        bark_v,
-                                        phase,
-                                    },
-                                    &mut nr,
-                                );
-                            }
-                        }
-                        // A bottle brush over the last two years of the shoot, bare
-                        // below, longest in the middle, drawn to a point at the tip.
-                        let first = YEAR_JOINTS[0];
-                        for j in first..=last {
-                            let along = (j - first) as f32 / (last - first) as f32;
-                            shoot_brush.whorl(
+                if real && !(muted || lost) {
+                    // The last years' growth forks, a candelabra of twigs.
+                    for (y, &j) in YEAR_JOINTS.iter().enumerate() {
+                        let forks = if y == 0 {
+                            u32::from(nr.chance(0.35))
+                        } else {
+                            2
+                        };
+                        for f in 0..forks {
+                            fork(
                                 out,
+                                (shoot_part, shoot_bark),
                                 single,
-                                &shoot[j],
-                                shoot_dirs[j],
-                                along,
-                                size / p.sprig_size.max(1e-3),
-                                phase,
+                                shoot_brush,
+                                &Fork {
+                                    at: shoot[j],
+                                    heading: shoot_dirs[j],
+                                    // Out from the shoot, on either side.
+                                    turn: (f as f32 + nr.f32() * 0.5) * PI
+                                        + if y == 0 { nr.f32() * TAU } else { 0.0 },
+                                    length: slen * (last - j) as f32 / last as f32
+                                        * nr.range(0.7, 1.0),
+                                    sway_gain: sway_gain / last as f32,
+                                    amount: 0.5 * size / p.sprig_size.max(1e-3),
+                                    bark_v,
+                                    phase,
+                                },
                                 &mut nr,
                             );
                         }
+                    }
+                    // A bottle brush over the last two years of the shoot, bare
+                    // below, longest in the middle, drawn to a point at the tip.
+                    let first = YEAR_JOINTS[0];
+                    for j in first..=last {
+                        let along = (j - first) as f32 / (last - first) as f32;
+                        shoot_brush.whorl(
+                            out,
+                            single,
+                            &shoot[j],
+                            shoot_dirs[j],
+                            along,
+                            size / p.sprig_size.max(1e-3),
+                            phase,
+                            &mut nr,
+                        );
                     }
                 }
                 if p.cones && r.chance(p.cone_density) {
@@ -1012,20 +1010,18 @@ fn pine(
             if real || dies {
                 out.mute(bare);
             }
-            if real {
-                if !(muted || lost) {
-                    for (j, along) in [(end - 1, 0.6), (end, 1.0)] {
-                        end_brush.whorl(
-                            out,
-                            single,
-                            &path[j],
-                            dirs[j],
-                            along,
-                            1.6 * size / p.sprig_size.max(1e-3),
-                            phase,
-                            &mut nr,
-                        );
-                    }
+            if real && !(muted || lost) {
+                for (j, along) in [(end - 1, 0.6), (end, 1.0)] {
+                    end_brush.whorl(
+                        out,
+                        single,
+                        &path[j],
+                        dirs[j],
+                        along,
+                        1.6 * size / p.sprig_size.max(1e-3),
+                        phase,
+                        &mut nr,
+                    );
                 }
             }
             if cluster {

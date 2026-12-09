@@ -115,9 +115,8 @@ fn solid_parts_face_outwards() {
             let m = &part.mesh;
             let mut outward = 0usize;
             let mut total = 0usize;
-            for t in m.indices.chunks_exact(3) {
-                let [a, b, c] =
-                    [0, 1, 2].map(|i| bevy::math::Vec3::from_array(m.positions[t[i] as usize]));
+            for t in m.indices.as_chunks::<3>().0 {
+                let [a, b, c] = t.map(|i| bevy::math::Vec3::from_array(m.positions[i as usize]));
                 let face = (b - a).cross(c - a);
                 if face.length_squared() < 1e-14 {
                     continue;
@@ -1839,12 +1838,12 @@ fn presets_are_what_they_were() {
             }
         }
     }
+    let mut fresh = String::from("# plant: full mesh, lower levels, surfaces\n");
+    for (name, print) in &now {
+        fresh += &format!("{name}: {print}\n");
+    }
     if std::env::var("VERDANT_BLESS").is_ok() {
-        let mut text = String::from("# plant: full mesh, lower levels, surfaces\n");
-        for (name, print) in &now {
-            text += &format!("{name}: {print}\n");
-        }
-        std::fs::write(&file, text).unwrap();
+        std::fs::write(&file, fresh).unwrap();
         return;
     }
     let text = std::fs::read_to_string(&file)
@@ -1870,13 +1869,21 @@ fn presets_are_what_they_were() {
             Some(_) => {}
         }
     }
+    let same = wrong.is_empty() && was.len() == now.len();
+    // The snapshot this machine would write, so CI can hand it back (see AGENTS.md).
+    let written = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("presets.snapshot");
+    if !same {
+        std::fs::write(&written, &fresh).unwrap();
+    }
     assert!(
-        wrong.is_empty() && was.len() == now.len(),
-        "{} of {} presets differ from tests/presets.snapshot ({} lines):\n{}",
+        same,
+        "{} of {} presets differ from tests/presets.snapshot ({} lines):\n{}\n\
+         This machine's snapshot is in {}",
         wrong.len(),
         now.len(),
         was.len(),
-        wrong.join("\n")
+        wrong.join("\n"),
+        written.display()
     );
 }
 
@@ -2435,7 +2442,7 @@ fn every_skin_has_relief_and_cracks_to_light() {
         BarkStyle, GlowPattern, LeafShape, Paint, TextureSpec, render_glow, render_with,
     };
     let lit = |map: &[u8]| {
-        map.chunks_exact(4).filter(|p| p[0] > 128).count() as f32 / (map.len() / 4) as f32
+        map.as_chunks::<4>().0.iter().filter(|p| p[0] > 128).count() as f32 / (map.len() / 4) as f32
     };
     for style in BarkStyle::ALL {
         let spec = TextureSpec::Bark {
@@ -2446,7 +2453,9 @@ fn every_skin_has_relief_and_cracks_to_light() {
         let texture = render_with(&spec, &Paint::default(), 64);
         let (least, most) = texture
             .rgba
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|p| p[0] as u32 + p[1] as u32 + p[2] as u32)
             .fold((u32::MAX, 0), |(a, b), v| (a.min(v), b.max(v)));
         assert!(most > least + 30, "{}: flat colour", style.label());
@@ -2476,8 +2485,20 @@ fn every_skin_has_relief_and_cracks_to_light() {
     let plain = render_glow(&leaf, &Paint::default(), GlowPattern::Veins, 128).unwrap();
     let glass = render_glow(&leaf, &membrane, GlowPattern::Veins, 128).unwrap();
     assert!(lit(&glass) > lit(&plain) * 1.3, "cells add no walls");
-    assert!(plain.chunks_exact(4).all(|p| p[0] == p[1] && p[1] == p[2]));
-    assert!(glass.chunks_exact(4).any(|p| p[0].abs_diff(p[1]) > 20));
+    assert!(
+        plain
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|p| p[0] == p[1] && p[1] == p[2])
+    );
+    assert!(
+        glass
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| p[0].abs_diff(p[1]) > 20)
+    );
     assert_ne!(
         render_with(&leaf, &membrane, 64).rgba,
         render_with(&leaf, &Paint::default(), 64).rgba
@@ -2501,7 +2522,9 @@ fn swatches() {
         let texture = render_with(spec, paint, size);
         let glow = render_glow(spec, paint, pattern, size).unwrap();
         let lit = glow
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|p| p[0] as f32 / 255.0)
             .sum::<f32>()
             / (size * size) as f32;
@@ -3247,7 +3270,8 @@ fn default_card_levels_keep_a_conifers_branch_cards() {
 
 #[test]
 fn default_card_levels_of_trees_and_bushes_are_what_they_were() {
-    // Triangles at each default level before conifers had view and ring cards.
+    // Triangles at each default level before conifers had view and ring cards. Exact
+    // counts hold on Apple silicon only; CI skips this test on x86 (see AGENTS.md).
     for (kind, was) in [
         (PlantKind::Tree, [8257, 5767, 2702, 524]),
         (PlantKind::Bush, [12630, 8098, 3463, 2368]),

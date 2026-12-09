@@ -36,6 +36,7 @@ Run everything from the repository root; shaders load from `assets/`.
 | Export with collision shapes | `cargo run --release -- export --kind tree --preset oak --collision --collision-leaves` |
 | Show them in a picture | `--show-collision --collision-leaves --headless --screenshot file.png` |
 | Format | `cargo fmt` |
+| Lint, as CI runs it | `cargo clippy --release --all-targets -- -D warnings` |
 
 - Running `target/release/verdant` directly shows no plants unless
   `BEVY_ASSET_ROOT` is the repository root. `cargo run` sets it.
@@ -66,8 +67,13 @@ Run everything from the repository root; shaders load from `assets/`.
   either the change was not meant to alter that plant, or it was: then write the file
   again with `VERDANT_BLESS=1` and read its diff, since each changed line is a changed
   plant. A new preset is a new line and needs the same. The hashes hold bit for bit on
-  one machine; another processor or maths library may round differently, so on a fresh
-  machine with untouched code, write the file again there.
+  one machine; another processor or maths library may round differently. The file in
+  the repository must match the CI runner (`macos-26`, Apple silicon); if it fails
+  with untouched code on a different machine, write the file there for local use only
+  and do not commit it. When the test fails it leaves the snapshot this machine would
+  write in `target/tmp/presets.snapshot`, and CI uploads that file as the
+  `presets.snapshot` artifact of a failed run: without Apple silicon, take that file
+  for a change that was meant to alter plants, read its diff and commit it.
 - `describe` prints every value of a parameter file as JSON: path, type, value, the
   note above the field, the names of an enum, and the label and range of its slider.
   Nothing of this is written down a second time. The notes and names are read from
@@ -101,10 +107,18 @@ Run everything from the repository root; shaders load from `assets/`.
   (`initialize`, then `tools/call` with `"name": "render"`), and run
   `target/release/verdant mcp < file`. The picture is base64 in the answer, or at
   `save_to`.
-- There is no CI. Run `cargo fmt` and `cargo test --release` before a commit.
-- `cargo clippy --all-targets` reports three warnings in the library, one in
-  `src/export.rs` and two in `src/meshdata.rs`, and six `chunks_exact` ones in
-  `tests/generate.rs`, all older than the LOD work; keep new code free of them.
+- CI (`.github/workflows/ci.yml`) runs on every pull request and every push to main,
+  on `macos-26` with Rust 1.100.0, both pinned: `cargo fmt --check`,
+  `cargo clippy --release --all-targets -- -D warnings` and `cargo test --release`
+  (both with `--locked`). Two more jobs, on `ubuntu-24.04` and `windows-2025` (x86),
+  run clippy and the tests without `presets_are_what_they_were` and
+  `default_card_levels_of_trees_and_bushes_are_what_they_were`: their hashes and
+  triangle counts hold only on the macOS runner (on Linux the Tree's card level comes
+  out at 2706 triangles, not 2702). A new test that pins exact numbers needs the same
+  skip. Run the three before a commit, with `cargo +1.100.0` to get exactly CI's
+  lints; clippy must stay free of warnings. A newer toolchain, runner image or action
+  (pinned by commit SHA) is raised on purpose, with its lint fixes and, if the hashes
+  moved, a new snapshot in the same change.
 
 ## Checking a change by eye
 

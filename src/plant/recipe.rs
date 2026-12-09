@@ -917,15 +917,15 @@ impl Grower<'_> {
         let mut carried = Vec::with_capacity(3);
         let fringe = Fringe {
             density: self.skin(rule.fringe.density, length, HAIR_COST),
-            ..rule.fringe.clone()
+            ..rule.fringe
         };
         let thorns = Thorns {
             density: self.skin(rule.thorns.density, length, THORN_COST),
-            ..rule.thorns.clone()
+            ..rule.thorns
         };
         let beard = Beard {
             density: self.skin(rule.beard.density, length, BEARD_COST),
-            ..rule.beard.clone()
+            ..rule.beard
         };
         if fringe.density > 0.0 {
             carried.push(organs::fringe(
