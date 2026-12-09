@@ -271,7 +271,11 @@ changes how many are drawn, or in what order, changes every plant.
 - Each child branch gets `r.fork()`, so what happens inside one branch does not disturb
   its siblings.
 - A part left out of a level of detail is still grown, with the builder muted
-  (`Builder::mute`), so the numbers stay in step.
+  (`Builder::mute`), so the numbers stay in step. A muted builder hands out a scrap
+  mesh that builds nothing (`MeshData::discards`): its primitives return at once and
+  `vertex` returns 0. So growth code must never read a mesh back (a vertex, a count,
+  `positions.len()`) to decide anything: in a muted stretch or a throwaway pass that
+  mesh is empty.
 - `woody.rs` grows a plant up to five times from clones of the same generator. The
   passes stay in step only because each draws the same numbers in the same order.
 - Light changes how long a twig grows, and length used to decide how many children a
@@ -408,7 +412,8 @@ What the measurements showed:
 `grow()` in `src/plant/mod.rs` builds each level, then runs two passes on every part:
 
 - `MeshData::simplify`: removes triangles from solid parts of lower levels.
-- `MeshData::optimize`: welds, then orders for the vertex cache, overdraw and fetch.
+- `MeshData::optimize`: welds, then orders for the vertex cache (meshoptimizer's FIFO
+  pass), overdraw and fetch.
 
 The simplifier took several attempts. What failed, so nobody repeats it:
 
