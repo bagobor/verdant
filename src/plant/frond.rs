@@ -3,7 +3,7 @@
 
 use std::f32::consts::TAU;
 
-use bevy::math::{Vec2, Vec3};
+use glam::{Vec2, Vec3};
 
 use super::{
     Builder, FROND_KG_PER_M2, FRUIT_KG_PER_M3, FernParams, GRAVITY, Glow, Look, MaterialSpec,
@@ -183,7 +183,7 @@ pub(crate) fn build_palm(
     let stretches: Vec<Vec3> = trunk.windows(2).map(|w| w[1].pos - w[0].pos).collect();
     for (i, along) in stretches.into_iter().enumerate() {
         turned += turns[i];
-        trunk[i + 1].pos = trunk[i].pos + bevy::math::Quat::from_axis_angle(across, turned) * along;
+        trunk[i + 1].pos = trunk[i].pos + glam::Quat::from_axis_angle(across, turned) * along;
     }
 
     // Wind: the crown catches it at the top and the trunk along its length. The trunk

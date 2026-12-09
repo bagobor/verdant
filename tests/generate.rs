@@ -116,12 +116,12 @@ fn solid_parts_face_outwards() {
             let mut outward = 0usize;
             let mut total = 0usize;
             for t in m.indices.as_chunks::<3>().0 {
-                let [a, b, c] = t.map(|i| bevy::math::Vec3::from_array(m.positions[i as usize]));
+                let [a, b, c] = t.map(|i| glam::Vec3::from_array(m.positions[i as usize]));
                 let face = (b - a).cross(c - a);
                 if face.length_squared() < 1e-14 {
                     continue;
                 }
-                let normal = bevy::math::Vec3::from_array(m.normals[t[0] as usize]);
+                let normal = glam::Vec3::from_array(m.normals[t[0] as usize]);
                 total += 1;
                 outward += (face.dot(normal) > 0.0) as usize;
             }

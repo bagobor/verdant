@@ -1,7 +1,7 @@
 //! Herbaceous flowers: a clump of stems with leaves, each ending in one or more heads
 //! made of a domed centre and rings of petals.
 
-use bevy::math::{Quat, Vec2, Vec3};
+use glam::{Quat, Vec2, Vec3};
 
 use super::{Builder, FlowerParams, WindResponse, bark_material, detailed, leaf_material, organs};
 use crate::{

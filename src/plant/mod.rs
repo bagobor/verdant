@@ -3,7 +3,7 @@
 //! A [`PlantSpec`] (kind, parameters, seed) is all it takes to rebuild a plant, so it is
 //! what presets store and what the exporter writes next to each asset.
 
-use bevy::math::Vec3;
+use glam::Vec3;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -2571,7 +2571,7 @@ impl Wood {
             .min(0.35)
             .min(dir.angle_between(Vec3::NEG_Y) * 0.8);
         match dir.cross(Vec3::NEG_Y).try_normalize() {
-            Some(axis) => bevy::math::Quat::from_axis_angle(axis, turn) * dir,
+            Some(axis) => glam::Quat::from_axis_angle(axis, turn) * dir,
             None => dir,
         }
     }

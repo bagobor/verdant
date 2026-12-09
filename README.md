@@ -954,15 +954,23 @@ other shading languages.
 
 ### Using the plants in a Bevy game
 
-Verdant is also a library. The default `editor` feature brings in the viewer, its egui
-panel and Bevy's `ui` feature. A game with its own interface can leave them out:
+Verdant is also a library, in three sizes:
+
+| Features | What you get |
+|---|---|
+| `default-features = false` | Generation, meshes, textures, collision shapes and `.glb` export, with no Bevy at all (glam, image, meshopt, serde) |
+| `default-features = false, features = ["bevy"]` | The above plus `render`, `wind` and `bricks`: Bevy meshes, images, the wind material and the voxel brick renderer |
+| default (`editor`) | The above plus the viewer, its egui panel and Bevy's `ui` feature |
+
+A Bevy game with its own interface uses the middle line:
 
 ```toml
-verdant = { git = "https://github.com/bagobor/verdant", default-features = false }
+verdant = { git = "https://github.com/bagobor/verdant", default-features = false, features = ["bevy"] }
 ```
 
-Generation, meshes, textures, wind, collision shapes and export work the same without
-it; the `verdant` program, the `forest` example and the `mcp` test need it.
+A tool that only wants plants as meshes or `.glb` files, in another engine or a build
+step, leaves `bevy` out. The `verdant` program, the `forest` example and the `mcp` test
+need `editor`.
 
 `WindPlugin` registers the material and updates it from the `Wind` resource:
 

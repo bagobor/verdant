@@ -10,7 +10,7 @@
 //! The shapes are those of the plant in still air, made from the full plant: every
 //! level of detail shares them.
 
-use bevy::math::Vec3;
+use glam::Vec3;
 use serde::{Deserialize, Serialize};
 
 use super::Plant;

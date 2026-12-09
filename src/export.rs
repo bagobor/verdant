@@ -492,10 +492,8 @@ pub fn glb_levels(levels: &[(Lod, Plant)], options: &ExportOptions) -> io::Resul
         };
         for (i, c) in collision.capsules.iter().enumerate() {
             let axis = c.b - c.a;
-            let rotation = bevy::math::Quat::from_rotation_arc(
-                bevy::math::Vec3::Y,
-                axis.normalize_or(bevy::math::Vec3::Y),
-            );
+            let rotation =
+                glam::Quat::from_rotation_arc(glam::Vec3::Y, axis.normalize_or(glam::Vec3::Y));
             shapes.push(json!({ "type": "capsule", "capsule": {
                 "height": axis.length(), "radiusBottom": c.radius, "radiusTop": c.radius,
             } }));

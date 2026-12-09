@@ -1,7 +1,7 @@
 //! Deterministic random numbers and tileable noise. Everything a plant is built from comes
 //! from here, so the same seed always gives the same plant on every machine.
 
-use bevy::math::{Vec2, Vec3};
+use glam::{Vec2, Vec3};
 
 /// Small, fast, seedable generator (SplitMix64).
 #[derive(Clone, Debug)]

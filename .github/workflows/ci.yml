@@ -50,8 +50,9 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo fmt --check
       - run: cargo clippy --locked --release --all-targets -- -D warnings
-      # The library alone, as a dependency with default-features = false gets it.
+      # The library without Bevy, and with Bevy but without the viewer.
       - run: cargo clippy --locked --release --all-targets --no-default-features -- -D warnings
+      - run: cargo clippy --locked --release --all-targets --no-default-features --features bevy -- -D warnings
 
   test:
     name: tests
@@ -69,7 +70,7 @@ jobs:
           key: test
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test --locked --release
-      # Without the editor feature: the same plants and hashes, no egui or Bevy ui.
+      # Without Bevy: the same plants and hashes.
       - run: cargo test --locked --release --no-default-features
       # When plants changed, the snapshot this runner would write, to commit as
       # tests/presets.snapshot if the change was meant.
@@ -118,6 +119,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo clippy --locked --release --all-targets -- -D warnings
       - run: cargo clippy --locked --release --all-targets --no-default-features -- -D warnings
+      - run: cargo clippy --locked --release --all-targets --no-default-features --features bevy -- -D warnings
       - run: >-
           cargo test --locked --release --
           --skip presets_are_what_they_were

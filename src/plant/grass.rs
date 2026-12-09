@@ -3,7 +3,7 @@
 
 use std::f32::consts::TAU;
 
-use bevy::math::{Quat, Vec2, Vec3};
+use glam::{Quat, Vec2, Vec3};
 
 use super::{
     Builder, FlowerParams, Glow, GrassFlower, GrassParams, Look, MaterialSpec, SeedHead,

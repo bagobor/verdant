@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
 
-use bevy::math::{Affine3A, Quat, Vec2, Vec3};
+use glam::{Affine3A, Quat, Vec2, Vec3};
 
 use super::{Face, Glow, Look, MaterialSpec, Part, Remains, Wood};
 use crate::{

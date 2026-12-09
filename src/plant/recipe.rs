@@ -17,7 +17,7 @@
 use std::f32::consts::{PI, TAU};
 use std::rc::Rc;
 
-use bevy::math::{Quat, Vec2, Vec3};
+use glam::{Quat, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
 use super::{
