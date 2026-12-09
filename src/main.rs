@@ -2168,6 +2168,7 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
         e.f("crown taper", &mut p.crown_taper, 0.0..=1.0);
         e.pick("bark", &mut p.bark, &BarkStyle::ALL, BarkStyle::label);
         e.color("bark colour", &mut p.bark_color);
+        e.f("young twigs", &mut p.young_wood, 0.0..=1.0);
     });
     wood_controls(e, &mut p.wood);
     e.section("Leaves", |e| {

@@ -14,7 +14,7 @@ use super::{
 use crate::{
     meshdata::{Leaf, Limb, TubePoint, Wind, perpendicular},
     rng::Rng,
-    texture::{BarkStyle, Rgb, TextureSpec, leaf_card_aspect, mix3},
+    texture::{BarkStyle, Rgb, SHOOT_BROWN, TextureSpec, leaf_card_aspect, mix3},
 };
 
 const GOLDEN_ANGLE: f32 = 2.399_963;
@@ -995,15 +995,23 @@ impl Grower<'_> {
     }
 
     /// The part a branch's wood is drawn in, and its material: dead wood is grey and
-    /// smooth, its bark gone.
+    /// smooth, its bark gone; the youngest twigs may still be smooth brown shoots.
     fn bark_of(&self, b: &Branch) -> (&'static str, impl FnOnce() -> MaterialSpec + use<>) {
         let (p, seed) = (self.p, self.seed);
         let (style, color, dead) = (p.bark, p.bark_color, b.dead);
-        let name = if dead { "dead wood" } else { "bark" };
+        let young = (!dead && b.level >= p.levels).then_some(p.young_wood.clamp(0.0, 1.0));
+        let young = young.filter(|&young| young > 0.0);
+        let name = match (dead, young) {
+            (true, _) => "dead wood",
+            (false, Some(_)) => "twigs",
+            (false, None) => "bark",
+        };
         (name, move || {
             if dead {
                 let grey = [0, 1, 2].map(|i| color[i] + (WEATHERED[i] - color[i]) * 0.85);
                 bark_material(BarkStyle::Smooth, grey, seed)
+            } else if let Some(young) = young {
+                bark_material(BarkStyle::Smooth, mix3(color, SHOOT_BROWN, young), seed)
             } else {
                 bark_material(style, color, seed)
             }

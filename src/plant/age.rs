@@ -62,6 +62,12 @@ pub struct AgeRange {
     /// end (dead limbs come with great age); less goes on at about the pace it had and
     /// slows down until it hardly changes (a tree grows taller ever more slowly).
     pub late: f32,
+    /// Its value for a young plant (age `YOUNG` of a plant mature at `MATURE`), for a
+    /// number that does not lie between the sapling's and the plant's own on the way:
+    /// a beech bears its largest leaves as a young tree. Without it the value moves
+    /// straight from the one to the other.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub young: Option<f32>,
 }
 
 impl Default for AgeRange {
@@ -72,6 +78,7 @@ impl Default for AgeRange {
             old: 0.0,
             curve: 1.0,
             late: 1.0,
+            young: None,
         }
     }
 }
@@ -79,6 +86,10 @@ impl Default for AgeRange {
 /// The age the presets describe: a tree is mature at about seven tenths of its life,
 /// and grows on, ever more slowly, until it dies.
 pub const MATURE: f32 = 0.7;
+
+/// The age an [`AgeRange`]'s `young` value is reached at, for a plant mature at
+/// `MATURE`: a tree with a crown of its own, well short of its full size.
+pub const YOUNG: f32 = 0.3;
 
 /// How a tree's height and crown grow on past maturity: at first at about the pace
 /// they grew up at, then more and more slowly (see [`AgeRange::late`]).
@@ -141,11 +152,18 @@ impl Growth {
         let age = self.age.clamp(0.0, 1.0);
         let mature = mature.clamp(0.01, 0.99);
         if age <= mature {
-            lerp(
-                range.sapling,
-                own,
-                (age / mature).powf(range.curve.max(0.1)),
-            )
+            let curve = range.curve.max(0.1);
+            match range.young {
+                None => lerp(range.sapling, own, (age / mature).powf(curve)),
+                Some(young) => {
+                    let turn = mature * YOUNG / MATURE;
+                    if age <= turn {
+                        lerp(range.sapling, young, (age / turn).powf(curve))
+                    } else {
+                        lerp(young, own, (age - turn) / (mature - turn))
+                    }
+                }
+            }
         } else {
             let t = ((age - mature) / (1.0 - mature)).clamp(0.0, 1.0);
             let late = range.late.max(0.1);
@@ -181,6 +199,7 @@ impl Growth {
                 || !range.old.is_finite()
                 || !range.curve.is_finite()
                 || !range.late.is_finite()
+                || range.young.is_some_and(|young| !young.is_finite())
             {
                 return Err(format!("growth range '{name}' is not a finite number"));
             }
@@ -339,6 +358,16 @@ fn range(path: &str, sapling: f32, old: f32) -> AgeRange {
         old,
         curve: 1.0,
         late: 1.0,
+        young: None,
+    }
+}
+
+/// [`range`] that passes through `young` on its way from the sapling's value to the
+/// plant's own.
+fn through(range: AgeRange, young: f32) -> AgeRange {
+    AgeRange {
+        young: Some(young),
+        ..range
     }
 }
 
@@ -541,6 +570,48 @@ fn tree(p: &WoodyParams, name: &str) -> Vec<AgeRange> {
                 range("branch_angle", p.branch_angle, p.branch_angle),
                 range("crown_taper", p.crown_taper, p.crown_taper),
                 range("upward", p.upward, p.upward),
+            ] {
+                set(&mut ranges, r);
+            }
+        }
+        // A young beech is a narrow oval of steep limbs. They lean out as the tree
+        // ages, and an old one in the open is a dome wider than it is tall that keeps
+        // its low limbs.
+        "Beech" => {
+            for r in [
+                late(range("height", h * 0.12, h * 1.3), SLOWING),
+                // Its trunk stays a column: stout in old age, never a cone. A young one
+                // is no whip either: it carries a full crown of leaves from the start,
+                // and a stem a third the width of a leaf looked like a wire under it.
+                // By the pipe model (stem cross-section per leaf area) the whip fed
+                // its leaves through a third of the wood the mature tree has for them;
+                // this keeps it above half.
+                curved("trunk_radius", h * 0.12 / 80.0, p.trunk_radius * 1.7, 1.35),
+                late(range("branch_angle", 26.0, 80.0), CROWN_SLOWING),
+                late(range("upward", 0.45, -0.05), CROWN_SLOWING),
+                late(
+                    range("branch_length", p.branch_length * 0.8, 0.7),
+                    CROWN_SLOWING,
+                ),
+                late(range("branch_start", 0.08, p.branch_start), CROWN_SLOWING),
+                late(range("crown_taper", 0.3, 0.3), CROWN_SLOWING),
+                // Its crown is already four orders of fine twigs: an old one has more
+                // of them on every limb, not a fifth order.
+                late(range("levels", 1.35, p.levels as f32), CROWN_SLOWING),
+                late(range("ramify", p.ramify, p.ramify * 1.1), CROWN_SLOWING),
+                // A young beech bears the largest leaves it ever will, a fifth longer
+                // than a mature tree's; those of an old crown are three tenths shorter,
+                // and there are more of them on a twig. A sapling's shoots are short, an
+                // eighth of its height, so that a leaf is about as wide as its stem.
+                through(
+                    range(
+                        "leaf_size",
+                        (p.leaf_size * 1.2).min(h * 0.12 * 0.13),
+                        p.leaf_size * 0.7,
+                    ),
+                    p.leaf_size * 1.2,
+                ),
+                range("leaf_density", p.leaf_density, p.leaf_density * 2.0),
             ] {
                 set(&mut ranges, r);
             }
@@ -764,6 +835,33 @@ mod tests {
             growth.age = age;
             assert!((growth.value(&r, 10.0) - want).abs() < 1e-5, "{age}");
         }
+    }
+
+    #[test]
+    fn a_range_can_pass_through_a_young_value() {
+        let mut growth = Growth {
+            mature: MATURE,
+            ranges: vec![through(range("leaf_size", 0.2, 0.7), 1.2)],
+            ..Growth::default()
+        };
+        let r = growth.ranges[0].clone();
+        for (age, want) in [
+            (0.0, 0.2),
+            (0.15, 0.7),
+            (YOUNG, 1.2),
+            (0.5, 1.1),
+            (MATURE, 1.0),
+            (1.0, 0.7),
+        ] {
+            growth.age = age;
+            assert!((growth.value(&r, 1.0) - want).abs() < 1e-5, "{age}");
+        }
+        // A file written before `young` reads as a straight sapling half, and one
+        // without it is written without it.
+        let plain: AgeRange = serde_json::from_str(r#"{"path":"height","sapling":1.0}"#).unwrap();
+        assert_eq!(plain.young, None);
+        assert!(!serde_json::to_string(&plain).unwrap().contains("young"));
+        assert!(serde_json::to_string(&r).unwrap().contains("\"young\":1.2"));
     }
 
     #[test]

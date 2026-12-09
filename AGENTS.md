@@ -318,6 +318,24 @@ conifer branch swings in proportion to its length (`FULL_SWAY_LENGTH`): with one
 in metres for every branch, the short upswept branches of a cypress were thrown through
 the trunk, which counts as floating once the trunk of a low level encloses them.
 
+The beech brought three things (all last in their lists or off by default):
+
+- `LeafShape::Toothed` is a broad leaf with eight straight vein pairs and a tooth at
+  each vein's end. Its spray is not the other shapes' spray: a brown zigzag shoot
+  (`toothed_shoot`, `toothed_node`, `toothed_twig`) with the leaves alternating on
+  two sides, each sized from the gap between nodes so that two leaves of one side do
+  not touch. `spray_leaves` also returns how far up the shoot a leaf sits, and
+  `leaf()` shades by it: the lowest leaves darker than the leaf colour, the last
+  ones most of the way to the accent. The other shapes' sprays keep their numbers.
+- `BarkStyle::Wrinkled` is smooth skin with fine creases across the stem, a few
+  longer folds and small dark scars. Its glow range sits high (0.62 to 0.78): the
+  skin's heights are all near 0.8, and the range of a deep-furrowed style lit none
+  of it (`every_skin_has_relief_and_cracks_to_light`).
+- `WoodyParams::young_wood` (0 by default) draws the last order of twigs as a part
+  of their own, `twigs`, in smooth bark mixed towards `SHOOT_BROWN`. At 0 they stay
+  in `bark` and no old tree changes. `PlantLook::of` already keeps a gradient off
+  `twigs` (the pine's rule).
+
 Pines, gaps, hanging shoots and stubs came later (`ConiferParams::habit`, `gaps`,
 `hang`, `stubs`, `needle_shape`; all off by default):
 
@@ -927,6 +945,29 @@ further in the wind, an old crown shades itself and sheds more.
   at maturity and not at all at 1. A file without `late` reads 1, a straight old
   half. A power below 1 (t^0.4) was tried for the height and dropped: it is
   infinitely steep at maturity, and the oak grew 8% between 0.70 and 0.71.
+- **`young`** (optional) is a third value, reached at `YOUNG` (0.3, scaled with the
+  seed's own maturity): the number runs from the sapling's value to it (bent by
+  `curve`) and from it straight to the plant's own. It is for a number that peaks or
+  dips on the way up. A file without it reads a straight sapling half and is written
+  without it (`a_range_can_pass_through_a_young_value`).
+- **The beech has ranges of its own.** A narrow oval of steep limbs when young
+  (angle 26°, upward 0.45), a dome wider than tall when old (angle 80°, branch
+  length 0.7, 1.3 times the preset's height). It gains no fifth order of twigs: with
+  the default `levels` + 1 and `ramify` 1.35 the old tree had 916,000 triangles. Its
+  trunk radius is 1.7 times the preset's when old (2.4 drew a cone under the
+  crown). A sapling's trunk is an 80th of its height in radius with `curve` 1.35,
+  not the whip's 120th with 2: the whip was a 1.8 cm wire under four square metres
+  of leaf. The measure is the pipe model's: trunk cross-section over leaf area
+  (leaf mass / `LEAF_KG_PER_M2`) is 1.6e-4 at the preset's age and stays between
+  0.76e-4 and 1.8e-4 from age 0 to 0.85; with the whip it fell to 0.56e-4 at 0.3.
+  McMahon's buckling height (0.792 (E/ρg)^⅓ d^⅔) is 5.6 to 7 times the tree's at
+  every age. Nothing in the generator holds a trunk to either yet. Leaf length is 1.2 times the preset's at `YOUNG` and 0.7 times when old,
+  with a sapling's shoots capped at an eighth of its height (the usual fifth left
+  each leaf twice as wide as the stem); a sapling at 1.2 times was a heap of leaves.
+  Leaf density doubles by age 1 to make up for the smaller leaves; at 1.2 times
+  the old crown was half bare. Its leaves are life-size (a 0.36 m shoot of nine,
+  each about 8 cm), so the crown takes many twigs to fill: 134,000 triangles at the
+  preset's age and 350,000 at age 1, most of them twig wood.
 - **A tree never stops growing.** Height (old 1.15 times the preset's) slows with
   `SLOWING` (0.5): it goes on at about the pace it grew up at (0.8 of it, held by
   `height_grows_on_past_maturity_ever_more_slowly`) and adds little near 1. The
@@ -1070,7 +1111,7 @@ stems'. A rule may name itself.
   smoothed over, and its sides' normals pointed down the stalk
   (`solid_parts_face_outwards`). No organ of an old preset has a repeated point.
 - **Random recipes pick from the first nine skins** (`RANDOM_SKINS`): a skin added
-  to `BarkStyle::ALL` later (`Fluted`, the hornbeam's) would change how many numbers
+  to `BarkStyle::ALL` later (`Fluted`, the hornbeam's; `Wrinkled`, the beech's) would change how many numbers
   a random recipe draws and with it every random recipe. Add new skins at the end of
   `ALL` and leave the count alone.
 - **Random recipes** (`RecipeParams::random`, also the panel's "random recipe" button)
