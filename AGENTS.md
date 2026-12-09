@@ -417,6 +417,36 @@ The linden brought the heart:
   and in the open; blossom of 5 to 8 held up above the leaves; sprouts on old
   trunks. The model has no trunk sprouts and no blue-green leaf underside.
 
+The alder brought the notched racquet:
+
+- `LeafShape::Notched` (last in the list and in `BROAD`, a zigzag shape) is 0.84
+  as wide as long and widest at 0.6 of its length. The base is a straight wedge,
+  the broad end is blunt with a small notch (`NOTCH`) where other leaves have a
+  tip. Seven straight side veins a side (`NOTCHED_VEINS`) run to a wavy edge: a
+  shallow lobe at each vein's end and small teeth between. The side veins are
+  drawn 2.5 times finer than the midrib and the blade folds along them an eighth
+  as deep as a hornbeam's (`pleat` takes the veins now). At a third as deep the
+  leaves in the crown read as striped hornbeam leaves.
+- **Stalked shoots are one layout for two shapes.** `stalked(shape)` gives the
+  heart and the notched leaf a `Stalked`: stalk length, twig width, how far the
+  twig turns at a leaf, how close two leaves of one side sit (`fit`) and the
+  twig's colour. The heart's numbers are the ones it had, so the linden's card
+  is the same picture. An alder's stalk is a quarter of the leaf, its twig is
+  3.2 mm thick, nearly straight and brown, and its leaves overlap a little
+  (`fit` 0.8): at 0.96 the card of seven was mostly air beside a photograph of a
+  shoot. Leaf length on the card: 0.231 at seven leaves, 0.172 at ten.
+- What the descriptions say (Trees and Shrubs Online, Wikipedia, Oregon State,
+  Virginia Tech, the Woodland Trust, Aas in LWF Wissen 42, USDA Silvics): leaf
+  4 to 10 cm, obovate to nearly round, tip rounded or notched and never pointed,
+  wedge base, doubly toothed and lobulate, 7 or 8 vein pairs, stalk 1 to 2.5 cm,
+  dark glossy green, falls green; leaves alternate; twigs sticky and green at
+  first, then brown and reddish towards the tip, with stalked purple buds; a
+  trunk that runs straight to the top of a narrow cone, level side limbs, an
+  arched crown of crooked limbs when old; dark bark that breaks into small
+  plates, smooth and green-brown when young; cones 1 to 2 cm in clusters of
+  three to eight, on the tree all year. The model has no catkins, no stalked
+  buds, one bark at every age and no paler leaf underside.
+
 Pines, gaps, hanging shoots and stubs came later (`ConiferParams::habit`, `gaps`,
 `hang`, `stubs`, `needle_shape`; all off by default):
 
@@ -1107,6 +1137,36 @@ further in the wind, an old crown shades itself and sheds more.
   and a solid dome would take two or three times as many twigs. The
   preset's `leaf_spray` of 11 is past the nine the editor offered, so its slider
   now runs to fifteen for zigzag shapes (`presets_stay_within_their_sliders`).
+- **The alder has ranges of its own, and a straight leader.** `WoodyParams::leader`
+  (0 by default, 0.9 on the alder; "straight leader" in the editor) takes the
+  trunk's lean and wander out without touching its limbs' `gnarl`. With gnarl
+  alone the trunk was as crooked as the limbs, and an alder's trunk runs straight
+  to the top like a conifer's. At 0 the trunk is bit for bit what it was. A
+  young alder is a narrow cone on rising limbs (angle 45°, upward 0.3, taper
+  1.0); at the preset's age the limbs are level and shorten towards the top
+  (70°, taper 0.75; 9.7 m by 5.8 m); an old one is broad and blunt on crooked
+  limbs (gnarl 0.8, limbs 0.46 of their parent, taper 0.35; 12.4 m by 9.9 m at
+  age 1). Leaves: seven on a card 32.5 cm long at the preset's age (7.5 cm each,
+  9 cm young), ten on an old card 0.95 as long (5.3 cm). The bark is `Scaly`:
+  `Furrowed` gave a smooth dark column beside photographs of plated trunks.
+  Cones are sparse (`fruit_density` 0.05, clusters of four, 1.6 cm): at 0.12
+  they were a quarter of the triangles. Triangles: 258,000 at the preset's age,
+  372,000 at 0.85, 433,000 at age 1. Heights are about half a real alder's, like
+  every tree here. Its twenty limbs are past the fourteen the editor offered,
+  so the "branches" slider runs to 24 (`presets_stay_within_their_sliders`).
+- **Leaves jump where a branch order comes out.** Leaves sit only on the last
+  order, twigs under 2% of the trunk are skipped, and a new order starts as
+  short shoots with a few leaves each. So when `levels` steps, the leaves move
+  from long twigs to short new ones and the leaf mass can fall or leap. On the
+  narrow alder a fourth order dropped the leaves from 50 kg to 34 kg at age
+  0.45, a fourth order in youth left the crown bare (29 g of leaf), and three
+  orders with the full `ramify` leapt from 15 kg to 119 kg at age 0.32. The
+  alder goes round it: three orders, all out by age 0.3 (`through(levels, 3)`),
+  and `ramify` ranged from 0.4 to 1.6, so side branches come in over the tree's
+  whole life. Its leaf mass, stem and triangle count rise at every one of nine
+  ages for seeds 1 to 3, and the limits thicken no trunk. The generator still
+  has the step; a fix would bring a new order's leaves in as its parent's go,
+  and would change every tree between its preset ages.
 - **A tree never stops growing.** Height (old 1.15 times the preset's) slows with
   `SLOWING` (0.5): it goes on at about the pace it grew up at (0.8 of it, held by
   `height_grows_on_past_maturity_ever_more_slowly`) and adds little near 1. The
@@ -1253,6 +1313,10 @@ stems'. A rule may name itself.
   to `BarkStyle::ALL` later (`Fluted`, the hornbeam's; `Wrinkled`, the beech's) would change how many numbers
   a random recipe draws and with it every random recipe. Add new skins at the end of
   `ALL` and leave the count alone.
+- **Random recipes pick from the first five broad leaf shapes** (`RANDOM_LEAVES`),
+  for the same reason: `BROAD` grew from five to nine with the toothed (beech),
+  the pleated (hornbeam), the heart and the notched leaf, and a pick over its whole length gave
+  every random recipe another leaf. Add new shapes at the end of `BROAD`.
 - **Random recipes** (`RecipeParams::random`, also the panel's "random recipe" button)
   are drawn from the panel's ranges. `random_recipes_hold_together` grows 20 of them
   (about 40 s) at two details, four levels, still air and two moments of wind.

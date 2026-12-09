@@ -1207,6 +1207,9 @@ pub struct WoodyParams {
     /// How much the youngest order of twigs differs from the old wood: 0 they wear
     /// the trunk's bark, 1 they are the smooth brown shoots of their first years.
     pub young_wood: f32,
+    /// How straight the trunk grows whatever the gnarl of its limbs: 0 as crooked as
+    /// they are, 1 one straight leader to the top, as an alder's is.
+    pub leader: f32,
 
     pub leaves: bool,
     pub leaf_shape: LeafShape,
@@ -1294,6 +1297,7 @@ impl Default for WoodyParams {
             bark: BarkStyle::Furrowed,
             bark_color: [0.36, 0.27, 0.2],
             young_wood: 0.0,
+            leader: 0.0,
             leaves: true,
             leaf_shape: LeafShape::Oak,
             leaf_spray: 5,
@@ -1880,8 +1884,10 @@ impl WoodyParams {
                 young_wood: 0.8,
                 ..Self::default()
             },
-            // Alder: a narrow cone on one straight leader, level limbs that shorten to the
-            // top, dark round leaves on a dark trunk, and small woody cones on the twigs.
+            // Alder: a narrow cone on one straight leader that runs to the very top, with
+            // level limbs that shorten towards it. Dark racquet-shaped leaves, notched
+            // at the end, stand out on stalks along brown shoots, and small woody
+            // cones hang on in clusters. The bark is dark and breaks into plates.
             14 => Self {
                 wood: Wood {
                     density: 800.0,
@@ -1892,33 +1898,37 @@ impl WoodyParams {
                     bark_falloff: 1.5,
                     ..Wood::default()
                 },
-                height: 8.5,
-                trunk_radius: 0.21,
+                height: 9.5,
+                trunk_radius: 0.17,
                 levels: 3,
-                branches: 14,
-                branch_start: 0.1,
-                branch_angle: 80.0,
-                branch_length: 0.42,
-                gnarl: 0.2,
-                upward: -0.15,
-                crown_taper: 1.0,
-                bark: BarkStyle::Furrowed,
-                bark_color: [0.28, 0.25, 0.22],
-                leaf_shape: LeafShape::Round,
-                leaf_size: 0.3,
-                leaf_density: 13.0,
-                leaf_color: [0.12, 0.31, 0.08],
-                leaf_accent: [0.22, 0.38, 0.11],
-                leaf_droop: 0.3,
+                branches: 20,
+                branch_start: 0.12,
+                branch_angle: 70.0,
+                branch_length: 0.35,
+                gnarl: 0.3,
+                upward: 0.0,
+                crown_taper: 0.75,
+                bark: BarkStyle::Scaly,
+                bark_color: [0.3, 0.29, 0.26],
+                leaf_shape: LeafShape::Notched,
+                leaf_size: 0.325,
+                leaf_density: 16.0,
+                leaf_color: [0.1, 0.27, 0.09],
+                leaf_accent: [0.2, 0.37, 0.12],
+                leaf_droop: 0.5,
                 fruits: true,
-                fruit_density: 0.12,
+                fruit_density: 0.05,
                 fruit_size: 0.016,
-                fruit_cluster: 3,
+                fruit_cluster: 4,
                 fruit_hang: 0.03,
                 fruit_color: [0.24, 0.16, 0.1],
                 fruit_blush: [0.3, 0.22, 0.12],
-                ramify: 1.4,
-                shed: 0.05,
+                ramify: 1.6,
+                shed: 0.0,
+                light: 0.0,
+                leaf_spray: 7,
+                young_wood: 0.8,
+                leader: 0.9,
                 ..Self::default()
             },
             // Lombardy poplar: a tall, narrow column of steep branches from near the

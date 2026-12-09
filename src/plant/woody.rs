@@ -357,7 +357,7 @@ fn pass(
                 p.height * r.range(0.7, 1.0),
             )
         } else {
-            let lean = r.unit_vec3() * 0.04 * p.gnarl;
+            let lean = r.unit_vec3() * 0.04 * p.gnarl * (1.0 - p.leader.clamp(0.0, 1.0));
             (Vec3::ZERO, (Vec3::Y + lean).normalize(), p.height * 0.92)
         };
         let branch = Branch {
@@ -481,7 +481,13 @@ impl Grower<'_> {
             });
             dirs.push(dir);
             wood.push(radius);
-            let wander = r.unit_vec3() * p.gnarl * if b.level == 0 { 0.12 } else { 0.3 };
+            let wander = r.unit_vec3()
+                * p.gnarl
+                * if b.level == 0 {
+                    0.12 * (1.0 - p.leader.clamp(0.0, 1.0))
+                } else {
+                    0.3
+                };
             let tropism = if b.level == 0 {
                 Vec3::Y * 0.12
             } else {
