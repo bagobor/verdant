@@ -380,8 +380,9 @@ fn first_use(indices: &[u32], vertex_count: usize) -> (usize, Vec<u32>) {
     (next as usize, remap)
 }
 
-/// A quick hash of a few 32-bit words, for [`positions_differ`] and [`merge_copies`]. The standard hasher is
-/// built to withstand chosen keys, which a mesh's own positions are not.
+/// A quick hash of a few 32-bit words, for [`positions_differ`] and [`merge_copies`].
+/// The standard hasher is built to withstand chosen keys, which a mesh's own positions
+/// are not.
 #[derive(Default)]
 struct WordHasher(u64);
 
@@ -481,6 +482,8 @@ impl MeshData {
     pub fn optimize(&mut self) {
         // Vertex numbers change, so what was pinned can no longer be found.
         self.pinned.clear();
+        // Building is over: the leaves' scratch buffer is not carried along.
+        self.strip_points = Vec::new();
         self.fixed.clear();
         self.tubes.clear();
         if self.indices.is_empty() {
@@ -826,6 +829,9 @@ impl MeshData {
         meshopt::analyze_vertex_cache(&self.indices, self.positions.len(), 16, 0, 0).acmr
     }
 
+    /// Adds a vertex and returns its number. A mesh that discards what is built into it
+    /// (a muted builder's, see `Builder::mute`) adds nothing and returns 0, which is no
+    /// vertex: don't look it up.
     pub fn vertex(&mut self, pos: Vec3, normal: Vec3, uv: Vec2, wind: Wind) -> u32 {
         if self.discards {
             return 0;

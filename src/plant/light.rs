@@ -88,9 +88,9 @@ impl Canopy {
         }
         // Layer by layer from the top, each cell takes the mean of the nine cells above
         // it. The layer above is copied into `ring`, which has a cell of zeros all
-        // around, so no look-up needs a bounds check. The nine are added in the same
-        // order as without it; a cell missing at the edge adds +0.0, which changes no
-        // bit of a sum that is not negative.
+        // around, so no look-up has to test whether its cell is in the grid. The nine
+        // are added in the same order as without it; a cell missing at the edge adds
+        // +0.0, which changes no bit of a sum that is not negative.
         let (w, d) = (dims[0], dims[2]);
         let rw = w + 2;
         let mut ring = vec![0.0f32; rw * (d + 2)];
