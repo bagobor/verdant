@@ -961,7 +961,7 @@ Verdant is a workspace of three crates:
 | Crate | Folder | What it is |
 |---|---|---|
 | `verdant-plants` | `crates/verdant-plants` | Generation, meshes, textures, collision shapes and `.glb` export. No Bevy, no engine: glam, image, meshopt, serde and serde_json. |
-| `verdant-plants-bevy` | `crates/verdant-plants-bevy` | Bevy meshes and images from generated plants (`render`), the wind material (`wind`) and the voxel brick renderer (`bricks`). |
+| `verdant-plants-bevy` | `crates/verdant-plants-bevy` | Plants as components (`spawn`), Bevy meshes and images from generated plants (`render`), the wind material (`wind`) and the voxel brick renderer (`bricks`). |
 | `verdant-plants-editor` | the repository root | The `verdant` program (viewer, editor panel, command line, MCP server) and the `forest` example. |
 
 A tool that only wants plants as meshes or `.glb` files, in another engine or a build
@@ -978,7 +978,52 @@ verdant-plants = { git = "https://github.com/bagobor/verdant" }
 verdant-plants-bevy = { git = "https://github.com/bagobor/verdant" }
 ```
 
-`WindPlugin` registers the material and updates it from the `Wind` resource:
+The short way is `PlantsPlugin`: spawn an entity with a `VerdantPlant` and the plant
+grows on a background thread, its parts appearing as child entities with the wind
+material:
+
+```rust
+use bevy::prelude::*;
+use verdant_plants::plant::{Lod, PlantKind};
+use verdant_plants_bevy::spawn::{PlantsPlugin, VerdantPlant};
+
+fn main() {
+    App::new()
+        .add_plugins((DefaultPlugins, PlantsPlugin::default()))
+        .add_systems(Startup, |mut commands: Commands| {
+            commands.spawn((
+                VerdantPlant::named(PlantKind::Tree, "willow", 7).unwrap(),
+                Transform::from_xyz(4.0, 0.0, 0.0),
+            ));
+            // A lighter level of the same oak further away.
+            commands.spawn((
+                VerdantPlant::named(PlantKind::Tree, "oak", 3)
+                    .unwrap()
+                    .with_lod(Lod::levels(4)[2]),
+                Transform::from_xyz(-20.0, 0.0, -30.0),
+            ));
+        })
+        .run();
+}
+```
+
+- Change the component (seed, parameters, `lod`) and the plant grows again; its old parts
+  stay until the new ones are ready. A plant whose parts show what its component asks
+  for has a `GrownPlant` (height, radius, triangle and vertex counts); each part has a
+  `PlantPart` with its name.
+- `with_material("bark", handle)` draws a part in a `StandardMaterial` of the game's
+  own instead of the generated one. That part doesn't move in the wind.
+- Plants with the same textures share them: a hundred oaks render the bark once.
+  `PlantsPlugin { texture_size, kept_textures }` sets their size and how many are kept
+  for plants still to come.
+- `VerdantPlant::named` finds a preset by name or part of one; `VerdantPlant::new` takes
+  any `PlantSpec`, from a parameter file too.
+
+`cargo run --release -p verdant-plants-bevy --example grove` spawns a grove of seven
+kinds this way (Space grows them again from new seeds).
+
+To build the entities yourself, `WindPlugin` registers the material and updates it from
+the `Wind` resource:
 
 ```rust
 use bevy::prelude::*;
@@ -1323,6 +1368,8 @@ This is the fourth step of [FANTASY_PLAN.md](FANTASY_PLAN.md).
 | `crates/verdant-plants/src/export.rs` | the `.glb` writer |
 | `crates/verdant-plants-bevy/src/wind.rs`, `assets/shaders/` | the wind material and its shaders, which also scale and pulse the glow and draw gradients and iridescence |
 | `crates/verdant-plants-bevy/src/render.rs` | conversion to Bevy meshes, images and materials |
+| `crates/verdant-plants-bevy/src/spawn.rs` | `PlantsPlugin`: plants grown from `VerdantPlant` components on background threads |
+| `crates/verdant-plants-bevy/tests/spawn.rs`, `examples/grove.rs` | the plugin in an app without a GPU; a grove spawned with it |
 | `src/main.rs` | the viewer and the command line |
 | `src/mcp.rs` | `verdant mcp`, the tools for an agent |
 | `tests/mcp.rs` | starts `verdant mcp` and speaks to it as a client does |
