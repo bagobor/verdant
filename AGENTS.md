@@ -333,8 +333,9 @@ and left alone, since a recipe has no trunk radius.
 - Radii are measured a tenth of the way up a stem (`Stature::MEASURED_AT`). At the
   ground the foot swells to about 1.8 times the parameter, which would flatter every
   number.
-- The measured radius is not the parameter: an oak's is about 1.75 times its
-  `trunk_radius` a tenth up, because the bole widens towards the ground (Metzger).
+- The measured radius is not the parameter: an oak's is about 1.8 times its
+  `trunk_radius` a tenth up, because the bole widens towards the ground (Metzger),
+  and more under a very thin one (a 1.6 cm radius draws a 10 cm stem).
   `stouter` scales the parameter by the ratio it lacks and relies on the next round
   to correct the rest. Do not set the parameter from the measured radius: that
   overshot by 66%.

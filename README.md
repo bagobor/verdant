@@ -872,8 +872,8 @@ The least values sit just under the thinnest presets (at its own age the linden 
 1.6 cm² of stem per m² of leaf, the hazel stands 2.6 times below buckling and the dog
 rose breaks at 21 m/s), so a preset at its own age is grown once and is bit for bit
 what it was. The limits bind on saplings and young plants whose crown fills out before
-the trunk does, and on trunk radii set by hand: an oak asked to stand on a 3 cm stem
-gets 7 cm. Limp wood buckles sooner, so a high flexibility thickens a tall trunk too:
+the trunk does, and on trunk radii set by hand: an oak with its trunk radius set to
+1.6 cm grew a 10 cm stem that a wind of 12 m/s breaks, and now gets 13 cm. Limp wood buckles sooner, so a high flexibility thickens a tall trunk too:
 a 15 m oak of flexibility 10 needs a trunk radius of 0.34 m.
 
 Leaf area here is the area of the leaf cards, which overlap and stand in for several
