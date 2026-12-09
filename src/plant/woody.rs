@@ -9,7 +9,7 @@ use super::{
     Builder, FLOWER_KG_PER_M2, FRUIT_KG_PER_M3, GRAVITY, Glow, LEAF_KG_PER_M2, Look, MaterialSpec,
     Taper, WindResponse, WoodyParams, add_bark, bark_material, detailed, leaf_material,
     light::{Canopy, Foliage},
-    organs,
+    organs, skin_material,
 };
 use crate::{
     meshdata::{Leaf, Limb, TubePoint, Wind, perpendicular},
@@ -166,6 +166,23 @@ impl Weight {
         self.0 += other.0;
         self.1 += other.1;
     }
+}
+
+/// How much of its smooth young skin a stem of this radius still wears, see
+/// [`WoodyParams::young_bark`]: 1 all of it, 0 none.
+fn skin_youth(p: &WoodyParams, radius: f32) -> f32 {
+    let skin = p.young_bark;
+    if skin <= 0.0 {
+        return 0.0;
+    }
+    let t = ((radius - skin) / (2.0 * skin)).clamp(0.0, 1.0);
+    1.0 - t * t * (3.0 - 2.0 * t)
+}
+
+/// The bark of the trunk and of all that is drawn with it: as young as the trunk is
+/// thin.
+fn trunk_bark(p: &WoodyParams, seed: u32) -> MaterialSpec {
+    skin_material(p.bark, p.bark_color, seed, skin_youth(p, p.trunk_radius))
 }
 
 struct Grower<'a> {
@@ -357,7 +374,7 @@ fn pass(
                 p.height * r.range(0.7, 1.0),
             )
         } else {
-            let lean = r.unit_vec3() * 0.04 * p.gnarl;
+            let lean = r.unit_vec3() * 0.04 * p.gnarl * (1.0 - p.leader.clamp(0.0, 1.0));
             (Vec3::ZERO, (Vec3::Y + lean).normalize(), p.height * 0.92)
         };
         let branch = Branch {
@@ -481,7 +498,13 @@ impl Grower<'_> {
             });
             dirs.push(dir);
             wood.push(radius);
-            let wander = r.unit_vec3() * p.gnarl * if b.level == 0 { 0.12 } else { 0.3 };
+            let wander = r.unit_vec3()
+                * p.gnarl
+                * if b.level == 0 {
+                    0.12 * (1.0 - p.leader.clamp(0.0, 1.0))
+                } else {
+                    0.3
+                };
             let tropism = if b.level == 0 {
                 Vec3::Y * 0.12
             } else {
@@ -771,7 +794,7 @@ impl Grower<'_> {
                     &mut dice.tip,
                     self.out,
                     &socket(1.0),
-                    &|| bark_material(p.bark, p.bark_color, seed),
+                    &|| trunk_bark(p, seed),
                     self.bark_v,
                     p.wood.density,
                 );
@@ -1001,10 +1024,15 @@ impl Grower<'_> {
         let (style, color, dead) = (p.bark, p.bark_color, b.dead);
         let young = (!dead && b.level >= p.levels).then_some(p.young_wood.clamp(0.0, 1.0));
         let young = young.filter(|&young| young > 0.0);
-        let name = match (dead, young) {
-            (true, _) => "dead wood",
-            (false, Some(_)) => "twigs",
-            (false, None) => "bark",
+        // A limb much thinner than the trunk still wears its skin where the trunk has
+        // bark. On a tree whose trunk is all skin, limb and trunk are one part.
+        let youth = skin_youth(p, p.trunk_radius);
+        let skin = b.level > 0 && youth < 1.0 && skin_youth(p, b.radius) > 0.5;
+        let name = match (dead, young, skin) {
+            (true, ..) => "dead wood",
+            (false, Some(_), _) => "twigs",
+            (false, None, true) => "young bark",
+            (false, None, false) => "bark",
         };
         (name, move || {
             if dead {
@@ -1012,8 +1040,10 @@ impl Grower<'_> {
                 bark_material(BarkStyle::Smooth, grey, seed)
             } else if let Some(young) = young {
                 bark_material(BarkStyle::Smooth, mix3(color, SHOOT_BROWN, young), seed)
+            } else if skin {
+                skin_material(style, color, seed, 1.0)
             } else {
-                bark_material(style, color, seed)
+                skin_material(style, color, seed, youth)
             }
         })
     }
@@ -1237,28 +1267,26 @@ impl Grower<'_> {
                     if !self.out.keeps_whole() {
                         continue;
                     }
-                    self.out
-                        .part("bark", || bark_material(p.bark, p.bark_color, self.seed))
-                        .tube(
-                            &[
-                                TubePoint {
-                                    pos,
-                                    radius: stalk,
-                                    sway,
-                                    limb,
-                                },
-                                TubePoint {
-                                    pos: hang + jitter,
-                                    radius: stalk * 0.8,
-                                    sway,
-                                    limb,
-                                },
-                            ],
-                            3,
-                            Vec2::new(1.0, self.bark_v),
-                            phase,
-                            0.0,
-                        );
+                    self.out.part("bark", || trunk_bark(p, self.seed)).tube(
+                        &[
+                            TubePoint {
+                                pos,
+                                radius: stalk,
+                                sway,
+                                limb,
+                            },
+                            TubePoint {
+                                pos: hang + jitter,
+                                radius: stalk * 0.8,
+                                sway,
+                                limb,
+                            },
+                        ],
+                        3,
+                        Vec2::new(1.0, self.bark_v),
+                        phase,
+                        0.0,
+                    );
                     self.out
                         .part("fruits", || MaterialSpec {
                             texture: TextureSpec::Fruit {
@@ -1328,9 +1356,13 @@ impl Grower<'_> {
             florets.push((tip, (axis + out * t * 0.35).normalize(), a));
         }
         for ray in &stalks {
-            self.out
-                .part("bark", || bark_material(p.bark, p.bark_color, self.seed))
-                .tube(ray, 3, Vec2::new(1.0, self.bark_v), phase, 0.0);
+            self.out.part("bark", || trunk_bark(p, self.seed)).tube(
+                ray,
+                3,
+                Vec2::new(1.0, self.bark_v),
+                phase,
+                0.0,
+            );
         }
         // The florets are a part of their own, which a level of detail does not thin
         // out: whether a head is drawn at all is `keeps_whole`'s to say, and a head

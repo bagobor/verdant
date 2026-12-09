@@ -37,6 +37,8 @@ use crate::{
 
 /// How many of [`BarkStyle::ALL`], from the first, a random recipe picks its skins from.
 const RANDOM_SKINS: u32 = 9;
+/// The same for [`LeafShape::BROAD`] and its leaves.
+const RANDOM_LEAVES: u32 = 5;
 
 const GOLDEN_ANGLE: f32 = 2.399_963;
 
@@ -1290,7 +1292,9 @@ impl RecipeParams {
                         share: 1.0,
                     }),
                     _ => Grows::Leaf(LeafRule {
-                        shape: LeafShape::BROAD[r.below(LeafShape::BROAD.len() as u32) as usize],
+                        // The shapes there were when random recipes came, as for
+                        // the skins: the species' own leaves came later.
+                        shape: LeafShape::BROAD[r.below(RANDOM_LEAVES) as usize],
                         spray: 1 + r.below(3),
                         size: r.range(0.02, 1.5),
                         color: color(r),

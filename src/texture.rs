@@ -46,10 +46,15 @@ pub enum LeafShape {
     /// short drawn-out tip, a fine saw edge and its main veins spreading from the
     /// stalk like fingers. Its sprays are zigzag shoots too.
     Heart,
+    /// An alder leaf: a racquet, widest above the middle, on a wedge-shaped base. Its
+    /// broad end is blunt, with a small notch where other leaves have a tip. Straight
+    /// side veins run to a wavy edge with a lobe at each vein's end and small teeth
+    /// between. Its sprays are shoots with the leaves out on stalks.
+    Notched,
 }
 
 impl LeafShape {
-    pub const BROAD: [LeafShape; 8] = [
+    pub const BROAD: [LeafShape; 9] = [
         LeafShape::Ovate,
         LeafShape::Lanceolate,
         LeafShape::Round,
@@ -58,6 +63,7 @@ impl LeafShape {
         LeafShape::Toothed,
         LeafShape::Pleated,
         LeafShape::Heart,
+        LeafShape::Notched,
     ];
 
     /// Whether a spray of these leaves is a zigzag shoot with the leaves set apart on
@@ -65,7 +71,7 @@ impl LeafShape {
     pub fn zigzag(self) -> bool {
         matches!(
             self,
-            LeafShape::Toothed | LeafShape::Pleated | LeafShape::Heart
+            LeafShape::Toothed | LeafShape::Pleated | LeafShape::Heart | LeafShape::Notched
         )
     }
 
@@ -79,6 +85,7 @@ impl LeafShape {
             LeafShape::Toothed => "Toothed (beech)",
             LeafShape::Pleated => "Pleated (hornbeam)",
             LeafShape::Heart => "Heart (linden)",
+            LeafShape::Notched => "Notched (alder)",
             LeafShape::Needles => "Needles",
             LeafShape::PalmFrond => "Palm frond",
             LeafShape::FernFrond => "Fern frond",
@@ -99,6 +106,7 @@ impl LeafShape {
             LeafShape::Toothed => 0.64,
             LeafShape::Pleated => 0.58,
             LeafShape::Heart => 0.92,
+            LeafShape::Notched => 0.84,
             LeafShape::Needles => 0.55,
             LeafShape::PalmFrond => 0.42,
             LeafShape::FernFrond => 0.42,
@@ -135,10 +143,13 @@ pub enum BarkStyle {
     /// Smooth pale skin creased by fine wrinkles across the stem, with a few longer
     /// folds and the odd dark scar (beech).
     Wrinkled,
+    /// Narrow ridges up the stem between deep fissures, cut across by cracks into
+    /// small plates of uneven length (alder).
+    Plated,
 }
 
 impl BarkStyle {
-    pub const ALL: [BarkStyle; 11] = [
+    pub const ALL: [BarkStyle; 12] = [
         BarkStyle::Furrowed,
         BarkStyle::Smooth,
         BarkStyle::Birch,
@@ -150,6 +161,7 @@ impl BarkStyle {
         BarkStyle::Spiral,
         BarkStyle::Fluted,
         BarkStyle::Wrinkled,
+        BarkStyle::Plated,
     ];
 
     pub fn label(self) -> &'static str {
@@ -165,6 +177,7 @@ impl BarkStyle {
             BarkStyle::Spiral => "Spiral ridges",
             BarkStyle::Fluted => "Fluted",
             BarkStyle::Wrinkled => "Wrinkled",
+            BarkStyle::Plated => "Plated",
         }
     }
 
@@ -187,6 +200,10 @@ pub enum TextureSpec {
         style: BarkStyle,
         color: Rgb,
         seed: u32,
+        /// How much of the stem still wears its smooth young skin, see [`young_skin`]:
+        /// 0 none, the bark as it is; 1 all of it.
+        #[serde(default)]
+        youth: f32,
     },
     /// `spray` > 1 draws that many leaves on a twig instead of a single leaf.
     Leaf {
@@ -500,7 +517,12 @@ fn far_end(spec: &TextureSpec, uv: Vec2) -> Option<(f32, Rgb)> {
 
 fn shade_plain(spec: &TextureSpec, cells: f32, uv: Vec2, texel: f32) -> Texel {
     match *spec {
-        TextureSpec::Bark { style, color, seed } => bark(style, color, seed, uv),
+        TextureSpec::Bark {
+            style,
+            color,
+            seed,
+            youth,
+        } => bark(style, color, seed, youth, uv),
         TextureSpec::EndGrain {
             wood,
             bark,
@@ -658,7 +680,7 @@ fn end_grain(wood: Rgb, bark_color: Rgb, seed: u32, years: f32, uv: Vec2) -> Tex
 
 /// Bark dead `years` years, see [`TextureSpec::Deadwood`].
 fn deadwood(style: BarkStyle, color: Rgb, seed: u32, years: f32, uv: Vec2) -> Texel {
-    let living = bark(style, color, seed, uv);
+    let living = bark(style, color, seed, 0.0, uv);
     let mut color = weathered(living.color, years);
     let mut height = living.height;
     // The bark comes away in patches, more of them every year, down to grey wood
@@ -691,7 +713,37 @@ fn deadwood(style: BarkStyle, color: Rgb, seed: u32, years: f32, uv: Vec2) -> Te
     }
 }
 
-fn bark(style: BarkStyle, color: Rgb, seed: u32, uv: Vec2) -> Texel {
+/// What a bark's own colour is mixed towards on a stem's smooth young skin: the
+/// olive brown of a young alder, cherry or poplar.
+const SKIN_OLIVE: Rgb = [0.46, 0.42, 0.25];
+/// The pale cork of a lenticel.
+const LENTICEL: Rgb = [0.78, 0.66, 0.46];
+/// Lenticels across a tile and along it: two in five cells of this net have none.
+const LENTICELS: (i32, i32) = (10, 26);
+
+/// A stem's smooth young skin before its bark forms: its height, its shade, and how
+/// much of the texel is a lenticel. The skin is glossy and nearly even, with faint
+/// streaks along the stem. Lenticels are short pale dashes across it, raised a
+/// little, each somewhere in its own cell of a net.
+fn young_skin(seed: u32, uv: Vec2) -> (f32, f32, f32) {
+    let mottle = fbm(uv, (4, 3), 3, seed + 61);
+    let streak = fbm(uv, (30, 3), 2, seed + 62);
+    let at = Vec2::new(uv.x * LENTICELS.0 as f32, uv.y * LENTICELS.1 as f32);
+    let cell = at.floor();
+    let own = |k: u32| noise(cell, LENTICELS, seed + 63 + k);
+    let centre = Vec2::new(0.25 + 0.5 * own(0), 0.25 + 0.5 * own(1));
+    let half = Vec2::new(0.14 + 0.2 * own(2), 0.08 + 0.05 * own(3));
+    let d = (at - cell - centre) / half;
+    let present = if own(4) > 0.4 { 1.0 } else { 0.0 };
+    let lenticel = present * (1.0 - smoothstep(0.55, 1.0, d.length()));
+    (
+        0.5 + 0.1 * mottle + 0.06 * streak + 0.34 * lenticel,
+        0.86 + 0.2 * mottle + 0.1 * streak,
+        lenticel,
+    )
+}
+
+fn bark(style: BarkStyle, color: Rgb, seed: u32, youth: f32, uv: Vec2) -> Texel {
     let fine = fbm(uv, (24, 24), 3, seed + 7);
     let (height, shade) = match style {
         BarkStyle::Furrowed => {
@@ -807,6 +859,41 @@ fn bark(style: BarkStyle, color: Rgb, seed: u32, uv: Vec2) -> Texel {
                     * (1.0 - 0.45 * scar),
             )
         }
+        BarkStyle::Plated => {
+            // Fissures wander up the stem and now and then run into each other, and
+            // the ridges between them are cracked across into plates. A plate is one
+            // cell of a net stretched along the stem, with a ragged edge: it has its
+            // own shade and thickness and stands off the stem at one end, like a
+            // scale that has begun to lift.
+            const NET: (i32, i32) = (20, 6);
+            let bend = Vec2::new(
+                fbm(uv, (5, 4), 3, seed + 21) - 0.5,
+                fbm(uv, (4, 6), 3, seed + 22) - 0.5,
+            );
+            let ragged = Vec2::new(
+                fbm(uv, (26, 20), 2, seed + 23) - 0.5,
+                fbm(uv, (20, 26), 2, seed + 24) - 0.5,
+            );
+            let at = uv + bend * 0.06 + ragged * 0.014;
+            let (edge, cell, within) = facets(at, NET, seed);
+            let own = |k: u32| noise(cell, NET, seed + 11 + k);
+            let run = fbm(at, (11, 3), 3, seed + 31);
+            let fissure = smoothstep(0.0, 0.15, (2.0 * run - 1.0).abs());
+            // Some plates part from their neighbours by a hairline, some by a gap.
+            let crack = smoothstep(0.0, 0.04 + 0.1 * own(3), edge);
+            let grain = fbm(uv, (72, 10), 3, seed + 17);
+            let pits = fbm(uv, (48, 48), 2, seed + 19);
+            let lift = within.y * (own(1) - 0.3) * 0.7;
+            let plate = 0.48 + 0.26 * own(0) + lift + 0.18 * grain + 0.1 * pits + 0.06 * fine;
+            let h = (plate * (0.15 + 0.85 * fissure) * (0.3 + 0.7 * crack)).clamp(0.0, 1.0);
+            (
+                h,
+                (0.42 + 0.8 * h)
+                    * (0.8 + 0.4 * own(2))
+                    * (0.86 + 0.28 * grain)
+                    * (0.9 + 0.2 * pits),
+            )
+        }
         BarkStyle::Fluted => {
             // A few broad ridges that wander and turn slowly round the stem, rounded
             // like sinews under a thin, smooth skin. One turn of the twist per tile
@@ -832,10 +919,32 @@ fn bark(style: BarkStyle, color: Rgb, seed: u32, uv: Vec2) -> Texel {
         color[1] * shade,
         color[2] * shade * (1.0 - tint * 0.16),
     ];
+    if youth <= 0.0 {
+        return Texel {
+            color: c,
+            alpha: 1.0,
+            height,
+        };
+    }
+    // A stem that is still young wears its skin, and the bark breaks through it:
+    // first along the bark's own furrows, the lowest of its heights, and in
+    // patches, then over the ridges and plates between them.
+    let (skin_height, skin_shade, lenticel) = young_skin(seed, uv);
+    let skin = mix3(mix3(color, SKIN_OLIVE, 0.8), LENTICEL, lenticel * 0.85);
+    let skin = [0, 1, 2].map(|i| skin[i] * skin_shade * (1.0 + tint * [0.1, 0.0, -0.1][i]));
+    let patch = fbm(uv, (3, 4), 2, seed + 67);
+    let open = (1.0 - height) * 0.75 + 0.25 * patch;
+    let line = mix(-0.12, 1.12, youth.min(1.0));
+    let old = smoothstep(line - 0.1, line + 0.1, open);
     Texel {
-        color: c,
+        color: mix3(skin, c, old),
         alpha: 1.0,
-        height,
+        // Where the skin has split, the bark under it lies a little lower.
+        height: mix(
+            skin_height,
+            height * (0.6 + 0.4 * (1.0 - youth.min(1.0))),
+            old,
+        ),
     }
 }
 
@@ -1034,6 +1143,36 @@ fn leaf_outline(shape: LeafShape, p: Vec2) -> (f32, f32) {
                 // side veins finer again.
                 (fingers * 2.0).min(upper.min(branches) * 3.0).min(midrib),
             )
+        }
+        LeafShape::Notched => {
+            let (veins, slant) = NOTCHED_VEINS;
+            // A wedge up to the widest place, three fifths of the way along, and a
+            // broad blunt end above it.
+            let widest = 0.6;
+            let hw = 0.95
+                * if s < widest {
+                    (std::f32::consts::FRAC_PI_2 * s / widest).sin().powf(1.5)
+                } else {
+                    (1.0 - ((s - widest) / (1.0 - widest)).powf(2.1))
+                        .max(0.0)
+                        .powf(1.0 / 2.1)
+                };
+            // The edge is wavy: a blunt lobe swells where each side vein ends, with
+            // three small teeth to a lobe, all pointing at the tip. The wedge has
+            // none.
+            let k = (s - hw * slant) * veins;
+            let lobe = 0.5 - 0.5 * (std::f32::consts::TAU * k).cos();
+            let small = 1.0 - (k * 3.0 - (k * 3.0).floor());
+            let wavy = smoothstep(0.25, 0.45, s);
+            // The side veins are sunk into the blade and much finer than the midrib.
+            let (d, vein) = profile(
+                hw * (1.0 - wavy * (0.035 * lobe + 0.02 * small)),
+                side_veins(veins, slant) * 2.5,
+            );
+            // The notch: a shallow V cut into the blunt end at the midrib.
+            let (deep, wide) = NOTCH;
+            let cut = 1.0 - deep * (1.0 - q.x.abs() / wide).max(0.0) - p.y;
+            (d.min(cut * 0.8), vein)
         }
         LeafShape::Needles => pinnate(q, aspect, 24.0, 0.035, 0.16, 0.012, |t| {
             0.75 + 0.25 * (t * 9.0).sin()
@@ -1250,9 +1389,51 @@ const HEART: Heart = Heart {
     stalk: 0.3,
 };
 
+/// The side veins of a notched leaf: how many pairs, and how steeply they rise.
+const NOTCHED_VEINS: (f32, f32) = (7.0, 0.4);
+/// The notch in its blunt end: how deep, and half its width, in leaf lengths.
+const NOTCH: (f32, f32) = (0.03, 0.07);
+
+/// A shoot whose leaves hang out on stalks, clear of the twig and of each other.
+struct Stalked {
+    /// A leaf's stalk, in leaf lengths.
+    stalk: f32,
+    /// Half the twig's width, in card lengths, and how far it turns at each leaf.
+    twig: f32,
+    turn: f32,
+    /// How much of a leaf's width two leaves of one side keep between them: under 1
+    /// they overlap a little.
+    fit: f32,
+    /// The colour of the shoot of the year.
+    bark: Rgb,
+}
+
+/// The stalked shoot of `shape`, for the shapes that have one. A linden's twig is
+/// thin and red where the sun reaches it. An alder's is stouter, straighter and
+/// brown, reddish in the sun.
+fn stalked(shape: LeafShape) -> Option<Stalked> {
+    match shape {
+        LeafShape::Heart => Some(Stalked {
+            stalk: HEART.stalk,
+            twig: 0.0038,
+            turn: 0.011,
+            fit: 0.96,
+            bark: LIME_SHOOT,
+        }),
+        LeafShape::Notched => Some(Stalked {
+            stalk: 0.25,
+            twig: 0.005,
+            turn: 0.004,
+            fit: 0.8,
+            bark: ALDER_SHOOT,
+        }),
+        _ => None,
+    }
+}
+
 /// How many leaves of `shape` a card draws when asked for `spray`. A zigzag shoot
-/// holds up to fifteen: an old hornbeam's grows to eleven and an old linden's to
-/// twelve. The other sprays are full at nine. The editor offers as many.
+/// holds up to fifteen: an old hornbeam's grows to eleven, an old linden's to
+/// twelve and an old alder's to thirteen. The other sprays are full at nine. The editor offers as many.
 fn spray_count(shape: LeafShape, spray: u32) -> u32 {
     spray.min(if shape.zigzag() { 15 } else { 9 })
 }
@@ -1260,13 +1441,12 @@ fn spray_count(shape: LeafShape, spray: u32) -> u32 {
 /// The side veins of a pleated leaf: how many pairs, and how steeply they rise.
 const PLEATS: (f32, f32) = (12.0, 0.34);
 
-/// Where the point `p` of a pleated leaf lies between two side veins, 0 on a vein to 1
-/// on the next towards the tip. The blade is folded there: it rises from the lower vein
-/// and falls to the upper one.
-fn pleat(p: Vec2) -> f32 {
+/// Where the point `p` of a leaf with these side `veins` lies between two of them, 0
+/// on a vein to 1 on the next towards the tip. The blade is folded there: it rises
+/// from the lower vein and falls to the upper one.
+fn pleat((veins, slant): (f32, f32), p: Vec2) -> f32 {
     let stalk = 0.07;
     let s = ((p.y - stalk) / (1.0 - stalk)).clamp(0.0, 1.0);
-    let (veins, slant) = PLEATS;
     let k = (s - p.x.abs() * slant) * veins;
     k - k.floor()
 }
@@ -1275,15 +1455,18 @@ fn pleat(p: Vec2) -> f32 {
 /// how long its leaves are, in card lengths. The leaves of one side stand clear of one
 /// another, so the more of them there are the smaller each is.
 fn toothed_shoot(shape: LeafShape, count: u32) -> (f32, f32) {
-    if shape == LeafShape::Heart {
+    if let Some(on) = stalked(shape) {
         // A heart is as wide as long and hangs out on its stalk at about sixty
         // degrees, so two leaves of one side clear each other when twice the gap
         // between leaves, seen across them, is a leaf's width and a little air.
-        // The shoot is what the tip leaf and its stalk leave of the card.
-        let (lean, fit) = (0.866, 0.96);
-        let reach = 1.0 + HEART.stalk;
+        // The shoot is what the tip leaf and its stalk leave of the card. An
+        // alder's racquet is nearly as wide and stands the same way, on a shorter
+        // stalk and closer to its neighbour.
+        let lean = 0.866;
+        let reach = 1.0 + on.stalk;
         let gaps = count.saturating_sub(1).max(1) as f32;
-        let len = (2.0 * lean * (0.99 - HEART_FIRST) / (gaps * fit + 2.0 * lean * reach)).min(0.36);
+        let len =
+            (2.0 * lean * (0.99 - STALKED_FIRST) / (gaps * on.fit + 2.0 * lean * reach)).min(0.36);
         return (0.99 - reach * len, len);
     }
     let between = 0.63 / count.saturating_sub(1).max(1) as f32;
@@ -1295,21 +1478,20 @@ fn toothed_shoot(shape: LeafShape, count: u32) -> (f32, f32) {
     ((0.99 - len).min(0.72), len)
 }
 
-/// How far up the card the lowest leaf of a heart shoot leaves it: its blade hangs
+/// How far up the card the lowest leaf of a stalked shoot leaves it: its blade hangs
 /// back a little and needs the room.
-const HEART_FIRST: f32 = 0.06;
+const STALKED_FIRST: f32 = 0.06;
 
 /// Where side leaf `i` (from 1) of a spray of `count` leaves of `shape` leaves its
-/// shoot, and on which side: the shoot turns at every leaf, away from it. A linden's
-/// thin shoot turns half as far.
+/// shoot, and on which side: the shoot turns at every leaf, away from it. A stalked
+/// shoot turns half as far or less.
 fn toothed_node(shape: LeafShape, count: u32, i: u32) -> (Vec2, f32) {
     let (top, _) = toothed_shoot(shape, count);
     let k = (i - 1) as f32 / count.saturating_sub(1).max(1) as f32;
     let sign = if i.is_multiple_of(2) { 1.0 } else { -1.0 };
-    let (turn, first) = if shape == LeafShape::Heart {
-        (0.011, HEART_FIRST)
-    } else {
-        (0.022, 0.05)
+    let (turn, first) = match stalked(shape) {
+        Some(on) => (on.turn, STALKED_FIRST),
+        None => (0.022, 0.05),
     };
     (Vec2::new(sign * turn, first + (top - first) * k), sign)
 }
@@ -1340,7 +1522,7 @@ fn spray_outline(shape: LeafShape, count: u32, p: Vec2) -> (f32, f32) {
 fn spray_leaves(shape: LeafShape, count: u32, p: Vec2) -> (f32, f32, f32, Vec2) {
     let q = Vec2::new(p.x * SPRAY_ASPECT * 0.5, p.y);
     let apart = shape.zigzag();
-    let heart = shape == LeafShape::Heart;
+    let on = stalked(shape);
     let (twig_top, apart_len) = if apart {
         toothed_shoot(shape, count)
     } else {
@@ -1351,8 +1533,8 @@ fn spray_leaves(shape: LeafShape, count: u32, p: Vec2) -> (f32, f32, f32, Vec2) 
     } else {
         segment(q, Vec2::ZERO, Vec2::new(0.0, twig_top)).0
     };
-    let thick = if heart {
-        0.0038
+    let thick = if let Some(on) = &on {
+        on.twig
     } else if apart {
         0.006
     } else {
@@ -1365,24 +1547,24 @@ fn spray_leaves(shape: LeafShape, count: u32, p: Vec2) -> (f32, f32, f32, Vec2) 
     let aspect = shape.aspect();
     let side_count = count.saturating_sub(1).max(1);
     for i in 0..count {
-        // A heart leaf hangs out on a stalk, and no two hang quite alike: the stalks
-        // differ in length and angle and the blades turn on them, as on a real
-        // shoot. Its larger lobe is the one towards the base of the shoot, on
-        // either side.
+        // A stalked leaf hangs out on its stalk, and no two hang quite alike: the
+        // stalks differ in length and angle and the blades turn on them, as on a
+        // real shoot. A heart's larger lobe is the one towards the base of the
+        // shoot, on either side.
         let mut stalk = 0.0;
         let mut mirror = 1.0;
         let mut turn = 0.0;
         let (base, dir, len) = if i == 0 {
-            if heart {
-                stalk = HEART.stalk * 0.8;
+            if let Some(on) = &on {
+                stalk = on.stalk * 0.8;
             }
             (Vec2::new(0.0, twig_top), Vec2::Y, apart_len)
-        } else if heart {
+        } else if let Some(on) = &on {
             let (base, sign) = toothed_node(shape, count, i);
             let k = (i - 1) as f32 / side_count as f32;
             let sway = ((i * 7) % 5) as f32 / 2.0 - 1.0;
             let lean = (68.0 - 16.0 * k).to_radians() + 0.09 * sway;
-            stalk = HEART.stalk * (1.0 + 0.25 * (((i * 3) % 4) as f32 - 1.5) / 1.5);
+            stalk = on.stalk * (1.0 + 0.25 * (((i * 3) % 4) as f32 - 1.5) / 1.5);
             mirror = sign;
             // The blade hangs a little off the line of its stalk, mostly back
             // towards the base of the shoot.
@@ -1497,15 +1679,21 @@ fn leaf(
     );
     let p = Vec2::new(uv.x * 2.0 - 1.0, 1.0 - uv.y);
     let mut fold = 0.0;
-    if shape == LeafShape::Pleated {
-        // The blade is folded between its side veins: the flank that rises from a
-        // vein catches the light, the one that falls to the next is in its shade.
+    // A hornbeam's blade is folded between its side veins: the flank that rises from
+    // a vein catches the light, the one that falls to the next is in its shade. An
+    // alder's is quilted the same way, an eighth as deep.
+    let folds = match shape {
+        LeafShape::Pleated => Some((PLEATS, 1.0)),
+        LeafShape::Notched => Some((NOTCHED_VEINS, 0.12)),
+        _ => None,
+    };
+    if let Some((veins, deep)) = folds {
         let within = if spray > 1 {
             spray_leaves(shape, spray_count(shape, spray), p).3
         } else {
             p
         };
-        fold = (std::f32::consts::TAU * pleat(within)).sin();
+        fold = deep * (std::f32::consts::TAU * pleat(veins, within)).sin();
         c = scale3(c, 1.0 + 0.2 * fold * (1.0 - vein_line));
     }
     if shape.zigzag() && spray > 1 {
@@ -1523,12 +1711,7 @@ fn leaf(
                 0.008,
                 toothed_twig(shape, spray_count(shape, spray), q),
             );
-        // A linden's is red where the sun reaches it.
-        let bark = if shape == LeafShape::Heart {
-            LIME_SHOOT
-        } else {
-            SHOOT_BROWN
-        };
+        let bark = stalked(shape).map_or(SHOOT_BROWN, |on| on.bark);
         c = mix3(c, bark, wood);
     }
     // Pixels outside the outline keep the leaf colour so that filtering does not darken
@@ -1547,6 +1730,8 @@ fn leaf(
 pub const SHOOT_BROWN: Rgb = [0.3, 0.2, 0.13];
 /// The colour of a linden's shoot of the year.
 const LIME_SHOOT: Rgb = [0.36, 0.15, 0.1];
+/// The colour of an alder's: green at first, then brown, reddish in the sun.
+const ALDER_SHOOT: Rgb = [0.31, 0.21, 0.14];
 
 /// How many needles of different shades sit side by side in a single-needle texture:
 /// a needle picks its own with [`needle_shade_u`].
@@ -1865,7 +2050,9 @@ fn glow_at(spec: &TextureSpec, cells: f32, pattern: GlowPattern, uv: Vec2, texel
         | TextureSpec::Voxels(_)
         | TextureSpec::EndGrain { .. }
         | TextureSpec::Deadwood { .. } => 0.0,
-        TextureSpec::Bark { style, color, seed } => match pattern {
+        TextureSpec::Bark {
+            style, color, seed, ..
+        } => match pattern {
             Spots => dots(uv, 7, seed + 53),
             _ => {
                 // The lowest seventh or so of each style's heights: its furrows.
@@ -1881,8 +2068,9 @@ fn glow_at(spec: &TextureSpec, cells: f32, pattern: GlowPattern, uv: Vec2, texel
                     BarkStyle::Spiral => (0.04, 0.2),
                     BarkStyle::Fluted => (0.12, 0.3),
                     BarkStyle::Wrinkled => (0.62, 0.78),
+                    BarkStyle::Plated => (0.1, 0.4),
                 };
-                1.0 - smoothstep(low, high, bark(style, color, seed, uv).height)
+                1.0 - smoothstep(low, high, bark(style, color, seed, 0.0, uv).height)
             }
         },
         TextureSpec::Leaf { shape, spray, .. } => {

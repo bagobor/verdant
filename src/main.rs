@@ -2179,7 +2179,7 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
         e.u("stems", &mut p.stems, 1..=14);
         e.f("stem spread (°)", &mut p.stem_spread, 0.0..=70.0);
         e.u("branching levels", &mut p.levels, 1..=4);
-        e.u("branches", &mut p.branches, 2..=14);
+        e.u("branches", &mut p.branches, 2..=24);
         e.f("bare trunk", &mut p.branch_start, 0.02..=0.8);
         e.f("branch angle (°)", &mut p.branch_angle, 10.0..=90.0);
         e.pick(
@@ -2200,6 +2200,8 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
         e.pick("bark", &mut p.bark, &BarkStyle::ALL, BarkStyle::label);
         e.color("bark colour", &mut p.bark_color);
         e.f("young twigs", &mut p.young_wood, 0.0..=1.0);
+        e.f("straight leader", &mut p.leader, 0.0..=1.0);
+        e.f("young skin below (m)", &mut p.young_bark, 0.0..=0.1);
     });
     wood_controls(e, &mut p.wood);
     e.section("Leaves", |e| {

@@ -701,6 +701,70 @@ fn tree(p: &WoodyParams, name: &str) -> Vec<AgeRange> {
                 set(&mut ranges, r);
             }
         }
+        // An alder is a pioneer: it shoots up as an open, broadly conical pole on a
+        // straight leader and has most of its height early. The crown fills and
+        // the limbs settle level by maturity. An old one is broader and blunt, an
+        // arched crown of crooked limbs that turn up at their ends, on a trunk
+        // that is still no giant's.
+        "Alder" => {
+            for r in [
+                through(late(range("height", h * 0.12, h * 1.2), SLOWING), h * 0.5),
+                // A slender trunk all its life, and a pole in youth: a planted alder
+                // of nine years is 11 m tall and 14 cm thick, 80 times as tall as
+                // thick, and a mature one 55 times. A sapling carries leaves on its
+                // whole stem and is no whip, see the beech.
+                through(
+                    curved("trunk_radius", h * 0.12 / 70.0, p.trunk_radius * 1.7, 1.15),
+                    p.trunk_radius * 0.36,
+                ),
+                // A young alder is broadly conical and open: a dozen thin limbs
+                // stand well out from the pole with air between them, and more come
+                // as it gains height.
+                range("branches", 11.0, p.branches as f32),
+                late(range("branch_angle", 58.0, p.branch_angle), CROWN_SLOWING),
+                late(range("upward", 0.14, 0.1), CROWN_SLOWING),
+                late(
+                    range("branch_length", p.branch_length * 0.97, 0.46),
+                    CROWN_SLOWING,
+                ),
+                late(range("branch_start", 0.1, p.branch_start), CROWN_SLOWING),
+                late(range("crown_taper", 1.0, 0.35), CROWN_SLOWING),
+                range("gnarl", p.gnarl * 0.4, 1.5),
+                // Two orders of branches, both out by the young tree: the leafy
+                // shoots stand along the side branches, which is how an alder
+                // carries them. A third order was thousands of stub twigs with two
+                // shoot cards each, half the tree's triangles. A young tree has few
+                // side branches on each limb and gains them with age, so its leaf
+                // mass rises with no jump where an order comes out.
+                through(
+                    late(range("levels", 1.35, p.levels as f32), CROWN_SLOWING),
+                    p.levels as f32,
+                ),
+                late(range("ramify", 0.4, p.ramify), CROWN_SLOWING),
+                // Leaves are largest on the young tree and smallest on the old one.
+                // An old shoot card is a fifth longer and carries thirteen leaves
+                // for its seven, each 0.7 of the size, and a twig carries three
+                // cards where it carried four. The old crown has the leaf area of
+                // ten-leaf cards at 1.2 of the density on three fifths of the
+                // triangles: a card is four triangles whatever it draws, and a
+                // twig has a joint for every two cards.
+                through(
+                    range(
+                        "leaf_size",
+                        (p.leaf_size * 1.2).min(h * 0.12 * 0.13),
+                        p.leaf_size * 1.2,
+                    ),
+                    p.leaf_size * 1.2,
+                ),
+                range("leaf_spray", p.leaf_spray as f32, p.leaf_spray as f32 + 6.0),
+                range("leaf_density", p.leaf_density * 0.5, p.leaf_density * 0.75),
+                // An alder's leaves fall green, and few wither on the tree.
+                late(range("dead", 0.0, p.dead.max(0.2)), 2.5),
+                late(range("withered", 0.0, p.withered.max(0.08)), 3.0),
+            ] {
+                set(&mut ranges, r);
+            }
+        }
         // An old apple is low and broad, its limbs crooked and propped.
         "Apple tree" => {
             set(

@@ -1207,6 +1207,14 @@ pub struct WoodyParams {
     /// How much the youngest order of twigs differs from the old wood: 0 they wear
     /// the trunk's bark, 1 they are the smooth brown shoots of their first years.
     pub young_wood: f32,
+    /// How straight the trunk grows whatever the gnarl of its limbs: 0 as crooked as
+    /// they are, 1 one straight leader to the top, as an alder's is.
+    pub leader: f32,
+    /// The radius, m, below which a stem still wears its smooth young skin dotted
+    /// with lenticels. The bark breaks through as the stem thickens and is whole at
+    /// three times this radius. Limbs thinner than twice this radius wear the skin on
+    /// a tree whose trunk has its bark. 0: every stem wears the bark.
+    pub young_bark: f32,
 
     pub leaves: bool,
     pub leaf_shape: LeafShape,
@@ -1294,6 +1302,8 @@ impl Default for WoodyParams {
             bark: BarkStyle::Furrowed,
             bark_color: [0.36, 0.27, 0.2],
             young_wood: 0.0,
+            leader: 0.0,
+            young_bark: 0.0,
             leaves: true,
             leaf_shape: LeafShape::Oak,
             leaf_spray: 5,
@@ -1880,8 +1890,12 @@ impl WoodyParams {
                 young_wood: 0.8,
                 ..Self::default()
             },
-            // Alder: a narrow cone on one straight leader, level limbs that shorten to the
-            // top, dark round leaves on a dark trunk, and small woody cones on the twigs.
+            // Alder: a narrow, airy cone on one straight leader that runs to the very
+            // top, with level limbs that shorten towards it. Leafy shoots stand along
+            // the side branches: dark racquet-shaped leaves, notched at the end, on
+            // stalks along a brown twig. A few small woody cones hang on in clusters.
+            // The bark is fissured up the stem and cracked across into small plates.
+            // Young stems and thin limbs wear a smooth olive skin dotted with lenticels.
             14 => Self {
                 wood: Wood {
                     density: 800.0,
@@ -1892,33 +1906,38 @@ impl WoodyParams {
                     bark_falloff: 1.5,
                     ..Wood::default()
                 },
-                height: 8.5,
-                trunk_radius: 0.21,
-                levels: 3,
-                branches: 14,
-                branch_start: 0.1,
-                branch_angle: 80.0,
-                branch_length: 0.42,
-                gnarl: 0.2,
-                upward: -0.15,
-                crown_taper: 1.0,
-                bark: BarkStyle::Furrowed,
-                bark_color: [0.28, 0.25, 0.22],
-                leaf_shape: LeafShape::Round,
-                leaf_size: 0.3,
-                leaf_density: 13.0,
-                leaf_color: [0.12, 0.31, 0.08],
-                leaf_accent: [0.22, 0.38, 0.11],
-                leaf_droop: 0.3,
+                height: 9.5,
+                trunk_radius: 0.17,
+                levels: 2,
+                branches: 20,
+                branch_start: 0.12,
+                branch_angle: 70.0,
+                branch_length: 0.35,
+                gnarl: 0.3,
+                upward: 0.0,
+                crown_taper: 0.75,
+                bark: BarkStyle::Plated,
+                bark_color: [0.36, 0.34, 0.29],
+                leaf_shape: LeafShape::Notched,
+                leaf_size: 0.325,
+                leaf_density: 18.0,
+                leaf_color: [0.1, 0.27, 0.09],
+                leaf_accent: [0.2, 0.37, 0.12],
+                leaf_droop: 0.5,
                 fruits: true,
-                fruit_density: 0.12,
+                fruit_density: 0.017,
                 fruit_size: 0.016,
                 fruit_cluster: 3,
                 fruit_hang: 0.03,
                 fruit_color: [0.24, 0.16, 0.1],
                 fruit_blush: [0.3, 0.22, 0.12],
-                ramify: 1.4,
-                shed: 0.05,
+                ramify: 2.8,
+                shed: 0.0,
+                light: 0.0,
+                leaf_spray: 7,
+                young_wood: 0.8,
+                leader: 0.9,
+                young_bark: 0.04,
                 ..Self::default()
             },
             // Lombardy poplar: a tall, narrow column of steep branches from near the
@@ -4448,9 +4467,22 @@ pub fn furthest_sway(mesh: &MeshData) -> f32 {
 }
 
 pub(crate) fn bark_material(style: BarkStyle, color: Rgb, seed: u32) -> MaterialSpec {
+    skin_material(style, color, seed, 0.0)
+}
+
+/// Bark on a stem that still wears some of its smooth young skin: `youth` 1 is all
+/// skin, which is glossier than any bark, and 0 is [`bark_material`].
+pub(crate) fn skin_material(style: BarkStyle, color: Rgb, seed: u32, youth: f32) -> MaterialSpec {
+    let youth = youth.clamp(0.0, 1.0);
+    let rough = style.roughness();
     MaterialSpec {
-        texture: TextureSpec::Bark { style, color, seed },
-        roughness: style.roughness(),
+        texture: TextureSpec::Bark {
+            style,
+            color,
+            seed,
+            youth,
+        },
+        roughness: rough + (rough.min(0.6) - rough) * youth,
         thin: false,
         glow: Glow::default(),
         look: Look::default(),
