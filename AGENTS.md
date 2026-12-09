@@ -1037,7 +1037,11 @@ further in the wind, an old crown shades itself and sheds more.
   card 0.8 times as long: each leaf is 0.7 of its mature length (7.3 cm at the
   preset's age, 8.8 cm young, 5.1 cm old) and the card keeps two thirds of its
   area instead of half. `toothed_shoot` holds a leaf at a fifth of the card from
-  ten leaves on, so more than eleven would only crowd them. `dead` and `withered`
+  ten leaves on, so more than eleven would only crowd them. The texture draws up
+  to eleven leaves on a zigzag shoot (`spray_count`) and nine on every other
+  spray; the editor offers nine. Until `spray_count` the texture capped every
+  spray at nine, and the range drew nothing: check a leaf count on the card
+  itself, not in the saved parameters. `dead` and `withered`
   reach 0.1 at age 1, not the default 0.25: veteran hornbeams in the reference
   photographs keep full crowns. The wood is stiffer than the first preset's
   (`flexibility` 0.5 from 0.7): with 0.7 the trunk limits thickened the preset at

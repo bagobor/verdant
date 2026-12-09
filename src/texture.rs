@@ -1162,6 +1162,13 @@ pub fn leaf_card_aspect(shape: LeafShape, spray: u32) -> f32 {
 
 const SPRAY_ASPECT: f32 = 0.9;
 
+/// How many leaves of `shape` a card draws when asked for `spray`. A zigzag shoot
+/// holds up to eleven, which an old hornbeam's grows to; the other sprays are full
+/// at nine, the most the editor offers.
+fn spray_count(shape: LeafShape, spray: u32) -> u32 {
+    spray.min(if shape.zigzag() { 11 } else { 9 })
+}
+
 /// The side veins of a pleated leaf: how many pairs, and how steeply they rise.
 const PLEATS: (f32, f32) = (12.0, 0.34);
 
@@ -1285,7 +1292,7 @@ fn spray_leaves(shape: LeafShape, count: u32, p: Vec2) -> (f32, f32, f32, Vec2) 
 fn leaf_lines(shape: LeafShape, spray: u32, cells: f32, uv: Vec2) -> (f32, f32, Option<f32>) {
     let p = Vec2::new(uv.x * 2.0 - 1.0, 1.0 - uv.y);
     let (d, vein) = if spray > 1 {
-        spray_outline(shape, spray.min(9), p)
+        spray_outline(shape, spray_count(shape, spray), p)
     } else {
         leaf_outline(shape, p)
     };
@@ -1336,7 +1343,7 @@ fn leaf(
         // The blade is folded between its side veins: the flank that rises from a
         // vein catches the light, the one that falls to the next is in its shade.
         let within = if spray > 1 {
-            spray_leaves(shape, spray.min(9), p).3
+            spray_leaves(shape, spray_count(shape, spray), p).3
         } else {
             p
         };
@@ -1347,12 +1354,12 @@ fn leaf(
         // A shoot's leaves open one after another from its base. The oldest have
         // darkened and hardened; the last few are still thin, pale and yellower, in
         // the accent colour.
-        let (_, _, up, _) = spray_leaves(shape, spray.min(9), p);
+        let (_, _, up, _) = spray_leaves(shape, spray_count(shape, spray), p);
         let fresh = smoothstep(0.2, 0.9, up);
         c = mix3(scale3(c, 0.86), mix3(c, accent, 0.75), fresh);
         // The shoot itself is a brown twig.
         let q = Vec2::new(p.x * SPRAY_ASPECT * 0.5, p.y);
-        let wood = 1.0 - smoothstep(0.004, 0.008, toothed_twig(spray.min(9), q));
+        let wood = 1.0 - smoothstep(0.004, 0.008, toothed_twig(spray_count(shape, spray), q));
         c = mix3(c, SHOOT_BROWN, wood);
     }
     // Pixels outside the outline keep the leaf colour so that filtering does not darken
