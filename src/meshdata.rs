@@ -357,8 +357,7 @@ impl MeshData {
             .0
             .iter()
             .map(|t| {
-                let [a, b, c] =
-                    [t[0], t[1], t[2]].map(|i| Vec3::from_array(self.positions[i as usize]));
+                let [a, b, c] = t.map(|i| Vec3::from_array(self.positions[i as usize]));
                 (b - a).cross(c - a).length() * 0.5
             })
             .sum()

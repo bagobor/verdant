@@ -6,20 +6,26 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Cancel superseded PR runs only; every commit on main keeps its result.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
   # A fixed toolchain, so a new Rust release cannot add clippy lints that fail a PR.
   # Raise it on purpose, with the fixes in the same change.
   RUST_TOOLCHAIN: "1.100.0"
+  # The runner image is fixed for the same reason, and because the preset hashes depend on
+  # its maths library. Raise it on purpose, and run the tests there before you do.
 
 jobs:
   lint:
     name: fmt and clippy
-    runs-on: macos-latest
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
@@ -33,10 +39,10 @@ jobs:
       - run: cargo clippy --release --all-targets -- -D warnings
 
   test:
-    # macOS on Apple silicon: the hashes in tests/presets.snapshot hold bit for bit only on
-    # the processor and maths library they were written on (see AGENTS.md).
+    # macOS 26 on Apple silicon: the hashes in tests/presets.snapshot hold bit for bit only
+    # on the processor and maths library they were written on (see AGENTS.md).
     name: tests
-    runs-on: macos-latest
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
