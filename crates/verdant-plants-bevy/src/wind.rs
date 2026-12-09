@@ -3,14 +3,14 @@
 //! shader that scales the glow by what each vertex gives off.
 
 use bevy::{
-    asset::embedded_asset,
+    asset::{embedded_asset, load_embedded_asset},
     mesh::MeshVertexBufferLayoutRef,
     pbr::{ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline},
     prelude::*,
     render::render_resource::{
         AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
     },
-    shader::{ShaderRef, load_shader_library},
+    shader::{Shader, ShaderRef},
 };
 
 use crate::render::{ATTRIBUTE_LIMB_ACROSS, ATTRIBUTE_LIMB_DIAGONAL, ATTRIBUTE_SHADE};
@@ -211,11 +211,21 @@ pub struct PlantMaterialPlugin;
 
 impl Plugin for PlantMaterialPlugin {
     fn build(&self, app: &mut App) {
-        load_shader_library!(app, "shaders/wind.wesl");
+        embedded_asset!(app, "shaders/wind.wesl");
         embedded_asset!(app, "shaders/plant_vertex.wesl");
         embedded_asset!(app, "shaders/plant_prepass.wesl");
         embedded_asset!(app, "shaders/plant_fragment.wesl");
         app.add_plugins(MaterialPlugin::<PlantMaterial>::default());
+    }
+
+    /// Loads the shared wind library once every plugin is in, so the plant shaders can
+    /// import it. An app without a renderer (a test, a server) has no shader assets and
+    /// skips it.
+    fn finish(&self, app: &mut App) {
+        if app.world().contains_resource::<Assets<Shader>>() {
+            let library: Handle<Shader> = load_embedded_asset!(app, "shaders/wind.wesl");
+            std::mem::forget(library);
+        }
     }
 }
 
