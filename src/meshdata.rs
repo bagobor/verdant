@@ -572,6 +572,9 @@ impl MeshData {
     /// A new vertex `t` of the way from vertex `a` to vertex `b`, with all that they
     /// carry in between.
     pub(crate) fn between(&mut self, a: u32, b: u32, t: f32) -> u32 {
+        if self.discards {
+            return 0;
+        }
         let (a, b) = (a as usize, b as usize);
         let index = self.positions.len() as u32;
         let lerp = |x: f32, y: f32| x + (y - x) * t;
@@ -648,6 +651,9 @@ impl MeshData {
     /// the two has are filled for the other's vertices with what an empty list stands
     /// for: glow and shade 1, tint 0.
     pub(crate) fn append(&mut self, other: &MeshData) {
+        if self.discards {
+            return;
+        }
         let offset = self.positions.len() as u32;
         let (mine, theirs) = (self.positions.len(), other.positions.len());
         for (list, more, none) in [
@@ -1707,6 +1713,41 @@ impl Default for Leaf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vertices_merge_as_meshoptimizer_merges_them() {
+        let vertex = |x: f32, u: f32| {
+            let mut v = Packed::default();
+            v.0[0] = x;
+            v.0[1] = 1.0;
+            v.0[7] = u;
+            v
+        };
+        // 3 copies 0, 5 shares only 1's position, 6 is never used, 7 copies 4.
+        let vertices = [
+            vertex(0.0, 0.0),
+            vertex(1.0, 0.0),
+            vertex(2.0, 0.0),
+            vertex(0.0, 0.0),
+            vertex(3.0, 0.5),
+            vertex(1.0, 0.5),
+            vertex(9.0, 0.0),
+            vertex(3.0, 0.5),
+        ];
+        let indices = [4, 1, 3, 0, 2, 5, 7, 5, 1];
+        let theirs = meshopt::generate_vertex_remap(&vertices, Some(&indices));
+        assert!(!positions_differ(&vertices));
+        assert_eq!(merge_copies(&vertices, &indices), theirs);
+
+        // With every position its own, numbering by first use is the same.
+        let apart = [0, 1, 2, 4, 6].map(|i| vertices[i]);
+        let indices = [3, 1, 0, 2, 1, 3];
+        assert!(positions_differ(&apart));
+        assert_eq!(
+            first_use(&indices, apart.len()),
+            meshopt::generate_vertex_remap(&apart, Some(&indices))
+        );
+    }
 
     #[test]
     fn a_lathe_turns_a_ball_that_faces_outwards() {
