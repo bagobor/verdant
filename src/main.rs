@@ -669,6 +669,9 @@ fn export(args: &Args) -> std::io::Result<()> {
             plant.height,
             weight_summary(&plant.mass, ", ")
         );
+        if let Some(stems) = stem_summary(&plant) {
+            println!("  {}", stems.replace('\n', "\n  "));
+        }
         for (i, lod) in Lod::levels_for(options.lods, options.cards, options.voxels)
             .iter()
             .enumerate()
@@ -1531,6 +1534,10 @@ fn regenerate(
         plant.radius * 2.0,
         weight_summary(&plant.mass, "\n")
     );
+    if let Some(stems) = stem_summary(&plant) {
+        viewer.stats += "\n";
+        viewer.stats += &stems;
+    }
     if viewer.reframe {
         viewer.reframe = false;
         let spread = if viewer.patch {
@@ -2090,6 +2097,30 @@ fn weight(kg: f32) -> String {
     } else {
         format!("{:.0} g", kg * 1000.0)
     }
+}
+
+/// What a woody plant's stems are held to, see `Stature`: how thick they are, and by
+/// how much they clear buckling and a gale. Says so when the trunk was made thicker
+/// than the parameters asked.
+fn stem_summary(plant: &Plant) -> Option<String> {
+    let wood = plant.spec.params.wood()?;
+    let s = &plant.stature;
+    if s.stems == 0 {
+        return None;
+    }
+    let mut text = format!(
+        "stem {:.1} cm, {:.1}x below buckling, breaks in wind of {:.0} m/s",
+        s.radius * 200.0,
+        s.buckling(wood, plant.height),
+        s.gale(wood).min(999.0)
+    );
+    if s.thickened > 1.005 {
+        text += &format!(
+            "\ntrunk made {:.2}x thicker than asked, to stand",
+            s.thickened
+        );
+    }
+    Some(text)
 }
 
 /// The estimated weight of a plant and of its kinds of parts.

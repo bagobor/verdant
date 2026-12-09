@@ -313,6 +313,43 @@ is a parameter:
   load pulls.
 - The wood's strength is only a lower limit and rarely decides anything.
 
+Stems that can stand: `generate` measures the full plant (`Stature::of`, kept in
+`Plant::stature`) and grows it again with a thicker `trunk_radius` if its stems fall
+short of `LEAST_PIPE`, `LEAST_BUCKLING` or `LEAST_GALE` (`Plant::stouter`, up to
+`STOUTER_ROUNDS` times). Trees, bushes, conifers and palms; recipe plants are measured
+and left alone, since a recipe has no trunk radius.
+
+- No preset at its own age may fall short: `stouter` must return `None` for it, or
+  its hashes change. `stems_stand_by_what_they_carry` checks both that and the limits
+  at every age. Lower a limit before you let a new preset break it, or thicken the
+  preset.
+- `cargo test --release --test generate stature_report -- --ignored --nocapture`
+  prints the table (`VERDANT_AGES`, `VERDANT_SEEDS`, `VERDANT_PRESETS` narrow it).
+  Run it before changing a limit, a drag coefficient or `WIND_PRESSURE`.
+- The thinnest presets at their own age, seeds 1, 7 and 23: linden 1.62e-4 m² of
+  stem per m² of leaf (limit 1.3e-4); hazel and spindle 2.6 times below buckling
+  (limit 2.2; Norway spruce 2.5 at ages 0.1 to 0.3); dog rose breaks at 19 m/s at
+  age 0.3 (limit 18).
+- Radii are measured a tenth of the way up a stem (`Stature::MEASURED_AT`). At the
+  ground the foot swells to about 1.8 times the parameter, which would flatter every
+  number.
+- The measured radius is not the parameter: an oak's is about 1.8 times its
+  `trunk_radius` a tenth up, because the bole widens towards the ground (Metzger),
+  and more under a very thin one (a 1.6 cm radius draws a 10 cm stem).
+  `stouter` scales the parameter by the ratio it lacks and relies on the next round
+  to correct the rest. Do not set the parameter from the measured radius: that
+  overshot by 66%.
+- Leaf area is card area, several times a real crown's (the beech has a leaf area
+  index near 18), so `LEAST_PIPE` is calibrated on the presets and is below the few
+  1e-4 of sapwood alone that measured trees have.
+- Lower levels are not measured: `at_lod` copies the full plant's `stature`.
+- At the buckling limit a trunk's own frequency falls only with 1/√height, whatever
+  the wood. A slow `wind.rate` therefore needs a very tall tree: the 15 m whip of limp
+  wood that `wind_moves_a_plant_by_its_size` used to grow is now thickened 8 times
+  and follows the wind, and the test grows a 60 m tree for a rate under 0.9.
+- `Stature::thickened` is what `stem_summary` in `main.rs` reports. A trunk slider
+  below the limit changes nothing but that line.
+
 Conifers (`conifer.rs`) use the same `Taper` with one fork per ring of branches. A
 conifer branch swings in proportion to its length (`FULL_SWAY_LENGTH`): with one swing
 in metres for every branch, the short upswept branches of a cypress were thrown through
@@ -961,7 +998,10 @@ further in the wind, an old crown shades itself and sheds more.
   (leaf mass / `LEAF_KG_PER_M2`) is 1.6e-4 at the preset's age and stays between
   0.76e-4 and 1.8e-4 from age 0 to 0.85; with the whip it fell to 0.56e-4 at 0.3.
   McMahon's buckling height (0.792 (E/ρg)^⅓ d^⅔) is 5.6 to 7 times the tree's at
-  every age. Nothing in the generator holds a trunk to either yet. Leaf length is 1.2 times the preset's at `YOUNG` and 0.7 times when old,
+  every age. `generate` now holds every trunk to both (see "Stems that can stand"
+  below); with the whip the beech comes out at the least pipe ratio from age 0 to
+  0.45, so its own range only makes the youngest trunk about a quarter thicker than
+  the limits would. Leaf length is 1.2 times the preset's at `YOUNG` and 0.7 times when old,
   with a sapling's shoots capped at an eighth of its height (the usual fifth left
   each leaf twice as wide as the stem); a sapling at 1.2 times was a heap of leaves.
   Leaf density doubles by age 1 to make up for the smaller leaves; at 1.2 times

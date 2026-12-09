@@ -850,6 +850,36 @@ under its own weight (Greenhill: (7.8373 E I / (ρ g A))^⅓). Every tree, bush,
 and palm preset stands at least three times below it, as real trees do; a test keeps it
 that way.
 
+### Stems that can stand
+
+The trunk's radius is a parameter, and a parameter can ask for a wire under a crown
+that no wood would carry. `generate` measures the grown plant and holds the stems of a
+tree, bush, conifer or palm to three limits. `Plant::stature` holds the measurements;
+a stem's radius is taken a tenth of the way up, above the swell of its foot.
+
+| Limit | Measure | Least |
+|---|---|---|
+| wood to feed the leaves (the pipe model) | cross-section of the stems over the area of the leaves | 1.3 cm² per m² of leaf card |
+| a column that does not buckle | `Wood::buckling_height` of the thickest stem over the plant's height | 2.2 |
+| a foot that a gale does not break | the wind speed at which the bending stress in the stems, 4M / (π Σr³), reaches the wood's strength; M is the push of a 10 m/s wind on every leaf and stretch of wood times its height, and grows with the square of the speed | 18 m/s |
+
+A plant that falls short is grown again with its trunk radius multiplied by what it
+lacks, up to four times. `Plant::spec` then holds the radius it was grown with and
+`Plant::stature.thickened` how many times the radius asked for that is. The viewer's
+statistics and `verdant export` print the stem's numbers, with a line for a trunk
+that was made thicker.
+The least values sit just under the thinnest presets (at its own age the linden has
+1.6 cm² of stem per m² of leaf, the hazel stands 2.6 times below buckling and the dog
+rose breaks at 21 m/s), so a preset at its own age is grown once and is bit for bit
+what it was. The limits bind on saplings and young plants whose crown fills out before
+the trunk does, and on trunk radii set by hand: an oak with its trunk radius set to
+1.6 cm grew a 10 cm stem that a wind of 12 m/s breaks, and now gets 13 cm. Limp wood buckles sooner, so a high flexibility thickens a tall trunk too:
+a 15 m oak of flexibility 10 needs a trunk radius of 0.34 m.
+
+Leaf area here is the area of the leaf cards, which overlap and stand in for several
+leaves each. It is several times a real crown's, so the 1.3 cm² is a number for this
+generator's plants; measured trees have a few cm² of sapwood alone per m² of leaf.
+
 ### Arrangement of branches and leaves
 
 Trees and bushes have an `arrangement` parameter (phyllotaxis) for how branches leave a
