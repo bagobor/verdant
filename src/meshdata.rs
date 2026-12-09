@@ -280,6 +280,10 @@ pub struct MeshData {
     /// Vertices of small solid shapes (fruits, seeds, flower centres), which are not
     /// simplified.
     pub(crate) fixed: Vec<u32>,
+    /// Set on the scrap mesh a muted builder hands out (see `Builder::mute`): what is
+    /// built into it would be thrown away, so the primitives return at once. Nothing
+    /// that grows a plant reads a mesh back, so the plant stays the same.
+    pub(crate) discards: bool,
 }
 
 /// A point where something is fixed to the plant.
@@ -312,6 +316,61 @@ struct Packed([f32; 20]);
 impl meshopt::DecodePosition for Packed {
     fn decode_position(&self) -> [f32; 3] {
         [self.0[0], self.0[1], self.0[2]]
+    }
+}
+
+/// Whether no two of `vertices` are at the same position, zero and minus zero counted
+/// as one (`Packed` holds no minus zero).
+fn positions_differ(vertices: &[Packed]) -> bool {
+    let mut seen = std::collections::HashSet::with_capacity_and_hasher(
+        vertices.len(),
+        std::hash::BuildHasherDefault::<WordHasher>::default(),
+    );
+    vertices
+        .iter()
+        .all(|v| seen.insert([v.0[0], v.0[1], v.0[2]].map(f32::to_bits)))
+}
+
+/// The remap meshoptimizer's `generate_vertex_remap` makes when no two vertices are
+/// the same: every vertex numbered in the order `indices` first use it, those never
+/// used `u32::MAX`. Also the number of vertices used.
+fn first_use(indices: &[u32], vertex_count: usize) -> (usize, Vec<u32>) {
+    let mut remap = vec![u32::MAX; vertex_count];
+    let mut next = 0u32;
+    for &i in indices {
+        let new = &mut remap[i as usize];
+        if *new == u32::MAX {
+            *new = next;
+            next += 1;
+        }
+    }
+    (next as usize, remap)
+}
+
+/// A quick hash of a few 32-bit words, for [`positions_differ`]. The standard hasher is
+/// built to withstand chosen keys, which a mesh's own positions are not.
+#[derive(Default)]
+struct WordHasher(u64);
+
+impl std::hash::Hasher for WordHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for chunk in bytes.chunks(4) {
+            let mut word = [0u8; 4];
+            word[..chunk.len()].copy_from_slice(chunk);
+            self.write_u32(u32::from_le_bytes(word));
+        }
+    }
+
+    fn write_u32(&mut self, word: u32) {
+        self.0 = (self.0.rotate_left(5) ^ word as u64).wrapping_mul(0x517C_C1B7_2722_0A95);
+    }
+
+    fn write_usize(&mut self, n: usize) {
+        self.write_u32(n as u32);
     }
 }
 
@@ -371,6 +430,12 @@ impl MeshData {
         self.indices.len() / 3
     }
 
+    /// The centre and radius of every ring of every tube, tube by tube. Empty once the
+    /// mesh is optimized.
+    pub(crate) fn tube_paths(&self) -> impl Iterator<Item = &[(Vec3, f32)]> {
+        self.tubes.iter().map(|t| t.path.as_slice())
+    }
+
     /// Reorders the mesh for the graphics card, without changing how it looks: vertices
     /// that are the same in every way become one, triangles are put in the order that
     /// reuses the most recent vertices and draws the outside of the plant first, and
@@ -379,12 +444,6 @@ impl MeshData {
     ///
     /// This is [meshoptimizer](https://github.com/zeux/meshoptimizer)'s indexing, vertex
     /// cache, overdraw and vertex fetch passes. Call it after [`MeshData::bake_bend`].
-    /// The centre and radius of every ring of every tube, tube by tube. Empty once the
-    /// mesh is optimized.
-    pub(crate) fn tube_paths(&self) -> impl Iterator<Item = &[(Vec3, f32)]> {
-        self.tubes.iter().map(|t| t.path.as_slice())
-    }
-
     pub fn optimize(&mut self) {
         // Vertex numbers change, so what was pinned can no longer be found.
         self.pinned.clear();
@@ -421,7 +480,15 @@ impl MeshData {
                 )
             })
             .collect();
-        let (count, remap) = meshopt::generate_vertex_remap(&packed, Some(&self.indices));
+        // Vertices that are the same in every way share a position. Where none do,
+        // meshoptimizer's remap would merge nothing and only number the vertices in the
+        // order the triangles first use them: that is done here without hashing whole
+        // vertices, which took a fifth of the time of a plant of 300 000 of them.
+        let (count, remap) = if positions_differ(&packed) {
+            first_use(&self.indices, packed.len())
+        } else {
+            meshopt::generate_vertex_remap(&packed, Some(&self.indices))
+        };
         let mut indices = meshopt::remap_index_buffer(Some(&self.indices), count, &remap);
         let packed = meshopt::remap_vertex_buffer(&packed, count, &remap);
         meshopt::optimize_vertex_cache_in_place(&mut indices, count);
@@ -722,6 +789,9 @@ impl MeshData {
     }
 
     pub fn vertex(&mut self, pos: Vec3, normal: Vec3, uv: Vec2, wind: Wind) -> u32 {
+        if self.discards {
+            return 0;
+        }
         let index = self.positions.len() as u32;
         self.positions.push(pos.to_array());
         self.normals.push(normal.normalize_or(Vec3::Y).to_array());
@@ -747,11 +817,17 @@ impl MeshData {
     }
 
     pub fn triangle(&mut self, a: u32, b: u32, c: u32) {
+        if self.discards {
+            return;
+        }
         self.indices.extend_from_slice(&[a, b, c]);
     }
 
     /// Two triangles for the quad `a b c d` (counter-clockwise).
     pub fn quad(&mut self, a: u32, b: u32, c: u32, d: u32) {
+        if self.discards {
+            return;
+        }
         self.indices.extend_from_slice(&[a, b, c, a, c, d]);
     }
 
@@ -787,6 +863,9 @@ impl MeshData {
         phase: f32,
         v_start: f32,
     ) {
+        if self.discards {
+            return;
+        }
         self.tube_rough(path, &[], sides, uv_repeat, phase, v_start);
     }
 
@@ -805,6 +884,9 @@ impl MeshData {
         v_start: f32,
         sink: f32,
     ) {
+        if self.discards {
+            return;
+        }
         if sink <= 0.0 || path.len() < 2 {
             return self.tube_rough(path, rough, sides, uv_repeat, phase, v_start);
         }
@@ -843,6 +925,9 @@ impl MeshData {
         phase: f32,
         v_start: f32,
     ) {
+        if self.discards {
+            return;
+        }
         if path.len() < 2 {
             return;
         }
@@ -934,6 +1019,9 @@ impl MeshData {
     /// A ribbon through `points`; `u` runs from `u_range.0` on the left edge to
     /// `u_range.1` on the right.
     pub fn strip(&mut self, points: &[StripPoint], u_range: (f32, f32)) {
+        if self.discards {
+            return;
+        }
         if points.len() < 2 {
             return;
         }
@@ -953,6 +1041,9 @@ impl MeshData {
     /// `normal`; a leaf that faces up droops with a negative bend). `fold` lifts the edges into a
     /// V. The image's bottom centre is the leaf's base.
     pub fn leaf(&mut self, leaf: &Leaf) {
+        if self.discards {
+            return;
+        }
         if !self.thinning.next() {
             return;
         }
@@ -1203,6 +1294,9 @@ impl MeshData {
         spin: f32,
         wind: Wind,
     ) {
+        if self.discards {
+            return;
+        }
         if !self.thinning.next() {
             return;
         }
@@ -1256,6 +1350,9 @@ impl MeshData {
         sectors: u32,
         wind: Wind,
     ) {
+        if self.discards {
+            return;
+        }
         let rings = self.thinning.scaled(rings.max(2), 3);
         let sectors = self.thinning.scaled(sectors.max(3), 4);
         self.volume += 4.0 / 3.0 * std::f32::consts::PI * radii.x * radii.y * radii.z;
@@ -1295,6 +1392,9 @@ impl MeshData {
     /// A shape turned on a lathe, see [`Lathe`]. It is fixed at its base and is not
     /// simplified.
     pub fn lathe(&mut self, lathe: &Lathe) {
+        if self.discards {
+            return;
+        }
         let profile = lathe.profile;
         if profile.len() < 2 {
             return;
@@ -1412,6 +1512,9 @@ impl MeshData {
         sectors: u32,
         wind: Wind,
     ) {
+        if self.discards {
+            return;
+        }
         let rings = 3;
         let sectors = self.thinning.scaled(sectors.max(5), 5);
         self.volume += 2.0 / 3.0 * std::f32::consts::PI * radius * radius * height;
