@@ -73,8 +73,8 @@ Drag to orbit, right-drag to pan, scroll to zoom. The panel on the left has:
 - **View**: the scene (day, dusk, night, black light), how strongly glow is shown,
   ground, a patch of 25 plants, the wind weights as colours, texture size.
 - **Export**: writes the current plant to `exports/` with the chosen number of levels of
-  detail, with or without branch cards on the last two or voxels on the last (and shows any one of them), and saves or loads the plant's parameters as a
-  file.
+  detail, optionally with branch cards on the last two or voxels on the last, and shows
+  any one of the levels. It also saves or loads the plant's parameters as a file.
 
 The panel also shows the plant's triangle count, size and estimated weight.
 
@@ -114,7 +114,7 @@ samples them more cheaply. H cycles off, every level and proxy. Past `--proxy-fa
 (60 m) a plant casts with a coarser, still copy of its voxels.
 
 Needles, leaves and cards are cut out of their textures, and multisampling doesn't
-smooth a cut edge. The forest draws them with alpha to coverage, which does, at
+smooth a cut edge. The forest draws them with alpha to coverage, which does and costs
 about 30 ms a frame for the taiga's 500 000 trees, and smooths the finished picture
 with FXAA, which costs nothing measurable. `--no-coverage` cuts them as before and
 `--no-fxaa` leaves FXAA out; FXAA alone comes within half a level of both together
@@ -125,8 +125,9 @@ the speed. Tab cycles through full detail, plain levels, cards and voxels. 1 to 
 only that level and 0 goes back to switching by distance. T tints each plant by the
 level it is drawn with (green, blue, yellow, red, from the nearest). Holding Space
 shows full detail. K turns off the culling past the last level, F the far forest's
-columns, B the voxel bricks, H the shadows, and `[` and `]` scale every switch distance. The panel shows the frame time, the plants drawn at each level
-and the triangles in view against full detail.
+columns, B the voxel bricks, H the shadows, and `[` and `]` scale every switch
+distance. The panel shows the frame time, the plants drawn at each level and the
+triangles in view against full detail.
 
 Two runs print numbers and quit:
 
@@ -143,9 +144,10 @@ Two runs print numbers and quit:
   change the length of a flight.
 
 `--scene taiga` grows a dense conifer forest instead: about 1000 Norway spruces and
-Scots pines (a quarter of them pines), 4.5 m apart with ferns, shrubs and boulders under them, haze, a sky, and forested
-hills that carry the canopy to the horizon. It starts above the treetops looking over
-the hills; `--at 0,2,100 --look-at 0,24,55` looks up the trunks from the ground.
+Scots pines (a quarter of them pines), 4.5 m apart with ferns, shrubs and boulders
+under them, haze, a sky, and forested hills that carry the canopy to the horizon. It
+starts above the treetops looking over the hills; `--at 0,2,100 --look-at 0,24,55`
+looks up the trunks from the ground.
 Conifers draw their branches as cards and voxels too; ferns and shrubs keep their plain
 levels. Plants are drawn as far as the haze lets anything show (1800 m). Past 600 m
 (`--far`, 0 turns it off) the forest is drawn tile by tile as columns, each 2 m across
@@ -163,8 +165,8 @@ On an M5 MacBook Air (24 GB) at 1920×1080, with no shadows:
 
 Before the far forest, 500 000 taiga trees ran at 1.5 to 1.9 fps and peaked at 13.6
 GB. About 3.5 GB of the memory is fixed graphics memory that appears once the forest
-has more than about 800 plants. The near trees are most of the time left:
-alpha-tested needles drawn up close. `NANITE_PLAN.md` says how to close the gap.
+has more than about 800 plants. Most of the remaining frame time goes to the near
+trees: alpha-tested needles drawn up close. `NANITE_PLAN.md` says how to close the gap.
 
 ### Plant kinds
 
@@ -212,8 +214,9 @@ and twigs are grey-brown and scaly where the limbs and trunk are orange. No two
 neighbouring needles need be the same green: each takes one of six shades (fresh,
 silvery, pale, dark, yellowing, dead). This year's needles, at the end of each shoot,
 are mostly the fresh shade, a brighter and more vivid green, and never yellow or brown;
-yellowing and dead needles grow only further back, most of them on the oldest wood. The lower levels keep the tufts. The Scots pine's full level is then about
-200 000 triangles (9 100 at the next level), shown only while the tree fills half the
+yellowing and dead needles grow only further back, most of them on the oldest wood.
+The lower levels keep the tufts. The Scots pine's full level is then about 220 000
+triangles (11 400 at the next level), shown only while the tree fills half the
 screen or more. The needles are a blue-green sage, lighter than a spruce's. The
 `forest` example switches them off: a few hundred pines at that size would take minutes
 to build.
@@ -244,7 +247,7 @@ The viewer has both under **Seed heads** and **Flowers**; on the command line
 Size and colours of both are parameters. Seed heads count as fruits and the flowers as
 flowers in the weight of the plant.
 
-```sh
+```bash
 cargo run --release -- --kind grass --preset meadow --seed-head plume
 cargo run --release -- --kind grass --preset lawn --grass-flower buttercup --flowers 0.3
 ```
@@ -308,9 +311,9 @@ the same plant with the same trunk and limbs, and a lower one has
 |---|---|---|---|---|
 | leaves kept | 100% | 49% | 24% | 12% |
 | shown while the plant is taller than (share of the screen height) | 50% | 20% | 8% | 1% |
-| oak, triangles | 8470 | 5885 | 4306 | 3376 |
-| spruce | 7621 | 4573 | 2591 | 1716 |
-| berry bush | 27523 | 14541 | 9176 | 5619 |
+| oak, triangles | 8257 | 5767 | 4233 | 3279 |
+| spruce | 7621 | 4613 | 2591 | 1716 |
+| berry bush | 29160 | 15621 | 9404 | 5933 |
 | wheat | 5398 | 3762 | 2651 | 1864 |
 | meadow grass | 480 | 180 | 60 | 16 |
 
@@ -349,7 +352,7 @@ each of them, so nothing comes off. Between those points a thin branch loses who
 rings, and a limb thick enough for it also loses single vertices to meshoptimizer's
 simplifier, which is held to the wind weights, normals and texture coordinates of the
 full mesh. That takes about a tenth of the triangles out of the last level of a tree
-or bush (oak 3774 to 3376, spruce 2052 to 1716) and nothing out of grass and flowers,
+or bush (oak 3697 to 3279, spruce 2052 to 1716) and nothing out of grass and flowers,
 where every joint carries something.
 
 Every level, the full plant included, then goes through
@@ -365,14 +368,14 @@ general pass reaches 0.955, but generating every plant with it takes 15% longer.
 
 #### Cards for the far levels
 
-Trees and bushes can draw their small branches as cards at the last two levels (the
-last one only, with two levels)
-(`--cards`, the "cards" box in the panel, or `Lod::levels_with(n, true)`): the idea of
-Nanite's clusters, done once at export time. Every branch of a chosen order is a
-cluster. The level draws a few flat cards in its place (a billboard cloud, up to six
-per cluster), each showing a picture of the part of the subtree (twigs, leaves,
-flowers, fruits) that lies close to it, drawn into a texture atlas. The second-to-last level cards the branches one order above
-the twigs, the last level the order above that, so clusters get coarser with
+Trees, bushes and conifers can draw their small branches as cards at the last two
+levels, or at the last one only when there are two (`--cards`, the "cards" box in the
+panel, or `Lod::levels_with(n, true)`). This is the idea of Nanite's clusters, done
+once at export time. Every branch of a chosen order is a cluster. The level draws a
+few flat cards in its place (a billboard cloud, up to six per cluster), each showing a
+picture of the part of the subtree (twigs, leaves, flowers, fruits) that lies close to
+it, drawn into a texture atlas. The second-to-last level cards the branches one order
+above the twigs, the last level the order above that, so clusters get coarser with
 distance, as Nanite's do. Trunk and limbs stay meshes.
 
 | triangles, LOD2 / LOD3 | without cards | with cards |
@@ -406,8 +409,8 @@ distance, as Nanite's do. Trunk and limbs stay meshes.
   for the default 512). An export with cards takes about three times as long (0.7 s for
   the oak).
 - In the file, the cards are one more part and material per carded level (`cards`,
-  alpha-masked and double-sided, with its own atlas), and `extras.verdant.lods` gives each level's `cards`
-  order (0 for none).
+  alpha-masked and double-sided, with its own atlas), and `extras.verdant.lods` gives
+  each level's `cards` order (0 for none).
 - Cards are off by default, so files written without `--cards` are unchanged.
 
 ```bash
@@ -424,11 +427,11 @@ at a distance. With `--cards` as well, the level before the last keeps its cards
 
 | triangles, LOD3 | without | cards | voxels |
 |---|---|---|---|
-| oak | 3279 | 524 | 1440 |
-| birch | 4637 | 616 | 800 |
-| willow | 4148 | 524 | 2856 |
-| berry bush | 5933 | 2380 | 4172 |
-| thorn-moss tree | 3508 | 1173 | 1393 |
+| oak | 3279 | 524 | 1368 |
+| birch | 4637 | 616 | 776 |
+| willow | 4148 | 524 | 2944 |
+| berry bush | 5933 | 2380 | 4316 |
+| thorn-moss tree | 3508 | 1173 | 1337 |
 
 - The clusters' twigs, leaves, flowers and fruits are sampled into a grid of 28 cells
   up the plant, each cell keeping the area of leaves in it and their colour as drawn
@@ -445,8 +448,9 @@ at a distance. With `--cards` as well, the level before the last keeps its cards
   own that may pass through the next, as their leaves do; shared cubes were drawn
   out to more than twice their size.
 - Only the faces between a filled cell and an empty one (or one of another shell)
-  are drawn, and corners are shared, so a cube costs well under twelve triangles. Their normals lean away from
-  the middle of the crown, so it is shaded as one round mass and not as flat blocks.
+  are drawn, and corners are shared, so a cube costs well under twelve triangles.
+  Their normals lean away from the middle of the crown, so it is shaded as one round
+  mass and not as flat blocks.
 - The voxels are given at most three quarters of the triangles the clusters take at
   that level. Where 28 cells up take more, a coarser grid is tried (down to 8); a
   plant where even that saves nothing, or without leaves, keeps the plain level.
@@ -719,9 +723,9 @@ The panel has them as "dead limbs" and "withered leaves".
 Conifers take the same two settings. `--dead` kills branches, most at the foot of the
 crown where those above shade them (grey wood, no needles or cones), so an old spruce
 holds dead branches under its green. `--withered` turns sprigs and tufts rusty brown,
-more of them high up; on the Scots pine's full level a withered shoot's needles are yellowing
-and dead ones. The panel has them as "dead branches" and "withered sprigs". For a
-palm `--withered` adds yellowing fronds to the oldest tenth that always are
+more of them high up; on the Scots pine's full level a withered shoot's needles are
+yellowing and dead ones. The panel has them as "dead branches" and "withered sprigs".
+For a palm `--withered` adds yellowing fronds to the oldest tenth that always are
 ("yellowing fronds").
 
 ### Age
@@ -759,15 +763,15 @@ The ranges change the plant's proportions, and the grower does the rest:
   to storms, and its wood grows crooked and its bark thick. The oak is about 45%
   taller at 1 than at 0.7. Old conifers lose their lower branches and carry stubs on
   a bare trunk. An old pine stands on a tall bare trunk under a broad, flat-topped
-  crown of a few long limbs that rise and spread level, as in an open pine stand. A young palm is a
-  rosette on the ground.
+  crown of a few long limbs that rise and spread level, as in an open pine stand. A
+  young palm is a rosette on the ground.
 - **A very old tree** (towards 1) dies back from the top, where its failing roots
   reach least: some limbs die and stand grey and bare, often above the living crown,
   and some leaves wither on the twig, yellow and then curled and brown, more of both
   high in the crown, while the lower limbs stay green. Old bushes get dead stems and
   withered leaves the same way, old conifers grey dead branches under the living crown
-  and rusty sprigs near the top, and old palms more yellowing fronds. The panel names the stretches of the slider: sapling, young,
-  mature, old and very old.
+  and rusty sprigs near the top, and old palms more yellowing fronds. The panel names
+  the stretches of the slider: sapling, young, mature, old and very old.
 
 Species differ: a birch stays smaller when old, willows weep more as they age, an
 old apple is low and broad, and a cypress keeps its branches to the ground.
@@ -797,8 +801,8 @@ default), so the stump, the felled tree and the fallen trunk of one seed match.
   those would reach deep into the ground broke off.
 - **Fallen trunk.** The trunk and its thick limbs lying flat, bare and dead. Wood
   thinner than `wood.thinnest` of the trunk's radius at the break (`--thinnest`, 0.15)
-  is gone; a limb at least 0.3 of that thickness leaves a stub four times as long as it is
-  thick, and so does a limb that would reach into the ground under the trunk. Every
+  is gone; a limb at least 0.3 of that thickness leaves a stub four times as long as it
+  is thick, and so does a limb that would reach into the ground under the trunk. Every
   limb that broke ends in a splintered face.
 
 `wood.face` (`--face`) says how the trunk parted from its stump: `sawn`, a flat cut
@@ -915,10 +919,10 @@ Each plant also has a wind response (`extras.verdant.wind`):
 
 ### Sway from size
 
-For trees, bushes and palms none of this is set by hand. Wind strength 1 is a fresh breeze of
-about 10 m/s, a pressure of ½ρv² ≈ 60 N/m². While a plant is weighed, every branch also
-adds up the area it holds into the wind: 0.7 of the side of its wood, 0.5 of its fruits,
-and 0.1 of its leaf area, since leaves turn out of the wind and shelter one another.
+For trees, bushes and palms none of this is set by hand. Wind strength 1 is a fresh
+breeze of about 10 m/s, a pressure of ½ρv² ≈ 60 N/m². While a plant is weighed,
+every branch also adds up the area it holds into the wind: 0.7 of the side of its
+wood, 0.5 of its fruits, and 0.1 of its leaf area, since leaves turn out of the wind and shelter one another.
 That force acts where the area sits, and the branch bends under it as a beam fixed at
 its foot: each stretch curves by M / (E·I), the same rule as for sagging. A branch
 carries the swing of the limb it grows from, and no stretch of a branch turns by more
@@ -957,10 +961,10 @@ with the limb's matrix where it is fixed, so it moves with it. A small turn made
 still lengthens a limb by the square of the turn, so on plants with `limbs` the swing
 grows only a little past wind of strength 1, to at most 1.6 times as far. In wind of
 strength 2.5, 95% of the edges of a part stay within 7% of their length, 11% for old
-palm fronds (before the limb matrix: 10% for bark, 17% for palm fronds). The function is about seventy lines and ports directly to
-other shading languages.
+palm fronds (before the limb matrix: 10% for bark, 17% for palm fronds). The function
+is about seventy lines and ports directly to other shading languages.
 
-### Using the plants in a Bevy game
+## Using the plants in a Bevy game
 
 Verdant is a workspace of three crates:
 
@@ -1059,9 +1063,9 @@ cargo run --release -- export --kind tree --preset oak --collision --collision-l
 The shapes are made from the full plant in still air and shared by every level of
 detail. In the file they are capsules and spheres of
 `KHR_implicit_shapes` (a capsule lies along its node's Y axis, centred on it), each on
-a node of its own with a `KHR_physics_rigid_bodies` collider and no motion, so the plant is static. Those nodes are the children of
-`name_collision`, which stands in the scene beside the plant;
-`extras.verdant.collision` gives its node and the number of capsules and spheres. A
+a node of its own with a `KHR_physics_rigid_bodies` collider and no motion, so the
+plant is static. Those nodes are the children of `name_collision`, which stands in
+the scene beside the plant; `extras.verdant.collision` gives its node and the number of capsules and spheres. A
 file without `--collision` is what it was before. In the viewer, `--show-collision`
 (or "show the collision shapes" in the panel) draws the shapes over the plant.
 
@@ -1094,9 +1098,11 @@ Each group has:
   travelling up the plant, and how far limbs are out of step. Limbs take their step from
   the wind phase their vertices already carry, so a twig pulses as one.
 
-Five presets use it: Moon willow, Neon orchid, Lantern-berry bush, Ember fern and Glow
-grass. Glow is the first step of [FANTASY_PLAN.md](FANTASY_PLAN.md), the plan for
-sci-fi and fantasy plants; new shapes come later in it.
+Moon willow, Neon orchid, Lantern-berry bush, Ember fern and Glow grass show it off.
+The Glassleaf tree, Flame fern, Lantern tree and Finger tree glow too, and so do the
+Glowcap mushrooms, Orb stalks, Flame bush and Tipped stalks recipes. Glow is the first
+step of [FANTASY_PLAN.md](FANTASY_PLAN.md), the plan for sci-fi and fantasy plants;
+new shapes come later in it.
 
 The viewer renders in HDR with bloom and has four scenes, because glow cannot be judged
 in daylight and shape cannot be judged at night:
@@ -1171,8 +1177,8 @@ The five skins: for each, colour, normal map and the cracks that light up.
 The Berry bush without crown shade and with `--crown-shade 1`: the leaves inside the
 crown and at its foot get less of the sky.
 
-Seven presets use these: Glassleaf tree, Flame fern, Opal lily, Scarab bush, Aurora
-grass, Crystal spruce and Sunset palm.
+Eight presets use these: Glassleaf tree, Flame fern, Opal lily, Scarab bush, Aurora
+grass, Crystal spruce, Sunset palm and Scots pine (the gradient up its trunk).
 
 ```bash
 cargo run --release -- --kind tree --preset glassleaf --scene night
@@ -1313,7 +1319,7 @@ add and remove axis rules and what grows on them, and "random recipe" makes a ne
 from the panel's ranges.
 
 Limits keep any recipe buildable: 12 rules, 8 attachments on a rule, 6 orders of axes,
-64 stems, 400 axes in all, and one budget of about 80,000 triangles at full detail that
+64 stems, 400 axes in all, and one budget of about 80 000 triangles at full detail that
 axes, leaves, organs and skins draw on in the order they grow. What comes after the
 budget is spent is left out.
 
@@ -1371,8 +1377,8 @@ The rules above come from these works:
 ## Limitations
 
 - Weights are estimates from the generated shapes and typical densities, not
-  measurements, and sagging is worked out once, in still air. Bark is drawn on the trunks
-  of conifers and palms only.
+  measurements, and sagging is worked out once, in still air. Conifers and palms have
+  bark on their trunks only.
 - A palm frond here is lighter than a real one of its length (it is one card, weighed
   by area), so its notional midrib is thin: in wind every frond reaches the
   limit of a quarter of its length, and the trunk's bend under the crown is on the low
@@ -1391,10 +1397,11 @@ The rules above come from these works:
   reaction wood holds. A real branch corrects its posture year by year as it grows;
   here that is one stress for the whole plant.
 - Sway from size covers trees, bushes and palms; the other kinds keep a response set
-  per kind. The drag shares (0.1 of leaf area, 0.7 of wood) are single numbers for what in
-  nature changes with wind speed and species, a branch swings about its rest shape
-  without a steady push downwind, and the whole plant swings at one rate: every preset
-  is stout enough to keep the shader's pace, so `rate` only slows very thin, tall stems.
+  per kind. The drag shares (0.1 of leaf area, 0.7 of wood) are single numbers for
+  what in nature changes with wind speed and species. A branch swings about its rest
+  shape without a steady push downwind, and the whole plant swings at one rate: every
+  preset is stout enough to keep the shader's pace, so `rate` only slows very thin,
+  tall stems.
 - Branches turn about their feet by a shift across each stretch of limb, not by a true
   rotation, so a limb that swings far still gets a little longer: in wind of strength
   2.5, most edges by under 7%, old palm fronds by up to 11%, the most by 15%.
@@ -1413,10 +1420,11 @@ The rules above come from these works:
   the forest example have none.
 - The shaders read the wind's clock from Bevy's `globals.time`, so materials only change
   when a wind setting does. That clock wraps after an hour, and the wind jumps then.
-- The levels of detail are meshes, with optional branch cards on the last two (trees
-  and bushes only); the billboard (impostor) of the whole plant that SpeedTree puts
-  behind its last mesh level is not generated. Cards show no glow, iridescence or
-  pulse: the atlas holds the plant's colours with their gradient, lit by nothing. Limbs keep every joint that a twig, leaf or
+- The levels of detail are meshes, with optional branch cards on the last two or
+  voxels on the last (trees, bushes and conifers only); the billboard (impostor) of
+  the whole plant that SpeedTree puts behind its last mesh level is not generated.
+  Cards show no glow, iridescence or pulse: the atlas holds the plant's colours with
+  their gradient, lit by nothing. Limbs keep every joint that a twig, leaf or
   fruit is fixed to, at every level, so wood-heavy plants thin out less than leafy
   ones: the simplifier removes only the joints nothing is fixed to.
 - Glow is light the plant shows, not light it casts: a glowing plant does not light the
