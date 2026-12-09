@@ -1015,7 +1015,7 @@ fn main() {
   own instead of the generated one. That part doesn't move in the wind.
 - Plants with the same textures share them: a hundred oaks render the bark once.
   `PlantsPlugin { texture_size, kept_textures }` sets their size and how many are kept
-  for plants still to come.
+  for plants still to come. Removing the component takes the plant's parts away.
 - `VerdantPlant::named` finds a preset by name or part of one; `VerdantPlant::new` takes
   any `PlantSpec`, from a parameter file too.
 

@@ -143,6 +143,34 @@ fn a_part_can_be_drawn_in_a_material_of_ones_own() {
 }
 
 #[test]
+fn a_plant_taken_off_takes_its_parts_along() {
+    let mut app = app();
+    let entity = app.world_mut().spawn(grass()).id();
+    let own = app.world_mut().spawn(Name::new("label")).id();
+    app.world_mut().entity_mut(entity).add_child(own);
+    settle(&mut app);
+    let grown = parts(app.world_mut(), entity);
+    assert!(!grown.is_empty());
+
+    // One taken off when grown, one while it still grows.
+    app.world_mut().entity_mut(entity).remove::<VerdantPlant>();
+    let growing = app.world_mut().spawn(grass()).id();
+    app.update();
+    app.world_mut().entity_mut(growing).remove::<VerdantPlant>();
+    for _ in 0..3 {
+        app.update();
+    }
+
+    let world = app.world_mut();
+    assert!(grown.iter().all(|e| world.get_entity(*e).is_err()));
+    assert!(parts(world, entity).is_empty());
+    assert!(world.get::<GrownPlant>(entity).is_none());
+    assert!(world.get_entity(own).is_ok());
+    assert!(parts(world, growing).is_empty());
+    assert!(world.get::<GrownPlant>(growing).is_none());
+}
+
+#[test]
 fn plants_of_one_preset_share_their_textures() {
     let mut app = app();
     let a = app.world_mut().spawn(grass()).id();
@@ -180,4 +208,5 @@ fn presets_are_found_by_name() {
     assert_eq!(preset_index(PlantKind::Tree, "moon"), Some(6));
     assert_eq!(preset_index(PlantKind::Conifer, "scots"), Some(4));
     assert_eq!(preset_index(PlantKind::Tree, "baobab"), None);
+    assert_eq!(preset_index(PlantKind::Tree, " "), None);
 }

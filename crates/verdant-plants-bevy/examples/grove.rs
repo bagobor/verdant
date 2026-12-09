@@ -49,7 +49,13 @@ fn main() {
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--screenshot" => path = args.next().map(PathBuf::from),
+            "--screenshot" => match args.next() {
+                Some(file) => path = Some(PathBuf::from(file)),
+                None => {
+                    eprintln!("--screenshot needs a file");
+                    std::process::exit(2);
+                }
+            },
             other => {
                 eprintln!("unknown argument {other}");
                 std::process::exit(2);

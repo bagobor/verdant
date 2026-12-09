@@ -34,7 +34,7 @@ use bevy::{
 
 use verdant_plants::{
     plant::{Lod, Plant, PlantKind, PlantSpec, generate},
-    texture::{self, GlowPattern, Paint, TextureData, TextureSpec},
+    texture::{self, GlowPattern, Paint, TextureSpec},
 };
 
 use crate::{
@@ -43,12 +43,14 @@ use crate::{
 };
 
 /// Grows the plants of [`VerdantPlant`] components. Adds [`WindPlugin`] unless the app
-/// has it already.
+/// has it already: an app that adds `WindPlugin` itself adds it before this plugin, or
+/// Bevy refuses the second one.
 pub struct PlantsPlugin {
-    /// Width and height of the generated bark and leaf textures, pixels.
+    /// Width and height of the generated bark and leaf textures, pixels, from 16 to 4096
+    /// (a size outside is moved to the nearer end).
     pub texture_size: u32,
-    /// How many different textures are kept for plants still to come. Every texture
-    /// keeps its pixels in memory as long as it is kept: about 2 MB at 512 pixels.
+    /// How many different textures are kept for plants still to come. A kept texture
+    /// stays on the GPU after its last plant is gone, until newer ones push it out.
     pub kept_textures: usize,
 }
 
@@ -71,7 +73,10 @@ impl Plugin for PlantsPlugin {
             kept: self.kept_textures,
             entries: default(),
         })
-        .add_systems(Update, (start_growing, finish_growing).chain());
+        .add_systems(
+            Update,
+            (forget_removed, start_growing, finish_growing).chain(),
+        );
     }
 }
 
@@ -131,6 +136,9 @@ impl VerdantPlant {
 pub fn preset_index(kind: PlantKind, name: &str) -> Option<usize> {
     let names = kind.presets();
     let name = name.trim().to_lowercase();
+    if name.is_empty() {
+        return None;
+    }
     names
         .iter()
         .position(|n| n.to_lowercase() == name)
@@ -169,7 +177,8 @@ struct Grown {
 
 struct GrownPart {
     mesh: Mesh,
-    surface: Arc<Surface>,
+    /// `None` for a part drawn in a material of the game's own.
+    surface: Option<Arc<Surface>>,
 }
 
 /// The images of one surface: a texture with what is painted over it, and its glow map
@@ -178,10 +187,17 @@ struct Surface {
     texture: TextureSpec,
     paint: Paint,
     glow: Option<GlowPattern>,
-    /// Rendered by the first plant that needs it; others wait for it.
-    pixels: OnceLock<(TextureData, Option<Vec<u8>>)>,
-    /// Made from `pixels` by the first plant that appears with it.
-    images: OnceLock<(Handle<Image>, Handle<Image>, Option<Handle<Image>>)>,
+    /// Made, mip maps and all, by the first plant that needs it; others wait for it. The
+    /// first plant to appear with it takes the images out and adds them to the app.
+    made: OnceLock<Mutex<Option<SurfaceImages>>>,
+    /// The images in the app, from `made`.
+    handles: OnceLock<(Handle<Image>, Handle<Image>, Option<Handle<Image>>)>,
+}
+
+struct SurfaceImages {
+    color: Image,
+    normal: Image,
+    glow: Option<Image>,
 }
 
 impl Surface {
@@ -212,16 +228,19 @@ fn surface(
             texture: texture.clone(),
             paint,
             glow,
-            pixels: OnceLock::new(),
-            images: OnceLock::new(),
+            made: OnceLock::new(),
+            handles: OnceLock::new(),
         })
     };
     if matches!(texture, TextureSpec::Cards(_) | TextureSpec::Voxels(_)) {
         return new();
     }
     let mut entries = entries.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(found) = entries.iter().find(|s| s.same(texture, &paint, glow)) {
-        return found.clone();
+    if let Some(at) = entries.iter().position(|s| s.same(texture, &paint, glow)) {
+        // The most recently used go last, the least recently used first out.
+        let found = entries.remove(at);
+        entries.push(found.clone());
+        return found;
     }
     let made = new();
     if kept > 0 {
@@ -231,6 +250,27 @@ fn surface(
         entries.push(made.clone());
     }
     made
+}
+
+/// Takes the parts off an entity whose [`VerdantPlant`] was removed, and drops its growth.
+fn forget_removed(
+    mut commands: Commands,
+    mut removed: RemovedComponents<VerdantPlant>,
+    // Not despawned, and not given a new plant since.
+    bare: Query<Option<&Children>, Without<VerdantPlant>>,
+    parts: Query<(), With<PlantPart>>,
+) {
+    for entity in removed.read() {
+        let Ok(children) = bare.get(entity) else {
+            continue;
+        };
+        commands.entity(entity).remove::<(Growing, GrownPlant)>();
+        for child in children.into_iter().flatten() {
+            if parts.contains(*child) {
+                commands.entity(*child).despawn();
+            }
+        }
+    }
 }
 
 /// Grows every plant that is new or has changed, each on a thread of its own.
@@ -243,9 +283,10 @@ fn start_growing(
     for (entity, plant) in &plants {
         let spec = plant.spec.clone();
         let lod = plant.lod;
+        let own: Vec<String> = plant.materials.iter().map(|(n, _)| n.clone()).collect();
         let entries = surfaces.entries.clone();
         let (size, kept) = (surfaces.size, surfaces.kept);
-        let task = pool.spawn(async move { grow(&spec, &lod, &entries, size, kept) });
+        let task = pool.spawn(async move { grow(&spec, &lod, &own, &entries, size, kept) });
         // Replaces, and so cancels, a growth of the plant as it was before.
         commands
             .entity(entity)
@@ -254,10 +295,12 @@ fn start_growing(
     }
 }
 
-/// Builds the plant, its meshes and any texture nobody has rendered yet.
+/// Builds the plant, its meshes and any texture nobody has made yet, except for the parts
+/// called in `own`, which the game draws in materials of its own.
 fn grow(
     spec: &PlantSpec,
     lod: &Lod,
+    own: &[String],
     entries: &Mutex<Vec<Arc<Surface>>>,
     size: u32,
     kept: usize,
@@ -268,14 +311,13 @@ fn grow(
         .iter()
         .map(|part| {
             let material = &part.material;
-            let glow = material.glow.is_on().then_some(material.glow.pattern);
-            let surface = surface(entries, kept, &material.texture, material.paint(), glow);
-            surface.pixels.get_or_init(|| {
-                let image = texture::render_with(&surface.texture, &surface.paint, size);
-                let glow = surface.glow.and_then(|pattern| {
-                    texture::render_glow(&surface.texture, &surface.paint, pattern, size)
-                });
-                (image, glow)
+            let surface = (!own.iter().any(|n| n == part.name)).then(|| {
+                let glow = material.glow.is_on().then_some(material.glow.pattern);
+                let surface = surface(entries, kept, &material.texture, material.paint(), glow);
+                surface
+                    .made
+                    .get_or_init(|| Mutex::new(Some(make_images(&surface, size))));
+                surface
             });
             GrownPart {
                 mesh: render::mesh(&part.mesh),
@@ -286,10 +328,25 @@ fn grow(
     Grown { plant, parts }
 }
 
+/// The images of a surface, mip maps included: off the main thread, where they cost most.
+fn make_images(surface: &Surface, size: u32) -> SurfaceImages {
+    let data = texture::render_with(&surface.texture, &surface.paint, size);
+    let glow = surface
+        .glow
+        .and_then(|pattern| texture::render_glow(&surface.texture, &surface.paint, pattern, size))
+        .map(|rgba| render::glow_image(&rgba, data.size, surface.texture.tiles()));
+    let (color, normal) = render::images(&data);
+    SurfaceImages {
+        color,
+        normal,
+        glow,
+    }
+}
+
 /// Swaps the parts of every plant that has finished growing for its new ones.
 fn finish_growing(
     mut commands: Commands,
-    mut growing: Query<(Entity, &VerdantPlant, &mut Growing)>,
+    mut growing: Query<(Entity, Ref<VerdantPlant>, &mut Growing)>,
     children: Query<&Children>,
     old_parts: Query<(), With<PlantPart>>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -297,6 +354,11 @@ fn finish_growing(
     mut plant_materials: ResMut<Assets<PlantMaterial>>,
 ) {
     for (entity, wanted, mut task) in &mut growing {
+        // Changed after `start_growing` looked: it grows the plant again next frame. A
+        // change it saw has just started this task, so waiting a frame costs nothing.
+        if wanted.is_changed() {
+            continue;
+        }
         let Some(grown) = check_ready(&mut task.0) else {
             continue;
         };
@@ -317,10 +379,13 @@ fn finish_growing(
             let mut child = if let Some((_, material)) = chosen {
                 commands.spawn((mesh, MeshMaterial3d(material.clone()), name))
             } else {
-                let (color, normal, glow) = made
+                let surface = made
                     .surface
-                    .images
-                    .get_or_init(|| upload(&made.surface, &mut images))
+                    .as_ref()
+                    .expect("a plant unchanged since it started growing made its surfaces");
+                let (color, normal, glow) = surface
+                    .handles
+                    .get_or_init(|| upload(surface, &mut images))
                     .clone();
                 let material = plant_materials.add(PlantMaterial {
                     base: render::standard_material(&part.material, color, normal, glow),
@@ -350,22 +415,20 @@ fn finish_growing(
     }
 }
 
-/// The images of a surface, from the pixels its plant rendered.
+/// Adds the images of a surface to the app. Only the first plant to appear with it does,
+/// so nothing else needs them any more.
 fn upload(
     surface: &Surface,
     images: &mut Assets<Image>,
 ) -> (Handle<Image>, Handle<Image>, Option<Handle<Image>>) {
-    let (texture, glow) = surface
-        .pixels
+    let made = surface
+        .made
         .get()
-        .expect("a grown plant has rendered its surfaces");
-    let (color, normal) = render::images(texture);
-    let glow = glow.as_ref().map(|rgba| {
-        images.add(render::glow_image(
-            rgba,
-            texture.size,
-            surface.texture.tiles(),
-        ))
-    });
-    (images.add(color), images.add(normal), glow)
+        .and_then(|made| made.lock().unwrap_or_else(|e| e.into_inner()).take())
+        .expect("a grown plant has made its surfaces' images");
+    (
+        images.add(made.color),
+        images.add(made.normal),
+        made.glow.map(|glow| images.add(glow)),
+    )
 }

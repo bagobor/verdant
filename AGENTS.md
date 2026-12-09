@@ -1121,13 +1121,19 @@ The viewer and the forest example don't use it: they keep their own caches and l
   Tests and games wait on `Without<GrownPlant>`; keep that promise if the flow changes.
 - **A change regrows the whole plant**, even one that only swaps an override material.
   Inserting a new `Growing` drops the old task, which cancels it.
-- **Only `PlantPart` children are replaced.** Children the game added stay.
+- **Only `PlantPart` children are replaced.** Children the game added stay. Removing the
+  component (`forget_removed`) despawns the parts and drops a growth still running.
+- **`finish_growing` skips a plant whose component changed since it last ran.** Otherwise
+  a change made after `start_growing` in the same frame would mark old parts grown and
+  hand them the new override materials; the next frame regrows it.
 - **Surfaces** (texture + paint + glow pattern) are shared through a `Mutex<Vec<Arc<Surface>>>`
-  the tasks see: the first task to need one renders its pixels inside a `OnceLock`, and
-  others wait on it; the first plant to appear uploads the images, kept in a second
-  `OnceLock`. Card atlases and voxel palettes are one plant's pictures and never enter
-  the list. A kept surface holds its pixels (about 2 MB at 512) until `kept_textures`
-  newer ones push it out.
+  the tasks see, least recently used first out: the first task to need one makes its
+  images, mip maps included, inside a `OnceLock` (off the main thread, where mip chains
+  would drop frames), and others wait on it. The first plant to appear takes those
+  images out and adds them to the app; the handles go in a second `OnceLock`. The images
+  use `RenderAssetUsages::RENDER_WORLD`, so a kept surface costs GPU memory only. Card
+  atlases and voxel palettes are one plant's pictures and never enter the list. Parts
+  drawn in an override material make no surface.
 - **Tests run without a GPU** (`MinimalPlugins`, assets, `MeshPlugin`, `ImagePlugin`).
   `Assets<StandardMaterial>` comes from Bevy's PBR plugin, so a test that uses override
   materials registers it with `init_asset`.
