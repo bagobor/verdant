@@ -86,22 +86,32 @@ impl Canopy {
                 canopy.own[i] += canopy.thinning * f.area / (cell * cell);
             }
         }
+        // Layer by layer from the top, each cell takes the mean of the nine cells above
+        // it. The layer above is copied into `ring`, which has a cell of zeros all
+        // around, so no look-up has to test whether its cell is in the grid. The nine
+        // are added in the same order as without it; a cell missing at the edge adds
+        // +0.0, which changes no bit of a sum that is not negative.
+        let (w, d) = (dims[0], dims[2]);
+        let rw = w + 2;
+        let mut ring = vec![0.0f32; rw * (d + 2)];
         for y in (0..dims[1] - 1).rev() {
-            for z in 0..dims[2] {
-                for x in 0..dims[0] {
+            for z in 0..d {
+                let from = ((y + 1) * d + z) * w;
+                for x in 0..w {
+                    ring[(z + 1) * rw + x + 1] = canopy.own[from + x] + canopy.above[from + x];
+                }
+            }
+            for z in 0..d {
+                let rows = [z * rw, (z + 1) * rw, (z + 2) * rw];
+                let to = (y * d + z) * w;
+                for (x, above) in canopy.above[to..to + w].iter_mut().enumerate() {
                     let mut sum = 0.0;
-                    for dz in -1i32..=1 {
-                        for dx in -1i32..=1 {
-                            let (nx, nz) = (x as i32 + dx, z as i32 + dz);
-                            if nx < 0 || nz < 0 || nx >= dims[0] as i32 || nz >= dims[2] as i32 {
-                                continue;
-                            }
-                            let i = canopy.index([nx as usize, y + 1, nz as usize]);
-                            sum += canopy.own[i] + canopy.above[i];
+                    for row in rows {
+                        for dx in 0..3 {
+                            sum += ring[row + x + dx];
                         }
                     }
-                    let i = canopy.index([x, y, z]);
-                    canopy.above[i] = sum / 9.0;
+                    *above = sum / 9.0;
                 }
             }
         }

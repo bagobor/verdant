@@ -3426,7 +3426,10 @@ impl Builder {
 
     pub fn mute(&mut self, muted: bool) {
         self.muted = muted;
-        self.scrap = MeshData::default();
+        self.scrap = MeshData {
+            discards: true,
+            ..MeshData::default()
+        };
     }
 }
 

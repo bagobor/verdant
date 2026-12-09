@@ -280,6 +280,14 @@ pub struct MeshData {
     /// Vertices of small solid shapes (fruits, seeds, flower centres), which are not
     /// simplified.
     pub(crate) fixed: Vec<u32>,
+    /// Set on the scrap mesh a muted builder hands out (see `Builder::mute`): what is
+    /// built into it would be thrown away, so the primitives return at once. Nothing
+    /// that grows a plant reads a mesh back, so the plant stays the same.
+    pub(crate) discards: bool,
+    /// Room for the cross-sections of a leaf while [`MeshData::leaf`] builds it, kept
+    /// so that a plant of a hundred thousand needles doesn't ask for memory three times
+    /// a needle.
+    pub(crate) strip_points: Vec<StripPoint>,
 }
 
 /// A point where something is fixed to the plant.
@@ -312,6 +320,91 @@ struct Packed([f32; 20]);
 impl meshopt::DecodePosition for Packed {
     fn decode_position(&self) -> [f32; 3] {
         [self.0[0], self.0[1], self.0[2]]
+    }
+}
+
+/// Whether no two of `vertices` are at the same position, zero and minus zero counted
+/// as one (`Packed` holds no minus zero).
+fn positions_differ(vertices: &[Packed]) -> bool {
+    let mut seen = std::collections::HashSet::with_capacity_and_hasher(
+        vertices.len(),
+        std::hash::BuildHasherDefault::<WordHasher>::default(),
+    );
+    vertices
+        .iter()
+        .all(|v| seen.insert([v.0[0], v.0[1], v.0[2]].map(f32::to_bits)))
+}
+
+/// The remap meshoptimizer's `generate_vertex_remap` makes, bit for bit: in the order
+/// `indices` first use them, a vertex the same in every bit as one met before takes its
+/// number, any other the next one; those never used get `u32::MAX`. Also the number of
+/// vertices left. A quarter faster than meshoptimizer's on these meshes, as it hashes
+/// the words of a vertex in one pass.
+fn merge_copies(vertices: &[Packed], indices: &[u32]) -> (usize, Vec<u32>) {
+    let mut first = std::collections::HashMap::with_capacity_and_hasher(
+        vertices.len(),
+        std::hash::BuildHasherDefault::<WordHasher>::default(),
+    );
+    let mut remap = vec![u32::MAX; vertices.len()];
+    let mut next = 0u32;
+    for &i in indices {
+        if remap[i as usize] != u32::MAX {
+            continue;
+        }
+        let same = *first
+            .entry(vertices[i as usize].0.map(f32::to_bits))
+            .or_insert(i);
+        remap[i as usize] = if same == i {
+            next += 1;
+            next - 1
+        } else {
+            remap[same as usize]
+        };
+    }
+    (next as usize, remap)
+}
+
+/// [`merge_copies`] when no two vertices are the same: every vertex numbered in the
+/// order `indices` first use it, those never used `u32::MAX`. Also the number of
+/// vertices used.
+fn first_use(indices: &[u32], vertex_count: usize) -> (usize, Vec<u32>) {
+    let mut remap = vec![u32::MAX; vertex_count];
+    let mut next = 0u32;
+    for &i in indices {
+        let new = &mut remap[i as usize];
+        if *new == u32::MAX {
+            *new = next;
+            next += 1;
+        }
+    }
+    (next as usize, remap)
+}
+
+/// A quick hash of a few 32-bit words, for [`positions_differ`] and [`merge_copies`].
+/// The standard hasher is built to withstand chosen keys, which a mesh's own positions
+/// are not.
+#[derive(Default)]
+struct WordHasher(u64);
+
+impl std::hash::Hasher for WordHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for chunk in bytes.chunks(4) {
+            let mut word = [0u8; 4];
+            word[..chunk.len()].copy_from_slice(chunk);
+            self.write_u32(u32::from_le_bytes(word));
+        }
+    }
+
+    fn write_u32(&mut self, word: u32) {
+        self.0 = (self.0.rotate_left(5) ^ word as u64).wrapping_mul(0x517C_C1B7_2722_0A95);
+    }
+
+    fn write_usize(&mut self, n: usize) {
+        self.write_u32(n as u32);
     }
 }
 
@@ -371,23 +464,26 @@ impl MeshData {
         self.indices.len() / 3
     }
 
-    /// Reorders the mesh for the graphics card, without changing how it looks: vertices
-    /// that are the same in every way become one, triangles are put in the order that
-    /// reuses the most recent vertices and draws the outside of the plant first, and
-    /// vertices are stored in the order the triangles ask for them. The triangles stay
-    /// the same; only their order and the number of vertices change.
-    ///
-    /// This is [meshoptimizer](https://github.com/zeux/meshoptimizer)'s indexing, vertex
-    /// cache, overdraw and vertex fetch passes. Call it after [`MeshData::bake_bend`].
     /// The centre and radius of every ring of every tube, tube by tube. Empty once the
     /// mesh is optimized.
     pub(crate) fn tube_paths(&self) -> impl Iterator<Item = &[(Vec3, f32)]> {
         self.tubes.iter().map(|t| t.path.as_slice())
     }
 
+    /// Reorders the mesh for the graphics card, without changing how it looks: vertices
+    /// that are the same in every way become one, triangles are put in the order that
+    /// reuses the most recent vertices and draws the outside of the plant first, and
+    /// vertices are stored in the order the triangles ask for them. The triangles stay
+    /// the same; only their order and the number of vertices change.
+    ///
+    /// This is [meshoptimizer](https://github.com/zeux/meshoptimizer)'s FIFO vertex
+    /// cache, overdraw and vertex fetch passes, after merging equal vertices as its
+    /// indexing does. Call it after [`MeshData::bake_bend`].
     pub fn optimize(&mut self) {
         // Vertex numbers change, so what was pinned can no longer be found.
         self.pinned.clear();
+        // Building is over: the leaves' scratch buffer is not carried along.
+        self.strip_points = Vec::new();
         self.fixed.clear();
         self.tubes.clear();
         if self.indices.is_empty() {
@@ -421,10 +517,22 @@ impl MeshData {
                 )
             })
             .collect();
-        let (count, remap) = meshopt::generate_vertex_remap(&packed, Some(&self.indices));
+        // Vertices that are the same in every way share a position. Where none do,
+        // nothing is merged and the vertices are only numbered in the order the
+        // triangles first use them, without hashing whole vertices: that took a fifth of
+        // the time of a plant of 300 000 of them.
+        let (count, remap) = if positions_differ(&packed) {
+            first_use(&self.indices, packed.len())
+        } else {
+            merge_copies(&packed, &self.indices)
+        };
         let mut indices = meshopt::remap_index_buffer(Some(&self.indices), count, &remap);
         let packed = meshopt::remap_vertex_buffer(&packed, count, &remap);
-        meshopt::optimize_vertex_cache_in_place(&mut indices, count);
+        // The FIFO pass, not meshoptimizer's general one: over every preset it leaves
+        // 0.968 vertex cache misses per triangle against 0.955, and generating a plant
+        // takes an eighth less time. These meshes are strips and needles, with little to
+        // reuse either way (0.997 without the pass).
+        meshopt::optimize_vertex_cache_fifo_in_place(&mut indices, count, 16);
         meshopt::optimize_overdraw_in_place_decoder(&mut indices, &packed, 1.05);
         let packed = meshopt::optimize_vertex_fetch(&mut indices, &packed);
 
@@ -464,6 +572,9 @@ impl MeshData {
     /// A new vertex `t` of the way from vertex `a` to vertex `b`, with all that they
     /// carry in between.
     pub(crate) fn between(&mut self, a: u32, b: u32, t: f32) -> u32 {
+        if self.discards {
+            return 0;
+        }
         let (a, b) = (a as usize, b as usize);
         let index = self.positions.len() as u32;
         let lerp = |x: f32, y: f32| x + (y - x) * t;
@@ -540,6 +651,9 @@ impl MeshData {
     /// the two has are filled for the other's vertices with what an empty list stands
     /// for: glow and shade 1, tint 0.
     pub(crate) fn append(&mut self, other: &MeshData) {
+        if self.discards {
+            return;
+        }
         let offset = self.positions.len() as u32;
         let (mine, theirs) = (self.positions.len(), other.positions.len());
         for (list, more, none) in [
@@ -721,7 +835,13 @@ impl MeshData {
         meshopt::analyze_vertex_cache(&self.indices, self.positions.len(), 16, 0, 0).acmr
     }
 
+    /// Adds a vertex and returns its number. A mesh that discards what is built into it
+    /// (a muted builder's, see `Builder::mute`) adds nothing and returns 0, which is no
+    /// vertex: don't look it up.
     pub fn vertex(&mut self, pos: Vec3, normal: Vec3, uv: Vec2, wind: Wind) -> u32 {
+        if self.discards {
+            return 0;
+        }
         let index = self.positions.len() as u32;
         self.positions.push(pos.to_array());
         self.normals.push(normal.normalize_or(Vec3::Y).to_array());
@@ -747,11 +867,17 @@ impl MeshData {
     }
 
     pub fn triangle(&mut self, a: u32, b: u32, c: u32) {
+        if self.discards {
+            return;
+        }
         self.indices.extend_from_slice(&[a, b, c]);
     }
 
     /// Two triangles for the quad `a b c d` (counter-clockwise).
     pub fn quad(&mut self, a: u32, b: u32, c: u32, d: u32) {
+        if self.discards {
+            return;
+        }
         self.indices.extend_from_slice(&[a, b, c, a, c, d]);
     }
 
@@ -787,6 +913,9 @@ impl MeshData {
         phase: f32,
         v_start: f32,
     ) {
+        if self.discards {
+            return;
+        }
         self.tube_rough(path, &[], sides, uv_repeat, phase, v_start);
     }
 
@@ -805,6 +934,9 @@ impl MeshData {
         v_start: f32,
         sink: f32,
     ) {
+        if self.discards {
+            return;
+        }
         if sink <= 0.0 || path.len() < 2 {
             return self.tube_rough(path, rough, sides, uv_repeat, phase, v_start);
         }
@@ -843,6 +975,9 @@ impl MeshData {
         phase: f32,
         v_start: f32,
     ) {
+        if self.discards {
+            return;
+        }
         if path.len() < 2 {
             return;
         }
@@ -934,6 +1069,9 @@ impl MeshData {
     /// A ribbon through `points`; `u` runs from `u_range.0` on the left edge to
     /// `u_range.1` on the right.
     pub fn strip(&mut self, points: &[StripPoint], u_range: (f32, f32)) {
+        if self.discards {
+            return;
+        }
         if points.len() < 2 {
             return;
         }
@@ -953,6 +1091,9 @@ impl MeshData {
     /// `normal`; a leaf that faces up droops with a negative bend). `fold` lifts the edges into a
     /// V. The image's bottom centre is the leaf's base.
     pub fn leaf(&mut self, leaf: &Leaf) {
+        if self.discards {
+            return;
+        }
         if !self.thinning.next() {
             return;
         }
@@ -981,7 +1122,8 @@ impl MeshData {
         });
         let mut d = dir;
         let mut pos = leaf.base;
-        let mut points = Vec::with_capacity(segments as usize + 1);
+        let mut points = std::mem::take(&mut self.strip_points);
+        points.clear();
         let mut limb = leaf.wind.limb;
         for i in 0..=segments {
             let t = i as f32 / segments as f32;
@@ -1021,36 +1163,34 @@ impl MeshData {
         }
         if leaf.fold > 0.0 && points.len() >= 2 {
             // A folded leaf is two strips sharing the midrib.
+            // The left half's points follow the midrib's, then the right half's.
             let lift = leaf.fold;
-            let left: Vec<StripPoint> = points
-                .iter()
-                .map(|p| {
-                    let n = p.normal;
-                    StripPoint {
-                        pos: p.pos - p.side * 0.5 + n * p.side.length() * lift * 0.5,
-                        side: p.side * 0.5 - n * p.side.length() * lift * 0.5,
-                        normal: (n - p.side.normalize_or_zero() * lift).normalize_or(n),
-                        ..*p
-                    }
-                })
-                .collect();
-            let right: Vec<StripPoint> = points
-                .iter()
-                .map(|p| {
-                    let n = p.normal;
-                    StripPoint {
-                        pos: p.pos + p.side * 0.5 + n * p.side.length() * lift * 0.5,
-                        side: p.side * 0.5 + n * p.side.length() * lift * 0.5,
-                        normal: (n + p.side.normalize_or_zero() * lift).normalize_or(n),
-                        ..*p
-                    }
-                })
-                .collect();
+            let count = points.len();
+            for k in 0..count {
+                let p = points[k];
+                let n = p.normal;
+                points.push(StripPoint {
+                    pos: p.pos - p.side * 0.5 + n * p.side.length() * lift * 0.5,
+                    side: p.side * 0.5 - n * p.side.length() * lift * 0.5,
+                    normal: (n - p.side.normalize_or_zero() * lift).normalize_or(n),
+                    ..p
+                });
+            }
+            for k in 0..count {
+                let p = points[k];
+                let n = p.normal;
+                points.push(StripPoint {
+                    pos: p.pos + p.side * 0.5 + n * p.side.length() * lift * 0.5,
+                    side: p.side * 0.5 + n * p.side.length() * lift * 0.5,
+                    normal: (n + p.side.normalize_or_zero() * lift).normalize_or(n),
+                    ..p
+                });
+            }
             let mid = (leaf.u_range.0 + leaf.u_range.1) * 0.5;
             let first = self.positions.len() as u32;
-            self.strip(&left, (leaf.u_range.0, mid));
+            self.strip(&points[count..2 * count], (leaf.u_range.0, mid));
             let second = self.positions.len() as u32;
-            self.strip(&right, (mid, leaf.u_range.1));
+            self.strip(&points[2 * count..], (mid, leaf.u_range.1));
             if grown {
                 self.pinned
                     .extend([first, first + 1, second, second + 1].map(|v| (v, leaf.base.y)));
@@ -1063,6 +1203,7 @@ impl MeshData {
                     .extend([first, first + 1].map(|v| (v, leaf.base.y)));
             }
         }
+        self.strip_points = points;
     }
 
     /// A leaf as [`MeshData::leaf`] builds it, shaped by `self.form`: a sheet several
@@ -1203,6 +1344,9 @@ impl MeshData {
         spin: f32,
         wind: Wind,
     ) {
+        if self.discards {
+            return;
+        }
         if !self.thinning.next() {
             return;
         }
@@ -1256,6 +1400,9 @@ impl MeshData {
         sectors: u32,
         wind: Wind,
     ) {
+        if self.discards {
+            return;
+        }
         let rings = self.thinning.scaled(rings.max(2), 3);
         let sectors = self.thinning.scaled(sectors.max(3), 4);
         self.volume += 4.0 / 3.0 * std::f32::consts::PI * radii.x * radii.y * radii.z;
@@ -1295,6 +1442,9 @@ impl MeshData {
     /// A shape turned on a lathe, see [`Lathe`]. It is fixed at its base and is not
     /// simplified.
     pub fn lathe(&mut self, lathe: &Lathe) {
+        if self.discards {
+            return;
+        }
         let profile = lathe.profile;
         if profile.len() < 2 {
             return;
@@ -1412,6 +1562,9 @@ impl MeshData {
         sectors: u32,
         wind: Wind,
     ) {
+        if self.discards {
+            return;
+        }
         let rings = 3;
         let sectors = self.thinning.scaled(sectors.max(5), 5);
         self.volume += 2.0 / 3.0 * std::f32::consts::PI * radius * radius * height;
@@ -1560,6 +1713,41 @@ impl Default for Leaf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vertices_merge_as_meshoptimizer_merges_them() {
+        let vertex = |x: f32, u: f32| {
+            let mut v = Packed::default();
+            v.0[0] = x;
+            v.0[1] = 1.0;
+            v.0[7] = u;
+            v
+        };
+        // 3 copies 0, 5 shares only 1's position, 6 is never used, 7 copies 4.
+        let vertices = [
+            vertex(0.0, 0.0),
+            vertex(1.0, 0.0),
+            vertex(2.0, 0.0),
+            vertex(0.0, 0.0),
+            vertex(3.0, 0.5),
+            vertex(1.0, 0.5),
+            vertex(9.0, 0.0),
+            vertex(3.0, 0.5),
+        ];
+        let indices = [4, 1, 3, 0, 2, 5, 7, 5, 1];
+        let theirs = meshopt::generate_vertex_remap(&vertices, Some(&indices));
+        assert!(!positions_differ(&vertices));
+        assert_eq!(merge_copies(&vertices, &indices), theirs);
+
+        // With every position its own, numbering by first use is the same.
+        let apart = [0, 1, 2, 4, 6].map(|i| vertices[i]);
+        let indices = [3, 1, 0, 2, 1, 3];
+        assert!(positions_differ(&apart));
+        assert_eq!(
+            first_use(&indices, apart.len()),
+            meshopt::generate_vertex_remap(&apart, Some(&indices))
+        );
+    }
 
     #[test]
     fn a_lathe_turns_a_ball_that_faces_outwards() {
