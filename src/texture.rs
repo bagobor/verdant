@@ -37,17 +37,29 @@ pub enum LeafShape {
     /// veins and a tooth where each of them meets the edge. A spray of them is a
     /// zigzag shoot with the leaves set apart on two sides.
     Toothed,
+    /// A hornbeam leaf: egg-shaped, widest below the middle and drawn out to a tip,
+    /// with a dozen close, straight side veins, the blade folded between them like a
+    /// fan, and a saw edge with a large tooth at each vein and small ones between.
+    /// Its sprays are zigzag shoots like those of [`LeafShape::Toothed`].
+    Pleated,
 }
 
 impl LeafShape {
-    pub const BROAD: [LeafShape; 6] = [
+    pub const BROAD: [LeafShape; 7] = [
         LeafShape::Ovate,
         LeafShape::Lanceolate,
         LeafShape::Round,
         LeafShape::Oak,
         LeafShape::Maple,
         LeafShape::Toothed,
+        LeafShape::Pleated,
     ];
+
+    /// Whether a spray of these leaves is a zigzag shoot with the leaves set apart on
+    /// two sides, the oldest at its base and the newest at its tip.
+    pub fn zigzag(self) -> bool {
+        matches!(self, LeafShape::Toothed | LeafShape::Pleated)
+    }
 
     pub fn label(self) -> &'static str {
         match self {
@@ -57,6 +69,7 @@ impl LeafShape {
             LeafShape::Oak => "Oak (lobed)",
             LeafShape::Maple => "Maple",
             LeafShape::Toothed => "Toothed (beech)",
+            LeafShape::Pleated => "Pleated (hornbeam)",
             LeafShape::Needles => "Needles",
             LeafShape::PalmFrond => "Palm frond",
             LeafShape::FernFrond => "Fern frond",
@@ -75,6 +88,7 @@ impl LeafShape {
             LeafShape::Oak => 0.62,
             LeafShape::Maple => 1.0,
             LeafShape::Toothed => 0.64,
+            LeafShape::Pleated => 0.58,
             LeafShape::Needles => 0.55,
             LeafShape::PalmFrond => 0.42,
             LeafShape::FernFrond => 0.42,
@@ -795,7 +809,9 @@ fn bark(style: BarkStyle, color: Rgb, seed: u32, uv: Vec2) -> Texel {
             let h = ridge * 0.72 + mottle * 0.14 + fine * 0.14;
             (
                 h,
-                (0.6 + 0.5 * ridge) * (0.86 + 0.28 * mottle) * (0.94 + 0.12 * streak),
+                // The skin is one pale grey over ridge and groove: the grooves are a
+                // little darker, and silvery streaks run along the stem.
+                (0.8 + 0.24 * ridge) * (0.9 + 0.2 * mottle) * (0.86 + 0.28 * streak),
             )
         }
     };
@@ -933,6 +949,24 @@ fn leaf_outline(shape: LeafShape, p: Vec2) -> (f32, f32) {
             let k = (s - hw * slant) * veins;
             let short = 1.0 - (k - k.floor());
             profile(hw * (1.0 - 0.04 * short), side_veins(veins, slant))
+        }
+        LeafShape::Pleated => {
+            let (veins, slant) = PLEATS;
+            // An oval on a rounded base, widest below the middle, the tip drawn out.
+            let hw = 0.95
+                * (std::f32::consts::PI * s.powf(0.78))
+                    .sin()
+                    .max(0.0)
+                    .powf(0.7);
+            // A large tooth where each side vein meets the edge and two small ones
+            // before the next, all pointing at the tip.
+            let k = (s - hw * slant) * veins;
+            let large = 1.0 - (k - k.floor());
+            let small = 1.0 - (k * 3.0 - (k * 3.0).floor());
+            profile(
+                hw * (1.0 - 0.045 * large - 0.022 * small),
+                side_veins(veins, slant),
+            )
         }
         LeafShape::Needles => pinnate(q, aspect, 24.0, 0.035, 0.16, 0.012, |t| {
             0.75 + 0.25 * (t * 9.0).sin()
@@ -1128,6 +1162,20 @@ pub fn leaf_card_aspect(shape: LeafShape, spray: u32) -> f32 {
 
 const SPRAY_ASPECT: f32 = 0.9;
 
+/// The side veins of a pleated leaf: how many pairs, and how steeply they rise.
+const PLEATS: (f32, f32) = (12.0, 0.34);
+
+/// Where the point `p` of a pleated leaf lies between two side veins, 0 on a vein to 1
+/// on the next towards the tip. The blade is folded there: it rises from the lower vein
+/// and falls to the upper one.
+fn pleat(p: Vec2) -> f32 {
+    let stalk = 0.07;
+    let s = ((p.y - stalk) / (1.0 - stalk)).clamp(0.0, 1.0);
+    let (veins, slant) = PLEATS;
+    let k = (s - p.x.abs() * slant) * veins;
+    k - k.floor()
+}
+
 /// The shoot of a spray of `count` toothed leaves: where it ends, and how long its
 /// leaves are, in card lengths. The leaves of one side stand clear of one another, so
 /// the more of them there are the smaller each is.
@@ -1162,15 +1210,16 @@ fn toothed_twig(count: u32, q: Vec2) -> f32 {
 /// Several leaves on a twig: pairs up the stalk and one at the tip. Toothed leaves
 /// stand apart on two sides of a longer, zigzag shoot.
 fn spray_outline(shape: LeafShape, count: u32, p: Vec2) -> (f32, f32) {
-    let (d, vein, _) = spray_leaves(shape, count, p);
+    let (d, vein, _, _) = spray_leaves(shape, count, p);
     (d, vein)
 }
 
-/// [`spray_outline`], and how far up the shoot the leaf at `p` sits: 0 the lowest and
-/// oldest, 1 the one at the tip, which opened last.
-fn spray_leaves(shape: LeafShape, count: u32, p: Vec2) -> (f32, f32, f32) {
+/// [`spray_outline`], how far up the shoot the leaf at `p` sits (0 the lowest and
+/// oldest, 1 the one at the tip, which opened last), and where `p` lies in that leaf:
+/// across it from -1 to 1 and along it from 0 to 1.
+fn spray_leaves(shape: LeafShape, count: u32, p: Vec2) -> (f32, f32, f32, Vec2) {
     let q = Vec2::new(p.x * SPRAY_ASPECT * 0.5, p.y);
-    let apart = shape == LeafShape::Toothed;
+    let apart = shape.zigzag();
     let (twig_top, apart_len) = if apart {
         toothed_shoot(count)
     } else {
@@ -1184,6 +1233,7 @@ fn spray_leaves(shape: LeafShape, count: u32, p: Vec2) -> (f32, f32, f32) {
     let mut best = if apart { 0.006 } else { 0.011 } - twig;
     let mut vein = f32::MAX;
     let mut up = 0.0;
+    let mut within = Vec2::ZERO;
     let aspect = shape.aspect();
     let side_count = count.saturating_sub(1).max(1);
     for i in 0..count {
@@ -1219,6 +1269,7 @@ fn spray_leaves(shape: LeafShape, count: u32, p: Vec2) -> (f32, f32, f32) {
         if d * len > best {
             best = d * len;
             vein = v * len;
+            within = local;
             up = if i == 0 {
                 1.0
             } else {
@@ -1226,7 +1277,7 @@ fn spray_leaves(shape: LeafShape, count: u32, p: Vec2) -> (f32, f32, f32) {
             };
         }
     }
-    (best, vein.min(twig + 0.004), up)
+    (best, vein.min(twig + 0.004), up, within)
 }
 
 /// The outline and veins of a leaf texture at `uv`, see [`leaf_outline`], and with
@@ -1279,12 +1330,24 @@ fn leaf(
         [c[0] * 1.5 + 0.06, c[1] * 1.4 + 0.08, c[2] * 1.3 + 0.03],
         vein_line * 0.55,
     );
-    if shape == LeafShape::Toothed && spray > 1 {
+    let p = Vec2::new(uv.x * 2.0 - 1.0, 1.0 - uv.y);
+    let mut fold = 0.0;
+    if shape == LeafShape::Pleated {
+        // The blade is folded between its side veins: the flank that rises from a
+        // vein catches the light, the one that falls to the next is in its shade.
+        let within = if spray > 1 {
+            spray_leaves(shape, spray.min(9), p).3
+        } else {
+            p
+        };
+        fold = (std::f32::consts::TAU * pleat(within)).sin();
+        c = scale3(c, 1.0 + 0.2 * fold * (1.0 - vein_line));
+    }
+    if shape.zigzag() && spray > 1 {
         // A shoot's leaves open one after another from its base. The oldest have
         // darkened and hardened; the last few are still thin, pale and yellower, in
         // the accent colour.
-        let p = Vec2::new(uv.x * 2.0 - 1.0, 1.0 - uv.y);
-        let (_, _, up) = spray_leaves(shape, spray.min(9), p);
+        let (_, _, up, _) = spray_leaves(shape, spray.min(9), p);
         let fresh = smoothstep(0.2, 0.9, up);
         c = mix3(scale3(c, 0.86), mix3(c, accent, 0.75), fresh);
         // The shoot itself is a brown twig.
@@ -1300,7 +1363,7 @@ fn leaf(
     Texel {
         color: c,
         alpha,
-        height: vein_line * 0.6 + mottle * 0.25 + (1.0 - edge) * 0.3,
+        height: vein_line * 0.6 + mottle * 0.25 + (1.0 - edge) * 0.3 + fold * 0.2,
     }
 }
 

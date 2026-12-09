@@ -616,6 +616,48 @@ fn tree(p: &WoodyParams, name: &str) -> Vec<AgeRange> {
                 set(&mut ranges, r);
             }
         }
+        // A young hornbeam is a narrow cone of steep limbs on a straight leader. They
+        // lean out as it ages, the lowest furthest, and an old one in the open is a
+        // dome wider than it is tall that hangs to the ground.
+        "Hornbeam" => {
+            for r in [
+                late(range("height", h * 0.12, h * 1.25), SLOWING),
+                // A fluted column, stout in old age. A sapling carries a full crown
+                // from the start and is no whip, see the beech.
+                curved("trunk_radius", h * 0.12 / 80.0, p.trunk_radius * 1.8, 1.35),
+                late(range("branch_angle", 28.0, 66.0), CROWN_SLOWING),
+                late(range("upward", 0.4, -0.05), CROWN_SLOWING),
+                late(
+                    range("branch_length", p.branch_length * 0.7, p.branch_length),
+                    CROWN_SLOWING,
+                ),
+                late(range("branch_start", 0.1, p.branch_start), CROWN_SLOWING),
+                late(range("crown_taper", 0.8, 0.6), CROWN_SLOWING),
+                // Four orders of fine twigs already: an old crown has more of them,
+                // not a fifth order.
+                late(range("levels", 1.35, p.levels as f32), CROWN_SLOWING),
+                late(range("ramify", p.ramify, p.ramify * 1.05), CROWN_SLOWING),
+                // Leaves are largest on the young tree and smallest on the old one,
+                // which has more of them to a twig, as on the beech. An old shoot
+                // carries two more leaves, so a leaf is 0.7 of its mature size on a
+                // shoot 0.8 as long, and the old crown holds more leaf, not less.
+                through(
+                    range(
+                        "leaf_size",
+                        (p.leaf_size * 1.2).min(h * 0.12 * 0.13),
+                        p.leaf_size * 0.8,
+                    ),
+                    p.leaf_size * 1.2,
+                ),
+                range("leaf_spray", p.leaf_spray as f32, p.leaf_spray as f32 + 2.0),
+                range("leaf_density", p.leaf_density, p.leaf_density * 2.0),
+                // A veteran keeps a full crown: little of it dies back.
+                late(range("dead", 0.0, p.dead.max(0.1)), 2.5),
+                late(range("withered", 0.0, p.withered.max(0.1)), 3.0),
+            ] {
+                set(&mut ranges, r);
+            }
+        }
         // An old apple is low and broad, its limbs crooked and propped.
         "Apple tree" => {
             set(
