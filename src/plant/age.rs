@@ -679,8 +679,8 @@ fn tree(p: &WoodyParams, name: &str) -> Vec<AgeRange> {
                 late(range("levels", 1.35, p.levels as f32), CROWN_SLOWING),
                 late(range("ramify", p.ramify, p.ramify), CROWN_SLOWING),
                 // Leaves are largest on the young tree and smallest on the old one.
-                // An old shoot is as long as a mature one and carries fourteen
-                // leaves for its eleven, each 0.7 of the size: the card keeps its
+                // An old shoot is as long as a mature one and carries twelve
+                // leaves for its eight, each 0.7 of the size: the card keeps its
                 // area, so the old crown stays as full twig for twig.
                 through(
                     range(
