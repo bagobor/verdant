@@ -1822,8 +1822,8 @@ fn fingerprint(spec: &PlantSpec) -> String {
     format!("{:016x} {:016x} {:016x}", full.0, lower.0, surface.0)
 }
 
-/// Every preset at seeds 1, 7 and 23 is the plant it was when `tests/presets.snapshot`
-/// was written: the same meshes at four levels of detail and the same textures. A change
+/// Every preset at seeds 1, 7 and 23 is the plant it was when
+/// `crates/verdant-plants/tests/presets.snapshot` was written: the same meshes at four levels of detail and the same textures. A change
 /// that is meant to alter a plant rewrites the file with `VERDANT_BLESS=1`; look at the
 /// diff of the file afterwards, since every line that changed is a plant that changed.
 ///
@@ -1884,7 +1884,7 @@ fn presets_are_what_they_were() {
     }
     assert!(
         same,
-        "{} of {} presets differ from tests/presets.snapshot ({} lines):\n{}\n\
+        "{} of {} presets differ from crates/verdant-plants/tests/presets.snapshot ({} lines):\n{}\n\
          This machine's snapshot is in {}",
         wrong.len(),
         now.len(),

@@ -958,7 +958,7 @@ Verdant is a workspace of three crates:
 
 | Crate | Folder | What it is |
 |---|---|---|
-| `verdant-plants` | `crates/verdant-plants` | Generation, meshes, textures, collision shapes and `.glb` export. No Bevy, no engine: glam, image, meshopt and serde. |
+| `verdant-plants` | `crates/verdant-plants` | Generation, meshes, textures, collision shapes and `.glb` export. No Bevy, no engine: glam, image, meshopt, serde and serde_json. |
 | `verdant-plants-bevy` | `crates/verdant-plants-bevy` | Bevy meshes and images from generated plants (`render`), the wind material (`wind`) and the voxel brick renderer (`bricks`). |
 | `verdant-plants-editor` | the repository root | The `verdant` program (viewer, editor panel, command line, MCP server) and the `forest` example. |
 
