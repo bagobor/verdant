@@ -666,7 +666,7 @@ fn tree(p: &WoodyParams, name: &str) -> Vec<AgeRange> {
                 late(range("height", h * 0.12, h * 1.35), SLOWING),
                 // An old linden's trunk is massive. A sapling carries a full crown
                 // and is no whip, see the beech.
-                curved("trunk_radius", h * 0.12 / 80.0, p.trunk_radius * 2.0, 1.35),
+                curved("trunk_radius", h * 0.12 / 80.0, p.trunk_radius * 2.0, 1.15),
                 late(range("branch_angle", 30.0, 74.0), CROWN_SLOWING),
                 late(range("upward", 0.4, -0.1), CROWN_SLOWING),
                 late(
@@ -690,7 +690,7 @@ fn tree(p: &WoodyParams, name: &str) -> Vec<AgeRange> {
                     ),
                     p.leaf_size * 1.2,
                 ),
-                range("leaf_spray", p.leaf_spray as f32, p.leaf_spray as f32 + 3.0),
+                range("leaf_spray", p.leaf_spray as f32, p.leaf_spray as f32 + 4.0),
                 range("leaf_density", p.leaf_density, p.leaf_density * 1.8),
                 // Blossom is sparser on the wide old crown than leaf.
                 curved("flower_density", 0.0, p.flower_density * 0.6, JUVENILE),

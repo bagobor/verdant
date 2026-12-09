@@ -391,13 +391,31 @@ The hornbeam brought one more shape and a paler skin:
 
 The linden brought the heart:
 
-- `LeafShape::Heart` (last in the list and in `BROAD`, a zigzag shape) is about as
-  wide as long. `HEART` says how far up the blade the stalk joins it and where the
-  two lobes are widest: below the joint the outline is the lower half of an oval
-  on each side with a narrow notch between. Above it the blade narrows to a short
-  drawn-out tip, with a fine saw edge of thirty teeth. Two vein rays a side spread
-  from the joint and four pairs of side veins leave the upper midrib, all drawn at
-  half the midrib's width.
+- `LeafShape::Heart` (last in the list and in `BROAD`, a zigzag shape) is as wide
+  as long. Its outline is measured round the joint of stalk and blade: full length
+  towards the tip and nothing at the notch, so two lobes hang past the joint.
+  `HEART` says how far they hang, how far the abrupt tip is drawn out, how wide
+  the blade is and how long its stalk on a shoot. One lobe is a tenth larger, the
+  one towards the base of the shoot. The edge is a fine saw. Three vein rays a
+  side spread from the joint, the first sends branches to the edge, and side
+  veins leave the upper midrib; the finest are drawn at a third of the midrib's
+  width, because a small-leaved lime's are faint.
+- **A heart shoot has a layout of its own** in `toothed_shoot`, `toothed_node` and
+  `spray_leaves`. Every leaf hangs out on a stalk 0.3 of its length at about sixty
+  degrees, so the blades stand clear of the twig and of each other, the twig is
+  thin, red and turns half as far, and stalks and blades vary a little from leaf
+  to leaf. The leaf length follows from the count in closed form: 0.18 of the
+  card at eight leaves, 0.126 at twelve. The first card had eleven leaves at a
+  fifth of the card each, with no stalks: they overlapped by two fifths, and a
+  reader set the card beside a photograph of a shoot and saw nothing alike.
+  Compare the card itself with a photograph of a shoot, not only the crown.
+- What the descriptions say (Trees and Shrubs Online, the Bavarian forestry
+  institute's *Winterlinde* report): blade 3.5 to 7 cm long and as wide,
+  asymmetrically heart-shaped at the base; twigs 1.3 to 3.5 mm thick and shining
+  red in the sun; leaves and branches strictly in two rows, on zigzag shoots that
+  form flat fans; pyramidal young, egg-shaped later, a dense wide dome when old
+  and in the open; blossom of 5 to 8 held up above the leaves; sprouts on old
+  trunks. The model has no trunk sprouts and no blue-green leaf underside.
 
 Pines, gaps, hanging shoots and stubs came later (`ConiferParams::habit`, `gaps`,
 `hang`, `stubs`, `needle_shape`; all off by default):
@@ -1047,8 +1065,8 @@ further in the wind, an old crown shades itself and sheds more.
   card 0.8 times as long: each leaf is 0.7 of its mature length (7.3 cm at the
   preset's age, 8.8 cm young, 5.1 cm old) and the card keeps two thirds of its
   area instead of half. `toothed_shoot` holds a leaf at a fifth of the card from
-  ten leaves to eleven; above eleven the leaves shrink with the gap again, which
-  the linden uses. The texture draws up to fifteen leaves on a zigzag shoot
+  ten leaves to eleven; above eleven the leaves shrink with the gap again. The
+  texture draws up to fifteen leaves on a zigzag shoot
   (`spray_count`) and nine on every other spray; the editor's slider follows the
   shape. Until `spray_count` the texture capped every
   spray at nine, and the range drew nothing: check a leaf count on the card
@@ -1068,11 +1086,17 @@ further in the wind, an old crown shades itself and sheds more.
   with the default light competition the two lowest limbs grew long alone and
   hung apart under a gap. The shoot cards stand all round the twig (`Spiral`):
   two-ranked cards lay in flat plates and the crown read as shelves from the
-  side. The leaves are still in two rows, on the card. And the cards hang
+  side, like a cedar's when old. Real lindens do branch in two rows; the model
+  keeps the two rows on the card. And the cards hang
   (`leaf_droop` 0.9). An old shoot is as long as a mature one and carries
-  fourteen leaves for its eleven (`leaf_spray` 11 to 14), each 0.7 of the mature
-  length (6.2 cm at the preset's age, 7.4 cm young, 4.4 cm old): the card keeps
+  twelve leaves for its eight (`leaf_spray` 8 to 12), each 0.7 of the mature
+  length (6.2 cm at the preset's age, 7.4 cm young, 4.3 cm old): the card keeps
   its whole area, so leaf density only rises 1.8 times and `ramify` not at all.
+  The card is 34.5 cm long. Its eight leaves cover what the first card's eleven
+  overlapping ones did, so the crown is as full. A card weighs by its area, and
+  this one is mostly air: the leaf weight is overstated by about a quarter
+  against the first card, and the young trunk grows a little faster
+  (`trunk_radius` curve 1.15) so that the limits thicken none.
   With the hornbeam's recipe (shorter card, density doubled) the old linden had
   1.3 million triangles and still looked thin; with wider limbs and more twigs
   it had 3.2 million. Blossom is small and sparse (`flower_size` 0.05, density

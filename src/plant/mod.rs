@@ -1833,9 +1833,9 @@ impl WoodyParams {
                 ..Self::default()
             },
             // Linden (small-leaved lime): a tall, dense egg of a crown, taller than wide,
-            // that begins low on the trunk. Small heart-shaped leaves hang in two rows
-            // on zigzag shoots, the shoots themselves all round the twigs so that the
-            // crown is full from every side. Small heads of pale yellow blossom in
+            // that begins low on the trunk. Small heart-shaped leaves hang on long
+            // stalks in two rows on thin red shoots, the shoots themselves all round
+            // the twigs so that the crown is full from every side. Small heads of pale yellow blossom in
             // summer. The branches do not compete for light: the crown is even.
             13 => Self {
                 arrangement: Phyllotaxis::Spiral,
@@ -1861,7 +1861,7 @@ impl WoodyParams {
                 bark: BarkStyle::Furrowed,
                 bark_color: [0.4, 0.35, 0.3],
                 leaf_shape: LeafShape::Heart,
-                leaf_size: 0.31,
+                leaf_size: 0.345,
                 leaf_density: 24.0,
                 leaf_color: [0.17, 0.38, 0.09],
                 leaf_accent: [0.34, 0.5, 0.14],
@@ -1875,7 +1875,7 @@ impl WoodyParams {
                 flower_head: 5,
                 ramify: 1.3,
                 shed: 0.0,
-                leaf_spray: 11,
+                leaf_spray: 8,
                 light: 0.0,
                 young_wood: 0.8,
                 ..Self::default()
