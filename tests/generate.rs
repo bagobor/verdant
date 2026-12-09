@@ -1838,12 +1838,12 @@ fn presets_are_what_they_were() {
             }
         }
     }
+    let mut fresh = String::from("# plant: full mesh, lower levels, surfaces\n");
+    for (name, print) in &now {
+        fresh += &format!("{name}: {print}\n");
+    }
     if std::env::var("VERDANT_BLESS").is_ok() {
-        let mut text = String::from("# plant: full mesh, lower levels, surfaces\n");
-        for (name, print) in &now {
-            text += &format!("{name}: {print}\n");
-        }
-        std::fs::write(&file, text).unwrap();
+        std::fs::write(&file, fresh).unwrap();
         return;
     }
     let text = std::fs::read_to_string(&file)
@@ -1869,13 +1869,21 @@ fn presets_are_what_they_were() {
             Some(_) => {}
         }
     }
+    let same = wrong.is_empty() && was.len() == now.len();
+    // The snapshot this machine would write, so CI can hand it back (see AGENTS.md).
+    let written = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("presets.snapshot");
+    if !same {
+        std::fs::write(&written, &fresh).unwrap();
+    }
     assert!(
-        wrong.is_empty() && was.len() == now.len(),
-        "{} of {} presets differ from tests/presets.snapshot ({} lines):\n{}",
+        same,
+        "{} of {} presets differ from tests/presets.snapshot ({} lines):\n{}\n\
+         This machine's snapshot is in {}",
         wrong.len(),
         now.len(),
         was.len(),
-        wrong.join("\n")
+        wrong.join("\n"),
+        written.display()
     );
 }
 

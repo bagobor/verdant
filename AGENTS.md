@@ -70,7 +70,10 @@ Run everything from the repository root; shaders load from `assets/`.
   one machine; another processor or maths library may round differently. The file in
   the repository must match the CI runner (`macos-26`, Apple silicon); if it fails
   with untouched code on a different machine, write the file there for local use only
-  and do not commit it.
+  and do not commit it. When the test fails it leaves the snapshot this machine would
+  write in `target/tmp/presets.snapshot`, and CI uploads that file as the
+  `presets.snapshot` artifact of a failed run: without Apple silicon, take that file
+  for a change that was meant to alter plants, read its diff and commit it.
 - `describe` prints every value of a parameter file as JSON: path, type, value, the
   note above the field, the names of an enum, and the label and range of its slider.
   Nothing of this is written down a second time. The notes and names are read from
@@ -106,8 +109,9 @@ Run everything from the repository root; shaders load from `assets/`.
   `save_to`.
 - CI (`.github/workflows/ci.yml`) runs on every pull request and every push to main,
   on `macos-26` with Rust 1.100.0, both pinned: `cargo fmt --check`,
-  `cargo clippy --release --all-targets -- -D warnings` and `cargo test --release`.
-  Run the three before a commit; clippy must stay free of warnings. A newer toolchain
+  `cargo clippy --release --all-targets -- -D warnings` and `cargo test --release`
+  (both with `--locked`). Run the three before a commit, with `cargo +1.100.0` to
+  get exactly CI's lints; clippy must stay free of warnings. A newer toolchain
   or runner image is raised on purpose, with its lint fixes and, if the hashes moved,
   a new snapshot in the same change.
 

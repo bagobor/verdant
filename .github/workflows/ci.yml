@@ -10,8 +10,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  # Cancel superseded PR runs only; every commit on main keeps its result.
+  # A pull request shares one group, so a new push cancels its older run. Every other
+  # run gets a group of its own commit, so each commit on main keeps its result.
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -19,9 +20,11 @@ env:
   # A fixed toolchain, so a new Rust release cannot add clippy lints that fail a PR.
   # Raise it on purpose, with the fixes in the same change.
   RUST_TOOLCHAIN: "1.100.0"
-  # The runner image is fixed for the same reason, and because the preset hashes depend on
-  # its maths library. Raise it on purpose, and run the tests there before you do.
 
+# Both jobs run on a fixed image, macos-26 on Apple silicon: the hashes in
+# tests/presets.snapshot hold bit for bit only on the processor and maths library they
+# were written on (see AGENTS.md). Raise both runs-on lines together, on purpose, and
+# commit the snapshot the new image writes.
 jobs:
   lint:
     name: fmt and clippy
@@ -35,12 +38,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: lint
+          # Only main saves, so pull requests don't push main's cache out.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo fmt --check
-      - run: cargo clippy --release --all-targets -- -D warnings
+      - run: cargo clippy --locked --release --all-targets -- -D warnings
 
   test:
-    # macOS 26 on Apple silicon: the hashes in tests/presets.snapshot hold bit for bit only
-    # on the processor and maths library they were written on (see AGENTS.md).
     name: tests
     runs-on: macos-26
     steps:
@@ -51,4 +54,13 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: test
-      - run: cargo test --release
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo test --locked --release
+      # When plants changed, the snapshot this runner would write, to commit as
+      # tests/presets.snapshot if the change was meant.
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: presets.snapshot
+          path: target/tmp/presets.snapshot
+          if-no-files-found: ignore
