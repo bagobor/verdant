@@ -3,8 +3,8 @@
 //! levels without triangles. [`spawn`] grows plants from components: add
 //! [`spawn::PlantsPlugin`] and spawn entities with a [`spawn::VerdantPlant`].
 //!
-//! The shaders load from `shaders/` in the game's assets: copy `assets/shaders/` from the
-//! repository into the game's assets folder.
+//! The shaders are built into the crate: [`wind::WindPlugin`] and [`bricks::BrickPlugin`]
+//! register them, so a game copies no files.
 
 pub mod bricks;
 pub mod render;

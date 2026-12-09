@@ -272,7 +272,7 @@ fn cross(a: V3, b: V3) -> V3 {
     ]
 }
 
-/// The same motion as `assets/shaders/wind.wesl`, for a plant at the origin.
+/// The same motion as `verdant-plants-bevy`'s `shaders/wind.wesl`, for a plant at the origin.
 fn wind_offset(
     plant: &Plant,
     position: V3,

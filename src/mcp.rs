@@ -680,37 +680,6 @@ impl Drop for Work {
     }
 }
 
-/// The folder a run reads `assets/` from: the one `BEVY_ASSET_ROOT` names, or else the
-/// source tree this program was built in, which `cargo run` points at and a client that
-/// starts the program does not. Without either it is where Bevy looks by itself.
-fn asset_root() -> Option<PathBuf> {
-    if let Some(root) = std::env::var_os("BEVY_ASSET_ROOT") {
-        return Some(root.into());
-    }
-    let built = Path::new(env!("CARGO_MANIFEST_DIR"));
-    if built.join("assets").is_dir() {
-        return Some(built.into());
-    }
-    let beside = || Some(std::env::current_exe().ok()?.parent()?.to_path_buf());
-    std::env::var_os("CARGO_MANIFEST_DIR")
-        .map(PathBuf::from)
-        .or_else(beside)
-}
-
-/// Whether a render has its shaders. Without them the viewer draws the ground and the
-/// sky and no plant, and says nothing of it.
-fn shaders_in(root: Option<&Path>) -> Result<(), String> {
-    let shaders = root.map(|root| root.join("assets").join("shaders"));
-    match &shaders {
-        Some(shaders) if shaders.is_dir() => Ok(()),
-        _ => Err(format!(
-            "there are no shaders to render with{}: set BEVY_ASSET_ROOT to the folder of \
-             Verdant's source, the one that holds assets/",
-            shaders.map_or(String::new(), |s| format!(" at {}", s.display()))
-        )),
-    }
-}
-
 /// Runs this program with a command line and gives what it printed. Its output goes to
 /// files: stdout here is the protocol's, and a pipe nobody reads fills up.
 fn run(command: &[String], work: &Work) -> Result<String, String> {
@@ -723,9 +692,6 @@ fn run(command: &[String], work: &Work) -> Result<String, String> {
         .stdin(Stdio::null())
         .stdout(create(&printed)?)
         .stderr(create(&said)?);
-    if let Some(root) = asset_root() {
-        run.env("BEVY_ASSET_ROOT", root);
-    }
     let mut child = run
         .spawn()
         .map_err(|e| format!("{} did not start: {e}", exe.display()))?;
@@ -778,7 +744,6 @@ fn render(arguments: &Value) -> Result<Vec<Value>, String> {
         Some(path) => may_write(std::slice::from_ref(path), "png", arguments)?,
         None => drop(overwrite(arguments)?),
     }
-    shaders_in(asset_root().as_deref())?;
     let work = Work::new()?;
     let picture = work.file("plant.png");
     let mut command = vec![
@@ -947,18 +912,6 @@ mod tests {
             files(json!({ "lod_files": true })),
             "oak.glb oak_lod1.glb oak_lod2.glb oak_lod3.glb"
         );
-    }
-
-    #[test]
-    fn a_render_without_shaders_is_refused() {
-        assert!(shaders_in(Some(Path::new(env!("CARGO_MANIFEST_DIR")))).is_ok());
-        let work = Work::new().unwrap();
-        let error = shaders_in(Some(&work.0)).unwrap_err();
-        assert!(
-            error.contains("no shaders") && error.contains("BEVY_ASSET_ROOT"),
-            "{error}"
-        );
-        assert!(shaders_in(None).is_err());
     }
 
     #[test]
