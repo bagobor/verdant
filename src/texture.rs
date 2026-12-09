@@ -200,6 +200,10 @@ pub enum TextureSpec {
         style: BarkStyle,
         color: Rgb,
         seed: u32,
+        /// How much of the stem still wears its smooth young skin, see [`young_skin`]:
+        /// 0 none, the bark as it is; 1 all of it.
+        #[serde(default)]
+        youth: f32,
     },
     /// `spray` > 1 draws that many leaves on a twig instead of a single leaf.
     Leaf {
@@ -513,7 +517,12 @@ fn far_end(spec: &TextureSpec, uv: Vec2) -> Option<(f32, Rgb)> {
 
 fn shade_plain(spec: &TextureSpec, cells: f32, uv: Vec2, texel: f32) -> Texel {
     match *spec {
-        TextureSpec::Bark { style, color, seed } => bark(style, color, seed, uv),
+        TextureSpec::Bark {
+            style,
+            color,
+            seed,
+            youth,
+        } => bark(style, color, seed, youth, uv),
         TextureSpec::EndGrain {
             wood,
             bark,
@@ -671,7 +680,7 @@ fn end_grain(wood: Rgb, bark_color: Rgb, seed: u32, years: f32, uv: Vec2) -> Tex
 
 /// Bark dead `years` years, see [`TextureSpec::Deadwood`].
 fn deadwood(style: BarkStyle, color: Rgb, seed: u32, years: f32, uv: Vec2) -> Texel {
-    let living = bark(style, color, seed, uv);
+    let living = bark(style, color, seed, 0.0, uv);
     let mut color = weathered(living.color, years);
     let mut height = living.height;
     // The bark comes away in patches, more of them every year, down to grey wood
@@ -704,7 +713,37 @@ fn deadwood(style: BarkStyle, color: Rgb, seed: u32, years: f32, uv: Vec2) -> Te
     }
 }
 
-fn bark(style: BarkStyle, color: Rgb, seed: u32, uv: Vec2) -> Texel {
+/// What a bark's own colour is mixed towards on a stem's smooth young skin: the
+/// olive brown of a young alder, cherry or poplar.
+const SKIN_OLIVE: Rgb = [0.46, 0.42, 0.25];
+/// The pale cork of a lenticel.
+const LENTICEL: Rgb = [0.78, 0.66, 0.46];
+/// Lenticels across a tile and along it: two in five cells of this net have none.
+const LENTICELS: (i32, i32) = (10, 26);
+
+/// A stem's smooth young skin before its bark forms: its height, its shade, and how
+/// much of the texel is a lenticel. The skin is glossy and nearly even, with faint
+/// streaks along the stem. Lenticels are short pale dashes across it, raised a
+/// little, each somewhere in its own cell of a net.
+fn young_skin(seed: u32, uv: Vec2) -> (f32, f32, f32) {
+    let mottle = fbm(uv, (4, 3), 3, seed + 61);
+    let streak = fbm(uv, (30, 3), 2, seed + 62);
+    let at = Vec2::new(uv.x * LENTICELS.0 as f32, uv.y * LENTICELS.1 as f32);
+    let cell = at.floor();
+    let own = |k: u32| noise(cell, LENTICELS, seed + 63 + k);
+    let centre = Vec2::new(0.25 + 0.5 * own(0), 0.25 + 0.5 * own(1));
+    let half = Vec2::new(0.14 + 0.2 * own(2), 0.08 + 0.05 * own(3));
+    let d = (at - cell - centre) / half;
+    let present = if own(4) > 0.4 { 1.0 } else { 0.0 };
+    let lenticel = present * (1.0 - smoothstep(0.55, 1.0, d.length()));
+    (
+        0.5 + 0.1 * mottle + 0.06 * streak + 0.34 * lenticel,
+        0.86 + 0.2 * mottle + 0.1 * streak,
+        lenticel,
+    )
+}
+
+fn bark(style: BarkStyle, color: Rgb, seed: u32, youth: f32, uv: Vec2) -> Texel {
     let fine = fbm(uv, (24, 24), 3, seed + 7);
     let (height, shade) = match style {
         BarkStyle::Furrowed => {
@@ -880,10 +919,32 @@ fn bark(style: BarkStyle, color: Rgb, seed: u32, uv: Vec2) -> Texel {
         color[1] * shade,
         color[2] * shade * (1.0 - tint * 0.16),
     ];
+    if youth <= 0.0 {
+        return Texel {
+            color: c,
+            alpha: 1.0,
+            height,
+        };
+    }
+    // A stem that is still young wears its skin, and the bark breaks through it:
+    // first along the bark's own furrows, the lowest of its heights, and in
+    // patches, then over the ridges and plates between them.
+    let (skin_height, skin_shade, lenticel) = young_skin(seed, uv);
+    let skin = mix3(mix3(color, SKIN_OLIVE, 0.8), LENTICEL, lenticel * 0.85);
+    let skin = [0, 1, 2].map(|i| skin[i] * skin_shade * (1.0 + tint * [0.1, 0.0, -0.1][i]));
+    let patch = fbm(uv, (3, 4), 2, seed + 67);
+    let open = (1.0 - height) * 0.75 + 0.25 * patch;
+    let line = mix(-0.12, 1.12, youth.min(1.0));
+    let old = smoothstep(line - 0.1, line + 0.1, open);
     Texel {
-        color: c,
+        color: mix3(skin, c, old),
         alpha: 1.0,
-        height,
+        // Where the skin has split, the bark under it lies a little lower.
+        height: mix(
+            skin_height,
+            height * (0.6 + 0.4 * (1.0 - youth.min(1.0))),
+            old,
+        ),
     }
 }
 
@@ -1989,7 +2050,9 @@ fn glow_at(spec: &TextureSpec, cells: f32, pattern: GlowPattern, uv: Vec2, texel
         | TextureSpec::Voxels(_)
         | TextureSpec::EndGrain { .. }
         | TextureSpec::Deadwood { .. } => 0.0,
-        TextureSpec::Bark { style, color, seed } => match pattern {
+        TextureSpec::Bark {
+            style, color, seed, ..
+        } => match pattern {
             Spots => dots(uv, 7, seed + 53),
             _ => {
                 // The lowest seventh or so of each style's heights: its furrows.
@@ -2007,7 +2070,7 @@ fn glow_at(spec: &TextureSpec, cells: f32, pattern: GlowPattern, uv: Vec2, texel
                     BarkStyle::Wrinkled => (0.62, 0.78),
                     BarkStyle::Plated => (0.1, 0.4),
                 };
-                1.0 - smoothstep(low, high, bark(style, color, seed, uv).height)
+                1.0 - smoothstep(low, high, bark(style, color, seed, 0.0, uv).height)
             }
         },
         TextureSpec::Leaf { shape, spray, .. } => {

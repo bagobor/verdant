@@ -2520,6 +2520,7 @@ fn every_skin_has_relief_and_cracks_to_light() {
             style,
             color: [0.4, 0.3, 0.25],
             seed: 5,
+            youth: 0.0,
         };
         let texture = render_with(&spec, &Paint::default(), 64);
         let (least, most) = texture
@@ -2607,6 +2608,7 @@ fn swatches() {
             style,
             color: [0.42, 0.33, 0.25],
             seed: 3,
+            youth: 0.0,
         };
         save(
             &format!("bark-{}", style.label().to_lowercase().replace(' ', "-")),

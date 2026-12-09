@@ -1210,6 +1210,11 @@ pub struct WoodyParams {
     /// How straight the trunk grows whatever the gnarl of its limbs: 0 as crooked as
     /// they are, 1 one straight leader to the top, as an alder's is.
     pub leader: f32,
+    /// The radius, m, below which a stem still wears its smooth young skin dotted
+    /// with lenticels. The bark breaks through as the stem thickens and is whole at
+    /// three times this radius. Limbs thinner than twice this radius wear the skin on
+    /// a tree whose trunk has its bark. 0: every stem wears the bark.
+    pub young_bark: f32,
 
     pub leaves: bool,
     pub leaf_shape: LeafShape,
@@ -1298,6 +1303,7 @@ impl Default for WoodyParams {
             bark_color: [0.36, 0.27, 0.2],
             young_wood: 0.0,
             leader: 0.0,
+            young_bark: 0.0,
             leaves: true,
             leaf_shape: LeafShape::Oak,
             leaf_spray: 5,
@@ -1889,6 +1895,7 @@ impl WoodyParams {
             // the side branches: dark racquet-shaped leaves, notched at the end, on
             // stalks along a brown twig. A few small woody cones hang on in clusters.
             // The bark is fissured up the stem and cracked across into small plates.
+            // Young stems and thin limbs wear a smooth olive skin dotted with lenticels.
             14 => Self {
                 wood: Wood {
                     density: 800.0,
@@ -1930,6 +1937,7 @@ impl WoodyParams {
                 leaf_spray: 7,
                 young_wood: 0.8,
                 leader: 0.9,
+                young_bark: 0.04,
                 ..Self::default()
             },
             // Lombardy poplar: a tall, narrow column of steep branches from near the
@@ -4459,9 +4467,22 @@ pub fn furthest_sway(mesh: &MeshData) -> f32 {
 }
 
 pub(crate) fn bark_material(style: BarkStyle, color: Rgb, seed: u32) -> MaterialSpec {
+    skin_material(style, color, seed, 0.0)
+}
+
+/// Bark on a stem that still wears some of its smooth young skin: `youth` 1 is all
+/// skin, which is glossier than any bark, and 0 is [`bark_material`].
+pub(crate) fn skin_material(style: BarkStyle, color: Rgb, seed: u32, youth: f32) -> MaterialSpec {
+    let youth = youth.clamp(0.0, 1.0);
+    let rough = style.roughness();
     MaterialSpec {
-        texture: TextureSpec::Bark { style, color, seed },
-        roughness: style.roughness(),
+        texture: TextureSpec::Bark {
+            style,
+            color,
+            seed,
+            youth,
+        },
+        roughness: rough + (rough.min(0.6) - rough) * youth,
         thin: false,
         glow: Glow::default(),
         look: Look::default(),

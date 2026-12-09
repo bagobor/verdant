@@ -2201,6 +2201,7 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
         e.color("bark colour", &mut p.bark_color);
         e.f("young twigs", &mut p.young_wood, 0.0..=1.0);
         e.f("straight leader", &mut p.leader, 0.0..=1.0);
+        e.f("young skin below (m)", &mut p.young_bark, 0.0..=0.1);
     });
     wood_controls(e, &mut p.wood);
     e.section("Leaves", |e| {

@@ -701,23 +701,30 @@ fn tree(p: &WoodyParams, name: &str) -> Vec<AgeRange> {
                 set(&mut ranges, r);
             }
         }
-        // An alder is a pioneer: it shoots up as a narrow cone of rising limbs on a
-        // straight leader and has most of its height early. The limbs settle level
-        // by maturity. An old one is broader and blunt, an arched crown of crooked
-        // limbs that turn up at their ends, on a trunk that is still no giant's.
+        // An alder is a pioneer: it shoots up as an open, broadly conical pole on a
+        // straight leader and has most of its height early. The crown fills and
+        // the limbs settle level by maturity. An old one is broader and blunt, an
+        // arched crown of crooked limbs that turn up at their ends, on a trunk
+        // that is still no giant's.
         "Alder" => {
             for r in [
                 through(late(range("height", h * 0.12, h * 1.2), SLOWING), h * 0.5),
-                // A slender trunk all its life. A sapling carries leaves on its whole
-                // stem and is no whip, see the beech.
+                // A slender trunk all its life, and a pole in youth: a planted alder
+                // of nine years is 11 m tall and 14 cm thick, 80 times as tall as
+                // thick, and a mature one 55 times. A sapling carries leaves on its
+                // whole stem and is no whip, see the beech.
                 through(
                     curved("trunk_radius", h * 0.12 / 70.0, p.trunk_radius * 1.7, 1.15),
-                    p.trunk_radius * 0.48,
+                    p.trunk_radius * 0.36,
                 ),
-                late(range("branch_angle", 45.0, p.branch_angle), CROWN_SLOWING),
-                late(range("upward", 0.3, 0.1), CROWN_SLOWING),
+                // A young alder is broadly conical and open: a dozen thin limbs
+                // stand well out from the pole with air between them, and more come
+                // as it gains height.
+                range("branches", 11.0, p.branches as f32),
+                late(range("branch_angle", 58.0, p.branch_angle), CROWN_SLOWING),
+                late(range("upward", 0.14, 0.1), CROWN_SLOWING),
                 late(
-                    range("branch_length", p.branch_length * 0.75, 0.46),
+                    range("branch_length", p.branch_length * 0.97, 0.46),
                     CROWN_SLOWING,
                 ),
                 late(range("branch_start", 0.1, p.branch_start), CROWN_SLOWING),
@@ -746,7 +753,7 @@ fn tree(p: &WoodyParams, name: &str) -> Vec<AgeRange> {
                     p.leaf_size * 1.2,
                 ),
                 range("leaf_spray", p.leaf_spray as f32, p.leaf_spray as f32 + 3.0),
-                range("leaf_density", p.leaf_density * 0.6, p.leaf_density * 1.2),
+                range("leaf_density", p.leaf_density * 0.5, p.leaf_density * 1.2),
                 // An alder's leaves fall green, and few wither on the tree.
                 late(range("dead", 0.0, p.dead.max(0.2)), 2.5),
                 late(range("withered", 0.0, p.withered.max(0.08)), 3.0),

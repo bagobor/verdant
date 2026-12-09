@@ -454,8 +454,20 @@ The alder brought the notched racquet:
   neighbours by a hairline or a gap. `Furrowed` drew a smooth dark column and
   `Scaly` round blobs with dark outlines, neither like the photographs. A first
   try with rows of plates in straight columns read as brickwork: the plates
-  must come from an irregular net. One bark serves every age, so a sapling
-  wears plates where a real one is smooth with lenticels.
+  must come from an irregular net.
+- `WoodyParams::young_bark` (0 by default, 0.04 on the alder; "young skin below
+  (m)" in the editor) is the stem radius below which wood still wears its
+  smooth young skin: olive brown, glossy, dotted with pale lenticels
+  (`young_skin` in `texture.rs`). `TextureSpec::Bark` carries it as `youth`.
+  The bark breaks through as the stem thickens, first along its own furrows
+  (its lowest heights) and in patches, and is whole at three times the radius.
+  The trunk's radius sets the "bark" part's `youth`, so a tree's bark ages
+  with no step. A limb thinner than twice the radius goes to a part of its
+  own, "young bark", all skin, on a tree whose trunk has bark. Before this
+  every tree wore one bark at every age and a sapling alder had an old tree's
+  plates. At 0 the texture, the parts and the roughness are bit for bit what
+  they were (`bark` returns before it draws any skin). A plant that needs
+  smooth young stems (cherry, poplar, birch saplings) sets this one number.
 
 Pines, gaps, hanging shoots and stubs came later (`ConiferParams::habit`, `gaps`,
 `hang`, `stubs`, `needle_shape`; all off by default):
@@ -1152,7 +1164,8 @@ further in the wind, an old crown shades itself and sheds more.
   trunk's lean and wander out without touching its limbs' `gnarl`. With gnarl
   alone the trunk was as crooked as the limbs, and an alder's trunk runs straight
   to the top like a conifer's. At 0 the trunk is bit for bit what it was. A
-  young alder is a narrow cone on rising limbs (angle 45°, upward 0.3, taper
+  young alder is an open, broadly conical pole: eleven thin limbs at 58° that
+  stand out from the stem with air between them, as long as 0.34 of it (taper
   1.0); at the preset's age the limbs are level and shorten towards the top
   (70°, taper 0.75; 9.7 m by 5.9 m); an old one is broad and blunt on crooked
   limbs that turn up at their ends (gnarl 1.5, upward 0.1, limbs 0.46 of their
@@ -1164,6 +1177,25 @@ further in the wind, an old crown shades itself and sheds more.
   like every tree here. Its twenty limbs are past the fourteen the editor
   offered, so the "branches" slider runs to 24
   (`presets_stay_within_their_sliders`).
+- **Check a young tree against forestry figures, not only against its
+  elders.** The alder's first young trees were scaled-down mature ones: a
+  dense column on a stem as stout for its height as the old tree's. Published
+  growth says otherwise. Top height is 10 m at 10 years and 20 m at 30, with
+  half the final height by 20 (Utschig, LWF Wissen 42). A planted alder is
+  11.2 m tall and 13.7 cm thick at 9 years, 82 times as tall as thick, and
+  12.3 m and 20.1 cm at 14, 61 times (USDA Silvics); a mature one is about 55
+  times (50 cm at 80 years). Its branches are thin and it sheds the shaded
+  ones early (Claessens et al. 2008); young trees are "broadly conical" (RHS).
+  So the young trunk is now 0.36 of the preset's radius at age 0.3 where it
+  was 0.48 (16.7 cm at 5.1 m, was 21.3 cm; 7.7 cm at 2.5 m, was 9.1 cm), and
+  the limbs number 11 on the sapling and 20 at the preset's age
+  (`range("branches", ..)`: a whole number steps, and each step lays the
+  limbs out anew, so look at the ages between). Trunks here are life-size on
+  trees half as tall, so the model's stems stay about twice as stout for
+  their height as the figures: a young alder 32 times as tall as thick, a
+  mature one 23 times. Height, leaf mass, stem and triangles rise over 21
+  ages for seeds 1 to 5 but for two seeds that lose 3 to 4 cm of height
+  between 0.95 and 1, and the limits thicken no trunk.
 - **The alder has two orders of branches, and count the triangles by part.**
   Its first version had three orders and 258,000 triangles at the preset's age
   (433,000 at age 1). By part: 129,000 in some 4,500 last twigs, 44,000 in bark,
