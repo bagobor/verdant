@@ -218,6 +218,7 @@ default camera unless flags say otherwise.
 | `remains` | `--kind tree --preset oak` with no `--remains`, then `stump`, `felled`, `fallen`, each shrunk to 800×450, laid out 2×2: 1600×900 |
 | `remains-years` | `--kind tree --preset oak` with `--remains stump --face broken`, `--remains stump --years 1`, `--remains stump --face broken --years 8`, `--remains felled --years 0.5`, `--remains felled --years 3`, `--remains fallen --years 10`, each shrunk to 533×300, laid out 3×2: 1599×600 |
 | `organs-tips` | the Finger tree's parameter file (`export --save-params`) with `organs.tip.kind` set to `Orb`, `Bulb`, `Pod`, `Cap`, `Bell`, `Blossom` (size 0.5 to 0.6, width 0.8 to 1.0, `organs.fringe.density` 0), each `--params file.json --glow 0 --zoom 2.0 --look 0.72` |
+| `compound-leaves` | `--kind tree --preset ash`, `rowan`, `locust`, `chestnut`, each `--no-ui --wind 0 --zoom 3 --look 0.75`, shrunk to 800×450, laid out 2×2: 1600×900 |
 | `recipes` | `--kind recipe --preset 0` to `7`, each cropped to columns 320–1280, shrunk to 480×450, laid out 4×2 with its name under it: 1600×750 |
 | `recipes-night` | `--kind recipe --preset 0`, `1`, `5`, `7` with `--scene night`, the same crop, one row of four shrunk to 1600×375 |
 
@@ -687,6 +688,14 @@ of it: `Builder::part()` sets `MeshData.form`, which `leaf()` reads.
   bush's lower levels changed: their leaves are a large share of their height), and a
   cap on the added length (the Rose bush changed, and a bent leaf can still rise by
   its whole length). Bushes have no cap.
+- **Flower heads** (`WoodyParams::flower_head`, 1 by default: the old single card).
+  Above 1 a blossom is an umbel (`Grower::umbel`): a stalk, rays and florets set by
+  the golden angle. It draws the same numbers as a single blossom (the head turns by
+  the card's spin) and asks `keeps_whole` per head, as fruits do. Its florets are the
+  part `umbels`, which a level only makes coarser: in `flowers` they were thinned a
+  second time and left heads of bare rays. A conifer's
+  `cone_shape` `Berry` draws a fruit-textured sphere in the part `cones` from the same
+  numbers as a cone.
 - **New bark styles** need what the old ones have: relief in the normal map and 5–40%
   of the surface as cracks for the glow (`every_skin_has_relief_and_cracks_to_light`).
 - **Export.** `KHR_materials_iridescence` with minimum and maximum thickness both set
@@ -698,6 +707,49 @@ of it: `Builder::part()` sets `MeshData.form`, which `leaf()` reads.
   gradient, with colour and amount in the material's `extras.verdant.tint`. A plant's
   stored parameters name every look setting, so a test that searches the whole file
   for "iridescence" finds it in a plain oak: search `materials` and `meshes`.
+
+## Compound leaves
+
+`LeafShape::Pinnate`, `PinnateNarrow`, `PinnateRound` and `Palmate` (`texture.rs`) are
+whole compound leaves on one card: `compound()` draws a stalk with pairs of leaflets
+(a `Leaflets` layout: `ASH`, `ROWAN`, `ROBINIA`), `palmate()` seven from a hub, both
+through `leaflet()` (a `Blade` outline with teeth and side veins). They are textures
+only: the generators know nothing of them and draw no other numbers.
+
+- **Random recipes pick from `LeafShape::BROAD`**, the five simple shapes, as before;
+  the panel's lists use `LeafShape::LEAVES`. Adding the new shapes to `BROAD` would
+  change how many numbers a random recipe draws and with it every random recipe.
+- **Only one leaflet's veins show.** Each pixel takes the outline and veins of the
+  leaflet it lies deepest in. Taking the nearest vein of any leaflet drew a cross-hatch
+  where the palmate leaflets overlap.
+- **One leaf to a card was too sparse.** With `leaf_spray` 1 the four presets' crowns
+  were a few specks; they use three to a card, as a twig stands for a small branch.
+- **A wide card on a sapling.** The terminal card of a twig hangs from the twig's
+  pointed end by the middle of its foot edge. Wind is not linear across a card, so
+  that middle leaves the point by about the square of the card's width. A sapling's
+  card is the smaller of `leaf_size × 0.3` and `height × 0.024`; for the older presets
+  that is at most 0.156 m (the Lantern tree). The horse chestnut's first 0.95 m card
+  made 0.24 m and came loose at age 0, wind 2.5 (seed 1), and so did 0.8 m (the same
+  0.24 m sapling card); 0.7 m passed. A sapling tree's card is now also no larger than
+  `SAPLING_CARD` (0.16 m, `age.rs`), above every older preset's, so none of them
+  changed. The four compound-leaf trees then hold at age 0 over seeds 1–40, levels 0
+  and 3, in still air and wind 2.5 (`AGE=0 PROBE=...` in a loop). An override by name
+  for the horse chestnut alone was tried first and dropped: the ash's and robinia's
+  sapling cards (0.24 and 0.21 m) sat on the same edge, and so does any file with a
+  large card.
+- **Card area per metre of twig.** Leaf weight and drag go by card area
+  (`leaf_size² × aspect × leaf_density`), not by how much of the card is leaf. The
+  horse chestnut at 0.95 m and density 9 carried 7.3 m² of card per metre of twig
+  (the linden 1.1, the elm 2.7), its limbs swung far, and its voxel level stretched
+  past the limit (`voxels_are_the_same_plant_with_less`, 0.52 at most on seed 57;
+  the older trees stayed under 0.13 over seeds 1–60). Only the wide check found it;
+  0.7 m at density 11 still failed seed 41. At 0.7 m and density 8 (3.5; the robinia
+  carries 4.4) all 100 seeds pass at six levels. Cards of three
+  compound leaves cover 8 to 18% of the card, about what three simple leaves do
+  (10 to 34%), so a weight by coverage would not have helped.
+- The `swatches` test writes the four textures (`leaf-pinnate-ash` and so on).
+- The forest example's woody scenes pick from every tree preset, so the four new
+  trees changed their mix of species; its timings above were measured before.
 
 ## Organs
 
@@ -1075,6 +1127,10 @@ stems'. A rule may name itself.
   (`MeshData::lathe` draws no triangles between two equal rows). The cap's rim was
   smoothed over, and its sides' normals pointed down the stalk
   (`solid_parts_face_outwards`). No organ of an old preset has a repeated point.
+- **Random recipes pick from the first nine skins** (`RANDOM_SKINS`): a skin added
+  to `BarkStyle::ALL` later (`Fluted`, the hornbeam's) would change how many numbers
+  a random recipe draws and with it every random recipe. Add new skins at the end of
+  `ALL` and leave the count alone.
 - **Random recipes** (`RecipeParams::random`, also the panel's "random recipe" button)
   are drawn from the panel's ranges. `random_recipes_hold_together` grows 20 of them
   (about 40 s) at two details, four levels, still air and two moments of wind.

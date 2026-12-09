@@ -364,6 +364,13 @@ fn set(ranges: &mut Vec<AgeRange>, with: AgeRange) {
     }
 }
 
+/// The largest leaf card a sapling tree grows, in metres. The terminal card of a twig
+/// hangs from the twig's pointed end by the middle of its foot, and the wind moves that
+/// middle off the point by about the square of the card's width: the horse chestnut's
+/// 0.24 m sapling card left its twig at age 0, wind 2.5. The older presets' sapling
+/// cards are at most 0.156 m (the Lantern tree), so this changes none of them.
+const SAPLING_CARD: f32 = 0.16;
+
 /// The organs a tree or bush carries, scaled to a young plant: what a sapling grows
 /// is `young` of their size, a twig end no longer than a fifth of the sapling (a lantern a third of a metre long on a sapling half a
 /// metre tall read as a lamp with a twig on it). Twig ends that are the twig itself
@@ -492,10 +499,11 @@ fn tree(p: &WoodyParams, name: &str) -> Vec<AgeRange> {
         late(range("dead", 0.0, p.dead.max(0.25)), 2.5),
         late(range("withered", 0.0, p.withered.max(0.25)), 3.0),
         // A sapling's leaves are smaller, and never longer than a fifth of it: the
-        // Glassleaf's metre-long leaves hid a sapling under a heap of three.
+        // Glassleaf's metre-long leaves hid a sapling under a heap of three. Nor is a
+        // card larger than `SAPLING_CARD`.
         range(
             "leaf_size",
-            (p.leaf_size * 0.3).min(h * 0.12 * 0.2),
+            (p.leaf_size * 0.3).min(h * 0.12 * 0.2).min(SAPLING_CARD),
             p.leaf_size,
         ),
         range("leaf_density", p.leaf_density * 0.8, p.leaf_density * 1.1),
@@ -533,6 +541,18 @@ fn tree(p: &WoodyParams, name: &str) -> Vec<AgeRange> {
             &mut ranges,
             range("upward", (p.upward + 0.4).min(0.3), p.upward - 0.1),
         ),
+        // A Lombardy poplar is a column all its life: its limbs stay steep and start
+        // low, its crown narrow.
+        "Lombardy poplar" => {
+            for r in [
+                range("branch_start", p.branch_start, p.branch_start),
+                range("branch_angle", p.branch_angle, p.branch_angle),
+                range("crown_taper", p.crown_taper, p.crown_taper),
+                range("upward", p.upward, p.upward),
+            ] {
+                set(&mut ranges, r);
+            }
+        }
         // An old apple is low and broad, its limbs crooked and propped.
         "Apple tree" => {
             set(
@@ -682,8 +702,8 @@ fn conifer(p: &ConiferParams, name: &str) -> Vec<AgeRange> {
             );
             set(&mut ranges, range("gaps", 0.0, (p.gaps + 0.15).min(0.8)));
         }
-        // A cypress keeps its branches to the ground all its life.
-        "Cypress" => set(&mut ranges, range("crown_start", 0.0, p.crown_start)),
+        // A cypress or a juniper keeps its branches to the ground all its life.
+        "Cypress" | "Common juniper" => set(&mut ranges, range("crown_start", 0.0, p.crown_start)),
         _ => {}
     }
     ranges
