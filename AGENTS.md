@@ -408,7 +408,8 @@ What the measurements showed:
 `grow()` in `src/plant/mod.rs` builds each level, then runs two passes on every part:
 
 - `MeshData::simplify`: removes triangles from solid parts of lower levels.
-- `MeshData::optimize`: welds, then orders for the vertex cache, overdraw and fetch.
+- `MeshData::optimize`: welds, then orders for the vertex cache (meshoptimizer's FIFO
+  pass), overdraw and fetch.
 
 The simplifier took several attempts. What failed, so nobody repeats it:
 

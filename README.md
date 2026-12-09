@@ -352,8 +352,10 @@ Every level, the full plant included, then goes through
 vertices become one, and triangles and vertices are put in the order that suits the
 graphics card's vertex cache, overdraw and vertex fetch. This changes no triangle, so a
 level looks exactly as before. The generator already builds its meshes strip by strip,
-so the gain is small: over all presets about 0.3% fewer vertices and 2% fewer vertex
-cache misses (0.90 to 0.88 per triangle).
+so the gain is small: over all presets at seed 1, about 0.3% fewer vertices, 3% fewer
+vertex cache misses (0.997 to 0.968 per triangle) and 7% less overdraw (1.233 to 1.144,
+meshoptimizer's estimate). The vertex cache pass is meshoptimizer's FIFO one: its
+general pass reaches 0.955, but generating every plant with it takes 15% longer.
 
 #### Cards for the far levels
 

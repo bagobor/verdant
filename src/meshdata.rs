@@ -475,8 +475,9 @@ impl MeshData {
     /// vertices are stored in the order the triangles ask for them. The triangles stay
     /// the same; only their order and the number of vertices change.
     ///
-    /// This is [meshoptimizer](https://github.com/zeux/meshoptimizer)'s indexing, vertex
-    /// cache, overdraw and vertex fetch passes. Call it after [`MeshData::bake_bend`].
+    /// This is [meshoptimizer](https://github.com/zeux/meshoptimizer)'s FIFO vertex
+    /// cache, overdraw and vertex fetch passes, after merging equal vertices as its
+    /// indexing does. Call it after [`MeshData::bake_bend`].
     pub fn optimize(&mut self) {
         // Vertex numbers change, so what was pinned can no longer be found.
         self.pinned.clear();
@@ -524,7 +525,11 @@ impl MeshData {
         };
         let mut indices = meshopt::remap_index_buffer(Some(&self.indices), count, &remap);
         let packed = meshopt::remap_vertex_buffer(&packed, count, &remap);
-        meshopt::optimize_vertex_cache_in_place(&mut indices, count);
+        // The FIFO pass, not meshoptimizer's general one: over every preset it leaves
+        // 0.968 vertex cache misses per triangle against 0.955, and generating a plant
+        // takes an eighth less time. These meshes are strips and needles, with little to
+        // reuse either way (0.997 without the pass).
+        meshopt::optimize_vertex_cache_fifo_in_place(&mut indices, count, 16);
         meshopt::optimize_overdraw_in_place_decoder(&mut indices, &packed, 1.05);
         let packed = meshopt::optimize_vertex_fetch(&mut indices, &packed);
 
