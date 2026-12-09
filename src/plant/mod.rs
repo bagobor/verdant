@@ -1184,6 +1184,9 @@ pub struct WoodyParams {
     pub crown_taper: f32,
     pub bark: BarkStyle,
     pub bark_color: Rgb,
+    /// How much the youngest order of twigs differs from the old wood: 0 they wear
+    /// the trunk's bark, 1 they are the smooth brown shoots of their first years.
+    pub young_wood: f32,
 
     pub leaves: bool,
     pub leaf_shape: LeafShape,
@@ -1270,6 +1273,7 @@ impl Default for WoodyParams {
             crown_taper: 0.15,
             bark: BarkStyle::Furrowed,
             bark_color: [0.36, 0.27, 0.2],
+            young_wood: 0.0,
             leaves: true,
             leaf_shape: LeafShape::Oak,
             leaf_spray: 5,
@@ -1728,42 +1732,44 @@ impl WoodyParams {
                 },
                 ..Self::default()
             },
-            // Beech: a tall, smooth grey trunk, bare for nearly half its height, under a
-            // broad dome. A few limbs leave it steeply and arch outwards, their ends
-            // hanging; the leaves sit in flat sprays on two sides of the twigs.
+            // Beech: a short, pale grey trunk with creased skin under a broad egg-shaped
+            // crown. Its limbs leave the trunk wide and level, the lowest the longest,
+            // and carry four orders of fine twigs; the leaves stand apart on zigzag
+            // shoots, dark at the base of each and fresh at its tip.
             11 => Self {
                 arrangement: Phyllotaxis::TwoRanked,
                 wood: Wood {
                     density: 1000.0,
-                    flexibility: 0.7,
+                    flexibility: 0.55,
                     strength: 60.0,
                     bark_base: 0.006,
                     bark_top: 0.001,
                     bark_falloff: 1.5,
                     ..Wood::default()
                 },
-                height: 12.0,
-                trunk_radius: 0.36,
+                height: 9.0,
+                trunk_radius: 0.28,
                 levels: 4,
-                branches: 8,
-                branch_start: 0.45,
-                branch_angle: 28.0,
-                branch_length: 0.7,
-                gnarl: 0.4,
-                upward: -0.35,
-                light: 0.3,
+                branches: 11,
+                branch_start: 0.22,
+                branch_angle: 72.0,
+                branch_length: 0.62,
+                gnarl: 0.3,
+                upward: -0.15,
+                light: 0.0,
                 shed: 0.0,
-                crown_taper: 0.0,
-                bark: BarkStyle::Smooth,
-                bark_color: [0.45, 0.45, 0.42],
-                leaf_shape: LeafShape::Ovate,
-                leaf_size: 0.65,
-                leaf_density: 7.0,
-                leaf_color: [0.2, 0.42, 0.1],
-                leaf_accent: [0.42, 0.56, 0.18],
-                leaf_droop: 0.4,
-                ramify: 1.3,
+                crown_taper: 0.5,
+                bark: BarkStyle::Wrinkled,
+                bark_color: [0.64, 0.65, 0.63],
+                leaf_shape: LeafShape::Toothed,
+                leaf_size: 0.36,
+                leaf_density: 18.0,
+                leaf_color: [0.3, 0.5, 0.14],
+                leaf_accent: [0.62, 0.76, 0.24],
+                leaf_droop: 0.6,
+                ramify: 1.35,
                 leaf_spray: 9,
+                young_wood: 0.8,
                 ..Self::default()
             },
             // Hornbeam: a smaller, crooked tree on a grey trunk of twisting sinews with small

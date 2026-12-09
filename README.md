@@ -728,7 +728,8 @@ has no step and 0.7 itself is always the preset.
 Each preset stores how its species changes with age as a list of ranges in its
 parameter file (`growth.ranges`): a parameter's path, its value for a sapling and its
 value for a very old plant, with how it gets there. In between, the value passes
-through the preset's own at maturity. Edit the list in a file to make a plant age
+through the preset's own at maturity. A range may also give a `young` value, reached
+at age 0.3: the beech's leaves are largest on a young tree and smallest on an old one. Edit the list in a file to make a plant age
 differently.
 
 The ranges change the plant's proportions, and the grower does the rest:
