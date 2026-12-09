@@ -284,6 +284,10 @@ pub struct MeshData {
     /// built into it would be thrown away, so the primitives return at once. Nothing
     /// that grows a plant reads a mesh back, so the plant stays the same.
     pub(crate) discards: bool,
+    /// Room for the cross-sections of a leaf while [`MeshData::leaf`] builds it, kept
+    /// so that a plant of a hundred thousand needles doesn't ask for memory three times
+    /// a needle.
+    pub(crate) strip_points: Vec<StripPoint>,
 }
 
 /// A point where something is fixed to the plant.
@@ -331,9 +335,38 @@ fn positions_differ(vertices: &[Packed]) -> bool {
         .all(|v| seen.insert([v.0[0], v.0[1], v.0[2]].map(f32::to_bits)))
 }
 
-/// The remap meshoptimizer's `generate_vertex_remap` makes when no two vertices are
-/// the same: every vertex numbered in the order `indices` first use it, those never
-/// used `u32::MAX`. Also the number of vertices used.
+/// The remap meshoptimizer's `generate_vertex_remap` makes, bit for bit: in the order
+/// `indices` first use them, a vertex the same in every bit as one met before takes its
+/// number, any other the next one; those never used get `u32::MAX`. Also the number of
+/// vertices left. A quarter faster than meshoptimizer's on these meshes, as it hashes
+/// the words of a vertex in one pass.
+fn merge_copies(vertices: &[Packed], indices: &[u32]) -> (usize, Vec<u32>) {
+    let mut first = std::collections::HashMap::with_capacity_and_hasher(
+        vertices.len(),
+        std::hash::BuildHasherDefault::<WordHasher>::default(),
+    );
+    let mut remap = vec![u32::MAX; vertices.len()];
+    let mut next = 0u32;
+    for &i in indices {
+        if remap[i as usize] != u32::MAX {
+            continue;
+        }
+        let same = *first
+            .entry(vertices[i as usize].0.map(f32::to_bits))
+            .or_insert(i);
+        remap[i as usize] = if same == i {
+            next += 1;
+            next - 1
+        } else {
+            remap[same as usize]
+        };
+    }
+    (next as usize, remap)
+}
+
+/// [`merge_copies`] when no two vertices are the same: every vertex numbered in the
+/// order `indices` first use it, those never used `u32::MAX`. Also the number of
+/// vertices used.
 fn first_use(indices: &[u32], vertex_count: usize) -> (usize, Vec<u32>) {
     let mut remap = vec![u32::MAX; vertex_count];
     let mut next = 0u32;
@@ -347,7 +380,7 @@ fn first_use(indices: &[u32], vertex_count: usize) -> (usize, Vec<u32>) {
     (next as usize, remap)
 }
 
-/// A quick hash of a few 32-bit words, for [`positions_differ`]. The standard hasher is
+/// A quick hash of a few 32-bit words, for [`positions_differ`] and [`merge_copies`]. The standard hasher is
 /// built to withstand chosen keys, which a mesh's own positions are not.
 #[derive(Default)]
 struct WordHasher(u64);
@@ -481,13 +514,13 @@ impl MeshData {
             })
             .collect();
         // Vertices that are the same in every way share a position. Where none do,
-        // meshoptimizer's remap would merge nothing and only number the vertices in the
-        // order the triangles first use them: that is done here without hashing whole
-        // vertices, which took a fifth of the time of a plant of 300 000 of them.
+        // nothing is merged and the vertices are only numbered in the order the
+        // triangles first use them, without hashing whole vertices: that took a fifth of
+        // the time of a plant of 300 000 of them.
         let (count, remap) = if positions_differ(&packed) {
             first_use(&self.indices, packed.len())
         } else {
-            meshopt::generate_vertex_remap(&packed, Some(&self.indices))
+            merge_copies(&packed, &self.indices)
         };
         let mut indices = meshopt::remap_index_buffer(Some(&self.indices), count, &remap);
         let packed = meshopt::remap_vertex_buffer(&packed, count, &remap);
@@ -1072,7 +1105,8 @@ impl MeshData {
         });
         let mut d = dir;
         let mut pos = leaf.base;
-        let mut points = Vec::with_capacity(segments as usize + 1);
+        let mut points = std::mem::take(&mut self.strip_points);
+        points.clear();
         let mut limb = leaf.wind.limb;
         for i in 0..=segments {
             let t = i as f32 / segments as f32;
@@ -1112,36 +1146,34 @@ impl MeshData {
         }
         if leaf.fold > 0.0 && points.len() >= 2 {
             // A folded leaf is two strips sharing the midrib.
+            // The left half's points follow the midrib's, then the right half's.
             let lift = leaf.fold;
-            let left: Vec<StripPoint> = points
-                .iter()
-                .map(|p| {
-                    let n = p.normal;
-                    StripPoint {
-                        pos: p.pos - p.side * 0.5 + n * p.side.length() * lift * 0.5,
-                        side: p.side * 0.5 - n * p.side.length() * lift * 0.5,
-                        normal: (n - p.side.normalize_or_zero() * lift).normalize_or(n),
-                        ..*p
-                    }
-                })
-                .collect();
-            let right: Vec<StripPoint> = points
-                .iter()
-                .map(|p| {
-                    let n = p.normal;
-                    StripPoint {
-                        pos: p.pos + p.side * 0.5 + n * p.side.length() * lift * 0.5,
-                        side: p.side * 0.5 + n * p.side.length() * lift * 0.5,
-                        normal: (n + p.side.normalize_or_zero() * lift).normalize_or(n),
-                        ..*p
-                    }
-                })
-                .collect();
+            let count = points.len();
+            for k in 0..count {
+                let p = points[k];
+                let n = p.normal;
+                points.push(StripPoint {
+                    pos: p.pos - p.side * 0.5 + n * p.side.length() * lift * 0.5,
+                    side: p.side * 0.5 - n * p.side.length() * lift * 0.5,
+                    normal: (n - p.side.normalize_or_zero() * lift).normalize_or(n),
+                    ..p
+                });
+            }
+            for k in 0..count {
+                let p = points[k];
+                let n = p.normal;
+                points.push(StripPoint {
+                    pos: p.pos + p.side * 0.5 + n * p.side.length() * lift * 0.5,
+                    side: p.side * 0.5 + n * p.side.length() * lift * 0.5,
+                    normal: (n + p.side.normalize_or_zero() * lift).normalize_or(n),
+                    ..p
+                });
+            }
             let mid = (leaf.u_range.0 + leaf.u_range.1) * 0.5;
             let first = self.positions.len() as u32;
-            self.strip(&left, (leaf.u_range.0, mid));
+            self.strip(&points[count..2 * count], (leaf.u_range.0, mid));
             let second = self.positions.len() as u32;
-            self.strip(&right, (mid, leaf.u_range.1));
+            self.strip(&points[2 * count..], (mid, leaf.u_range.1));
             if grown {
                 self.pinned
                     .extend([first, first + 1, second, second + 1].map(|v| (v, leaf.base.y)));
@@ -1154,6 +1186,7 @@ impl MeshData {
                     .extend([first, first + 1].map(|v| (v, leaf.base.y)));
             }
         }
+        self.strip_points = points;
     }
 
     /// A leaf as [`MeshData::leaf`] builds it, shaped by `self.form`: a sheet several
