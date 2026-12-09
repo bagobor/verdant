@@ -3270,7 +3270,8 @@ fn default_card_levels_keep_a_conifers_branch_cards() {
 
 #[test]
 fn default_card_levels_of_trees_and_bushes_are_what_they_were() {
-    // Triangles at each default level before conifers had view and ring cards.
+    // Triangles at each default level before conifers had view and ring cards. Exact
+    // counts hold on Apple silicon only; CI skips this test on x86 (see AGENTS.md).
     for (kind, was) in [
         (PlantKind::Tree, [8257, 5767, 2702, 524]),
         (PlantKind::Bush, [12630, 8098, 3463, 2368]),

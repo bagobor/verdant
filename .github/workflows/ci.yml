@@ -29,6 +29,8 @@ jobs:
   lint:
     name: fmt and clippy
     runs-on: macos-26
+    # A cold run takes about 25 minutes; this stops a hung Bevy process early.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
@@ -46,6 +48,7 @@ jobs:
   test:
     name: tests
     runs-on: macos-26
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
@@ -65,8 +68,9 @@ jobs:
           path: target/tmp/presets.snapshot
           if-no-files-found: ignore
 
-  # Linux and Windows on x86: everything but the preset hashes, which hold only on the
-  # macOS runner above. These catch code that builds or behaves on one system only.
+  # Linux and Windows on x86: everything but the tests that pin exact results, which hold
+  # only on the macOS runner above (x86 rounds the Tree's card level to 2706 triangles,
+  # not 2702). These catch code that builds or behaves on one system only.
   other:
     name: ${{ matrix.name }}
     strategy:
@@ -78,7 +82,11 @@ jobs:
           - name: windows
             os: windows-2025
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
+      # The same bytes as on the other systems: no CRLF from git on Windows.
+      - if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
         with:
@@ -89,10 +97,13 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends pkg-config libx11-dev \
-            libxkbcommon-dev libwayland-dev libudev-dev libasound2-dev
+            libxkbcommon-dev libwayland-dev libudev-dev
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.name }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo clippy --locked --release --all-targets -- -D warnings
-      - run: cargo test --locked --release -- --skip presets_are_what_they_were
+      - run: >-
+          cargo test --locked --release --
+          --skip presets_are_what_they_were
+          --skip default_card_levels_of_trees_and_bushes_are_what_they_were

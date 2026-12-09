@@ -633,9 +633,12 @@ struct Work(PathBuf);
 
 impl Work {
     /// The folder is made here and is this user's alone: one that is there already, or
-    /// a link in its place, is somebody else's, and the next name is tried.
+    /// a link in its place, is somebody else's, and the next name is tried. On Unix the
+    /// folder is made with mode 0700; on Windows it takes the permissions of the temp
+    /// folder, which is under the user's own profile unless TEMP points elsewhere.
     fn new() -> Result<Self, String> {
         static CALLS: AtomicU32 = AtomicU32::new(0);
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut builder = std::fs::DirBuilder::new();
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
