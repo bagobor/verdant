@@ -25,9 +25,9 @@ env:
   RUST_TOOLCHAIN: "1.100.0"
 
 # The lint and test jobs run on a fixed image, macos-26 on Apple silicon: the hashes in
-# tests/presets.snapshot hold bit for bit only on the processor and maths library they
-# were written on (see AGENTS.md). Raise both of their runs-on lines together, on
-# purpose, and commit the snapshot the new image writes.
+# crates/verdant-plants/tests/presets.snapshot hold bit for bit only on the processor
+# and maths library they were written on (see AGENTS.md). Raise both of their runs-on
+# lines together, on purpose, and commit the snapshot the new image writes.
 jobs:
   lint:
     name: fmt and clippy
@@ -48,8 +48,20 @@ jobs:
           key: lint
           # Only main saves, so pull requests don't push main's cache out.
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo fmt --check
+      - run: cargo fmt --all --check
       - run: cargo clippy --locked --release --all-targets -- -D warnings
+      # The generator built on its own, without Bevy's features unified into its
+      # dependencies.
+      - run: cargo clippy --locked --release --all-targets -p verdant-plants -- -D warnings
+      # The generator builds without Bevy or anything that draws; a dependency that
+      # brings them back fails here.
+      - name: verdant-plants has no Bevy
+        run: |
+          tree=$(cargo tree --locked -p verdant-plants -e normal --prefix none)
+          if grep -E '^(bevy|wgpu|winit|naga) ' <<< "$tree"; then
+            echo "verdant-plants depends on the crates above; it must build without Bevy."
+            exit 1
+          fi
 
   test:
     name: tests
@@ -66,9 +78,14 @@ jobs:
         with:
           key: test
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo test --locked --release
+      # The generator on its own, without Bevy: the plants, their hashes and the files
+      # export writes.
+      - run: cargo test --locked --release -p verdant-plants
+      # Every crate together, the generator again among them: Bevy's features on the
+      # generator's dependencies (glam's above all) must leave every plant as it was.
+      - run: cargo test --locked --release --workspace
       # When plants changed, the snapshot this runner would write, to commit as
-      # tests/presets.snapshot if the change was meant.
+      # crates/verdant-plants/tests/presets.snapshot if the change was meant.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
@@ -113,6 +130,7 @@ jobs:
           key: ${{ matrix.name }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo clippy --locked --release --all-targets -- -D warnings
+      - run: cargo clippy --locked --release --all-targets -p verdant-plants -- -D warnings
       - run: >-
           cargo test --locked --release --
           --skip presets_are_what_they_were

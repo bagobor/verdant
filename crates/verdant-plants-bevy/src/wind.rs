@@ -12,9 +12,9 @@ use bevy::{
     shader::ShaderRef,
 };
 
-use crate::{
+use crate::render::{ATTRIBUTE_LIMB_ACROSS, ATTRIBUTE_LIMB_DIAGONAL, ATTRIBUTE_SHADE};
+use verdant_plants::{
     plant::{MaterialSpec, Pulse, WindResponse},
-    render::{ATTRIBUTE_LIMB_ACROSS, ATTRIBUTE_LIMB_DIAGONAL, ATTRIBUTE_SHADE},
     texture::TextureSpec,
 };
 

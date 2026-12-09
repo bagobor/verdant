@@ -1,7 +1,7 @@
 //! Every preset of every kind must give a sound mesh and a glTF file that parses.
 
-use verdant::{
-    export::{ExportOptions, glb, write_glb},
+use verdant_plants::{
+    export::{ExportOptions, glb, glb_levels, write_glb},
     plant::{
         Face, Lod, Plant, PlantKind, PlantParams, PlantSpec, Remains, Wood, generate, generate_lods,
     },
@@ -116,12 +116,12 @@ fn solid_parts_face_outwards() {
             let mut outward = 0usize;
             let mut total = 0usize;
             for t in m.indices.as_chunks::<3>().0 {
-                let [a, b, c] = t.map(|i| bevy::math::Vec3::from_array(m.positions[i as usize]));
+                let [a, b, c] = t.map(|i| glam::Vec3::from_array(m.positions[i as usize]));
                 let face = (b - a).cross(c - a);
                 if face.length_squared() < 1e-14 {
                     continue;
                 }
-                let normal = bevy::math::Vec3::from_array(m.normals[t[0] as usize]);
+                let normal = glam::Vec3::from_array(m.normals[t[0] as usize]);
                 total += 1;
                 outward += (face.dot(normal) > 0.0) as usize;
             }
@@ -630,8 +630,8 @@ fn probe() {
         PlantSpec {
             seed: f[2].parse().unwrap(),
             detail: 1.0,
-            params: PlantParams::Recipe(verdant::plant::RecipeParams::random(
-                &mut verdant::rng::Rng::new(k * 7919 + 13),
+            params: PlantParams::Recipe(verdant_plants::plant::RecipeParams::random(
+                &mut verdant_plants::rng::Rng::new(k * 7919 + 13),
             )),
         }
     } else {
@@ -763,7 +763,7 @@ fn tree(preset: usize, change: impl FnOnce(&mut Wood)) -> Plant {
     generate(&spec)
 }
 
-fn part<'a>(plant: &'a Plant, name: &str) -> &'a verdant::meshdata::MeshData {
+fn part<'a>(plant: &'a Plant, name: &str) -> &'a verdant_plants::meshdata::MeshData {
     &plant
         .parts
         .iter()
@@ -776,12 +776,12 @@ fn part<'a>(plant: &'a Plant, name: &str) -> &'a verdant::meshdata::MeshData {
 fn leaf_color(plant: &Plant, name: &str) -> [f32; 3] {
     let found = plant.parts.iter().find(|p| p.name == name).expect(name);
     match found.material.texture {
-        verdant::texture::TextureSpec::Leaf { color, .. } => color,
+        verdant_plants::texture::TextureSpec::Leaf { color, .. } => color,
         _ => panic!("{name} is not a leaf"),
     }
 }
 
-fn mean_height(mesh: &verdant::meshdata::MeshData) -> f32 {
+fn mean_height(mesh: &verdant_plants::meshdata::MeshData) -> f32 {
     mesh.positions.iter().map(|p| p[1]).sum::<f32>() / mesh.positions.len() as f32
 }
 
@@ -907,8 +907,8 @@ fn conifer_branches_and_palm_fronds_sag_too() {
 
 #[test]
 fn grass_grows_every_seed_head_and_flower() {
-    use verdant::plant::{GrassFlower, SeedHead};
-    let grass = |change: &dyn Fn(&mut verdant::plant::GrassParams), detail: f32| {
+    use verdant_plants::plant::{GrassFlower, SeedHead};
+    let grass = |change: &dyn Fn(&mut verdant_plants::plant::GrassParams), detail: f32| {
         let mut spec = PlantSpec::preset(PlantKind::Grass, 0, 7);
         spec.detail = detail;
         let PlantParams::Grass(params) = &mut spec.params else {
@@ -1392,7 +1392,7 @@ fn trunks_stand_well_below_their_buckling_height() {
 }
 
 /// A tree preset with its parameters changed.
-fn grown(preset: usize, change: impl FnOnce(&mut verdant::plant::WoodyParams)) -> Plant {
+fn grown(preset: usize, change: impl FnOnce(&mut verdant_plants::plant::WoodyParams)) -> Plant {
     let mut spec = PlantSpec::preset(PlantKind::Tree, preset, 7);
     let PlantParams::Tree(params) = &mut spec.params else {
         panic!("tree presets hold tree parameters");
@@ -1510,7 +1510,7 @@ fn wind_moves_a_plant_by_its_size() {
 }
 
 /// A palm preset with its parameters changed.
-fn palm(preset: usize, change: impl FnOnce(&mut verdant::plant::PalmParams)) -> Plant {
+fn palm(preset: usize, change: impl FnOnce(&mut verdant_plants::plant::PalmParams)) -> Plant {
     let mut spec = PlantSpec::preset(PlantKind::Palm, preset, 7);
     let PlantParams::Palm(params) = &mut spec.params else {
         panic!("palm presets hold palm parameters");
@@ -1613,13 +1613,17 @@ fn palm_fronds_show_every_age() {
 
 /// How far the edges of a part of `plant` are drawn out by the sway of its limbs in
 /// strong, gusty wind, as shares of their length: the 95th percentile and the most.
-fn drawn_out(plant: &Plant, mesh: &verdant::meshdata::MeshData) -> (f32, f32) {
+fn drawn_out(plant: &Plant, mesh: &verdant_plants::meshdata::MeshData) -> (f32, f32) {
     out_of_shape(plant, mesh, false)
 }
 
 /// [`drawn_out`], counting edges pushed shorter as well as drawn out when `both_ways`
 /// (a cube's edges should keep their length; a bending limb's chord shortens).
-fn out_of_shape(plant: &Plant, mesh: &verdant::meshdata::MeshData, both_ways: bool) -> (f32, f32) {
+fn out_of_shape(
+    plant: &Plant,
+    mesh: &verdant_plants::meshdata::MeshData,
+    both_ways: bool,
+) -> (f32, f32) {
     let mut stretch = Vec::new();
     for time in [0.3f32, 1.1, 1.7, 2.9, 4.3, 5.2] {
         // Without the trembling of leaf edges, which is meant to move them.
@@ -1775,7 +1779,11 @@ impl Fnv {
 /// The meshes of the full plant, the meshes of its lower levels and its surfaces, each
 /// as one number.
 fn fingerprint(spec: &PlantSpec) -> String {
-    let levels = generate_lods(spec, 4);
+    let plant = generate(spec);
+    let levels: Vec<(Lod, Plant)> = Lod::levels(4)
+        .into_iter()
+        .map(|lod| (lod, plant.at_lod(&lod)))
+        .collect();
     let mut full = Fnv::new();
     full.mesh(&levels[0].1);
     let mut lower = Fnv::new();
@@ -1786,7 +1794,7 @@ fn fingerprint(spec: &PlantSpec) -> String {
     for part in &levels[0].1.parts {
         // A plain look paints nothing: the texture is the one `render` gives.
         let paint = part.material.paint();
-        let texture = verdant::texture::render_with(&part.material.texture, &paint, 64);
+        let texture = verdant_plants::texture::render_with(&part.material.texture, &paint, 64);
         surface.bytes(part.name.as_bytes());
         surface.floats(&[part.material.roughness]);
         surface.u32(part.material.thin as u32);
@@ -1800,9 +1808,12 @@ fn fingerprint(spec: &PlantSpec) -> String {
             surface.bytes(format!("{:?} {:?}", glow.pattern, glow.place).as_bytes());
             surface.floats(&glow.color);
             surface.floats(&[glow.strength, glow.reach]);
-            if let Some(map) =
-                verdant::texture::render_glow(&part.material.texture, &paint, glow.pattern, 64)
-            {
+            if let Some(map) = verdant_plants::texture::render_glow(
+                &part.material.texture,
+                &paint,
+                glow.pattern,
+                64,
+            ) {
                 surface.bytes(&map);
             }
         }
@@ -1812,13 +1823,33 @@ fn fingerprint(spec: &PlantSpec) -> String {
             surface.bytes(format!("{look:?}").as_bytes());
         }
     }
-    format!("{:016x} {:016x} {:016x}", full.0, lower.0, surface.0)
+    // The file an export writes, with every option that adds to it: card and voxel
+    // levels, collision shapes, and small textures to keep the test fast. This pins the
+    // glTF the program and the library write, not only the meshes inside it.
+    let exported: Vec<(Lod, Plant)> = Lod::levels_for(4, true, true)
+        .into_iter()
+        .map(|lod| (lod, plant.at_lod(&lod)))
+        .collect();
+    let options = ExportOptions {
+        texture_size: 64,
+        cards: true,
+        voxels: true,
+        collision: Some(verdant_plants::plant::CollisionOptions::default()),
+        ..ExportOptions::default()
+    };
+    let mut file = Fnv::new();
+    file.bytes(&glb_levels(&exported, &options).unwrap());
+    format!(
+        "{:016x} {:016x} {:016x} {:016x}",
+        full.0, lower.0, surface.0, file.0
+    )
 }
 
-/// Every preset at seeds 1, 7 and 23 is the plant it was when `tests/presets.snapshot`
-/// was written: the same meshes at four levels of detail and the same textures. A change
-/// that is meant to alter a plant rewrites the file with `VERDANT_BLESS=1`; look at the
-/// diff of the file afterwards, since every line that changed is a plant that changed.
+/// Every preset at seeds 1, 7 and 23 is the plant it was when
+/// `crates/verdant-plants/tests/presets.snapshot` was written: the same meshes at four
+/// levels of detail, the same textures and the same exported `.glb`. A change that is
+/// meant to alter a plant rewrites the file with `VERDANT_BLESS=1`; look at the diff of
+/// the file afterwards, since every line that changed is a plant that changed.
 ///
 /// The numbers hold bit for bit on one machine. Another processor or maths library may
 /// round a sine differently; if this fails on a fresh machine with untouched code,
@@ -1838,7 +1869,7 @@ fn presets_are_what_they_were() {
             }
         }
     }
-    let mut fresh = String::from("# plant: full mesh, lower levels, surfaces\n");
+    let mut fresh = String::from("# plant: full mesh, lower levels, surfaces, exported file\n");
     for (name, print) in &now {
         fresh += &format!("{name}: {print}\n");
     }
@@ -1858,7 +1889,7 @@ fn presets_are_what_they_were() {
         match was.get(name.as_str()) {
             None => wrong.push(format!("{name}: not in the snapshot")),
             Some(old) if old != print => {
-                let which: Vec<&str> = ["full mesh", "lower levels", "surfaces"]
+                let which: Vec<&str> = ["full mesh", "lower levels", "surfaces", "exported file"]
                     .into_iter()
                     .zip(old.split(' ').zip(print.split(' ')))
                     .filter(|(_, (a, b))| a != b)
@@ -1877,7 +1908,7 @@ fn presets_are_what_they_were() {
     }
     assert!(
         same,
-        "{} of {} presets differ from tests/presets.snapshot ({} lines):\n{}\n\
+        "{} of {} presets differ from crates/verdant-plants/tests/presets.snapshot ({} lines):\n{}\n\
          This machine's snapshot is in {}",
         wrong.len(),
         now.len(),
@@ -1970,7 +2001,7 @@ fn plants_glow_only_when_asked_to() {
 
 #[test]
 fn glow_follows_the_plant_at_every_level() {
-    use verdant::plant::{GlowGroup, GlowPlace};
+    use verdant_plants::plant::{GlowGroup, GlowPlace};
     for (kind, preset, name) in glowing_presets() {
         for seed in seeds() {
             let spec = PlantSpec::preset(kind, preset, seed);
@@ -2146,7 +2177,7 @@ fn styled_presets() -> Vec<(PlantKind, usize, &'static str)> {
 
 #[test]
 fn plants_look_as_they_did_unless_asked_to() {
-    use verdant::plant::{Along, Gradient, Look};
+    use verdant_plants::plant::{Along, Gradient, Look};
     // No plant from before the look existed carries any of it.
     let styled = styled_presets();
     // Eight from when the look came, and the Scots pine's orange upper bark.
@@ -2305,7 +2336,7 @@ fn large_leaves_stay_inside_the_tree_at_every_level() {
 
 #[test]
 fn shaped_leaves_are_finer_and_stay_put() {
-    use verdant::{meshdata::LeafForm, plant::Look};
+    use verdant_plants::{meshdata::LeafForm, plant::Look};
     let flat = PlantSpec::preset(PlantKind::Tree, 0, 7);
     let mut shaped = flat.clone();
     shaped.params.look_mut().leaves = Look {
@@ -2380,7 +2411,9 @@ fn glb_carries_the_look() {
                 assert!(film.is_null(), "{what}");
             }
             let through = &written["extensions"]["KHR_materials_diffuse_transmission"];
-            if part.material.thin && look.translucency != verdant::plant::Look::LEAF_TRANSLUCENCY {
+            if part.material.thin
+                && look.translucency != verdant_plants::plant::Look::LEAF_TRANSLUCENCY
+            {
                 seen.1 += 1;
                 assert!(uses("KHR_materials_diffuse_transmission"), "{what}");
                 assert_eq!(
@@ -2438,7 +2471,7 @@ fn glb_carries_the_look() {
 
 #[test]
 fn every_skin_has_relief_and_cracks_to_light() {
-    use verdant::texture::{
+    use verdant_plants::texture::{
         BarkStyle, GlowPattern, LeafShape, Paint, TextureSpec, render_glow, render_with,
     };
     let lit = |map: &[u8]| {
@@ -2512,7 +2545,7 @@ fn every_skin_has_relief_and_cracks_to_light() {
 #[test]
 #[ignore]
 fn swatches() {
-    use verdant::texture::{
+    use verdant_plants::texture::{
         BarkStyle, GlowPattern, LeafShape, Paint, TextureSpec, render_glow, render_with,
     };
     let folder = std::path::PathBuf::from(std::env::var("SWATCHES").expect("SWATCHES"));
@@ -2588,9 +2621,9 @@ fn organ_cases() -> Vec<(
     &'static str,
     PlantKind,
     usize,
-    fn(&mut verdant::plant::WoodyParams),
+    fn(&mut verdant_plants::plant::WoodyParams),
 )> {
-    use verdant::plant::OrganKind;
+    use verdant_plants::plant::OrganKind;
     vec![
         ("an oak with orbs", PlantKind::Tree, 0, |p| {
             p.organs.tip.kind = OrganKind::Orb;
@@ -2727,7 +2760,7 @@ fn with_organs(
     kind: PlantKind,
     preset: usize,
     seed: u32,
-    change: fn(&mut verdant::plant::WoodyParams),
+    change: fn(&mut verdant_plants::plant::WoodyParams),
 ) -> PlantSpec {
     let mut spec = PlantSpec::preset(kind, preset, seed);
     let (PlantParams::Tree(params) | PlantParams::Bush(params)) = &mut spec.params else {
@@ -2808,7 +2841,7 @@ fn organs_weigh_on_their_branches() {
     // that carry them hang lower and grow thicker.
     let plain = grown(0, |_| {});
     let laden = grown(0, |p| {
-        p.organs.tip.kind = verdant::plant::OrganKind::Orb;
+        p.organs.tip.kind = verdant_plants::plant::OrganKind::Orb;
         p.organs.tip.size = 0.45;
         p.organs.tip.width = 1.0;
     });
@@ -2866,7 +2899,7 @@ fn files_from_before_organs_grow_what_they_did() {
     assert_eq!(p.organs.thorns.density, 9.0);
     assert_eq!(
         p.organs.thorns.length,
-        verdant::plant::Thorns::default().length
+        verdant_plants::plant::Thorns::default().length
     );
     assert!(p.organs.any());
 }
@@ -2948,7 +2981,7 @@ fn cards_are_the_same_plant_with_less() {
             }
             // The picture shows something, and not one solid sheet. Hanging strands
             // (thorn-moss) cover under 2% of it.
-            let image = verdant::texture::render_with(
+            let image = verdant_plants::texture::render_with(
                 &carded.material.texture,
                 &carded.material.paint(),
                 256,
@@ -3111,12 +3144,15 @@ fn voxels_are_the_same_plant_with_less() {
         }
         // Every cube's corners look up the middle of one square of the palette. A cell
         // shut in on every side draws no face, so its colour may go unused.
-        let verdant::texture::TextureSpec::Voxels(palette) = &voxels.material.texture else {
+        let verdant_plants::texture::TextureSpec::Voxels(palette) = &voxels.material.texture else {
             failures.push(format!("{name}: the voxels have no palette"));
             continue;
         };
-        let image =
-            verdant::texture::render_with(&voxels.material.texture, &voxels.material.paint(), 64);
+        let image = verdant_plants::texture::render_with(
+            &voxels.material.texture,
+            &voxels.material.paint(),
+            64,
+        );
         let size = image.size as i64;
         let pixel = |uv: [f32; 2], dx: i64, dy: i64| {
             let x = ((uv[0] * size as f32) as i64 + dx).clamp(0, size - 1);
@@ -3312,7 +3348,7 @@ fn glb_holds_the_cards_of_each_level() {
 /// name itself, which the limits on depth and counts end.
 #[test]
 fn recipe_files_load_and_grow() {
-    use verdant::plant::{Grows, Place, RecipeParams};
+    use verdant_plants::plant::{Grows, Place, RecipeParams};
     let json = r#"{ "params": { "Recipe": {
         "stems": 3,
         "rules": [
@@ -3353,7 +3389,7 @@ fn recipe_files_load_and_grow() {
 /// the lowest level, and keep within the limits.
 #[test]
 fn random_recipes_hold_together() {
-    use verdant::{plant::RecipeParams, rng::Rng};
+    use verdant_plants::{plant::RecipeParams, rng::Rng};
     let count: u64 = std::env::var("VERDANT_RECIPES")
         .ok()
         .and_then(|n| n.parse().ok())
@@ -3425,7 +3461,7 @@ fn random_recipes_hold_together() {
 #[test]
 #[ignore]
 fn recipe_dump() {
-    use verdant::{plant::RecipeParams, rng::Rng};
+    use verdant_plants::{plant::RecipeParams, rng::Rng};
     let k: u64 = std::env::var("RECIPE").expect("RECIPE").parse().unwrap();
     let spec = PlantSpec {
         seed: k as u32,
@@ -3442,7 +3478,7 @@ fn every_parameter_is_described() {
     for kind in PlantKind::ALL {
         for preset in 0..kind.presets().len() {
             let spec = PlantSpec::preset(kind, preset, 1);
-            let (fields, lost) = verdant::describe::fields(&spec);
+            let (fields, lost) = verdant_plants::describe::fields(&spec);
             assert_eq!(lost, Vec::<String>::new(), "{} {preset}", kind.slug());
             // Every value of the file is there, at the path it has in the file.
             let file: serde_json::Value = serde_json::from_str(&spec.to_json()).unwrap();
@@ -3462,16 +3498,16 @@ fn every_parameter_is_described() {
         }
     }
     let spec = PlantSpec::preset(PlantKind::Grass, 0, 1);
-    let (fields, _) = verdant::describe::fields(&spec);
+    let (fields, _) = verdant_plants::describe::fields(&spec);
     let field = |path: &str| fields.iter().find(|f| f.path == path).expect(path);
     assert_eq!(field("params.Grass.height").doc, "Metres.");
     assert_eq!(field("params.Grass.height").ty, "f32");
     let heads = field("params.Grass.seed_head");
     let names: Vec<&str> = heads.options.iter().map(|o| o.name.as_str()).collect();
-    for head in verdant::plant::SeedHead::ALL {
+    for head in verdant_plants::plant::SeedHead::ALL {
         assert!(names.contains(&format!("{head:?}").as_str()), "{head:?}");
     }
-    assert_eq!(names.len(), verdant::plant::SeedHead::ALL.len());
+    assert_eq!(names.len(), verdant_plants::plant::SeedHead::ALL.len());
 }
 
 /// Crown shade: off, no plant carries any; on, every vertex of every level gets the
@@ -3534,7 +3570,7 @@ fn crown_shade_darkens_the_inside_of_the_crown_at_every_level() {
 /// on collider nodes under one node in the scene.
 #[test]
 fn glb_holds_collision_shapes_when_asked() {
-    use verdant::plant::CollisionOptions;
+    use verdant_plants::plant::CollisionOptions;
     let full = generate(&PlantSpec::preset(PlantKind::Tree, 0, 1));
     let plain = glb_json(&glb(&full, &ExportOptions::default()).unwrap());
     assert!(plain["extensions"].is_null());
@@ -3638,7 +3674,7 @@ fn sunk_trunks_reach_into_the_ground_and_change_nothing_above_it() {
                 failures.push(format!("{name}: parts float"));
             }
             // The collision shapes follow the trunk down.
-            let shapes = sunk.collision(&verdant::plant::CollisionOptions::default());
+            let shapes = sunk.collision(&verdant_plants::plant::CollisionOptions::default());
             let deepest = shapes
                 .capsules
                 .iter()
@@ -4419,7 +4455,7 @@ fn standing_plants_ignore_the_cut() {
 /// the leaves within the first, then the thin wood, and sink what lies.
 #[test]
 fn remains_weather_with_the_years() {
-    use verdant::texture::TextureSpec;
+    use verdant_plants::texture::TextureSpec;
     for (kind, preset) in [remains_cases()[0], remains_cases()[4]] {
         let name = format!("{} / {}", kind.label(), kind.presets()[preset]);
         let make =

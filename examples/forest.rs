@@ -47,12 +47,14 @@ use bevy_egui::{
     EguiContexts, EguiPlugin, EguiPrimaryContextPass, egui,
     input::{egui_wants_any_keyboard_input, egui_wants_any_pointer_input},
 };
-use verdant::{
-    bricks::{BrickInstance, BrickPlugin, BrickScene},
+use verdant_plants::{
     plant::{Bricks, ConiferParams, Lod, PlantKind, PlantParams, PlantSpec, generate},
-    render,
     rng::Rng,
     texture::{self, TextureSpec},
+};
+use verdant_plants_bevy::{
+    bricks::{BrickInstance, BrickPlugin, BrickScene},
+    render,
     wind::{PlantMaterial, Wind, WindExtension, WindPlugin},
 };
 
@@ -1805,7 +1807,7 @@ struct ProfileBin {
 }
 
 impl Profile {
-    fn of(plant: &verdant::plant::Plant) -> Profile {
+    fn of(plant: &verdant_plants::plant::Plant) -> Profile {
         let mut tops: HashMap<IVec2, (f32, Vec3)> = HashMap::new();
         for part in &plant.parts {
             let [r, g, b] = part.material.texture.main_color();

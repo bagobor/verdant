@@ -5843,16 +5843,37 @@ dependencies = [
 ]
 
 [[package]]
-name = "verdant"
+name = "verdant-plants"
 version = "0.1.0"
 dependencies = [
- "bevy",
- "bevy_egui",
+ "glam",
  "gltf",
  "image",
  "meshopt",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "verdant-plants-bevy"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "image",
+ "verdant-plants",
+]
+
+[[package]]
+name = "verdant-plants-editor"
+version = "0.1.0"
+dependencies = [
+ "bevy",
+ "bevy_egui",
+ "image",
+ "serde",
+ "serde_json",
+ "verdant-plants",
+ "verdant-plants-bevy",
 ]
 
 [[package]]

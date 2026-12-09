@@ -4,7 +4,7 @@
 
 use std::f32::consts::{PI, TAU};
 
-use bevy::math::{Vec2, Vec3};
+use glam::{Vec2, Vec3};
 
 use crate::texture::{LeafShape, NEEDLE_SHADES, mix3, needle_shade_u};
 

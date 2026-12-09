@@ -27,7 +27,7 @@ use std::{
     sync::Arc,
 };
 
-use bevy::math::{IVec3, Vec2, Vec3};
+use glam::{IVec3, Vec2, Vec3};
 
 use super::{
     MaterialSpec, Part, Plant, PlantSpec,

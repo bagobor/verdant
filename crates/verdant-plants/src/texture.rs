@@ -2,7 +2,7 @@
 //! each with a matching normal map. Pure CPU, no engine types, so the exporter and the
 //! viewer share them.
 
-use bevy::math::Vec2;
+use glam::Vec2;
 use serde::{Deserialize, Serialize};
 
 use crate::{

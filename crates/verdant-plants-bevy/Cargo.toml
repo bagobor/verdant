@@ -1,0 +1,18 @@
+[package]
+name = "verdant-plants-bevy"
+description = "Bevy meshes, images, a wind-animated material and a voxel brick renderer for verdant-plants"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "../../README.md"
+keywords = ["procedural", "plants", "vegetation", "bevy", "gamedev"]
+categories = ["game-development", "graphics", "rendering"]
+
+[dependencies]
+verdant-plants.workspace = true
+bevy.workspace = true
+image.workspace = true
+
+[lints]
+workspace = true

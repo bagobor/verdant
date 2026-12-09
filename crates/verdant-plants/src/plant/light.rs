@@ -8,7 +8,7 @@
 //! passing leaf area index L is exp(−k L) (Monsi and Saeki's use of the Beer–Lambert
 //! law), with k ≈ 0.5 for leaves at all angles.
 
-use bevy::math::Vec3;
+use glam::Vec3;
 
 /// Share of the light a leaf area index of 1 takes away, as the exponent k in exp(−k L).
 const EXTINCTION: f32 = 0.5;

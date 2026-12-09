@@ -25,7 +25,7 @@ use std::{
     sync::Arc,
 };
 
-use bevy::math::{Quat, Vec2, Vec3};
+use glam::{Quat, Vec2, Vec3};
 
 use super::{Builder, Lod, MaterialSpec, Part, PlantKind, PlantSpec, build};
 use crate::{

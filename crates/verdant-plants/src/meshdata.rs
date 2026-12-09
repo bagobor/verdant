@@ -4,7 +4,7 @@
 //!
 //! Every vertex carries a wind weight, see [`Wind`].
 
-use bevy::math::{Quat, Vec2, Vec3};
+use glam::{Quat, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
 /// Per-vertex wind weights, exported as one RGBA vertex attribute.

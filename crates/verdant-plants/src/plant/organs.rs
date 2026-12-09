@@ -12,7 +12,7 @@
 
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_3, PI, TAU};
 
-use bevy::math::{Quat, Vec2, Vec3};
+use glam::{Quat, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
 use super::{
