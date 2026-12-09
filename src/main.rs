@@ -2179,7 +2179,7 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
         e.u("stems", &mut p.stems, 1..=14);
         e.f("stem spread (°)", &mut p.stem_spread, 0.0..=70.0);
         e.u("branching levels", &mut p.levels, 1..=4);
-        e.u("branches", &mut p.branches, 2..=24);
+        e.u("branches", &mut p.branches, 2..=40);
         e.f("bare trunk", &mut p.branch_start, 0.02..=0.8);
         e.f("branch angle (°)", &mut p.branch_angle, 10.0..=90.0);
         e.pick(
@@ -2213,7 +2213,7 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
             LeafShape::label,
         );
         // A zigzag shoot holds more leaves than the other sprays, see `spray_count`.
-        let most = if p.leaf_shape.zigzag() { 15 } else { 9 };
+        let most = if p.leaf_shape.zigzag() { 20 } else { 9 };
         e.u("leaves per card", &mut p.leaf_spray, 1..=most);
         e.f("card size (m)", &mut p.leaf_size, 0.04..=1.2);
         e.f("density (per m)", &mut p.leaf_density, 1.0..=24.0);
