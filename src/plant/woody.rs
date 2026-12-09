@@ -7,7 +7,9 @@ use bevy::math::{Quat, Vec2, Vec3};
 
 use super::{
     Builder, FLOWER_KG_PER_M2, FRUIT_KG_PER_M3, GRAVITY, Glow, LEAF_KG_PER_M2, Look, MaterialSpec,
-    Taper, WindResponse, WoodyParams, add_bark, bark_material, detailed, leaf_material,
+    Taper, WindResponse, WoodyParams, add_bark, bark_material, detailed,
+    hedge::{OVERSHOOT, SHORTEST_CUT, Shears},
+    leaf_material,
     light::{Canopy, Foliage},
     organs,
 };
@@ -138,6 +140,11 @@ struct Fate {
     shed: bool,
 }
 
+/// How often a cut shoot is halved and tried again before it is cut where it fits.
+const CUTS: u32 = 10;
+/// How far a hedge's leaves turn from pointing out of it to lying along its surface.
+const FLATTEN: f32 = 0.8;
+
 /// What one pass over the plant found out.
 struct Grown {
     loads: Vec<Load>,
@@ -191,6 +198,8 @@ struct Grower<'a> {
     /// How many of them are left out because they grew from a broken branch: their
     /// leaves shade nothing.
     broken: u32,
+    /// The body a hedge is clipped to, if it is clipped.
+    shears: Option<Shears>,
 }
 
 struct Branch {
@@ -338,10 +347,41 @@ fn pass(
         parents: Vec::new(),
         muted,
         broken: 0,
+        shears: Shears::new(&p.clip, p.height, p.leaf_size, p.leaves),
     };
+    let shears = grower.shears;
     for s in 0..stems {
         let mut r = rng.fork();
-        let (start, dir, length) = if bushy {
+        let (start, dir, length) = if let Some(shears) = &shears {
+            // A hedge is a row: its stems are planted along it, and lean every way.
+            let a = s as f32 * GOLDEN_ANGLE + r.signed() * 0.3;
+            let outward = Vec3::new(a.cos(), 0.0, a.sin());
+            let mut lean = p.stem_spread.to_radians() * r.range(0.45, 1.0);
+            // The row ends a little inside the ends of the hedge: a stem planted on
+            // its edge would be cut back at once, and its limbs would leave it at the
+            // ground.
+            let row = (shears.length() * 0.5 - shears.room()).max(0.0);
+            let gap = row * 2.0 / stems as f32;
+            let foot = shears.keep_in(Vec3::new(
+                (-row + (s as f32 + 0.5 + 0.25 * a.sin()) * gap).clamp(-row, row),
+                0.0,
+                a.cos() * shears.width() * 0.1,
+            ));
+            // So would a stem leaning out of a side or an end: each leans only so far
+            // that it stays inside up to where the top's own margin begins (tested
+            // higher, the top itself rules every lean out).
+            let reach = (p.height - shears.room() * 2.0).max(p.height * 0.5);
+            let mut dir = Vec3::Y * lean.cos() + outward * lean.sin();
+            for _ in 0..8 {
+                if shears.holds_by(foot + dir * reach, shears.room() * 0.5) {
+                    break;
+                }
+                lean *= 0.6;
+                dir = Vec3::Y * lean.cos() + outward * lean.sin();
+            }
+            // They grow on past its top, and are cut there.
+            (foot, dir, p.height * r.range(0.7, 1.0) * OVERSHOOT)
+        } else if bushy {
             let a = s as f32 * GOLDEN_ANGLE + r.signed() * 0.3;
             let outward = Vec3::new(a.cos(), 0.0, a.sin());
             // The first stem stands in the middle; the others lean apart.
@@ -447,73 +487,110 @@ impl Grower<'_> {
         let sides = detailed((10.0 - 2.5 * b.level as f32).max(3.0), self.detail, 3);
         let bushy = p.stems > 1;
 
-        // Walk the branch: it wanders, and turns towards (or away from) the sky.
-        let mut dir = b.dir;
-        let mut pos = b.start;
-        let mut path = Vec::with_capacity(segments as usize + 1);
-        let mut dirs = Vec::with_capacity(segments as usize + 1);
-        let mut wood = Vec::with_capacity(segments as usize + 1);
-        let step = b.length / segments as f32;
         let floor = p.height * 0.03
             + if p.leaves {
                 p.leaf_size * (0.3 + p.leaf_droop * 0.6).min(1.0)
             } else {
                 0.0
             };
-        for i in 0..=segments {
-            let t = i as f32 / segments as f32;
-            let mut radius = foot
-                * match &taper {
-                    // A broken branch ends where it broke, nearly as thick as it was.
-                    _ if b.broken => 1.0 - 0.3 * t,
-                    Some(taper) => taper.radius(t),
-                    None => (1.0 - t).powf(0.75).max(0.08),
-                };
-            if b.level == 0 && !bushy {
-                // Root flare.
-                radius *= 1.0 + 0.7 * (-t * 14.0).exp();
-            }
-            path.push(TubePoint {
-                pos,
-                radius,
-                sway: 0.0,
-                limb: Limb::ZERO,
-            });
-            dirs.push(dir);
-            wood.push(radius);
-            let wander = r.unit_vec3() * p.gnarl * if b.level == 0 { 0.12 } else { 0.3 };
-            let tropism = if b.level == 0 {
-                Vec3::Y * 0.12
-            } else {
-                // Weeping trees hold their limbs up and let the twigs hang.
-                let weep = if p.upward < 0.0 {
-                    (b.level as f32 / p.levels.max(1) as f32).powi(2)
+        // Walk the branch: it wanders, and turns towards (or away from) the sky. Every
+        // walk draws the same numbers, however long the branch.
+        let walk = |length: f32, r: &mut Rng| {
+            let mut dir = b.dir;
+            let mut pos = b.start;
+            let mut path = Vec::with_capacity(segments as usize + 1);
+            let mut dirs = Vec::with_capacity(segments as usize + 1);
+            let mut wood = Vec::with_capacity(segments as usize + 1);
+            let step = length / segments as f32;
+            for i in 0..=segments {
+                let t = i as f32 / segments as f32;
+                let mut radius = foot
+                    * match &taper {
+                        // A broken branch ends where it broke, nearly as thick as it was.
+                        _ if b.broken => 1.0 - 0.3 * t,
+                        Some(taper) => taper.radius(t),
+                        None => (1.0 - t).powf(0.75).max(0.08),
+                    };
+                if b.level == 0 && !bushy {
+                    // Root flare.
+                    radius *= 1.0 + 0.7 * (-t * 14.0).exp();
+                }
+                path.push(TubePoint {
+                    pos,
+                    radius,
+                    sway: 0.0,
+                    limb: Limb::ZERO,
+                });
+                dirs.push(dir);
+                wood.push(radius);
+                let wander = r.unit_vec3() * p.gnarl * if b.level == 0 { 0.12 } else { 0.3 };
+                let tropism = if b.level == 0 {
+                    Vec3::Y * 0.12
                 } else {
-                    1.0
+                    // Weeping trees hold their limbs up and let the twigs hang.
+                    let weep = if p.upward < 0.0 {
+                        (b.level as f32 / p.levels.max(1) as f32).powi(2)
+                    } else {
+                        1.0
+                    };
+                    Vec3::Y * p.upward * (0.22 + 0.1 * b.level as f32) * weep
                 };
-                Vec3::Y * p.upward * (0.22 + 0.1 * b.level as f32) * weep
-            };
-            // Towards the light: away from the shade of the rest of the crown.
-            let light = match self.known.canopy {
-                Some(canopy) if b.level > 0 => canopy.brighter(pos) * p.light * PHOTOTROPISM,
-                _ => Vec3::ZERO,
-            };
-            dir = (dir + wander + tropism + light).normalize_or(dir);
-            // Sag: the weight further out bends the branch down. The curvature of a
-            // beam is M / (E I), with I = π r⁴ / 4 for a round one; a branch that
-            // already hangs straight down is not bent any further.
-            if let Some(load) = &load {
-                let level_part = Vec2::new(dir.x, dir.z).length();
-                let moment = GRAVITY * load.mass * load.arm * level_part * (1.0 - t).powi(3);
-                dir = p.wood.sag(dir, moment, radius, step);
+                // Towards the light: away from the shade of the rest of the crown.
+                let light = match self.known.canopy {
+                    Some(canopy) if b.level > 0 => canopy.brighter(pos) * p.light * PHOTOTROPISM,
+                    _ => Vec3::ZERO,
+                };
+                dir = (dir + wander + tropism + light).normalize_or(dir);
+                // Sag: the weight further out bends the branch down. The curvature of a
+                // beam is M / (E I), with I = π r⁴ / 4 for a round one; a branch that
+                // already hangs straight down is not bent any further.
+                if let Some(load) = &load {
+                    let level_part = Vec2::new(dir.x, dir.z).length();
+                    let moment = GRAVITY * load.mass * load.arm * level_part * (1.0 - t).powi(3);
+                    dir = p.wood.sag(dir, moment, radius, step);
+                }
+                // Hanging branches trail above the ground instead of diving into it.
+                if b.level > 0 && dir.y < 0.0 && pos.y + dir.y * step < floor {
+                    dir.y = ((floor - pos.y) / step).clamp(dir.y, 0.0);
+                    dir = dir.normalize_or(Vec3::X);
+                }
+                pos += dir * step;
             }
-            // Hanging branches trail above the ground instead of diving into it.
-            if b.level > 0 && dir.y < 0.0 && pos.y + dir.y * step < floor {
-                dir.y = ((floor - pos.y) / step).clamp(dir.y, 0.0);
-                dir = dir.normalize_or(Vec3::X);
+            (path, dirs, wood)
+        };
+        // A hedge is cut back: the branch ends where it would leave the clipped body.
+        // What grows from it is as long as it would have been, and is cut in turn.
+        let length = match &self.shears {
+            Some(shears) => {
+                let fits = |length: f32| {
+                    let (path, _, _) = walk(length, &mut r.clone());
+                    path.iter().skip(1).all(|point| shears.holds(point.pos))
+                };
+                if fits(b.length) {
+                    b.length
+                } else {
+                    let (mut lo, mut hi) = (0.0f32, b.length);
+                    for _ in 0..CUTS {
+                        let mid = (lo + hi) * 0.5;
+                        if fits(mid) {
+                            lo = mid;
+                        } else {
+                            hi = mid;
+                        }
+                    }
+                    // Never so short that it ends inside the wood it leaves.
+                    let stub = if b.collar.is_finite() {
+                        SHORTEST_CUT.max(b.collar * 3.0)
+                    } else {
+                        SHORTEST_CUT
+                    };
+                    lo.max(stub.min(b.length))
+                }
             }
-            pos += dir * step;
-        }
+            None => b.length,
+        };
+        let (mut path, dirs, wood) = walk(length, r);
+        let step = length / segments as f32;
         let around = (b.radius / p.trunk_radius.max(1e-4) * 3.0)
             .round()
             .clamp(1.0, 3.0);
@@ -703,7 +780,7 @@ impl Grower<'_> {
                     self.detail,
                     &mut dice.fringe,
                     self.out,
-                    b.length,
+                    length,
                     &socket,
                 ));
             }
@@ -713,7 +790,7 @@ impl Grower<'_> {
                     self.detail,
                     &mut dice.thorns,
                     self.out,
-                    b.length,
+                    length,
                     &socket,
                     seed,
                     p.wood.density,
@@ -726,7 +803,7 @@ impl Grower<'_> {
                     self.detail,
                     &mut dice.beards,
                     self.out,
-                    b.length,
+                    length,
                     &socket,
                     floor,
                     seed,
@@ -1075,7 +1152,18 @@ impl Grower<'_> {
             let mut dir = Quat::from_axis_angle(hinge, spread) * twig;
             // Hanging foliage follows gravity rather than the twig.
             dir = (dir - Vec3::Y * p.leaf_droop * 0.6).normalize_or(dir);
-            let outward = (pos - self.crown_centre).normalize_or(Vec3::Y);
+            let outward = match &self.shears {
+                Some(shears) => {
+                    // A clipped hedge's leaves lie along its surface and face out of it.
+                    let out = shears.normal(pos);
+                    let across = dir.dot(out);
+                    if across > 0.0 {
+                        dir = (dir - out * across * FLATTEN).normalize_or(dir);
+                    }
+                    out
+                }
+                None => (pos - self.crown_centre).normalize_or(Vec3::Y),
+            };
 
             if p.leaves {
                 let length = p.leaf_size * r.range(0.75, 1.2);
@@ -1091,7 +1179,10 @@ impl Grower<'_> {
                     self.swing = self.swing.max(swing + LEAF_SWING * length);
                 }
                 let tip = self.sway(swing + LEAF_SWING * length);
-                let facing = (Vec3::Y * 0.8 + outward * 0.6 + r.unit_vec3() * 0.35).normalize();
+                let facing = match &self.shears {
+                    Some(_) => (Vec3::Y * 0.3 + outward + r.unit_vec3() * 0.35).normalize(),
+                    None => (Vec3::Y * 0.8 + outward * 0.6 + r.unit_vec3() * 0.35).normalize(),
+                };
                 let bend = -p.leaf_droop * r.range(0.4, 1.0);
                 // A withering leaf yellows on the twig, then hangs on, brown, curled
                 // about its midrib and drooping. Both numbers come from the leaf's own
@@ -1148,8 +1239,13 @@ impl Grower<'_> {
                         segments,
                         wind: Wind::new(sway, 0.8, phase).with_limb(limb),
                         sway_gain: tip - sway,
-                        puff: Some((self.crown_centre, 0.65)),
-                        floor: Some(0.02),
+                        puff: Some((self.shears.map_or(self.crown_centre, |s| s.core(pos)), 0.65)),
+                        // A hedge's leaves stand upright on its sides: half the card's
+                        // width hangs below its midrib.
+                        floor: Some(match self.shears {
+                            Some(_) => 0.02 + length * leaf_aspect * 0.5,
+                            None => 0.02,
+                        }),
                         ..Leaf::default()
                     });
             }
@@ -1167,26 +1263,33 @@ impl Grower<'_> {
                 let centre = pos + slide * size * r.range(0.0, 0.3);
                 weight.add(size * size * FLOWER_KG_PER_M2, centre);
                 drag.add(size * size * LEAF_COVER * LEAF_DRAG, centre);
-                self.out
-                    .part("flowers", || MaterialSpec {
-                        texture: TextureSpec::Blossom {
-                            color: p.flower_color,
-                            centre: p.flower_centre,
-                            petals: p.flower_petals,
-                        },
-                        roughness: 0.6,
-                        thin: true,
-                        glow: Glow::default(),
-                        look: Look::default(),
-                    })
-                    .card(
+                let blossom = || MaterialSpec {
+                    texture: TextureSpec::Blossom {
+                        color: p.flower_color,
+                        centre: p.flower_centre,
+                        petals: p.flower_petals,
+                    },
+                    roughness: 0.6,
+                    thin: true,
+                    glow: Glow::default(),
+                    look: Look::default(),
+                };
+                // The head turns by the number a single blossom turns its card by.
+                let spin = r.f32() * TAU;
+                if p.flower_head > 1 {
+                    if self.out.keeps_whole() {
+                        self.umbel(p, pos, facing, size, spin, (sway, limb, phase), &blossom);
+                    }
+                } else {
+                    self.out.part("flowers", blossom).card(
                         pos,
                         centre,
                         facing,
                         size,
-                        r.f32() * TAU,
+                        spin,
                         Wind::new(sway, 0.6, phase).with_limb(limb),
                     );
+                }
                 if blossoms <= 0.0 {
                     break;
                 }
@@ -1268,6 +1371,68 @@ impl Grower<'_> {
             }
         }
         (weight, drag)
+    }
+
+    /// A flat-topped head of `p.flower_head` florets, `width` across, on a stalk from
+    /// the twig at `pos` (an umbel): rays fan out from the top of the stalk to the
+    /// florets, set by the golden angle, so the head draws no random numbers. All of it
+    /// is fixed to the joint it grows from and takes its wind.
+    #[allow(clippy::too_many_arguments)]
+    fn umbel(
+        &mut self,
+        p: &WoodyParams,
+        pos: Vec3,
+        facing: Vec3,
+        width: f32,
+        spin: f32,
+        (sway, limb, phase): (f32, Limb, f32),
+        blossom: &dyn Fn() -> MaterialSpec,
+    ) {
+        let n = p.flower_head;
+        // Heads face the sky, leaning the way the blossom would have faced.
+        let axis = (facing + Vec3::Y * 1.5).normalize_or(Vec3::Y);
+        let (u, v) = {
+            let u = perpendicular(axis);
+            (u, axis.cross(u))
+        };
+        let stalk = (width * 0.025).max(0.0008);
+        let base = pos + axis * width * 0.35;
+        let floret = width * 0.85 / (n as f32).sqrt();
+        let point = |at: Vec3, radius: f32| TubePoint {
+            pos: at,
+            radius,
+            sway,
+            limb,
+        };
+        let mut stalks = vec![[point(pos, stalk), point(base, stalk * 0.8)]];
+        let mut florets = Vec::with_capacity(n as usize);
+        for k in 0..n {
+            let t = ((k as f32 + 0.5) / n as f32).sqrt();
+            let a = k as f32 * GOLDEN_ANGLE + spin;
+            let out = u * a.cos() + v * a.sin();
+            // The rays reach a nearly flat top: the outer florets a little lower.
+            let tip = base + axis * width * (0.25 - 0.1 * t * t) + out * t * width * 0.5;
+            stalks.push([point(base, stalk * 0.45), point(tip, stalk * 0.3)]);
+            florets.push((tip, (axis + out * t * 0.35).normalize(), a));
+        }
+        for ray in &stalks {
+            self.out
+                .part("bark", || bark_material(p.bark, p.bark_color, self.seed))
+                .tube(ray, 3, Vec2::new(1.0, self.bark_v), phase, 0.0);
+        }
+        // The florets are a part of their own, which a level of detail does not thin
+        // out: whether a head is drawn at all is `keeps_whole`'s to say, and a head
+        // thinned again floret by floret left rays bare.
+        for (tip, normal, a) in florets {
+            self.out.part("umbels", blossom).card(
+                tip,
+                tip,
+                normal,
+                floret,
+                a,
+                Wind::new(sway, 0.6, phase).with_limb(limb),
+            );
+        }
     }
 }
 

@@ -23,6 +23,8 @@ Run everything from the repository root; shaders load from `assets/`.
 | More random recipes | `VERDANT_RECIPES=60 cargo test --release --test generate -- random_recipes` (see Recipes) |
 | Every aging preset at more ages | `VERDANT_AGES=0,0.1,0.35,0.6,0.9 cargo test --release -- every_age` |
 | One plant at an age | `--age 0.2` in the viewer, export and screenshots; `AGE=0.2 PROBE=...` in `probe` |
+| One plant in a season | `--season autumn` (or `winter`) in the viewer, export and screenshots |
+| Every season sharing one buffer | `cargo run --release -- export --kind tree --preset oak --cards --seasons` |
 | One random recipe as a file | `RECIPE=50 cargo test --release --test generate -- --ignored recipe_dump --nocapture` |
 | Accept changed plants | `VERDANT_BLESS=1 cargo test --release -- presets_are` (see below) |
 | See every texture | `SWATCHES=/some/folder cargo test --release -- --ignored swatches --nocapture` |
@@ -218,7 +220,10 @@ default camera unless flags say otherwise.
 | `remains` | `--kind tree --preset oak` with no `--remains`, then `stump`, `felled`, `fallen`, each shrunk to 800×450, laid out 2×2: 1600×900 |
 | `remains-years` | `--kind tree --preset oak` with `--remains stump --face broken`, `--remains stump --years 1`, `--remains stump --face broken --years 8`, `--remains felled --years 0.5`, `--remains felled --years 3`, `--remains fallen --years 10`, each shrunk to 533×300, laid out 3×2: 1599×600 |
 | `organs-tips` | the Finger tree's parameter file (`export --save-params`) with `organs.tip.kind` set to `Orb`, `Bulb`, `Pod`, `Cap`, `Bell`, `Blossom` (size 0.5 to 0.6, width 0.8 to 1.0, `organs.fringe.density` 0), each `--params file.json --glow 0 --zoom 2.0 --look 0.72` |
+| `compound-leaves` | `--kind tree --preset ash`, `rowan`, `locust`, `chestnut`, each `--no-ui --wind 0 --zoom 3 --look 0.75`, shrunk to 800×450, laid out 2×2: 1600×900 |
+| `seasons` | `--kind tree --preset oak` and `--kind bush --preset dogwood`, each `--no-ui --wind 0` with `--season summer`, `autumn`, `winter`, shrunk to 533×300, laid out 3×2: 1599×600 |
 | `recipes` | `--kind recipe --preset 0` to `7`, each cropped to columns 320–1280, shrunk to 480×450, laid out 4×2 with its name under it: 1600×750 |
+| `hedges` | `--kind bush --preset "privet hedge"` and `"hornbeam hedge"`, each `--no-ui --wind 0 --zoom 1.6 --look 0.5`, shrunk to 800×450, side by side: 1600×450 |
 | `recipes-night` | `--kind recipe --preset 0`, `1`, `5`, `7` with `--scene night`, the same crop, one row of four shrunk to 1600×375 |
 
 - The first eight and the first four glow pictures stay at 1600×900. The wood, bark,
@@ -687,6 +692,14 @@ of it: `Builder::part()` sets `MeshData.form`, which `leaf()` reads.
   bush's lower levels changed: their leaves are a large share of their height), and a
   cap on the added length (the Rose bush changed, and a bent leaf can still rise by
   its whole length). Bushes have no cap.
+- **Flower heads** (`WoodyParams::flower_head`, 1 by default: the old single card).
+  Above 1 a blossom is an umbel (`Grower::umbel`): a stalk, rays and florets set by
+  the golden angle. It draws the same numbers as a single blossom (the head turns by
+  the card's spin) and asks `keeps_whole` per head, as fruits do. Its florets are the
+  part `umbels`, which a level only makes coarser: in `flowers` they were thinned a
+  second time and left heads of bare rays. A conifer's
+  `cone_shape` `Berry` draws a fruit-textured sphere in the part `cones` from the same
+  numbers as a cone.
 - **New bark styles** need what the old ones have: relief in the normal map and 5–40%
   of the surface as cracks for the glow (`every_skin_has_relief_and_cracks_to_light`).
 - **Export.** `KHR_materials_iridescence` with minimum and maximum thickness both set
@@ -698,6 +711,49 @@ of it: `Builder::part()` sets `MeshData.form`, which `leaf()` reads.
   gradient, with colour and amount in the material's `extras.verdant.tint`. A plant's
   stored parameters name every look setting, so a test that searches the whole file
   for "iridescence" finds it in a plain oak: search `materials` and `meshes`.
+
+## Compound leaves
+
+`LeafShape::Pinnate`, `PinnateNarrow`, `PinnateRound` and `Palmate` (`texture.rs`) are
+whole compound leaves on one card: `compound()` draws a stalk with pairs of leaflets
+(a `Leaflets` layout: `ASH`, `ROWAN`, `ROBINIA`), `palmate()` seven from a hub, both
+through `leaflet()` (a `Blade` outline with teeth and side veins). They are textures
+only: the generators know nothing of them and draw no other numbers.
+
+- **Random recipes pick from `LeafShape::BROAD`**, the five simple shapes, as before;
+  the panel's lists use `LeafShape::LEAVES`. Adding the new shapes to `BROAD` would
+  change how many numbers a random recipe draws and with it every random recipe.
+- **Only one leaflet's veins show.** Each pixel takes the outline and veins of the
+  leaflet it lies deepest in. Taking the nearest vein of any leaflet drew a cross-hatch
+  where the palmate leaflets overlap.
+- **One leaf to a card was too sparse.** With `leaf_spray` 1 the four presets' crowns
+  were a few specks; they use three to a card, as a twig stands for a small branch.
+- **A wide card on a sapling.** The terminal card of a twig hangs from the twig's
+  pointed end by the middle of its foot edge. Wind is not linear across a card, so
+  that middle leaves the point by about the square of the card's width. A sapling's
+  card is the smaller of `leaf_size × 0.3` and `height × 0.024`; for the older presets
+  that is at most 0.156 m (the Lantern tree). The horse chestnut's first 0.95 m card
+  made 0.24 m and came loose at age 0, wind 2.5 (seed 1), and so did 0.8 m (the same
+  0.24 m sapling card); 0.7 m passed. A sapling tree's card is now also no larger than
+  `SAPLING_CARD` (0.16 m, `age.rs`), above every older preset's, so none of them
+  changed. The four compound-leaf trees then hold at age 0 over seeds 1–40, levels 0
+  and 3, in still air and wind 2.5 (`AGE=0 PROBE=...` in a loop). An override by name
+  for the horse chestnut alone was tried first and dropped: the ash's and robinia's
+  sapling cards (0.24 and 0.21 m) sat on the same edge, and so does any file with a
+  large card.
+- **Card area per metre of twig.** Leaf weight and drag go by card area
+  (`leaf_size² × aspect × leaf_density`), not by how much of the card is leaf. The
+  horse chestnut at 0.95 m and density 9 carried 7.3 m² of card per metre of twig
+  (the linden 1.1, the elm 2.7), its limbs swung far, and its voxel level stretched
+  past the limit (`voxels_are_the_same_plant_with_less`, 0.52 at most on seed 57;
+  the older trees stayed under 0.13 over seeds 1–60). Only the wide check found it;
+  0.7 m at density 11 still failed seed 41. At 0.7 m and density 8 (3.5; the robinia
+  carries 4.4) all 100 seeds pass at six levels. Cards of three
+  compound leaves cover 8 to 18% of the card, about what three simple leaves do
+  (10 to 34%), so a weight by coverage would not have helped.
+- The `swatches` test writes the four textures (`leaf-pinnate-ash` and so on).
+- The forest example's woody scenes pick from every tree preset, so the four new
+  trees changed their mix of species; its timings above were measured before.
 
 ## Organs
 
@@ -998,6 +1054,127 @@ further in the wind, an old crown shades itself and sheds more.
   `every_age_holds_together` grows every aging preset at `VERDANT_AGES` (0, 0.2, 1)
   and checks floating parts and its last level.
 
+## Seasons
+
+`plant/season.rs`. `Seasons` sits beside `look` on every parameter struct (not inside
+`PlantLook`: presets carry their autumn colours, and a look that is not default
+counts as styled). `Season::Summer` is the default and changes nothing.
+
+- **Laid on afterwards.** No generator reads the season. `generate` grows the summer
+  plant, shades the crown with the summer leaves, then `Plant::lay_season` repaints
+  or drops parts by name (`Seasons::change`); `at_lod` does the same per level. The
+  height, wind response, glow, tint and shade come from the summer plant, so every
+  part that stays is the same mesh to the bit. That is the point: the export of the
+  seasons shares one buffer. Do not let a season reach the growers or the per-vertex
+  data (a tint, a sway weight, the height that `bake_bend` divides by), or it breaks.
+- **Cards** are laid from the summer parts; `cards::lay` gives the season's textures
+  to the atlas sources and leaves the dropped parts' triangles out of the bake.
+- **Voxels** pick their cells and their palette slots from the summer colours, and
+  only the slot colours are the season's mean (`Source::season`, `Fill::turned`).
+  Quantising the season's colours directly gave other slots, other texture
+  coordinates, and a buffer that could not be shared. What the season takes off
+  gives the season's colour nothing (`Seasonal::Gone`, `Fill::turned_weight`): a
+  bare plant's voxels take the colour of the bark in them, or the plant's bark where
+  there is none, and an autumn cherry's voxels no pink of its blossoms. Dropping a
+  bare plant's voxels was tried first and was wrong: at a voxel level the clusters'
+  branches are not drawn, the voxels stand for them, and the far level was a trunk
+  with stubs (a larch a bare pole) next to the bare branches of the card level.
+- **Crown shade** of every level is the summer crown's: `generate` keeps it in
+  `Plant::summer_crown` before laying the season, so `at_lod` never grows the
+  summer plant again. `Plant::season_took` names the parts the season took off; the
+  panel keeps their Glow and Look controls with it.
+- **Mass** is weighed again (`weigh`) after the season on the full plant; lower levels
+  take the full plant's as before.
+- `export::write_seasons` matches each season's parts to the summer's in order by
+  name and `MeshData::same_vertices`, and fails rather than write a file that
+  would not fit the buffer. `glb_levels` and the season export share `gltf()`; a
+  `.glb`'s binary chunk and its JSON, but for the `seasons` the stored spec now
+  carries, are what they were (checked against main for eight plants: the oak with
+  cards and voxels, the Lantern tree with collision, a berry bush with crown shade,
+  the Glassleaf tree, a carded spruce, a recipe with wind as colour, a tulip). Unused
+  accessors (the parts a season took off) stay in the autumn and winter files; a
+  validator notes them and that is all.
+- Tests: `seasons_change_colours_and_take_parts_off_never_the_shape` (every preset,
+  four levels with cards and voxels: what goes, what stays, which fruit stays, herbs
+  dried), `bare_plants_hold_together` (with a voxel level),
+  `seasons_share_one_buffer`. With the season added, the stored preset hashes on this
+  machine were the same as main's, line for line.
+- Autumn takes the blossoms off (flower group), on trees and herbs: a cherry in
+  blossom or a tulip in flower among turned leaves looked wrong. The default winter
+  colour of herbs is a dark straw brown: the first, paler one (0.6, 0.52, 0.38) read
+  silvery white on tulip leaves and ferns in the day scene.
+- Not done: spring (fresh leaves, blossom), snow, marcescent leaves (young beech and
+  oak keep brown leaves through winter), and leaves varying in colour across one
+  crown: a part has one picture, and splitting it would change the geometry.
+
+## Hedges
+
+`plant/hedge.rs`, `WoodyParams::clip` (`ClipShape::Off` by default: an unclipped
+plant runs the old code path, `walk` with the branch's own length, and the stored
+hashes hold).
+
+- **Cut by halving.** `grow` walks a branch as before, inside a closure (`walk`) that
+  draws the same numbers however long the branch is. With `Shears`, walks on clones
+  of the branch's generator halve the length (`CUTS`, 10 times) until every joint past
+  the foot lies inside the body less `inset` (a third of a leaf card), then the branch
+  is walked for real. A cut branch is at least `SHORTEST_CUT`. The cut differs between
+  passes (sag, light), which is safe: it changes no count of children or of draws on
+  anything but the twig's own generator.
+- **What grows from a cut branch keeps its length.** Children use `b.length` (the
+  uncut length), so they reach the surface and are cut in turn; a cut twig keeps
+  `leaf_nodes(b)` of its uncut length, its leaves crowded on the stub. That is the
+  dense skin. Organs along a branch use the cut length.
+- **Stems stand clear of the surface.** A stem on the edge of the body, or leaning out
+  of it, was cut back to centimetres and its limbs left it at the ground:
+  `bush_stems_lean_with_the_plant_and_do_not_swing` counts anything under 2% of the
+  height as a stem and found it swinging. The row ends `Shears::room` inside the
+  ends, and a stem's lean is cut by 0.6 until its point twice `room` below the top
+  is inside by half of that (tested at 0.9 of the height, the top's own margin ruled
+  out every lean and all stems stood upright). `branch_start` 0.06 on the presets
+  keeps limbs off the ground.
+- **Inset.** The wood ends a third of a leaf card inside the body, at most half of
+  the top's half width (or a narrow body would hold no wood), 0.02 m on a plant
+  without leaves. A cut shoot is at least three times as long as its collar is
+  thick, as a broken limb is, so it comes out of the wood it leaves.
+- **Stiff wood.** With the first presets' flexibility (1.1, the Privet bush's; shrubs
+  start from 1.5) the privet hedge's bark was drawn
+  out by 0.25 at most in wind 2.5 (`limbs_are_not_drawn_out_in_wind` allows 0.2): the
+  leaves of a full shoot weigh on a stub. The presets use 0.35, and a clipped hedge
+  barely moves in wind anyway.
+- **Leaves on the skin.** `foliage` takes the body's normal as the outward direction,
+  flattens a leaf pointing out of the body by `FLATTEN`, and shades leaves away from
+  `Shears::core` (the middle of the body) instead of the crown centre. The leaves of
+  the sides stand upright, so their floor is raised by half the card's width; at
+  0.02 the full level's leaves reached 8 cm under the ground.
+- **Leaves at lower levels.** A bush's leaves grow up to threefold at a lower level
+  (no `LONGEST_LEAF`); on a hedge the lowest level stood a metre out of its body.
+  A clipped plant's leaves are grown to `CLIPPED_LEAF_GROWTH` (1.6) of their card at
+  most.
+- **Triangles.** Wood is most of a hedge: the first privet hedge (ramify 2, leaf cards
+  of 0.16 m) was 145 000 triangles at full detail, 60 000 of them bark at a later try.
+  The presets (`levels` 3, `ramify` 1.3, cards of 0.2 and 0.24 m) are about 77 000 and
+  75 000; a single Privet bush is 70 000. Two orders with more side shoots were worse:
+  twigs keep the leaves (and so the joints) of their uncut length.
+- **Leafy to the ground.** With the shrubs' round crown (`crown_taper` 0, the lowest
+  limbs shortest) and the first presets' limbs leaving at 55° (`upward` 0.4 and
+  0.45), the lower third of both
+  hedges was bare stems under a leafy box, a row of standards rather than a hedge.
+  A conical crown (`crown_taper` 1, the lowest limbs longest) with limbs leaving at 65°
+  and `upward` 0.15 reaches the lower sides, and costs fewer triangles.
+- **Seen and left:** in winter the hornbeam is a row of bare stems with short twigs;
+  the cut stubs are too fine to show the body, and a real one would keep its brown
+  leaves. The voxel level is scattered cubes, as on every bush.
+- **Age.** A hedge's `stems` and `stem_spread` do not age (a row is planted at once);
+  its height goes from 0.35 to 1.1 of its own and `clip.width` from 0.5 to 1.2.
+  These ranges are written into the bush presets that are clipped
+  (`give_presets_growth`); a tree or bush clipped in the panel or a file keeps the
+  ranges of its unclipped preset. A body shorter than it is wide is as long as wide.
+- **Tests**: `a_hedge_is_clipped_to_one_body` (nothing but leaves outside the body,
+  no leaf under the ground, lower levels' leaves within two cards of it, and leaves
+  near the surface over 90% of 20 cm cells of both sides and the top),
+  `a_young_hedge_is_lower_and_narrower`, `files_from_before_hedges_grow_what_they_did`,
+  the unit tests in `hedge.rs`, and every test that walks the presets.
+
 ## Remains
 
 `plant/remains.rs`. Off by default (`Remains::Standing`); a standing plant ignores
@@ -1075,6 +1252,10 @@ stems'. A rule may name itself.
   (`MeshData::lathe` draws no triangles between two equal rows). The cap's rim was
   smoothed over, and its sides' normals pointed down the stalk
   (`solid_parts_face_outwards`). No organ of an old preset has a repeated point.
+- **Random recipes pick from the first nine skins** (`RANDOM_SKINS`): a skin added
+  to `BarkStyle::ALL` later (`Fluted`, the hornbeam's) would change how many numbers
+  a random recipe draws and with it every random recipe. Add new skins at the end of
+  `ALL` and leave the count alone.
 - **Random recipes** (`RecipeParams::random`, also the panel's "random recipe" button)
   are drawn from the panel's ranges. `random_recipes_hold_together` grows 20 of them
   (about 40 s) at two details, four levels, still air and two moments of wind.
