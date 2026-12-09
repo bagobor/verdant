@@ -1392,6 +1392,73 @@ fn trunks_stand_well_below_their_buckling_height() {
     }
 }
 
+/// Every tree, bush, conifer and palm, at every age, has stems for what it carries:
+/// wood enough to feed its leaves, a column that does not buckle, a foot a gale does
+/// not break. `generate` thickens a stem that falls short; at its own age no preset
+/// does, so each is grown from its parameters as they are.
+#[test]
+fn stems_stand_by_what_they_carry() {
+    use verdant::plant::{LEAST_BUCKLING, LEAST_GALE, LEAST_PIPE};
+    for kind in [
+        PlantKind::Tree,
+        PlantKind::Bush,
+        PlantKind::Conifer,
+        PlantKind::Palm,
+    ] {
+        for (i, name) in kind.presets().iter().enumerate() {
+            let own = PlantSpec::preset(kind, i, 1);
+            let mature = own.params.growth().unwrap().mature;
+            for age in ages().into_iter().chain([mature]) {
+                let plant = generate(&aged(kind, i, 1, age));
+                let (s, wood) = (plant.stature, plant.spec.params.wood().unwrap());
+                let name = format!("{} / {name} / age {age}", kind.label());
+                assert!(s.stems >= 1, "{name}: no stem leaves the ground");
+                // The second growth is near enough within a few hundredths.
+                assert!(
+                    s.pipe() >= LEAST_PIPE * 0.97,
+                    "{name}: {:.2e} m² of stem per m² of leaf",
+                    s.pipe()
+                );
+                assert!(
+                    s.buckling(wood, plant.height) >= LEAST_BUCKLING * 0.97,
+                    "{name}: {:.1} times below buckling",
+                    s.buckling(wood, plant.height)
+                );
+                assert!(
+                    s.gale(wood) >= LEAST_GALE * 0.97,
+                    "{name}: breaks at {:.0} m/s",
+                    s.gale(wood)
+                );
+                if age == mature {
+                    assert_eq!(plant.spec.params, own.params, "{name}: thickened");
+                }
+            }
+        }
+    }
+    // A wire under an oak's crown is thickened; lower levels are grown from the same
+    // stem and report the same measures.
+    let mut spec = PlantSpec::preset(PlantKind::Tree, 0, 1);
+    let PlantParams::Tree(p) = &mut spec.params else {
+        panic!("tree presets hold tree parameters");
+    };
+    let asked = p.height / 400.0;
+    p.trunk_radius = asked;
+    let wire = generate(&spec);
+    let PlantParams::Tree(p) = &wire.spec.params else {
+        unreachable!()
+    };
+    assert!(
+        p.trunk_radius > asked * 1.5,
+        "{} for {asked}",
+        p.trunk_radius
+    );
+    let wood = &p.wood;
+    assert!(wire.stature.wanting(wood, wire.height) <= 1.03);
+    let level = wire.at_lod(&Lod::levels(4)[2]);
+    assert_eq!(level.stature, wire.stature);
+    assert_eq!(level.spec.params, wire.spec.params);
+}
+
 /// A tree preset with its parameters changed.
 fn grown(preset: usize, change: impl FnOnce(&mut verdant::plant::WoodyParams)) -> Plant {
     let mut spec = PlantSpec::preset(PlantKind::Tree, preset, 7);
@@ -1494,13 +1561,24 @@ fn wind_moves_a_plant_by_its_size() {
         "{} m and {lean} m",
         moves(&slender).1
     );
-    // A tall whip of limp wood is too slow to follow the wind.
+    // A tall whip of limp wood could not stand. Its trunk is made as thick as it has
+    // to be not to buckle, and then it follows the wind like the oak.
     let whip = grown(0, |p| {
         p.trunk_radius /= 6.0;
         p.height *= 1.5;
         p.wood.flexibility = 10.0;
     });
-    assert!(whip.wind.rate < 0.9, "{}", whip.wind.rate);
+    assert!(whip.stature.thickened > 3.0, "{}", whip.stature.thickened);
+    assert_eq!(whip.wind.rate, 1.0);
+    assert_eq!(oak.stature.thickened, 1.0);
+    // A very tall tree is too slow to follow the wind even on the trunk it needs.
+    let tall = grown(0, |p| {
+        p.trunk_radius /= 6.0;
+        p.height *= 6.0;
+        // Fewer twigs: the trunk is what is slow.
+        p.levels = 3;
+    });
+    assert!(tall.wind.rate < 0.9, "{}", tall.wind.rate);
     // Stiffer wood moves less.
     let stiff = moves(&grown(0, |p| p.wood.flexibility = 0.2));
     let limp = moves(&grown(0, |p| p.wood.flexibility = 3.0));
@@ -3743,6 +3821,53 @@ fn aged_plants() -> Vec<(String, Plant)> {
         }
     }
     out
+}
+
+/// Prints what every tree, bush, conifer and palm preset's stems are held to, at the
+/// ages of [`ages`]: `cargo test --release --test generate stature_report -- --ignored
+/// --nocapture`.
+#[test]
+#[ignore]
+fn stature_report() {
+    println!(
+        "| plant | age | height m | stems | trunk cm | leaf m² | wood per leaf 1e-4 | buckling | gale m/s |"
+    );
+    println!("|---|---|---|---|---|---|---|---|---|");
+    for kind in [
+        PlantKind::Tree,
+        PlantKind::Bush,
+        PlantKind::Conifer,
+        PlantKind::Palm,
+    ] {
+        for (i, name) in kind.presets().iter().enumerate() {
+            // `VERDANT_PRESETS=beech,oak` keeps the presets whose name holds one of them.
+            if std::env::var("VERDANT_PRESETS").is_ok_and(|only| {
+                !only
+                    .split(',')
+                    .any(|part| name.to_lowercase().contains(&part.trim().to_lowercase()))
+            }) {
+                continue;
+            }
+            for (age, seed) in ages()
+                .into_iter()
+                .flat_map(|age| seeds().into_iter().map(move |seed| (age, seed)))
+            {
+                let plant = generate(&aged(kind, i, seed, age));
+                let (s, wood) = (plant.stature, plant.spec.params.wood().unwrap());
+                println!(
+                    "| {} / {name} / seed {seed} | {age} | {:.2} | {} | {:.1} | {:.1} | {:.2} | {:.1} | {:.0} |",
+                    kind.label(),
+                    plant.height,
+                    s.stems,
+                    s.radius * 200.0,
+                    s.leaves,
+                    s.pipe() * 1.0e4,
+                    s.buckling(wood, plant.height),
+                    s.gale(wood),
+                );
+            }
+        }
+    }
 }
 
 #[test]

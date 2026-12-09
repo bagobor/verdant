@@ -261,6 +261,26 @@ impl PlantParams {
     }
 
     /// The wood the plant is built from; `None` for plants without any.
+    /// The radius of the trunk or of the thickest stem at the ground, for the kinds
+    /// that take one.
+    pub fn trunk_radius(&self) -> Option<f32> {
+        match self {
+            PlantParams::Bush(p) | PlantParams::Tree(p) => Some(p.trunk_radius),
+            PlantParams::Conifer(p) => Some(p.trunk_radius),
+            PlantParams::Palm(p) => Some(p.trunk_radius),
+            _ => None,
+        }
+    }
+
+    fn trunk_radius_mut(&mut self) -> Option<&mut f32> {
+        match self {
+            PlantParams::Bush(p) | PlantParams::Tree(p) => Some(&mut p.trunk_radius),
+            PlantParams::Conifer(p) => Some(&mut p.trunk_radius),
+            PlantParams::Palm(p) => Some(&mut p.trunk_radius),
+            _ => None,
+        }
+    }
+
     pub fn wood(&self) -> Option<&Wood> {
         match self {
             PlantParams::Bush(p) | PlantParams::Tree(p) => Some(&p.wood),
@@ -3192,6 +3212,20 @@ pub(crate) const GRAVITY: f32 = 9.81;
 /// How many times its load a branch can carry before it breaks.
 pub(crate) const SAFETY: f32 = 4.0;
 
+/// The least stem cross-section per leaf area a tree, bush, conifer or palm is grown
+/// with, see [`Stature::pipe`]. The thinnest preset has 1.6e-4 at its own age (the
+/// linden); a whip under a full crown of leaves has a third of that.
+pub const LEAST_PIPE: f32 = 1.3e-4;
+/// The least a stem stands below the height it would buckle at, see
+/// [`Stature::buckling`]. The presets' stems stand 2.5 times below it or more; trees
+/// in the open about four times (McMahon).
+pub const LEAST_BUCKLING: f32 = 2.2;
+/// The wind, m/s, every plant's stems stand without breaking, see [`Stature::gale`]:
+/// a gale. The presets' weakest (the dog rose) breaks at 19.
+pub const LEAST_GALE: f32 = 18.0;
+/// How many times [`generate`] grows a plant again with thicker stems at most.
+const STOUTER_ROUNDS: usize = 4;
+
 /// The material a woody plant is built from. The generator uses it to work out how far
 /// branches sag under their own weight and that of their leaves and fruits, how thick
 /// they have to be to carry it, and how much the plant gives in to wind.
@@ -3511,6 +3545,133 @@ pub struct Mass {
 impl Mass {
     pub fn total(&self) -> f32 {
         self.wood + self.leaves + self.flowers + self.fruits
+    }
+}
+
+/// A standing plant's stems at the ground and what they carry, measured on the full
+/// plant. [`generate`] holds a tree's, bush's, conifer's or palm's trunk to three
+/// things by these numbers: wood enough to feed its leaves, a column that does not
+/// buckle under itself, and a foot that a gale does not break.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Stature {
+    /// Stems that leave the ground.
+    pub stems: u32,
+    /// Radius of the thickest of them, bark included, metres. Stems are measured a
+    /// tenth of the way up, above the swell of the foot.
+    pub radius: f32,
+    /// Their cross-sections together, m².
+    pub section: f32,
+    /// Their radii cubed, together, m³: what resists bending.
+    pub cubes: f32,
+    /// Area of the leaves, needles or fronds, m² (of their cards, as they are weighed).
+    pub leaves: f32,
+    /// Bending moment about the ground in wind of strength 1 (10 m/s), N·m: the push
+    /// on every leaf and every stretch of wood times its height.
+    pub wind: f32,
+    /// How many times thicker than its parameters asked [`generate`] made the trunk
+    /// for the plant to stand; 1 if they asked for enough.
+    pub thickened: f32,
+}
+
+impl Stature {
+    /// How far up a stem its radius is taken, as a share of its height.
+    pub const MEASURED_AT: f32 = 0.1;
+
+    /// Stem wood per leaf: cross-section over leaf area. The pipe model
+    /// (Shinozaki) takes each unit of leaf to be fed by a pipe of its own down to the
+    /// ground, so the ratio is about the same for a sapling and a great tree. A bare
+    /// plant has no limit.
+    pub fn pipe(&self) -> f32 {
+        if self.leaves > 0.0 {
+            self.section / self.leaves
+        } else {
+            f32::INFINITY
+        }
+    }
+
+    /// How many times its own `height` a column as thick as the thickest stem could
+    /// stand before buckling under its weight, see [`Wood::buckling_height`].
+    pub fn buckling(&self, wood: &Wood, height: f32) -> f32 {
+        wood.buckling_height(self.radius) / height.max(1e-3)
+    }
+
+    /// The wind, m/s, in which the bending stress in the stems, 4M / (π Σr³), reaches
+    /// the strength of the wood, taking the push to grow with the square of the speed
+    /// (leaves fold out of a storm, so a real crown is pushed less).
+    pub fn gale(&self, wood: &Wood) -> f32 {
+        let stress = 4.0 * self.wind / (std::f32::consts::PI * self.cubes.max(1e-12));
+        if stress > 0.0 {
+            10.0 * (wood.strength.max(1.0) * 1.0e6 / stress).sqrt()
+        } else {
+            f32::INFINITY
+        }
+    }
+
+    /// How many times thicker the stems have to be for the plant to stand by all
+    /// three limits; 1 or less if they are thick enough. The cross-section grows with
+    /// the square of that, the buckling height with its ⅔ power, the wind withstood
+    /// with its 3/2 power.
+    pub fn wanting(&self, wood: &Wood, height: f32) -> f32 {
+        if self.stems == 0 {
+            return 1.0;
+        }
+        let pipe = (LEAST_PIPE / self.pipe()).sqrt();
+        let buckling = (LEAST_BUCKLING / self.buckling(wood, height)).powf(1.5);
+        let gale = (LEAST_GALE / self.gale(wood)).powf(2.0 / 3.0);
+        pipe.max(buckling).max(gale)
+    }
+
+    fn of(parts: &[Part], wood: &[Vec<(Vec3, f32)>]) -> Self {
+        let mut stature = Stature {
+            thickened: 1.0,
+            ..Stature::default()
+        };
+        for path in wood {
+            // A stem starts at the ground, or below it when the wood is sunk.
+            let Some(&(foot, _)) = path.first() else {
+                continue;
+            };
+            if foot.y <= 0.01 {
+                // Its radius a tenth of the way up, above the swell of its foot, as a
+                // forester measures a trunk above the butt.
+                let top = path.iter().map(|p| p.0.y).fold(0.0, f32::max);
+                let at = top * Stature::MEASURED_AT;
+                let radius = path
+                    .windows(2)
+                    .find(|w| w[0].0.y <= at && w[1].0.y > at)
+                    .map_or(path[0].1, |w| {
+                        let t = (at - w[0].0.y) / (w[1].0.y - w[0].0.y).max(1e-6);
+                        w[0].1 + (w[1].1 - w[0].1) * t
+                    });
+                stature.stems += 1;
+                stature.radius = stature.radius.max(radius);
+                stature.section += std::f32::consts::PI * radius * radius;
+                stature.cubes += radius.powi(3);
+            }
+            for w in path.windows(2) {
+                let ((a, ra), (b, rb)) = (w[0], w[1]);
+                let lever = ((a.y + b.y) * 0.5).max(0.0);
+                stature.wind +=
+                    woody::WIND_PRESSURE * a.distance(b) * (ra + rb) * woody::WOOD_DRAG * lever;
+            }
+        }
+        for part in parts.iter().filter(|p| p.material.thin) {
+            let (mut area, mut levered) = (0.0f32, 0.0f32);
+            for t in part.mesh.indices.as_chunks::<3>().0 {
+                let [a, b, c] = t.map(|i| Vec3::from_array(part.mesh.positions[i as usize]));
+                let triangle = (b - a).cross(c - a).length() * 0.5;
+                area += triangle;
+                levered += triangle * ((a.y + b.y + c.y) / 3.0).max(0.0);
+            }
+            if matches!(
+                part.material.texture,
+                TextureSpec::Leaf { .. } | TextureSpec::Blade { .. }
+            ) {
+                stature.leaves += area;
+            }
+            stature.wind += woody::WIND_PRESSURE * woody::LEAF_DRAG * levered;
+        }
+        stature
     }
 }
 
@@ -4038,6 +4199,8 @@ pub struct Plant {
     pub wind: WindResponse,
     /// Estimated weight of the plant, by kind of part.
     pub mass: Mass,
+    /// Its stems at the ground and what they carry, as measured on the full plant.
+    pub stature: Stature,
     /// A voxel level's voxels as bricks, for a renderer that traces them; `None` on
     /// every other level.
     pub bricks: Option<std::sync::Arc<Bricks>>,
@@ -4049,6 +4212,32 @@ pub struct Plant {
 }
 
 impl Plant {
+    /// The plant's description with stems thick enough for what they carry, if they
+    /// are not: enough wood to feed the leaves ([`LEAST_PIPE`]), a column that does
+    /// not buckle ([`LEAST_BUCKLING`]) and a foot a gale does not break
+    /// ([`LEAST_GALE`]). Trees, bushes, conifers and palms; a plant that stands by all
+    /// three is left as it is, bit for bit.
+    fn stouter(&self) -> Option<PlantSpec> {
+        let wood = self.spec.params.wood()?;
+        // A plant that has fallen is measured as it stood.
+        let height = self.pose.map_or(self.height, |pose| pose.standing);
+        let wanting = self.stature.wanting(wood, height);
+        // Within a hundredth is near enough: the second growth need not be a third.
+        if wanting.is_nan() || wanting <= 1.01 {
+            return None;
+        }
+        let mut spec = self.spec.clone();
+        let radius = spec.params.trunk_radius_mut()?;
+        // No stouter than a quarter of its height: a description that asks for more
+        // is not one of a plant.
+        let stout = (*radius * wanting * 1.02).min(height * 0.25);
+        if stout <= *radius {
+            return None;
+        }
+        *radius = stout;
+        Some(spec)
+    }
+
     /// This plant (which has to be the full one) at a lower level of detail. Its size,
     /// weight and bending in the wind stay those of the full plant, so levels can be
     /// swapped unnoticed.
@@ -4060,6 +4249,7 @@ impl Plant {
             height: self.height,
             radius: self.radius,
             mass: self.mass,
+            stature: self.stature,
             ..grow(&self.spec, lod, Some(self.height), self.pose)
         };
         // Every level is shaded by the crown of the full plant.
@@ -4439,6 +4629,19 @@ pub fn generate(spec: &PlantSpec) -> Plant {
         }
     };
     let mut plant = grow(spec, &Lod::FULL, None, None);
+    let asked = spec.params.trunk_radius();
+    // A stem too thin for what it carries is thickened, and the plant grown again: a
+    // few times at most, since thicker wood catches a little more wind itself and a
+    // stem tapers above its foot.
+    for _ in 0..STOUTER_ROUNDS {
+        match plant.stouter() {
+            Some(stouter) => plant = grow(&stouter, &Lod::FULL, None, None),
+            None => break,
+        }
+    }
+    if let (Some(asked), Some(grown)) = (asked, plant.spec.params.trunk_radius()) {
+        plant.stature.thickened = grown / asked.max(1e-6);
+    }
     if let Some(canopy) = plant.crown() {
         plant.shade_crown(&canopy);
     }
@@ -4617,6 +4820,12 @@ fn grow_with(
         .filter(|p| matches!(p.material.texture, TextureSpec::Bark { .. }))
         .flat_map(|p| p.mesh.tube_paths().map(<[_]>::to_vec))
         .collect();
+    // Measured on the full plant, standing; its lower levels take it from there.
+    let stature = if lod.is_full() {
+        Stature::of(&parts, &wood)
+    } else {
+        Stature::default()
+    };
     for part in &mut parts {
         part.mesh.bake_bend(height);
         // A lower level loses the triangles that can't be told apart at its distance.
@@ -4722,6 +4931,7 @@ fn grow_with(
         radius,
         wind,
         mass,
+        stature,
         bricks,
         wood,
         pose,
