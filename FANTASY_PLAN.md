@@ -124,10 +124,10 @@ As built:
 
 ### 3. Organs (L) — built
 
-New primitives in `meshdata.rs`, each recording anchors and wind like the old ones, and
-a new `src/plant/organs.rs` that turns them into things a plant carries. Each organ
-takes a socket (position, direction, wind, limb, phase) and returns its weight and drag,
-so sway and sag account for it.
+New primitives in `meshdata.rs`, each recording anchors and wind like the old ones, and a
+new `crates/verdant-plants/src/plant/organs.rs` that turns them into things a plant
+carries. Each organ takes a socket (position, direction, wind, limb, phase) and returns
+its weight and drag, so sway and sag account for it.
 
 | Organ | Built from | For |
 |---|---|---|
@@ -203,12 +203,12 @@ describe plants nobody tried.
 
 As built:
 
-- The recipe kind has a grower of its own (`src/plant/recipe.rs`), not the joint walker
-  taken out of `woody.rs`. That walker is bound up with light, the pipe model and
-  posture, and taking it out would have risked every woody plant's hash. The recipe
-  grower borrows what can be shared (`Load`, `Weight`, the wind and drag constants, the
-  organs, bark, flesh and strands) and runs three passes, as `woody.rs` does: weights,
-  swing, final.
+- The recipe kind has a grower of its own (`crates/verdant-plants/src/plant/recipe.rs`),
+  not the joint walker taken out of `woody.rs`. That walker is bound up with light, the
+  pipe model and posture, and taking it out would have risked every woody plant's hash.
+  The recipe grower borrows what can be shared (`Load`, `Weight`, the wind and drag
+  constants, the organs, bark, flesh and strands) and runs three passes, as `woody.rs`
+  does: weights, swing, final.
 - A rule may name any rule, itself included. Limits keep any recipe buildable: 12
   rules, 8 attachments a rule, 6 orders deep, 64 stems, 400 axes, 256 members of one
   attachment on one axis, 16 at a tip or foot. On top of these sits one budget

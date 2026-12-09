@@ -8,13 +8,13 @@ use bevy::{
     render::render_resource::{Extent3d, Face, TextureDimension, TextureFormat},
 };
 
-use crate::{
+use verdant_plants::{
     meshdata::MeshData,
     plant::MaterialSpec,
     texture::{TextureData, mip_chain},
 };
 
-/// The xx, yy and zz of a vertex's limb matrix, see [`crate::meshdata::Limb`].
+/// The xx, yy and zz of a vertex's limb matrix, see [`verdant_plants::meshdata::Limb`].
 pub const ATTRIBUTE_LIMB_DIAGONAL: MeshVertexAttribute =
     MeshVertexAttribute::new("Limb_Diagonal", 0x7665_7264_0001, VertexFormat::Float32x3);
 /// The xy, xz and yz of a vertex's limb matrix.
@@ -116,7 +116,7 @@ pub fn images(texture: &TextureData) -> (Image, Image) {
     )
 }
 
-/// The image of a glow map from [`crate::texture::render_glow`], with mip maps.
+/// The image of a glow map from [`verdant_plants::texture::render_glow`], with mip maps.
 pub fn glow_image(rgba: &[u8], size: u32, tiles: bool) -> Image {
     image(rgba, size, TextureFormat::Rgba8UnormSrgb, false, tiles)
 }

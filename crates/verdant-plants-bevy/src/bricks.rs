@@ -43,7 +43,7 @@ use bevy::{
     },
 };
 
-use crate::plant::Bricks;
+use verdant_plants::plant::Bricks;
 
 /// Room in the per-frame list of bricks to trace; bricks past it are dropped.
 const ROOM: u32 = 4_000_000;

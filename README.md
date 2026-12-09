@@ -389,13 +389,13 @@ distance, as Nanite's do. Trunk and limbs stay meshes.
   joint's wind weights, so it sways with its branch; each corner takes the wind of
   the joint nearest to it and flutters a little. Cards let light through as the
   leaves do. Nothing comes off at any level, as before.
-- The atlas is drawn on the processor (`src/plant/cards.rs`): the full plant is grown
-  a second time, recording which triangles belong to which cluster, and each cluster
-  is rasterized with a depth test into its tile, with a normal map in the card's own
-  space and its colours bled into the empty pixels around it so mipmaps keep no dark
-  rims. Each tile is drawn at twice its size and averaged down, from the plant's
-  textures at 512 pixels; the atlas is four times the texture size (2048 pixels for
-  the default 512). An export with cards takes about three times as long (0.7 s for
+- The atlas is drawn on the processor (`crates/verdant-plants/src/plant/cards.rs`): the
+  full plant is grown a second time, recording which triangles belong to which cluster,
+  and each cluster is rasterized with a depth test into its tile, with a normal map in
+  the card's own space and its colours bled into the empty pixels around it so mipmaps
+  keep no dark rims. Each tile is drawn at twice its size and averaged down, from the
+  plant's textures at 512 pixels; the atlas is four times the texture size (2048 pixels
+  for the default 512). An export with cards takes about three times as long (0.7 s for
   the oak).
 - In the file, the cards are one more part and material per carded level (`cards`,
   alpha-masked and double-sided, with its own atlas), and `extras.verdant.lods` gives each level's `cards`
@@ -562,7 +562,7 @@ refused where neither has them.
 In code:
 
 ```rust
-use verdant::plant::{Lod, PlantSpec, generate};
+use verdant_plants::plant::{Lod, PlantSpec, generate};
 
 let spec = PlantSpec::load("exports/tree_oak_7.json".as_ref())?;
 let plant = generate(&spec);
@@ -954,31 +954,38 @@ other shading languages.
 
 ### Using the plants in a Bevy game
 
-Verdant is also a library, in three sizes:
+Verdant is a workspace of three crates:
 
-| Features | What you get |
-|---|---|
-| `default-features = false` | Generation, meshes, textures, collision shapes and `.glb` export, with no Bevy at all (glam, image, meshopt, serde) |
-| `default-features = false, features = ["bevy"]` | The above plus `render`, `wind` and `bricks`: Bevy meshes, images, the wind material and the voxel brick renderer |
-| default (`editor`) | The above plus the viewer, its egui panel and Bevy's `ui` feature |
-
-A Bevy game with its own interface uses the middle line:
-
-```toml
-verdant = { git = "https://github.com/bagobor/verdant", default-features = false, features = ["bevy"] }
-```
+| Crate | Folder | What it is |
+|---|---|---|
+| `verdant-plants` | `crates/verdant-plants` | Generation, meshes, textures, collision shapes and `.glb` export. No Bevy, no engine: glam, image, meshopt and serde. |
+| `verdant-plants-bevy` | `crates/verdant-plants-bevy` | Bevy meshes and images from generated plants (`render`), the wind material (`wind`) and the voxel brick renderer (`bricks`). |
+| `verdant-plants-editor` | the repository root | The `verdant` program (viewer, editor panel, command line, MCP server) and the `forest` example. |
 
 A tool that only wants plants as meshes or `.glb` files, in another engine or a build
-step, leaves `bevy` out. The `verdant` program, the `forest` example and the `mcp` test
-need `editor`.
+step, depends on the first:
+
+```toml
+verdant-plants = { git = "https://github.com/bagobor/verdant" }
+```
+
+A Bevy game adds the second:
+
+```toml
+verdant-plants = { git = "https://github.com/bagobor/verdant" }
+verdant-plants-bevy = { git = "https://github.com/bagobor/verdant" }
+```
 
 `WindPlugin` registers the material and updates it from the `Wind` resource:
 
 ```rust
 use bevy::prelude::*;
-use verdant::{
+use verdant_plants::{
     plant::{PlantKind, PlantSpec, generate},
-    render, texture,
+    texture,
+};
+use verdant_plants_bevy::{
+    render,
     wind::{PlantMaterial, Wind, WindExtension, WindPlugin},
 };
 
@@ -1308,16 +1315,16 @@ This is the fourth step of [FANTASY_PLAN.md](FANTASY_PLAN.md).
 
 | Path | Contents |
 |---|---|
-| `src/plant/` | parameters, presets and the generators for each kind; `light.rs` is the light inside a crown (for competition for light and crown shade), `collision.rs` the collision shapes, `organs.rs` what a woody plant carries besides leaves and fruits, `recipe.rs` plants from recipes |
-| `src/meshdata.rs` | mesh building blocks: tubes, leaves, cards, ellipsoids, turned shapes; the simplifier and mesh optimizer passes |
-| `src/texture.rs` | procedural bark, skin, leaf, petal, blossom and fruit textures, their gradients and cells, and their glow maps |
-| `src/export.rs` | the `.glb` writer |
-| `src/wind.rs`, `assets/shaders/` | the wind material and its shaders, which also scale and pulse the glow and draw gradients and iridescence |
-| `src/render.rs` | conversion to Bevy meshes, images and materials |
+| `crates/verdant-plants/src/plant/` | parameters, presets and the generators for each kind; `light.rs` is the light inside a crown (for competition for light and crown shade), `collision.rs` the collision shapes, `organs.rs` what a woody plant carries besides leaves and fruits, `recipe.rs` plants from recipes |
+| `crates/verdant-plants/src/meshdata.rs` | mesh building blocks: tubes, leaves, cards, ellipsoids, turned shapes; the simplifier and mesh optimizer passes |
+| `crates/verdant-plants/src/texture.rs` | procedural bark, skin, leaf, petal, blossom and fruit textures, their gradients and cells, and their glow maps |
+| `crates/verdant-plants/src/export.rs` | the `.glb` writer |
+| `crates/verdant-plants-bevy/src/wind.rs`, `assets/shaders/` | the wind material and its shaders, which also scale and pulse the glow and draw gradients and iridescence |
+| `crates/verdant-plants-bevy/src/render.rs` | conversion to Bevy meshes, images and materials |
 | `src/main.rs` | the viewer and the command line |
 | `src/mcp.rs` | `verdant mcp`, the tools for an agent |
 | `tests/mcp.rs` | starts `verdant mcp` and speaks to it as a client does |
-| `tests/generate.rs` | checks every preset: sound meshes, bounds, determinism, glTF round trip, parameter files, levels of detail, the simplifier and optimizer passes, glow, looks, organs, recipes (the presets and random ones), crown shade, collision shapes in the file, that no part comes off the plant, in still air or in wind, and that every preset is still the plant stored in `tests/presets.snapshot` |
+| `crates/verdant-plants/tests/generate.rs` | checks every preset: sound meshes, bounds, determinism, glTF round trip, parameter files, levels of detail, the simplifier and optimizer passes, glow, looks, organs, recipes (the presets and random ones), crown shade, collision shapes in the file, that no part comes off the plant, in still air or in wind, and that every preset is still the plant stored in `crates/verdant-plants/tests/presets.snapshot` |
 
 ## Sources
 

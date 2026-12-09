@@ -1,0 +1,34 @@
+[package]
+name = "verdant-plants"
+description = "Procedural plant generator: grass, flowers, bushes, trees, conifers, palms and ferns with textures, materials, wind weights, levels of detail and .glb export. No engine needed."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "../../README.md"
+keywords = ["procedural", "plants", "vegetation", "gltf", "gamedev"]
+categories = ["game-development", "graphics", "rendering::data-formats"]
+
+[dependencies]
+glam.workspace = true
+image.workspace = true
+meshopt = "0.7.0"
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+# The tests read extras and material extensions from the exported files.
+gltf = { version = "1.4", features = [
+    "extras",
+    "names",
+    "extensions",
+    "KHR_materials_emissive_strength",
+    "KHR_materials_ior",
+    "KHR_materials_specular",
+    "KHR_materials_transmission",
+    "KHR_materials_volume",
+    "KHR_texture_transform",
+] }
+
+[lints]
+workspace = true

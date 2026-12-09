@@ -17,7 +17,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use verdant::{
+use verdant_plants::{
     plant::{PlantKind, PlantParams, PlantSpec, RecipeParams},
     rng::Rng,
 };
