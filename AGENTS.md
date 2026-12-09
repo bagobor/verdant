@@ -113,11 +113,12 @@ Run everything from the repository root; shaders load from `assets/`.
   (both with `--locked`). Two more jobs, on `ubuntu-24.04` and `windows-2025` (x86),
   run clippy and the tests without `presets_are_what_they_were` and
   `default_card_levels_of_trees_and_bushes_are_what_they_were`: their hashes and
-  triangle counts hold only on the macOS runner (x86 makes the Tree's card level 2706
-  triangles, not 2702). A new test that pins exact numbers needs the same skip. Run the three before a commit, with `cargo +1.100.0` to
-  get exactly CI's lints; clippy must stay free of warnings. A newer toolchain
-  or runner image is raised on purpose, with its lint fixes and, if the hashes moved,
-  a new snapshot in the same change.
+  triangle counts hold only on the macOS runner (on Linux the Tree's card level comes
+  out at 2706 triangles, not 2702). A new test that pins exact numbers needs the same
+  skip. Run the three before a commit, with `cargo +1.100.0` to get exactly CI's
+  lints; clippy must stay free of warnings. A newer toolchain, runner image or action
+  (pinned by commit SHA) is raised on purpose, with its lint fixes and, if the hashes
+  moved, a new snapshot in the same change.
 
 ## Checking a change by eye
 
