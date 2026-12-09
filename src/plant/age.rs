@@ -704,7 +704,7 @@ fn tree(p: &WoodyParams, name: &str) -> Vec<AgeRange> {
         // An alder is a pioneer: it shoots up as a narrow cone of rising limbs on a
         // straight leader and has most of its height early. The limbs settle level
         // by maturity. An old one is broader and blunt, an arched crown of crooked
-        // limbs on a trunk that is still no giant's.
+        // limbs that turn up at their ends, on a trunk that is still no giant's.
         "Alder" => {
             for r in [
                 through(late(range("height", h * 0.12, h * 1.2), SLOWING), h * 0.5),
@@ -712,22 +712,23 @@ fn tree(p: &WoodyParams, name: &str) -> Vec<AgeRange> {
                 // stem and is no whip, see the beech.
                 through(
                     curved("trunk_radius", h * 0.12 / 70.0, p.trunk_radius * 1.7, 1.15),
-                    p.trunk_radius * 0.62,
+                    p.trunk_radius * 0.48,
                 ),
                 late(range("branch_angle", 45.0, p.branch_angle), CROWN_SLOWING),
-                late(range("upward", 0.3, -0.12), CROWN_SLOWING),
+                late(range("upward", 0.3, 0.1), CROWN_SLOWING),
                 late(
                     range("branch_length", p.branch_length * 0.75, 0.46),
                     CROWN_SLOWING,
                 ),
                 late(range("branch_start", 0.1, p.branch_start), CROWN_SLOWING),
                 late(range("crown_taper", 1.0, 0.35), CROWN_SLOWING),
-                range("gnarl", p.gnarl * 0.4, 0.8),
-                // Three orders of branches, all out by the young tree, and an old
-                // crown gains no fourth: its limbs are short, and a fourth order on
-                // them is twigs too small to carry leaves. A young tree has few side
-                // branches on each limb and gains them with age, which keeps its leaf
-                // mass rising with no jump where an order comes out.
+                range("gnarl", p.gnarl * 0.4, 1.5),
+                // Two orders of branches, both out by the young tree: the leafy
+                // shoots stand along the side branches, which is how an alder
+                // carries them. A third order was thousands of stub twigs with two
+                // shoot cards each, half the tree's triangles. A young tree has few
+                // side branches on each limb and gains them with age, so its leaf
+                // mass rises with no jump where an order comes out.
                 through(
                     late(range("levels", 1.35, p.levels as f32), CROWN_SLOWING),
                     p.levels as f32,

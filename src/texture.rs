@@ -143,10 +143,13 @@ pub enum BarkStyle {
     /// Smooth pale skin creased by fine wrinkles across the stem, with a few longer
     /// folds and the odd dark scar (beech).
     Wrinkled,
+    /// Narrow ridges up the stem between deep fissures, cut across by cracks into
+    /// small plates of uneven length (alder).
+    Plated,
 }
 
 impl BarkStyle {
-    pub const ALL: [BarkStyle; 11] = [
+    pub const ALL: [BarkStyle; 12] = [
         BarkStyle::Furrowed,
         BarkStyle::Smooth,
         BarkStyle::Birch,
@@ -158,6 +161,7 @@ impl BarkStyle {
         BarkStyle::Spiral,
         BarkStyle::Fluted,
         BarkStyle::Wrinkled,
+        BarkStyle::Plated,
     ];
 
     pub fn label(self) -> &'static str {
@@ -173,6 +177,7 @@ impl BarkStyle {
             BarkStyle::Spiral => "Spiral ridges",
             BarkStyle::Fluted => "Fluted",
             BarkStyle::Wrinkled => "Wrinkled",
+            BarkStyle::Plated => "Plated",
         }
     }
 
@@ -813,6 +818,41 @@ fn bark(style: BarkStyle, color: Rgb, seed: u32, uv: Vec2) -> Texel {
                     * (1.0 - 0.16 * wrinkle)
                     * (1.0 - 0.22 * fold)
                     * (1.0 - 0.45 * scar),
+            )
+        }
+        BarkStyle::Plated => {
+            // Fissures wander up the stem and now and then run into each other, and
+            // the ridges between them are cracked across into plates. A plate is one
+            // cell of a net stretched along the stem, with a ragged edge: it has its
+            // own shade and thickness and stands off the stem at one end, like a
+            // scale that has begun to lift.
+            const NET: (i32, i32) = (20, 6);
+            let bend = Vec2::new(
+                fbm(uv, (5, 4), 3, seed + 21) - 0.5,
+                fbm(uv, (4, 6), 3, seed + 22) - 0.5,
+            );
+            let ragged = Vec2::new(
+                fbm(uv, (26, 20), 2, seed + 23) - 0.5,
+                fbm(uv, (20, 26), 2, seed + 24) - 0.5,
+            );
+            let at = uv + bend * 0.06 + ragged * 0.014;
+            let (edge, cell, within) = facets(at, NET, seed);
+            let own = |k: u32| noise(cell, NET, seed + 11 + k);
+            let run = fbm(at, (11, 3), 3, seed + 31);
+            let fissure = smoothstep(0.0, 0.15, (2.0 * run - 1.0).abs());
+            // Some plates part from their neighbours by a hairline, some by a gap.
+            let crack = smoothstep(0.0, 0.04 + 0.1 * own(3), edge);
+            let grain = fbm(uv, (72, 10), 3, seed + 17);
+            let pits = fbm(uv, (48, 48), 2, seed + 19);
+            let lift = within.y * (own(1) - 0.3) * 0.7;
+            let plate = 0.48 + 0.26 * own(0) + lift + 0.18 * grain + 0.1 * pits + 0.06 * fine;
+            let h = (plate * (0.15 + 0.85 * fissure) * (0.3 + 0.7 * crack)).clamp(0.0, 1.0);
+            (
+                h,
+                (0.42 + 0.8 * h)
+                    * (0.8 + 0.4 * own(2))
+                    * (0.86 + 0.28 * grain)
+                    * (0.9 + 0.2 * pits),
             )
         }
         BarkStyle::Fluted => {
@@ -1965,6 +2005,7 @@ fn glow_at(spec: &TextureSpec, cells: f32, pattern: GlowPattern, uv: Vec2, texel
                     BarkStyle::Spiral => (0.04, 0.2),
                     BarkStyle::Fluted => (0.12, 0.3),
                     BarkStyle::Wrinkled => (0.62, 0.78),
+                    BarkStyle::Plated => (0.1, 0.4),
                 };
                 1.0 - smoothstep(low, high, bark(style, color, seed, uv).height)
             }

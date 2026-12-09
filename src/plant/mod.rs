@@ -1884,10 +1884,11 @@ impl WoodyParams {
                 young_wood: 0.8,
                 ..Self::default()
             },
-            // Alder: a narrow cone on one straight leader that runs to the very top, with
-            // level limbs that shorten towards it. Dark racquet-shaped leaves, notched
-            // at the end, stand out on stalks along brown shoots, and small woody
-            // cones hang on in clusters. The bark is dark and breaks into plates.
+            // Alder: a narrow, airy cone on one straight leader that runs to the very
+            // top, with level limbs that shorten towards it. Leafy shoots stand along
+            // the side branches: dark racquet-shaped leaves, notched at the end, on
+            // stalks along a brown twig. A few small woody cones hang on in clusters.
+            // The bark is fissured up the stem and cracked across into small plates.
             14 => Self {
                 wood: Wood {
                     density: 800.0,
@@ -1900,7 +1901,7 @@ impl WoodyParams {
                 },
                 height: 9.5,
                 trunk_radius: 0.17,
-                levels: 3,
+                levels: 2,
                 branches: 20,
                 branch_start: 0.12,
                 branch_angle: 70.0,
@@ -1908,22 +1909,22 @@ impl WoodyParams {
                 gnarl: 0.3,
                 upward: 0.0,
                 crown_taper: 0.75,
-                bark: BarkStyle::Scaly,
-                bark_color: [0.3, 0.29, 0.26],
+                bark: BarkStyle::Plated,
+                bark_color: [0.36, 0.34, 0.29],
                 leaf_shape: LeafShape::Notched,
                 leaf_size: 0.325,
-                leaf_density: 16.0,
+                leaf_density: 18.0,
                 leaf_color: [0.1, 0.27, 0.09],
                 leaf_accent: [0.2, 0.37, 0.12],
                 leaf_droop: 0.5,
                 fruits: true,
-                fruit_density: 0.05,
+                fruit_density: 0.017,
                 fruit_size: 0.016,
-                fruit_cluster: 4,
+                fruit_cluster: 3,
                 fruit_hang: 0.03,
                 fruit_color: [0.24, 0.16, 0.1],
                 fruit_blush: [0.3, 0.22, 0.12],
-                ramify: 1.6,
+                ramify: 2.8,
                 shed: 0.0,
                 light: 0.0,
                 leaf_spray: 7,

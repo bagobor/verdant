@@ -446,6 +446,16 @@ The alder brought the notched racquet:
   plates, smooth and green-brown when young; cones 1 to 2 cm in clusters of
   three to eight, on the tree all year. The model has no catkins, no stalked
   buds, one bark at every age and no paler leaf underside.
+- `BarkStyle::Plated` (last in `ALL`, past the nine a random recipe picks from)
+  is the alder's bark: fissures wander up the stem (a ridged `fbm`, 11 by 3)
+  and the ridges between them are cracked across into plates, the cells of
+  `facets` on a net of 20 by 6 with a bent, ragged edge. A plate has its own
+  shade and thickness, stands off the stem at one end, and parts from its
+  neighbours by a hairline or a gap. `Furrowed` drew a smooth dark column and
+  `Scaly` round blobs with dark outlines, neither like the photographs. A first
+  try with rows of plates in straight columns read as brickwork: the plates
+  must come from an irregular net. One bark serves every age, so a sapling
+  wears plates where a real one is smooth with lenticels.
 
 Pines, gaps, hanging shoots and stubs came later (`ConiferParams::habit`, `gaps`,
 `hang`, `stubs`, `needle_shape`; all off by default):
@@ -1144,27 +1154,43 @@ further in the wind, an old crown shades itself and sheds more.
   to the top like a conifer's. At 0 the trunk is bit for bit what it was. A
   young alder is a narrow cone on rising limbs (angle 45°, upward 0.3, taper
   1.0); at the preset's age the limbs are level and shorten towards the top
-  (70°, taper 0.75; 9.7 m by 5.8 m); an old one is broad and blunt on crooked
-  limbs (gnarl 0.8, limbs 0.46 of their parent, taper 0.35; 12.4 m by 9.9 m at
-  age 1). Leaves: seven on a card 32.5 cm long at the preset's age (7.5 cm each,
-  9 cm young), ten on an old card 0.95 as long (5.3 cm). The bark is `Scaly`:
-  `Furrowed` gave a smooth dark column beside photographs of plated trunks.
-  Cones are sparse (`fruit_density` 0.05, clusters of four, 1.6 cm): at 0.12
-  they were a quarter of the triangles. Triangles: 258,000 at the preset's age,
-  372,000 at 0.85, 433,000 at age 1. Heights are about half a real alder's, like
-  every tree here. Its twenty limbs are past the fourteen the editor offered,
-  so the "branches" slider runs to 24 (`presets_stay_within_their_sliders`).
+  (70°, taper 0.75; 9.7 m by 5.9 m); an old one is broad and blunt on crooked
+  limbs that turn up at their ends (gnarl 1.5, upward 0.1, limbs 0.46 of their
+  parent, taper 0.35; 12.4 m by 9.5 m at age 1). With gnarl 0.8 and limbs that
+  sagged, the old tree was a larch: straight spokes hung with feathers. Leaves:
+  seven on a card 32.5 cm long at the preset's age (7.5 cm each, 9 cm young),
+  ten on an old card 0.95 as long (5.3 cm). Cones are few (`fruit_density`
+  0.017, clusters of three, 1.6 cm). Heights are about half a real alder's,
+  like every tree here. Its twenty limbs are past the fourteen the editor
+  offered, so the "branches" slider runs to 24
+  (`presets_stay_within_their_sliders`).
+- **The alder has two orders of branches, and count the triangles by part.**
+  Its first version had three orders and 258,000 triangles at the preset's age
+  (433,000 at age 1). By part: 129,000 in some 4,500 last twigs, 44,000 in bark,
+  42,000 in cones (plus their stalks, a fifth of the tree in all) and 42,000 in
+  leaves. A last twig was 15 to 20 cm long, shorter than the 32 cm shoot card,
+  so `leaf_nodes` sat at its floor of two: every twig was a stub with one card
+  at its end and one at its side, and `leaf_density` did nothing. The crown was
+  clumps of such stubs, 37 layers of card over its ground (a leaf area index of
+  9, twice a real alder's). With two orders (`ramify` 2.8, `leaf_density` 18)
+  the shoot cards stand along side branches up to a metre long, a card every
+  5 cm, all round. That is how an alder carries its shoots, the crown is the
+  airy cone of the photographs, and the tree has 74,000 triangles (134,000 at
+  0.85, 180,000 at age 1): 41,000 twigs, 23,000 leaves, 5,000 cones, 5,000
+  bark. Check the parts of an export before trusting a total
+  (`accessors[indices].count / 3` by material).
 - **Leaves jump where a branch order comes out.** Leaves sit only on the last
   order, twigs under 2% of the trunk are skipped, and a new order starts as
-  short shoots with a few leaves each. So when `levels` steps, the leaves move
-  from long twigs to short new ones and the leaf mass can fall or leap. On the
-  narrow alder a fourth order dropped the leaves from 50 kg to 34 kg at age
-  0.45, a fourth order in youth left the crown bare (29 g of leaf), and three
-  orders with the full `ramify` leapt from 15 kg to 119 kg at age 0.32. The
-  alder goes round it: three orders, all out by age 0.3 (`through(levels, 3)`),
-  and `ramify` ranged from 0.4 to 1.6, so side branches come in over the tree's
-  whole life. Its leaf mass, stem and triangle count rise at every one of nine
-  ages for seeds 1 to 3, and the limits thicken no trunk. The generator still
+  short shoots with at least two cards each. So when `levels` steps, the leaves
+  move from long twigs to short new ones and the leaf mass can fall or leap. On
+  the alder a fourth order dropped the leaves from 50 kg to 34 kg at age 0.45,
+  a fourth order in youth left the crown bare (29 g of leaf), and three orders
+  with the full `ramify` leapt from 15 kg to 119 kg at age 0.32. The alder
+  goes round it: both its orders are out by age 0.3 (`through(levels, 2)`) and
+  `ramify` is ranged from 0.4 to 2.8, so side branches come in over the tree's
+  whole life. Its height, leaf mass, stem and triangle count rise at every one
+  of nine ages for seeds 1 to 5, and the limits thicken no trunk. An old alder
+  wants a third order and cannot have it for this step. The generator still
   has the step; a fix would bring a new order's leaves in as its parent's go,
   and would change every tree between its preset ages.
 - **A tree never stops growing.** Height (old 1.15 times the preset's) slows with
