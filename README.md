@@ -166,12 +166,32 @@ alpha-tested needles drawn up close. `NANITE_PLAN.md` says how to close the gap.
 |---|---|---|
 | grass | Meadow grass, Tall dry grass, Lawn tuft, Reeds, Wheat, Wild oats, Pampas grass, Flowering meadow, Clover lawn, Bluebell grass, Glow grass, Aurora grass | seed heads (six types), flowers (four types) |
 | flower | Daisy, Tulip, Poppy, Sunflower, Bluebell cluster, Neon orchid, Opal lily | stem and ground leaves |
-| bush | Round shrub, Berry bush, Flowering bush, Rose bush, Bare thicket, Lantern-berry bush, Scarab bush | leaves, flowers, berries, organs |
-| tree | Oak, Birch, Apple tree, Cherry blossom, Maple (autumn), Willow, Moon willow, Glassleaf tree, Lantern tree, Finger tree, Thorn-moss tree | leaves, flowers, fruits, organs |
-| conifer | Spruce, Pine, Cypress, Crystal spruce, Scots pine, Norway spruce | cones, lost branches, hanging shoots, dead stubs, single needles up close |
+| bush | Round shrub, Berry bush, Flowering bush, Rose bush, Bare thicket, Lantern-berry bush, Scarab bush, Hazel, Elder, Hawthorn, Blackthorn, Dog rose, Privet, Red dogwood, Box, Holly, Redcurrant, Bramble, Broom, Bilberry, Spindle | leaves, flowers (single or in umbels), berries, organs |
+| tree | Oak, Birch, Apple tree, Cherry blossom, Maple (autumn), Willow, Moon willow, Glassleaf tree, Lantern tree, Finger tree, Thorn-moss tree, Beech, Hornbeam, Linden, Alder, Lombardy poplar, Elm, Ash, Rowan, Black locust, Horse chestnut | leaves (simple or compound), flowers (single or in umbels), fruits, organs |
+| conifer | Spruce, Pine, Cypress, Crystal spruce, Scots pine, Norway spruce, Silver fir, European larch, Douglas fir, Common juniper | cones or juniper berries, lost branches, hanging shoots, dead stubs, single needles up close |
 | palm | Coconut palm, Date palm, Young palm, Sunset palm | coconuts or dates |
 | fern | Forest fern, Bracken, Ember fern, Flame fern | |
 | recipe | Glowcap mushrooms, Orb stalks, Pod plant, Tendril berry, Giant rose trunk, Flame bush, Feather plume, Tipped stalks | whatever its rules grow |
+
+### Compound leaves
+
+Besides the simple leaves (ovate, lanceolate, round, oak, maple), a tree, bush, flower
+or recipe can carry leaves made of leaflets. Each is one leaf card with the whole leaf
+drawn on it:
+
+| Leaf shape | What it draws | Preset |
+|---|---|---|
+| `Pinnate` | four pairs of pointed, finely toothed leaflets and one at the end | Ash |
+| `PinnateNarrow` | six pairs of narrow leaflets, toothed towards their ends, and one | Rowan |
+| `PinnateRound` | five pairs of oval, smooth-edged leaflets and one | Black locust |
+| `Palmate` | seven toothed leaflets spreading from the end of a long stalk | Horse chestnut |
+
+Where two leaflets overlap, only the veins of the one in front show. With several
+leaves to a card (`leaf_spray`), the card is a twig end with that many compound leaves
+on it; the four presets use three, as a twig here stands for a small branch with its
+side shoots. Random recipes still pick only simple leaves, so they grow what they did.
+
+![Close-ups of the Ash, Rowan, Black locust and Horse chestnut presets](docs/compound-leaves.png)
 
 ### Pines and ragged spruces
 
@@ -769,6 +789,48 @@ old apple is low and broad, and a cypress keeps its branches to the ground.
 An oak and a Scots pine at ages 0, 0.35, 0.7 (the preset), 0.85 and 1, each picture
 framed to the plant. The oak is 1.0, 4.6, 9.5, 12.5 and 14.2 m tall, the pine 1.9,
 9.9, 17.4, 20.9 and 23.2 m.
+
+### Seasons
+
+`--season summer|autumn|winter` (and `season` in the MCP tools, `seasons` in a
+parameter file, the Season section of the panel) shows a plant at a time of year.
+Summer is the plant as it grows. A season never changes how the plant grows: it is
+grown as in summer, and only then are colours changed and parts taken off.
+
+![An oak and a red dogwood in summer, autumn and winter](docs/seasons.png)
+
+- **Autumn** turns the leaves to the plant's autumn colour, the edges and tips to a
+  second one (`autumn`, `autumn_edge`, how far they have turned in `turned`). The
+  presets have their species' colours: oak russet, beech copper, birch and linden
+  yellow, maple red, spindle pink, dogwood purple, larch gold, grass straw, bracken
+  rust. The blossoms are over, of trees and herbs alike; nothing else is taken off.
+- **Winter** leaves a deciduous plant bare: leaves, blossoms and fruits go, the
+  fruits not where `fruit_stays` (rowan, hawthorn, the roses, the berry bush,
+  spindle). Cones, seed heads and the organs of the fantasy trees (lanterns, pods,
+  beads, moss) stay. Herbs, grass and ferns stand on dry
+  in `winter`, their flowers gone. Evergreens (conifers, palms, box, holly, privet,
+  broom) do not change. `habit` says which a plant is; by default its kind decides,
+  and the European larch is deciduous.
+
+Every part that stays keeps its mesh, vertex for vertex. Cards keep their places and
+draw their picture in the season's colours, bare in winter; voxels keep their cubes
+and take the season's colours in their palette. They stand for the small branches
+as well as the leaves, so a bare plant's voxels stay, in the colour of its bark. So
+the seasons of one plant can share their geometry:
+
+```sh
+cargo run --release -- export --kind tree --preset oak --cards --seasons
+```
+
+writes `exports/tree_oak_1_summer.gltf`, `_autumn.gltf` and `_winter.gltf`, which
+all read one buffer, `tree_oak_1.bin`, and the textures as PNG files beside them, each
+written once (with `--out "my oak.glb"` the files are `my oak_*.gltf` and the URIs
+inside are percent-encoded). Every level is in each file, so `--lod-files` is refused
+with it, and `--season` is ignored. The autumn file draws the summer one's primitives with other materials, less the
+blossoms; the winter file leaves more out. The export checks that every part is the
+summer one's to the bit and writes nothing if one is not. The wind response, height
+and crown shade stay the summer plant's (they are in the vertices); the weight in
+`extras` is the season's.
 
 ### Stumps, felled trees and fallen trunks
 

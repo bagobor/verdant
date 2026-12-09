@@ -21,8 +21,8 @@ use bevy::math::{Quat, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Builder, GRAVITY, Glow, GlowPlace, LEAF_KG_PER_M2, PlantGlow, PlantLook, Pulse, WindResponse,
-    Wood, add_bark, bark_material, detailed, leaf_material,
+    Builder, GRAVITY, Glow, GlowPlace, LEAF_KG_PER_M2, PlantGlow, PlantLook, Pulse, Seasons,
+    WindResponse, Wood, add_bark, bark_material, detailed, leaf_material,
     organs::{self, Beard, Flesh, Fringe, OrganKind, Organs, Strands, Thorns, TipOrgan},
     woody::{
         FURTHEST, LEAF_COVER, LEAF_DRAG, LEAF_SWING, Load, WIND_HZ, WIND_PRESSURE, WOOD_DRAG,
@@ -34,6 +34,9 @@ use crate::{
     rng::Rng,
     texture::{BarkStyle, GlowPattern, LeafShape, Rgb, leaf_card_aspect},
 };
+
+/// How many of [`BarkStyle::ALL`], from the first, a random recipe picks its skins from.
+const RANDOM_SKINS: u32 = 9;
 
 const GOLDEN_ANGLE: f32 = 2.399_963;
 
@@ -88,6 +91,10 @@ pub struct RecipeParams {
     pub glow: PlantGlow,
     /// Colour gradients, iridescence, translucency and leaf shaping; plain unless set.
     pub look: PlantLook,
+    /// The season it is shown in and how it goes through the year: summer, the
+    /// plant as it grows, unless set.
+    #[serde(default)]
+    pub seasons: Seasons,
 }
 
 impl Default for RecipeParams {
@@ -100,6 +107,7 @@ impl Default for RecipeParams {
             rules: vec![AxisRule::default()],
             glow: PlantGlow::default(),
             look: PlantLook::default(),
+            seasons: Seasons::default(),
         }
     }
 }
@@ -1211,7 +1219,9 @@ impl RecipeParams {
                 curve: r.range(-6.0, 6.0),
                 twist: r.range(-3.0, 3.0),
                 wander: r.range(0.0, 2.0),
-                bark: BarkStyle::ALL[r.below(BarkStyle::ALL.len() as u32) as usize],
+                // The skins there were when random recipes came: a skin added later
+                // would change what every random recipe draws.
+                bark: BarkStyle::ALL[r.below(RANDOM_SKINS) as usize],
                 color: color(r),
                 ..AxisRule::default()
             };
@@ -1321,6 +1331,7 @@ impl RecipeParams {
             rules,
             glow: PlantGlow::default(),
             look: PlantLook::default(),
+            seasons: Seasons::default(),
         }
     }
 }
@@ -1550,6 +1561,7 @@ impl RecipeParams {
                     },
                 ],
                 look: PlantLook::default(),
+                seasons: Seasons::default(),
                 ..Self::default()
             },
             // Giant rose trunk: a thick thorny trunk with a few limbs, each ending in a
