@@ -1728,8 +1728,9 @@ impl WoodyParams {
                 },
                 ..Self::default()
             },
-            // Beech: a tall, smooth grey trunk under a dense dome; leaves in flat sprays
-            // on two sides of the twigs, and a shade-tolerant crown that sheds little.
+            // Beech: a tall, smooth grey trunk, bare for nearly half its height, under a
+            // broad dome. A few limbs leave it steeply and arch outwards, their ends
+            // hanging; the leaves sit in flat sprays on two sides of the twigs.
             11 => Self {
                 arrangement: Phyllotaxis::TwoRanked,
                 wood: Wood {
@@ -1741,26 +1742,28 @@ impl WoodyParams {
                     bark_falloff: 1.5,
                     ..Wood::default()
                 },
-                height: 9.0,
-                trunk_radius: 0.25,
-                levels: 3,
-                branches: 11,
-                branch_start: 0.3,
-                branch_angle: 62.0,
-                branch_length: 0.72,
+                height: 12.0,
+                trunk_radius: 0.36,
+                levels: 4,
+                branches: 8,
+                branch_start: 0.45,
+                branch_angle: 28.0,
+                branch_length: 0.7,
                 gnarl: 0.4,
-                upward: 0.12,
-                light: 0.6,
-                shed: 0.03,
+                upward: -0.35,
+                light: 0.3,
+                shed: 0.0,
                 crown_taper: 0.0,
                 bark: BarkStyle::Smooth,
                 bark_color: [0.45, 0.45, 0.42],
                 leaf_shape: LeafShape::Ovate,
-                leaf_size: 0.48,
-                leaf_density: 16.0,
-                leaf_color: [0.16, 0.36, 0.08],
-                leaf_accent: [0.3, 0.46, 0.12],
-                leaf_droop: 0.5,
+                leaf_size: 0.65,
+                leaf_density: 7.0,
+                leaf_color: [0.2, 0.42, 0.1],
+                leaf_accent: [0.42, 0.56, 0.18],
+                leaf_droop: 0.4,
+                ramify: 1.3,
+                leaf_spray: 9,
                 ..Self::default()
             },
             // Hornbeam: a smaller, crooked tree on a grey trunk of twisting sinews with small
