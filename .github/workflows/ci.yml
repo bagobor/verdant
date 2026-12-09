@@ -117,6 +117,7 @@ jobs:
           key: ${{ matrix.name }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo clippy --locked --release --all-targets -- -D warnings
+      - run: cargo clippy --locked --release --all-targets --no-default-features -- -D warnings
       - run: >-
           cargo test --locked --release --
           --skip presets_are_what_they_were

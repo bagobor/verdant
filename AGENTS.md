@@ -38,6 +38,7 @@ Run everything from the repository root; shaders load from `assets/`.
 | Show them in a picture | `--show-collision --collision-leaves --headless --screenshot file.png` |
 | Format | `cargo fmt` |
 | Lint, as CI runs it | `cargo clippy --release --all-targets -- -D warnings` |
+| Lint the library without the viewer | `cargo clippy --release --all-targets --no-default-features -- -D warnings` |
 
 - Running `target/release/verdant` directly shows no plants unless
   `BEVY_ASSET_ROOT` is the repository root. `cargo run` sets it.
@@ -112,15 +113,17 @@ Run everything from the repository root; shaders load from `assets/`.
   on `macos-26` with Rust 1.100.0, both pinned: `cargo fmt --check`,
   `cargo clippy --release --all-targets -- -D warnings` and `cargo test --release`
   (both with `--locked`), then clippy and the tests again with
-  `--no-default-features`, the library without the `editor` feature. Two more jobs, on `ubuntu-24.04` and `windows-2025` (x86),
-  run clippy and the tests without `presets_are_what_they_were` and
+  `--no-default-features`, the library without the `editor` feature. Two more jobs,
+  on `ubuntu-24.04` and `windows-2025` (x86), run clippy with and without default
+  features, and the tests without `presets_are_what_they_were` and
   `default_card_levels_of_trees_and_bushes_are_what_they_were`: their hashes and
   triangle counts hold only on the macOS runner (on Linux the Tree's card level comes
   out at 2706 triangles, not 2702). A new test that pins exact numbers needs the same
-  skip. Run the three before a commit, with `cargo +1.100.0` to get exactly CI's
-  lints; clippy must stay free of warnings. A newer toolchain, runner image or action
-  (pinned by commit SHA) is raised on purpose, with its lint fixes and, if the hashes
-  moved, a new snapshot in the same change.
+  skip. Before a commit run fmt, both clippy commands and both test commands, with
+  `cargo +1.100.0` to get exactly CI's lints; clippy must stay free of warnings. A
+  newer toolchain, runner image or action (pinned by commit SHA) is raised on
+  purpose, with its lint fixes and, if the hashes moved, a new snapshot in the same
+  change.
 
 ## Checking a change by eye
 
