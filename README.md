@@ -4,6 +4,7 @@
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#licence)
 [![Rust 1.100](https://img.shields.io/badge/rust-1.100-orange.svg?logo=rust)](https://www.rust-lang.org)
 [![Bevy 0.20](https://img.shields.io/badge/Bevy-0.20-232326.svg)](https://bevyengine.org)
+[![Platforms: macOS | Linux | Windows](https://img.shields.io/badge/platforms-macOS%20%7C%20Linux%20%7C%20Windows-lightgrey.svg)](https://github.com/bagobor/verdant/actions/workflows/ci.yml)
 
 Procedural plants for games, written in Rust on the [Bevy](https://bevyengine.org) engine.
 
