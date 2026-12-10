@@ -55,7 +55,7 @@ use verdant_plants::{
 use verdant_plants_bevy::{
     bricks::{BrickInstance, BrickPlugin, BrickScene},
     render,
-    wind::{PlantMaterial, Wind, WindExtension, WindPlugin},
+    wind::{PlantMaterial, PlantMaterialPlugin, Wind, WindExtension, WindPlugin},
 };
 
 const HELP: &str = "\
@@ -129,8 +129,6 @@ USAGE: cargo run --release --example forest -- [options]
                        on top of the samples (on by default)
   --msaa N             samples per pixel, 1, 2 or 4 (default 4); foliage is where
                        the samples cost: 1 takes a fifth to a third off a level
-  --assets DIR         load the shaders from DIR instead of this checkout's assets:
-                       old shaders against new from one binary
   --at X,Y,Z           camera position
   --look-at X,Y,Z      point the camera looks at
 
@@ -240,7 +238,6 @@ struct Args {
     frames: u32,
     screenshot: Option<PathBuf>,
     compare: Option<PathBuf>,
-    assets: Option<String>,
     profile: bool,
     frame_log: Option<PathBuf>,
     seconds: f32,
@@ -289,7 +286,6 @@ impl Args {
             frames: 90,
             screenshot: None,
             compare: None,
-            assets: None,
             profile: false,
             frame_log: None,
             seconds: 8.0,
@@ -397,7 +393,6 @@ impl Args {
                 "--frame-log" => args.frame_log = Some(value(&mut it, &flag)?),
                 "--seconds" => args.seconds = value::<f32>(&mut it, &flag)?.max(1.0),
                 "--headless" => args.headless = true,
-                "--assets" => args.assets = Some(value(&mut it, &flag)?),
                 "--at" => args.at = Some(vec3(&mut it, &flag)?),
                 "--look-at" => args.look_at = Some(vec3(&mut it, &flag)?),
                 "--far" => args.far = Some(value::<f32>(&mut it, &flag)?.max(0.0)),
@@ -3274,16 +3269,6 @@ fn compare(dir: &std::path::Path, pictures: &[(String, u32, u32, Vec<u8>)]) {
 
 // ---------------------------------------------------------------------------------------
 
-/// The crate's shaders, wherever the example is started from, or those in `folder`.
-fn assets(folder: Option<&str>) -> AssetPlugin {
-    AssetPlugin {
-        file_path: folder
-            .unwrap_or(concat!(env!("CARGO_MANIFEST_DIR"), "/assets"))
-            .into(),
-        ..default()
-    }
-}
-
 fn main() -> ExitCode {
     let args = match Args::parse() {
         Ok(args) => args,
@@ -3320,7 +3305,6 @@ fn main() -> ExitCode {
     if args.headless {
         app.add_plugins(
             DefaultPlugins
-                .set(assets(args.assets.as_deref()))
                 .set(WindowPlugin {
                     primary_window: None,
                     exit_condition: bevy::window::ExitCondition::DontExit,
@@ -3334,23 +3318,19 @@ fn main() -> ExitCode {
             Duration::from_secs_f64(1.0 / 60.0)
         }));
     } else {
-        app.add_plugins(
-            DefaultPlugins
-                .set(assets(args.assets.as_deref()))
-                .set(WindowPlugin {
-                    primary_window: Some(Window {
-                        title: "Verdant forest".into(),
-                        resolution: (1600, 900).into(),
-                        present_mode: if args.profile {
-                            PresentMode::AutoNoVsync
-                        } else {
-                            PresentMode::AutoVsync
-                        },
-                        ..default()
-                    }),
-                    ..default()
-                }),
-        )
+        app.add_plugins(DefaultPlugins.set(WindowPlugin {
+            primary_window: Some(Window {
+                title: "Verdant forest".into(),
+                resolution: (1600, 900).into(),
+                present_mode: if args.profile {
+                    PresentMode::AutoNoVsync
+                } else {
+                    PresentMode::AutoVsync
+                },
+                ..default()
+            }),
+            ..default()
+        }))
         .add_plugins(EguiPlugin::default())
         .add_systems(EguiPrimaryContextPass, ui)
         .add_systems(
@@ -3372,7 +3352,7 @@ fn main() -> ExitCode {
     }
     if args.still {
         // The material alone: nothing writes the wind into every material each frame.
-        app.add_plugins(MaterialPlugin::<PlantMaterial>::default());
+        app.add_plugins(PlantMaterialPlugin);
     } else {
         app.add_plugins(WindPlugin).insert_resource(Wind {
             // Pictures are compared at one moment of the wind.

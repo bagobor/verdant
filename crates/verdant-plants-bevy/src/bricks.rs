@@ -20,6 +20,7 @@
 use std::sync::Arc;
 
 use bevy::{
+    asset::embedded_asset,
     camera::{Camera3d, Exposure},
     core_pipeline::{
         FullscreenShader,
@@ -116,6 +117,9 @@ pub struct BrickPlugin;
 
 impl Plugin for BrickPlugin {
     fn build(&self, app: &mut App) {
+        embedded_asset!(app, "shaders/bricks.wgsl");
+        embedded_asset!(app, "shaders/bricks_hiz.wgsl");
+        embedded_asset!(app, "shaders/bricks_resolve.wgsl");
         app.init_resource::<BrickScene>()
             .add_systems(PostUpdate, readable_depth);
         let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
@@ -277,7 +281,8 @@ fn init_pipelines(
         )
     };
     let hiz_layouts = [hiz_layout(true), hiz_layout(false)];
-    let hiz_shader: Handle<Shader> = asset_server.load("shaders/bricks_hiz.wgsl");
+    let hiz_shader: Handle<Shader> =
+        asset_server.load("embedded://verdant_plants_bevy/shaders/bricks_hiz.wgsl");
     let hiz = |i: usize, entry: &'static str| {
         pipeline_cache.queue_compute_pipeline(ComputePipelineDescriptor {
             label: Some(format!("bricks occlusion {entry}").into()),
@@ -301,7 +306,8 @@ fn init_pipelines(
             ),
         ),
     );
-    let shader: Handle<Shader> = asset_server.load("shaders/bricks.wgsl");
+    let shader: Handle<Shader> =
+        asset_server.load("embedded://verdant_plants_bevy/shaders/bricks.wgsl");
     let compute = |entry: &'static str| {
         pipeline_cache.queue_compute_pipeline(ComputePipelineDescriptor {
             label: Some(format!("bricks {entry}").into()),
@@ -319,7 +325,8 @@ fn init_pipelines(
         resolve_layout,
         hiz: hiz_pipelines,
         hiz_layouts,
-        resolve_shader: asset_server.load("shaders/bricks_resolve.wgsl"),
+        resolve_shader: asset_server
+            .load("embedded://verdant_plants_bevy/shaders/bricks_resolve.wgsl"),
         fullscreen: fullscreen.clone(),
         resolve: Vec::new(),
     });

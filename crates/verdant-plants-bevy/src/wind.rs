@@ -1,15 +1,16 @@
 //! The wind-animated plant material: Bevy's `StandardMaterial` with a vertex shader that
-//! moves each vertex by its wind weights (see `assets/shaders/wind.wesl`) and a fragment
+//! moves each vertex by its wind weights (see `shaders/wind.wesl`) and a fragment
 //! shader that scales the glow by what each vertex gives off.
 
 use bevy::{
+    asset::{embedded_asset, load_embedded_asset},
     mesh::MeshVertexBufferLayoutRef,
     pbr::{ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline},
     prelude::*,
     render::render_resource::{
         AsBindGroup, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError,
     },
-    shader::ShaderRef,
+    shader::{Shader, ShaderRef},
 };
 
 use crate::render::{ATTRIBUTE_LIMB_ACROSS, ATTRIBUTE_LIMB_DIAGONAL, ATTRIBUTE_SHADE};
@@ -122,15 +123,15 @@ impl WindExtension {
 
 impl MaterialExtension for WindExtension {
     fn vertex_shader() -> ShaderRef {
-        "shaders/plant_vertex.wesl".into()
+        "embedded://verdant_plants_bevy/shaders/plant_vertex.wesl".into()
     }
 
     fn prepass_vertex_shader() -> ShaderRef {
-        "shaders/plant_prepass.wesl".into()
+        "embedded://verdant_plants_bevy/shaders/plant_prepass.wesl".into()
     }
 
     fn fragment_shader() -> ShaderRef {
-        "shaders/plant_fragment.wesl".into()
+        "embedded://verdant_plants_bevy/shaders/plant_fragment.wesl".into()
     }
 
     /// Both vertex shaders read the limb matrix at locations 10 and 11, after
@@ -203,12 +204,37 @@ impl Default for GlowView {
     }
 }
 
+/// Adds the plant material and its shaders, which the crate carries: a game needs no
+/// shader files of its own. [`WindPlugin`] adds this one; add it alone for plants that
+/// hold still.
+pub struct PlantMaterialPlugin;
+
+impl Plugin for PlantMaterialPlugin {
+    fn build(&self, app: &mut App) {
+        embedded_asset!(app, "shaders/wind.wesl");
+        embedded_asset!(app, "shaders/plant_vertex.wesl");
+        embedded_asset!(app, "shaders/plant_prepass.wesl");
+        embedded_asset!(app, "shaders/plant_fragment.wesl");
+        app.add_plugins(MaterialPlugin::<PlantMaterial>::default());
+    }
+
+    /// Loads the shared wind library once every plugin is in, so the plant shaders can
+    /// import it. An app without a renderer (a test, a server) has no shader assets and
+    /// skips it.
+    fn finish(&self, app: &mut App) {
+        if app.world().contains_resource::<Assets<Shader>>() {
+            let library: Handle<Shader> = load_embedded_asset!(app, "shaders/wind.wesl");
+            std::mem::forget(library);
+        }
+    }
+}
+
 /// Adds the plant material and keeps its wind uniforms up to date.
 pub struct WindPlugin;
 
 impl Plugin for WindPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins(MaterialPlugin::<PlantMaterial>::default())
+        app.add_plugins(PlantMaterialPlugin)
             .init_resource::<Wind>()
             .init_resource::<GlowView>()
             .add_systems(Update, update_wind);

@@ -21,8 +21,7 @@
 //!     .run();
 //! ```
 //!
-//! The wind shaders load from `shaders/` in the game's assets: copy `assets/shaders/`
-//! from the repository there.
+//! The wind shaders are built into the crate, so the game needs no asset files.
 
 use std::sync::{Arc, Mutex, OnceLock};
 

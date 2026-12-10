@@ -21,7 +21,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 # The viewer and editor with its egui panel, the command line (export, describe, list), the
-# MCP server and the forest example. It runs from this folder: shaders load from `assets/`.
+# MCP server and the forest example.
 [package]
 name = "verdant-plants-editor"
 description = "Viewer, editor, command line and MCP server for verdant-plants"
@@ -31,6 +31,15 @@ license.workspace = true
 repository.workspace = true
 readme = "README.md"
 keywords = ["procedural", "plants", "vegetation", "bevy", "gamedev"]
+# The program's sources and its tests; the README's pictures stay on GitHub.
+include = [
+    "/src",
+    "/examples",
+    "/tests",
+    "/README.md",
+    "/LICENSE-MIT",
+    "/LICENSE-APACHE",
+]
 categories = ["game-development", "graphics", "rendering::data-formats"]
 
 [[bin]]

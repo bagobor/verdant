@@ -247,7 +247,7 @@ The visual-quality half (the gaps from the close-up pine photo):
 The far level draws no triangles. Cubes made of triangles (what PR 3 drew) still cost a
 vertex and a triangle per face, which is the cost voxels are there to remove.
 `crates/verdant-plants-bevy/src/bricks.rs` (`BrickPlugin`, `BrickScene`) with
-`assets/shaders/bricks*.wgsl`.
+`crates/verdant-plants-bevy/src/shaders/bricks*.wgsl`.
 
 - **Bricks.** The voxel cells of an archetype, with its trunk, go into 4×4×4 bricks:
   a 64-bit mask and one colour per filled cell (`Plant::bricks`). Coarser copies

@@ -28,7 +28,14 @@ grows on them. Plants are edited in a viewer and exported as `.glb` files.
 
 ## Running
 
-Run from this folder, because the wind shaders are loaded from `assets/`.
+Install the `verdant` program from crates.io:
+
+```bash
+cargo install verdant-plants-editor
+```
+
+Or run it from a checkout. The shaders are built into the program, so it runs from any
+folder.
 
 ```bash
 cargo run --release
@@ -567,9 +574,7 @@ does not have, a value of the wrong type and a misspelt argument are refused by 
 The two tools that write where they are told (`export` to `out`, `render` to `save_to`)
 write a `.glb` and a `.png` and nothing else, and leave a file that is there already
 alone unless `overwrite` is passed. The server keeps nothing between calls. A render
-starts the viewer without a window and takes a few seconds; it reads the shaders from
-the folder the program was built in, or from the one `BEVY_ASSET_ROOT` names, and is
-refused where neither has them.
+starts the viewer without a window and takes a few seconds.
 
 In code:
 
@@ -944,7 +949,7 @@ Parts stay joined in the wind because of two rules in the generators: a leaf, fl
 fruit shares the phase of the stem it sits on, and it is attached at a joint of that stem,
 not between two joints.
 
-[`assets/shaders/wind.wesl`](assets/shaders/wind.wesl) turns these into a world-space
+[`wind.wesl`](crates/verdant-plants-bevy/src/shaders/wind.wesl) turns these into a world-space
 offset: the plant leans with the wind, branches swing, leaves tremble, and gusts travel
 over the ground so neighbouring plants bow one after another. A stem that leans also
 gets lower, so that it turns and does not stretch: it bends in an arc that keeps its
@@ -978,14 +983,14 @@ A tool that only wants plants as meshes or `.glb` files, in another engine or a 
 step, depends on the first:
 
 ```toml
-verdant-plants = { git = "https://github.com/bagobor/verdant" }
+verdant-plants = "0.1"
 ```
 
 A Bevy game adds the second:
 
 ```toml
-verdant-plants = { git = "https://github.com/bagobor/verdant" }
-verdant-plants-bevy = { git = "https://github.com/bagobor/verdant" }
+verdant-plants = "0.1"
+verdant-plants-bevy = "0.1"
 ```
 
 The short way is `PlantsPlugin`: spawn an entity with a `VerdantPlant` and the plant
@@ -1069,7 +1074,7 @@ fn spawn_tree(
 }
 ```
 
-Add `WindPlugin`, copy `assets/shaders/` into the game's assets, and change
+Add `WindPlugin` (it brings the shaders, which the crate carries) and change
 `Res<Wind>` (direction, strength, gusts) at run time. Shadows move with the plants.
 `render::mesh` carries the crown shade, and the material darkens the ambient light by
 it. `plant.collision(&CollisionOptions::default())` gives the capsules (and, with
@@ -1167,7 +1172,7 @@ In an exported file the glow is standard glTF emission, so Blender or any glTF v
 shows it as a steady light with its pattern. Two things need a shader of the engine's
 own, as the wind does: the fade along the plant (multiply the emission by `_GLOW` where
 a primitive has it) and the pulse (its numbers are in `extras.verdant.glow.pulse`;
-`assets/shaders/wind.wesl` has the formula as `glow_now`).
+`crates/verdant-plants-bevy/src/shaders/wind.wesl` has the formula as `glow_now`).
 
 ## Colour and surface
 
@@ -1378,7 +1383,7 @@ This is the fourth step of [FANTASY_PLAN.md](FANTASY_PLAN.md).
 | `crates/verdant-plants/src/meshdata.rs` | mesh building blocks: tubes, leaves, cards, ellipsoids, turned shapes; the simplifier and mesh optimizer passes |
 | `crates/verdant-plants/src/texture.rs` | procedural bark, skin, leaf, petal, blossom and fruit textures, their gradients and cells, and their glow maps |
 | `crates/verdant-plants/src/export.rs` | the `.glb` writer |
-| `crates/verdant-plants-bevy/src/wind.rs`, `assets/shaders/` | the wind material and its shaders, which also scale and pulse the glow and draw gradients and iridescence |
+| `crates/verdant-plants-bevy/src/wind.rs`, `crates/verdant-plants-bevy/src/shaders/` | the wind material and its shaders, which also scale and pulse the glow and draw gradients and iridescence |
 | `crates/verdant-plants-bevy/src/render.rs` | conversion to Bevy meshes, images and materials |
 | `crates/verdant-plants-bevy/src/spawn.rs` | `PlantsPlugin`: plants grown from `VerdantPlant` components on background threads |
 | `crates/verdant-plants-bevy/tests/spawn.rs`, `examples/grove.rs` | the plugin in an app without a GPU; a grove spawned with it |

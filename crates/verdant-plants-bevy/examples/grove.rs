@@ -63,16 +63,10 @@ fn main() {
         }
     }
 
-    // The shaders are in the repository's assets folder, two up from this crate.
-    let assets = AssetPlugin {
-        file_path: "../../assets".into(),
-        ..default()
-    };
     let mut app = App::new();
     if path.is_some() {
         app.add_plugins(
             DefaultPlugins
-                .set(assets)
                 .set(WindowPlugin {
                     primary_window: None,
                     exit_condition: bevy::window::ExitCondition::DontExit,
@@ -84,7 +78,7 @@ fn main() {
             std::time::Duration::from_secs_f64(1.0 / 60.0),
         ));
     } else {
-        app.add_plugins(DefaultPlugins.set(assets));
+        app.add_plugins(DefaultPlugins);
     }
     app.add_plugins(PlantsPlugin::default())
         .insert_resource(ClearColor(Color::srgb(0.62, 0.75, 0.9)))

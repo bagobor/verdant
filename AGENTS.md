@@ -6,8 +6,9 @@ the rules that must not break, the traps, and the approaches that were tried and
 
 ## Commands
 
-Run everything from the repository root; shaders load from `assets/`. The repository is
-a Cargo workspace: `crates/verdant-plants` (generator and export, no Bevy),
+Run everything from the repository root. The shaders are built into `verdant-plants-bevy`
+(`crates/verdant-plants-bevy/src/shaders/`), so a binary runs from any folder. The
+repository is a Cargo workspace: `crates/verdant-plants` (generator and export, no Bevy),
 `crates/verdant-plants-bevy` (`spawn`, `render`, `wind`, `bricks`) and, at the root,
 `verdant-plants-editor` (the `verdant` program, `src/main.rs` and `src/mcp.rs`, and the
 forest example). `cargo build`, `cargo test` and `cargo clippy` at the root cover all
@@ -47,8 +48,6 @@ three; the generator's code must never use Bevy.
 | Lint, as CI runs it | `cargo clippy --release --all-targets -- -D warnings` |
 | Lint the generator alone | `cargo clippy --release --all-targets -p verdant-plants -- -D warnings` |
 
-- Running `target/release/verdant` directly shows no plants unless
-  `BEVY_ASSET_ROOT` is the repository root. `cargo run` sets it.
 - The tests build every preset at seeds 1, 7 and 23 with four levels of detail.
   `VERDANT_SEEDS=a-b` and `VERDANT_LODS=n` (up to 6) widen that. A hundred seeds at six
   levels take about an hour on one core, so split the range into chunks and run them
@@ -70,7 +69,7 @@ three; the generator's code must never use Bevy.
   stem span thousands of cells, and a random recipe took hours to check.
 - `cargo run` started from a script (`/usr/bin/python3`) and from the shell have
   different environments, and each rebuilds the viewer after the other (two minutes).
-  In scripts run `BEVY_ASSET_ROOT=$PWD target/release/verdant` instead.
+  In scripts run `target/release/verdant` instead.
 - `presets_are_what_they_were` compares every preset at seeds 1, 7 and 23 (meshes at four
   levels, textures, and the `.glb` an export with cards, voxels and collision writes)
   with the hashes in `crates/verdant-plants/tests/presets.snapshot`. A change to the
@@ -111,8 +110,7 @@ three; the generator's code must never use Bevy.
   renderer (`describe`, `render`, `export`) writes its plant to a parameter file and
   runs this same program on it, so a new command line option reaches an agent by one
   name added to the tool's list of properties and to its `numbers` or `switches`.
-  Nothing but protocol messages may be printed to stdout while it serves. A run sets
-  `BEVY_ASSET_ROOT` to the folder the program was built in when it is not set.
+  Nothing but protocol messages may be printed to stdout while it serves.
   `tests/mcp.rs` speaks to the real program but leaves `render` out (it needs a
   graphics card); try that by hand: write the messages to a file, one to a line
   (`initialize`, then `tools/call` with `"name": "render"`), and run
@@ -1145,7 +1143,7 @@ The viewer and the forest example don't use it: they keep their own caches and l
 - The shadow and depth prepass has no vertex normals. `plant_prepass.wesl` must not
   require `VERTEX_NORMALS` for the wind, or shadows stop following the plants.
 - The wind in `crates/verdant-plants/tests/generate.rs` (`wind_offset`) mirrors
-  `assets/shaders/wind.wesl`. Change both together.
+  `crates/verdant-plants-bevy/src/shaders/wind.wesl`. Change both together.
 - The shader lowers a leaning stem so that it turns and does not stretch. With sway
   offsets of tens of centimetres that term pulled willow whips off their branches, so
   for plants with `WindResponse::limbs` it uses the lean alone. Grass and flowers need
@@ -1259,10 +1257,8 @@ that isn't obvious:
 - **Timing on a busy machine.** Other builds and Spotlight move p50 by a factor of two
   between runs. Compare `p5 ms` (the frames nothing got in the way of), from runs of
   the two versions taken in turn, several rounds, and take the best of each. Under a
-  load average of 100 even that is good to about 2 ms. Shaders load at run time from
-  this checkout's `assets/` by an absolute path, so `BEVY_ASSET_ROOT` changes nothing
-  (a comparison made that way compared the new shaders with themselves). `--assets
-  DIR` loads them from a copy instead: old shaders against new from the same binary.
+  load average of 100 even that is good to about 2 ms. The shaders are built into the
+  binary, so old shaders against new takes two builds.
 - **One level at a time.** `--only N` draws only level N, in its own band of distance,
   with no columns; `--only none` draws no plants. `--msaa 1|2|4` sets the samples per
   pixel (4 by default).
