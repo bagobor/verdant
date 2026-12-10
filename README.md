@@ -196,6 +196,14 @@ The **needle picture** is one of four textures: the old fan of needles, a fine s
 seen from above) or a needle tuft (a pine's bundle of long needles). All of these are
 off in the old presets, which grow what they always did.
 
+The flat shoot is drawn needle by needle: 55 cm of forking shoot with blunt needles
+1.4 mm wide, 70 degrees to a pale twig, a rank of short ones lying forward over it,
+lighter on the year's growth, a bud at every tip. Needles that fine need texels: the
+picture comes at twice the texture size asked for (1024 at the default 512), and the
+viewer draws it again for each smaller mip level, where a shoot is the band its
+needles fill. An exported glTF holds the full picture, and its reader makes the
+smaller levels.
+
 Four more make a fir, as the silver fir preset uses them:
 
 - **Flat sprays** (`fan`, 0 to 1): each branch bears side branches to either side in

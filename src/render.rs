@@ -11,7 +11,7 @@ use bevy::{
 use crate::{
     meshdata::MeshData,
     plant::MaterialSpec,
-    texture::{TextureData, mip_chain},
+    texture::{TextureData, mip_chain_from},
 };
 
 /// The xx, yy and zz of a vertex's limb matrix, see [`crate::meshdata::Limb`].
@@ -64,8 +64,9 @@ pub fn mesh(data: &MeshData) -> Mesh {
     mesh
 }
 
-fn image(rgba: &[u8], size: u32, format: TextureFormat, masked: bool, tiles: bool) -> Image {
-    let (data, mips) = mip_chain(rgba, size, masked);
+/// An image of `levels`: the picture, then any smaller levels of it that are drawn.
+fn image(levels: &[&[u8]], size: u32, format: TextureFormat, masked: bool, tiles: bool) -> Image {
+    let (data, mips) = mip_chain_from(levels, size, masked);
     let mut image = Image::new(
         Extent3d {
             width: size,
@@ -73,7 +74,7 @@ fn image(rgba: &[u8], size: u32, format: TextureFormat, masked: bool, tiles: boo
             depth_or_array_layers: 1,
         },
         TextureDimension::D2,
-        rgba.to_vec(),
+        levels[0].to_vec(),
         format,
         RenderAssetUsages::RENDER_WORLD,
     );
@@ -98,16 +99,22 @@ fn image(rgba: &[u8], size: u32, format: TextureFormat, masked: bool, tiles: boo
 
 /// The colour and normal images of a rendered texture, with mip maps.
 pub fn images(texture: &TextureData) -> (Image, Image) {
+    let mut colour = vec![texture.rgba.as_slice()];
+    let mut normal = vec![texture.normal.as_slice()];
+    for level in &texture.levels {
+        colour.push(&level.rgba);
+        normal.push(&level.normal);
+    }
     (
         image(
-            &texture.rgba,
+            &colour,
             texture.size,
             TextureFormat::Rgba8UnormSrgb,
             texture.masked,
             texture.tiles,
         ),
         image(
-            &texture.normal,
+            &normal,
             texture.size,
             TextureFormat::Rgba8Unorm,
             false,
@@ -118,7 +125,7 @@ pub fn images(texture: &TextureData) -> (Image, Image) {
 
 /// The image of a glow map from [`crate::texture::render_glow`], with mip maps.
 pub fn glow_image(rgba: &[u8], size: u32, tiles: bool) -> Image {
-    image(rgba, size, TextureFormat::Rgba8UnormSrgb, false, tiles)
+    image(&[rgba], size, TextureFormat::Rgba8UnormSrgb, false, tiles)
 }
 
 /// The PBR material of one plant part. `glow` is its glow map, for a glow pattern that

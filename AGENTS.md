@@ -625,12 +625,36 @@ upright cones (`ConiferParams::fan`, `lift`, `nest`, `young_bark`, all 0 by defa
   blisters, a little darker than the skin.
 - `ConeShape::Upright` stands a slim ellipsoid on the branch and takes only the rings
   above `CONE_TOP` of the crown, from nearer the trunk than hanging cones (`s > 0.15`).
-- `LeafShape::Comb` is the end of a side branch from above: four years of shoot with a
-  pair of side shoots at each joint, every shoot a comb of blunt needles in one plane.
-  Its needles are measured: 2.5 cm long and 2 mm wide on the mature tree's card of
-  55 cm, one every 3.3 mm of shoot on either side (counted on a shoot photographed by
-  a ruler; the first card had them 3.2 cm long and 5.8 mm apart, half of it empty) and
-  a shorter upper rank between them. A quarter of the card is needle.
+- `LeafShape::Comb` is the end of a side branch from above, drawn stroke by stroke
+  (`comb_card` in `texture.rs`): a list of needles, twigs and buds built once from a
+  fixed seed and found for each texel through a grid. A leading shoot of four years
+  bears a pair of side shoots at each joint, and those grow on and fork every year
+  (`comb_grow`), each by its own share, so no two sides are alike. The first cards
+  were a ruled figure with three stubby pairs and read as an oak leaf from mid
+  distance.
+- Its figures are measured on a shoot photographed by a ruler, and the published
+  ones give the needle (15 to 30 mm long, blunt, glossy above; the twig pale
+  yellow-grey, the buds red-brown). Needles stand 70 degrees to their twig
+  (`COMB_ANGLE`; the first cards leaned them 63 and 39), one every 2.4 mm on either
+  side, up to 21 mm long and 1.4 mm wide, shorter at the foot and the end of a year's
+  growth, with a rank of short ones lying forward over the twig. The band is 3.2 cm
+  wide (3.4 on the photograph), and a line along the shoot is 0.65 needle 5 mm from
+  the twig and 0.43 at 14 mm (0.68 to 0.73 and 0.27 to 0.49). Side shoots are 0.52
+  to 0.66 of their year's growth and leave at 46 to 60 degrees. The twig is 2 mm of
+  yellow-grey that darkens with age. Needles of the year are lighter and one edge of
+  each needle is lit. A quarter of the card is needle. The first cards drew needles
+  2 mm wide every 3.3 mm on a twig 5 mm wide, all one green.
+- A needle 1.4 mm wide is under two texels of a 512 card of 55 cm, and the needles
+  ran together into a ribbon. `LeafShape::fine` marks a picture of such strokes:
+  `LeafShape::detail` draws it at twice the size asked for (1024 texels at the usual
+  512), and `TextureData::levels` holds it drawn again at every smaller size down to
+  32, where a shoot is the band its needles fill (`COMB_BAND`, three quarters of
+  their reach). The viewer uses those as mip levels (`mip_chain_from`). Levels
+  averaged from the picture turn needles and gaps into a grey that the cut-off makes
+  speckle, and with the alpha nudge a blot. glTF carries the full picture alone.
+- Far cards ask for a fine picture small, so they bake bands. Voxels read it at the
+  size that shows the needles: from the bands they counted half as much again
+  hidden, kept sparser cells and turned grey with the bark in them.
 - One picture serves both faces. `LeafShape::pale_below` says how much whiter the
   viewer shows a face seen from behind (`WindUniform::look.w`, `underside` in
   `wind.wesl`): the wax bands under a fir's needles. It is the face's winding that

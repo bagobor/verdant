@@ -4242,53 +4242,97 @@ fn a_fir_has_flat_sprays_upright_cones_and_a_flat_top_when_old() {
     }
 }
 
-/// A fir's shoot card against a shoot laid by a ruler: needles 2 mm wide every 3.3 mm
-/// with a shorter rank between them, so a quarter of the card is needle and the band
-/// by the twig is closed. It is pale below, and weighs as one layer of needles.
+/// A fir's shoot card against a shoot photographed beside a ruler, 55 cm long as on
+/// the mature tree: every needle stands apart, the band of needles is as wide and as
+/// full as on the photograph, and a twig shows between the two sides. The card is
+/// pale below, and weighs as one layer of needles.
 #[test]
 fn a_fir_shoot_card_is_close_set_pale_below_and_light() {
     use verdant::texture::{LeafShape, Paint, TextureSpec, render_with};
-    const SIZE: usize = 512;
+    const ASKED: u32 = 512;
     let card = TextureSpec::Leaf {
         shape: LeafShape::Comb,
         color: [0.05, 0.15, 0.05],
         accent: [0.22, 0.36, 0.14],
         spray: 1,
     };
-    let texture = render_with(&card, &Paint::default(), SIZE as u32);
+    let texture = render_with(&card, &Paint::default(), ASKED);
+    // Drawn twice as fine as asked: a needle 1.7 mm wide is over three texels.
+    assert!(texture.size == 2 * ASKED && texture.levels.len() == 5);
+    let size = texture.size as usize;
+    let mm = 550.0 / size as f32;
     let opaque: Vec<bool> = texture.rgba.chunks(4).map(|p| p[3] > 127).collect();
     let share = opaque.iter().filter(|&&o| o).count() as f32 / opaque.len() as f32;
+    // `LeafShape::weight` counts a quarter of the card as needle.
     assert!(
-        (0.22..0.4).contains(&share),
+        (0.22..0.3).contains(&share),
         "{share:.2} of the card is needle"
     );
-    // Rows that cross the main shoot and nothing else: the band of needles is 3 to
-    // 4.5 cm wide on a card 55 cm long and 40 cm wide (a needle leans, and those of
-    // the tip are shorter), and most of it is needle.
-    let bands: Vec<(usize, usize)> = opaque
-        .chunks(SIZE)
-        .filter_map(|row| {
+    // Rows that cross the leading shoot and nothing else.
+    let bands: Vec<(usize, usize, usize, usize)> = opaque
+        .chunks(size)
+        .enumerate()
+        .filter_map(|(y, row)| {
             let first = row.iter().position(|&o| o)?;
             let last = row.iter().rposition(|&o| o)?;
             let runs = row.windows(2).filter(|w| w[0] != w[1]).count();
-            (last - first < SIZE / 6 && runs > 2)
-                .then(|| (last - first + 1, row.iter().filter(|&&o| o).count()))
+            (last - first < size / 6 && runs > 2)
+                .then(|| (y, first, last, row.iter().filter(|&&o| o).count()))
         })
         .collect();
     assert!(
-        bands.len() > SIZE / 20,
-        "{} rows of main shoot",
+        bands.len() > size / 20,
+        "{} rows of leading shoot",
         bands.len()
     );
-    let (width, filled) = bands
-        .iter()
-        .fold((0, 0), |sum, band| (sum.0 + band.0, sum.1 + band.1));
-    let width_cm = width as f32 / bands.len() as f32 / SIZE as f32 * 55.0 * 0.72;
+    // The band of needles is 3.4 cm wide on the photographed shoot, 3.7 at its
+    // widest, and narrower at the foot and the end of a year's growth. A line along
+    // the shoot crosses needle for 0.73 of its length 5 mm from the twig, 0.45 at
+    // 11 mm and 0.27 to 0.49 at 14 mm.
+    let width = bands.iter().map(|b| b.2 - b.1 + 1).sum::<usize>();
+    let filled = bands.iter().map(|b| b.3).sum::<usize>();
+    let width_cm = width as f32 / bands.len() as f32 / size as f32 * 55.0 * 0.72;
     let closed = filled as f32 / width as f32;
     assert!(
-        (2.8..4.6).contains(&width_cm) && closed > 0.6,
+        (2.8..4.0).contains(&width_cm) && (0.4..0.7).contains(&closed),
         "the band is {width_cm:.1} cm wide, {closed:.2} of it needle"
     );
+    // A line along the photographed shoot 8 mm from its twig crosses a needle every
+    // 2.2 to 2.8 mm in the middle of a year's growth, light between each two. The
+    // card's lines take in the foot and the end of a year's growth, where needles are
+    // short and fewer reach the line: every 3.3 mm. Needles run together would be
+    // one crossing in centimetres.
+    let mut middles: Vec<usize> = bands.iter().map(|b| (b.1 + b.2) / 2).collect();
+    middles.sort_unstable();
+    let across = 550.0 * 0.72 / size as f32;
+    let aside = (8.0 / across).round() as usize;
+    let (mut needles, mut rows) = (0, 0);
+    for pair in bands.windows(2) {
+        let (y, next) = (pair[0].0, pair[1].0);
+        if next != y + 1 {
+            continue;
+        }
+        rows += 1;
+        for column in [
+            middles[middles.len() / 2] - aside,
+            middles[middles.len() / 2] + aside,
+        ] {
+            needles += usize::from(!opaque[y * size + column] && opaque[next * size + column]);
+        }
+    }
+    let pitch = 2.0 * rows as f32 * mm / needles as f32;
+    assert!(
+        rows > size / 8 && (2.2..4.0).contains(&pitch),
+        "a needle every {pitch:.1} mm, {needles} on two lines of {rows} rows"
+    );
+    // The twig shows between the two sides: yellow-brown ("pale yellow-grey or
+    // grey-brown" in the accounts), where every needle is green.
+    let twig = texture
+        .rgba
+        .chunks(4)
+        .filter(|p| p[3] > 127 && p[0] > p[1])
+        .count();
+    assert!(twig > opaque.len() / 500, "{twig} texels of twig");
 
     for shape in [
         LeafShape::Comb,
@@ -4300,6 +4344,7 @@ fn a_fir_shoot_card_is_close_set_pale_below_and_light() {
         let fir = shape == LeafShape::Comb;
         assert_eq!(shape.pale_below() > 0.0, fir, "{shape:?}");
         assert_eq!(shape.weight() < 1.0, fir, "{shape:?}");
+        assert_eq!(shape.fine(), fir, "{shape:?}");
     }
 }
 
