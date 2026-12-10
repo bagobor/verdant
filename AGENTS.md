@@ -589,7 +589,20 @@ upright cones (`ConiferParams::fan`, `lift`, `nest`, `young_bark`, all 0 by defa
   at most `FAN_LONGEST`), so a tier is a triangle of wood with its needles in the outer
   shell: the last `FAN_NEEDLED` places of each side branch, two sprigs at each, one
   nearly level and one standing. Level sprigs alone are lines from the side; before the
-  second sprig the crown counted 446 cards by the trunk and 55 at its edge.
+  second sprig the crown counted 446 cards by the trunk and 55 at its edge. Three
+  places are about eleven years of shoot, and a fir keeps its needles eight to twelve;
+  the innermost place of a long side branch has the level sprig only.
+- A tier of level plates is a line from the side with sky over it, so the plates of one
+  tier lie at different heights: the branches of a ring leave within `FAN_SPREAD` of
+  one angle and each side branch sags by its own share of `FAN_SAG_SPREAD`. Above
+  `FAN_SUN` of the crown the two sprigs of a place make a V (`FAN_SUN_ROLL`), as the
+  needles of a sun shoot stand up round it. A sprig is no longer than `FAN_YOUNG` times
+  its branch, or the year-old branches under the leader carry four years of shoot.
+- `FAN_BETWEEN` short shoots grow between two rings (a fir's weaker branches between
+  its whorls). They are spikes with sprigs, of no cluster, and are left out where
+  cards or voxels draw the branches: drawn there, the voxel level kept three spikes
+  with nothing to hold them (`voxels_are_the_same_plant_with_less`).
+- A fir's branches are three-sided tubes: the plates hide them.
 - A side branch is a `spike` (`meshdata.rs`): three corners drawn to a point, three
   triangles where a tube takes nine. There are about 2 400 of them on the mature tree,
   and as tubes they were more than half its triangles. A spike is no tube: it has no
@@ -597,7 +610,9 @@ upright cones (`ConiferParams::fan`, `lift`, `nest`, `young_bark`, all 0 by defa
 - `lift` raises the upper rings (by `tn^1.5`), `nest` keeps the top rings long and
   raises them again over the top `NEST_SHARE`: the "stork's nest" of an old fir, whose
   leader has slowed and whose side shoots have overtopped it. Age takes `nest` from 0
-  to 0.9, late (`curved(.., 3.0)`), and `crown_shape` from a cone to a cylinder.
+  to 0.9, late (`curved(.., 3.0)`), and `crown_shape` from a cone to a cylinder. A
+  young fir's branches are 1.4 times as long for its height as a mature one's: at 1.1
+  the top third was rings on a pole.
 - `young_bark` works as a tree's does: the trunk's bark is mixed with its young skin by
   the trunk's radius, branches thinner than twice the setting are the part
   `young bark`, and so is the trunk above the ring where it thins to that. The trunk
@@ -612,7 +627,18 @@ upright cones (`ConiferParams::fan`, `lift`, `nest`, `young_bark`, all 0 by defa
   above `CONE_TOP` of the crown, from nearer the trunk than hanging cones (`s > 0.15`).
 - `LeafShape::Comb` is the end of a side branch from above: four years of shoot with a
   pair of side shoots at each joint, every shoot a comb of blunt needles in one plane.
-  One picture serves both faces, so the white bands of the underside are not there.
+  Its needles are measured: 2.5 cm long and 2 mm wide on the mature tree's card of
+  55 cm, one every 3.3 mm of shoot on either side (counted on a shoot photographed by
+  a ruler; the first card had them 3.2 cm long and 5.8 mm apart, half of it empty) and
+  a shorter upper rank between them. A quarter of the card is needle.
+- One picture serves both faces. `LeafShape::pale_below` says how much whiter the
+  viewer shows a face seen from behind (`WindUniform::look.w`, `underside` in
+  `wind.wesl`): the wax bands under a fir's needles. It is the face's winding that
+  tells, not its normal, which a crown rounds. glTF has no colour for a back face, so
+  exports, cards and voxels do not carry it.
+- `LeafShape::weight` scales `NEEDLE_KG_PER_M2` for the flat shoot (0.3): that figure
+  is for a card that stands for needles all round a twig, and counted the fir's
+  needles at 753 kg where one layer on a quarter of each card is 226.
 - The fir's age arm sets `dead` and `withered` to 0.06 at most: an old fir loses its
   low branches whole and its top does not brown. With the general 0.15 and 0.2 its
   leaf mass fell from 639 to 581 kg between ages 0.85 and 1.

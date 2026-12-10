@@ -1030,7 +1030,7 @@ fn conifer(p: &ConiferParams, name: &str) -> Vec<AgeRange> {
             );
             set(
                 &mut ranges,
-                range("branch_length", p.branch_length * 1.1, p.branch_length),
+                range("branch_length", p.branch_length * 1.4, p.branch_length),
             );
             set(&mut ranges, range("gaps", 0.0, (p.gaps + 0.15).min(0.8)));
             // An old fir's top goes flat; it does not brown as an old spruce's does,
@@ -1040,7 +1040,7 @@ fn conifer(p: &ConiferParams, name: &str) -> Vec<AgeRange> {
                 &mut ranges,
                 late(range("withered", 0.0, p.withered.max(0.06)), 3.0),
             );
-            set(&mut ranges, range("crown_shape", 1.15, 0.5));
+            set(&mut ranges, range("crown_shape", 0.95, 0.5));
             set(&mut ranges, curved("nest", 0.0, 0.9, 3.0));
             set(&mut ranges, range("lift", p.lift * 1.3, p.lift * 0.8));
             set(&mut ranges, range("droop", p.droop * 0.3, p.droop * 1.6));

@@ -146,6 +146,29 @@ impl LeafShape {
             LeafShape::Comb => 0.72,
         }
     }
+
+    /// What a square metre of the card weighs against a card of needles all round
+    /// their twig ([`crate::plant::NEEDLE_KG_PER_M2`]). A fir's flat shoot is one
+    /// layer of needles over a quarter of its card: 0.3 kg of needles to the square
+    /// metre of needle, half as much again for the upper rank, on 0.27 of the card.
+    pub fn weight(self) -> f32 {
+        match self {
+            LeafShape::Comb => 0.3,
+            _ => 1.0,
+        }
+    }
+
+    /// How pale the underside of the leaf is against its top, 0 (the same) to 1: the
+    /// viewer shows a face seen from behind this much whiter. A fir's needles are dark
+    /// and glossy above and have two white bands of wax below, so a branch seen from
+    /// under it is silver-green. A glTF file has no colour for the back of a face, so
+    /// an exported plant does not carry this.
+    pub fn pale_below(self) -> f32 {
+        match self {
+            LeafShape::Comb => 0.5,
+            _ => 0.0,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1473,11 +1496,17 @@ fn shoot(q: Vec2, aspect: f32) -> (f32, f32) {
 fn comb(q: Vec2, aspect: f32) -> (f32, f32) {
     // Needles: how far they reach from their shoot, how far apart they stand along
     // it, how far they lean towards its tip for each unit they reach out, and half
-    // their width. On a card half a metre long a needle is 2.4 cm.
-    const REACH: f32 = 0.052;
-    const GAP: f32 = 0.0105;
+    // their width along the shoot. On a card 55 cm long a needle is 2.5 cm long and
+    // 2 mm wide, and one stands in every 3.3 mm of shoot on either side, as on a
+    // shoot laid by a ruler. Between each two stands a shorter one of the upper rank,
+    // `UPPER` as long and leaning further: seen from above, a fir's shoot shows little
+    // between its needles near the twig and more towards their tips.
+    const REACH: f32 = 0.041;
+    const GAP: f32 = 0.006;
     const LEAN: f32 = 0.5;
-    const HALF: f32 = 0.0029;
+    const HALF: f32 = 0.002;
+    const UPPER: f32 = 0.62;
+    const UPPER_LEAN: f32 = 0.8;
     // Where each year's growth of the main shoot ends, and how long the side shoots
     // of that joint are.
     const YEARS: [(f32, f32); 4] = [(0.07, 0.34), (0.29, 0.4), (0.52, 0.28), (0.74, 0.16)];
@@ -1493,18 +1522,21 @@ fn comb(q: Vec2, aspect: f32) -> (f32, f32) {
         vein = vein.min(d);
         // Shorter needles over the last of the shoot, and at its very foot.
         let reach = REACH * (1.0 - 0.4 * t * t) * (0.6 + 0.4 * (t * len / 0.03).min(1.0));
-        let along = (q - a).dot(ab) / len - across * LEAN;
-        if across > reach || along < 0.0 || along > len - 0.4 * GAP {
-            return;
+        for (share, lean, shift) in [(1.0, LEAN, 0.0), (UPPER, UPPER_LEAN, 0.5)] {
+            let reach = reach * share;
+            let along = (q - a).dot(ab) / len - across * lean;
+            if across > reach || along < 0.0 || along > len - 0.4 * GAP {
+                continue;
+            }
+            let k = (along / GAP - shift).round() + shift;
+            let hash = ((k + key) * 12.9898).sin() * 43_758.547;
+            let hash = hash - hash.floor();
+            // Blunt: a needle keeps its width to its end.
+            if across > reach * (0.82 + 0.18 * hash) {
+                continue;
+            }
+            best = best.max(HALF - (along - k * GAP).abs());
         }
-        let k = (along / GAP).round();
-        let hash = ((k + key) * 12.9898).sin() * 43_758.547;
-        let hash = hash - hash.floor();
-        // Blunt: a needle keeps its width to its end.
-        if across > reach * (0.82 + 0.18 * hash) {
-            return;
-        }
-        best = best.max(HALF - (along - k * GAP).abs());
     };
     shoot(Vec2::ZERO, Vec2::new(0.0, 0.95), 0.0);
     for (i, (y, length)) in YEARS.into_iter().enumerate() {
@@ -1514,16 +1546,23 @@ fn comb(q: Vec2, aspect: f32) -> (f32, f32) {
             let a = Vec2::new(0.0, y);
             let b = a + Vec2::new(side * out, length * (0.52 + 0.1 * wobble));
             shoot(a, b, 31.0 * (i as f32 * 2.0 + side + 2.0));
-            // The side shoots of the first two years are old enough to have a pair
-            // of their own, one of them outwards and one towards the tip of the card.
-            if i < 2 {
-                let from = a.lerp(b, 0.5);
+            // The side shoots of the first two years are old enough to have pairs
+            // of their own, one of each outwards and one towards the tip of the card:
+            // two pairs on those of the first year and one on the second's and third's.
+            let pairs: &[(f32, f32)] = match i {
+                0 => &[(0.4, 0.13), (0.78, 0.08)],
+                1 => &[(0.5, 0.13), (0.82, 0.07)],
+                2 => &[(0.55, 0.08)],
+                _ => &[],
+            };
+            for (n, &(at, reach)) in pairs.iter().enumerate() {
+                let from = a.lerp(b, at);
                 let along = (b - a).normalize();
                 let turned = Vec2::new(-along.y, along.x) * side;
-                for (turn, reach) in [(-1.0f32, 0.13), (1.0, 0.11)] {
+                for (turn, reach) in [(-1.0f32, reach), (1.0, reach * 0.85)] {
                     let to = from + (along * 0.62 + turned * turn * 0.78) * reach;
                     let to = Vec2::new(to.x.clamp(-half + REACH, half - REACH), to.y);
-                    shoot(from, to, 57.0 * (side + turn * 3.0 + 5.0));
+                    shoot(from, to, 57.0 * (side + turn * 3.0 + 5.0) + 13.0 * n as f32);
                 }
             }
         }

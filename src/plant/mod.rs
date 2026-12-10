@@ -4995,7 +4995,7 @@ fn grow_with(
         _ => GREEN_KG_PER_M3,
     };
     let leaf_kg_per_m2 = match &spec.params {
-        PlantParams::Conifer(_) => NEEDLE_KG_PER_M2,
+        PlantParams::Conifer(p) => NEEDLE_KG_PER_M2 * p.needle_shape.weight(),
         PlantParams::Palm(_) => FROND_KG_PER_M2,
         _ => LEAF_KG_PER_M2,
     };

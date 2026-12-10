@@ -200,7 +200,9 @@ Four more make a fir, as the silver fir preset uses them:
 
 - **Flat sprays** (`fan`, 0 to 1): each branch bears side branches to either side in
   its own plane, so a ring of branches is a tier of flat plates. The needles are at
-  the outer end of each side branch and the wood behind them is bare.
+  the outer end of each side branch, about eleven years of them, and the wood behind
+  them is bare. Short shoots grow from the trunk between the rings. The flat shoot
+  picture is pale on its underside in the viewer, as a fir's needles are.
 - **Upper branches rise** (`lift`, degrees) and **flat top** (`nest`, 0 to 1): the
   upper rings point up while the lowest hang, and the top rings stay long, which
   rounds an old tree's top into a "stork's nest". Age raises `nest` on its own.
