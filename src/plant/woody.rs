@@ -853,6 +853,12 @@ impl Grower<'_> {
             let cone = 1.0 - 0.72 * tn;
             let profile = round + (cone - round) * p.crown_taper.clamp(0.0, 1.0);
             let grown = p.branch_length * profile * cr.range(0.8, 1.15);
+            // The limbs of a trunk that parts into them are longer than it is.
+            let grown = if b.level == 0 {
+                grown * p.limbs.max(0.0)
+            } else {
+                grown
+            };
             let nominal = b.nominal * grown;
             if nominal < 0.02 {
                 continue;

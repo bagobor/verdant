@@ -809,6 +809,58 @@ fn tree(p: &WoodyParams, name: &str) -> Vec<AgeRange> {
                 set(&mut ranges, r);
             }
         }
+        // A young wych elm is one slender stem with long thin branches that arch
+        // out from it. The stem parts low into its limbs as the tree grows up:
+        // they outgrow it and carry the crown, a broad dense dome that is as wide
+        // as it is tall on an old tree, on a short trunk of great thickness.
+        "Elm" => {
+            for r in [
+                through(late(range("height", h * 0.19, h * 1.36), SLOWING), h * 0.62),
+                // A planted wych elm was 20 m tall and 60 cm through at forty
+                // years, one in the open 15 m and 44 cm at fifty. The largest
+                // are 160 to 230 cm through at 25 m.
+                curved("trunk_radius", h * 0.19 / 70.0, p.trunk_radius * 1.9, 2.6),
+                // The limbs are no longer than a leader's side branches at first
+                // and outgrow the stem with the years.
+                through(
+                    late(range("limbs", 1.0, p.limbs * 0.96), CROWN_SLOWING),
+                    1.8,
+                ),
+                late(range("branch_start", 0.15, 0.3), CROWN_SLOWING),
+                late(range("branch_angle", 45.0, 25.0), CROWN_SLOWING),
+                late(range("upward", 0.3, 0.2), CROWN_SLOWING),
+                late(
+                    range("branch_length", p.branch_length * 0.95, 0.66),
+                    CROWN_SLOWING,
+                ),
+                late(range("crown_taper", 0.8, 0.2), CROWN_SLOWING),
+                range("gnarl", p.gnarl * 0.4, 0.85),
+                // Four orders already: an old crown has more twigs, not a fifth.
+                late(range("levels", 1.35, p.levels as f32), CROWN_SLOWING),
+                late(range("ramify", 1.2, p.ramify * 1.08), CROWN_SLOWING),
+                range("shed", 0.15, 0.35),
+                // Leaves are largest on the young tree and smallest on the old one.
+                // A sapling's shoot has seven leaves and an old tree's twenty-six,
+                // each 0.7 of the grown tree's, on a card an eighth longer.
+                through(
+                    range(
+                        "leaf_size",
+                        (p.leaf_size * 1.2).min(h * 0.19 * 0.13),
+                        p.leaf_size * 1.13,
+                    ),
+                    p.leaf_size * 0.8,
+                ),
+                range("leaf_spray", 7.0, p.leaf_spray as f32 + 10.0),
+                range("leaf_density", p.leaf_density * 1.3, p.leaf_density * 0.9),
+                // Dead wood comes late and stays small, and no limb breaks off:
+                // more of either and an old tree has fewer leaves than a younger one.
+                late(range("dead", 0.0, p.dead.max(0.06)), 2.5),
+                range("broken", 0.0, 0.0),
+                late(range("withered", 0.0, p.withered.max(0.08)), 3.0),
+            ] {
+                set(&mut ranges, r);
+            }
+        }
         // An old apple is low and broad, its limbs crooked and propped.
         "Apple tree" => {
             set(

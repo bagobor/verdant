@@ -2193,7 +2193,7 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
         e.f("upward / weeping", &mut p.upward, -1.5..=1.5);
         e.f("competition for light", &mut p.light, 0.0..=2.0);
         e.f("shed below light", &mut p.shed, 0.0..=0.6);
-        e.f("side branches", &mut p.ramify, 0.3..=3.0);
+        e.f("side branches", &mut p.ramify, 0.3..=4.0);
         e.f("broken limbs", &mut p.broken, 0.0..=0.6);
         e.f("dead limbs", &mut p.dead, 0.0..=0.6);
         e.f("crown taper", &mut p.crown_taper, 0.0..=1.0);
@@ -2201,6 +2201,7 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
         e.color("bark colour", &mut p.bark_color);
         e.f("young twigs", &mut p.young_wood, 0.0..=1.0);
         e.f("straight leader", &mut p.leader, 0.0..=1.0);
+        e.f("limb length", &mut p.limbs, 0.5..=4.0);
         e.f("young skin below (m)", &mut p.young_bark, 0.0..=0.1);
     });
     wood_controls(e, &mut p.wood);
@@ -2213,7 +2214,7 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
             LeafShape::label,
         );
         // A zigzag shoot holds more leaves than the other sprays, see `spray_count`.
-        let most = if p.leaf_shape.zigzag() { 20 } else { 9 };
+        let most = if p.leaf_shape.zigzag() { 26 } else { 9 };
         e.u("leaves per card", &mut p.leaf_spray, 1..=most);
         e.f("card size (m)", &mut p.leaf_size, 0.04..=1.2);
         e.f("density (per m)", &mut p.leaf_density, 1.0..=24.0);
