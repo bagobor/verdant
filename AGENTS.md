@@ -580,6 +580,43 @@ Pines, gaps, hanging shoots and stubs came later (`ConiferParams::habit`, `gaps`
 - The Norway spruce's trunk is 0.36 m at 20 m: at 0.3 it stood only 2.8 times below
   buckling, and `trunks_stand_well_below_their_buckling_height` wants 3.
 
+The silver fir brought flat sprays, a crown whose top goes flat, the checked bark and
+upright cones (`ConiferParams::fan`, `lift`, `nest`, `young_bark`, all 0 by default;
+`LeafShape::Comb`, `BarkStyle::Checked`, `ConeShape::Upright`):
+
+- `fan` turns each joint's pair of sprigs into a pair of side branches in the branch's
+  plane. A side branch is as long as the branch has grown past its joint (`FAN_GROWTH`,
+  at most `FAN_LONGEST`), so a tier is a triangle of wood with its needles in the outer
+  shell: the last `FAN_NEEDLED` places of each side branch, two sprigs at each, one
+  nearly level and one standing. Level sprigs alone are lines from the side; before the
+  second sprig the crown counted 446 cards by the trunk and 55 at its edge.
+- A side branch is a `spike` (`meshdata.rs`): three corners drawn to a point, three
+  triangles where a tube takes nine. There are about 2 400 of them on the mature tree,
+  and as tubes they were more than half its triangles. A spike is no tube: it has no
+  path, so it adds its volume and no wind drag to `Stature`.
+- `lift` raises the upper rings (by `tn^1.5`), `nest` keeps the top rings long and
+  raises them again over the top `NEST_SHARE`: the "stork's nest" of an old fir, whose
+  leader has slowed and whose side shoots have overtopped it. Age takes `nest` from 0
+  to 0.9, late (`curved(.., 3.0)`), and `crown_shape` from a cone to a cylinder.
+- `young_bark` works as a tree's does: the trunk's bark is mixed with its young skin by
+  the trunk's radius, branches thinner than twice the setting are the part
+  `young bark`, and so is the trunk above the ring where it thins to that. The trunk
+  is then two tubes that share a ring, and `Stature::of` follows the second for the
+  stem's height. Measured on the lower tube alone, "a tenth of the way up" fell into
+  the foot and the stem read 82 cm where it is 65.
+- `BarkStyle::Checked` (last in `ALL`) is `facets` on a net of 32 by 24, plates taller
+  than wide, with a crack of its own width round each plate and `CHECK_RED` inside the
+  open ones. Its young skin is `SKIN_SILVER` and its lenticels are drawn as resin
+  blisters, a little darker than the skin.
+- `ConeShape::Upright` stands a slim ellipsoid on the branch and takes only the rings
+  above `CONE_TOP` of the crown, from nearer the trunk than hanging cones (`s > 0.15`).
+- `LeafShape::Comb` is the end of a side branch from above: four years of shoot with a
+  pair of side shoots at each joint, every shoot a comb of blunt needles in one plane.
+  One picture serves both faces, so the white bands of the underside are not there.
+- The fir's age arm sets `dead` and `withered` to 0.06 at most: an old fir loses its
+  low branches whole and its top does not brown. With the general 0.15 and 0.2 its
+  leaf mass fell from 639 to 581 kg between ages 0.85 and 1.
+
 Palms (`frond.rs`) plan the crown before the trunk, because the trunk bends under it:
 fronds and coconuts are drawn into `Frond` and `Nut` lists first, in the order the
 random numbers were always drawn, then the trunk is bent and everything is built. Dead

@@ -2600,22 +2600,31 @@ fn conifer_controls(e: &mut Editor, p: &mut ConiferParams) {
         e.f("branch length", &mut p.branch_length, 0.04..=0.5);
         e.f("droop (°)", &mut p.droop, -75.0..=45.0);
         e.f("crown shape", &mut p.crown_shape, 0.2..=2.0);
+        e.f("upper branches rise (°)", &mut p.lift, 0.0..=60.0);
+        e.f("flat top", &mut p.nest, 0.0..=1.0);
         e.f("lost and dead branches", &mut p.gaps, 0.0..=1.0);
         e.u("stubs on the trunk", &mut p.stubs, 0..=30);
         e.f("dead branches", &mut p.dead, 0.0..=0.6);
         e.f("withered sprigs", &mut p.withered, 0.0..=1.0);
         e.pick("bark", &mut p.bark, &BarkStyle::ALL, BarkStyle::label);
         e.color("bark colour", &mut p.bark_color);
+        e.f("young skin below (m)", &mut p.young_bark, 0.0..=0.3);
     });
     wood_controls(e, &mut p.wood);
     e.section("Needles", |e| {
         e.f("sprig size (m)", &mut p.sprig_size, 0.1..=1.5);
         e.f("density (per m)", &mut p.sprig_density, 0.5..=8.0);
         e.f("hanging", &mut p.hang, 0.0..=1.0);
+        e.f("flat sprays", &mut p.fan, 0.0..=1.0);
         e.pick(
             "picture",
             &mut p.needle_shape,
-            &[LeafShape::Needles, LeafShape::Shoot, LeafShape::Tuft],
+            &[
+                LeafShape::Needles,
+                LeafShape::Shoot,
+                LeafShape::Comb,
+                LeafShape::Tuft,
+            ],
             LeafShape::label,
         );
         e.check("single needles up close (pines)", &mut p.real_needles);

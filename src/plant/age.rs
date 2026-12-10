@@ -1010,6 +1010,45 @@ fn conifer(p: &ConiferParams, name: &str) -> Vec<AgeRange> {
             );
             set(&mut ranges, range("gaps", 0.0, (p.gaps + 0.15).min(0.8)));
         }
+        // A young fir is a narrow cone of rising branches. The crown rounds as the
+        // leader slows, and on an old tree the branches under it overtop it: the
+        // "stork's nest". The lowest branches hang further with age.
+        "Silver fir" => {
+            set(
+                &mut ranges,
+                late(range("height", h * 0.1, h * 1.3), SLOWING),
+            );
+            set(
+                &mut ranges,
+                curved("trunk_radius", h * 0.1 / 70.0, p.trunk_radius * 1.7, 1.4),
+            );
+            // Grown in the open it keeps two thirds of its height in crown, and its
+            // lowest branches go on growing.
+            set(
+                &mut ranges,
+                range("crown_start", 0.02, (p.crown_start + 0.18).min(0.75)),
+            );
+            set(
+                &mut ranges,
+                range("branch_length", p.branch_length * 1.1, p.branch_length),
+            );
+            set(&mut ranges, range("gaps", 0.0, (p.gaps + 0.15).min(0.8)));
+            // An old fir's top goes flat; it does not brown as an old spruce's does,
+            // and it loses its low branches whole and keeps few dead ones.
+            set(&mut ranges, late(range("dead", 0.0, p.dead.max(0.06)), 2.5));
+            set(
+                &mut ranges,
+                late(range("withered", 0.0, p.withered.max(0.06)), 3.0),
+            );
+            set(&mut ranges, range("crown_shape", 1.15, 0.5));
+            set(&mut ranges, curved("nest", 0.0, 0.9, 3.0));
+            set(&mut ranges, range("lift", p.lift * 1.3, p.lift * 0.8));
+            set(&mut ranges, range("droop", p.droop * 0.3, p.droop * 1.6));
+            set(
+                &mut ranges,
+                range("sprig_size", p.sprig_size * 0.75, p.sprig_size),
+            );
+        }
         // A cypress or a juniper keeps its branches to the ground all its life.
         "Cypress" | "Common juniper" => set(&mut ranges, range("crown_start", 0.0, p.crown_start)),
         _ => {}

@@ -930,6 +930,52 @@ impl MeshData {
         }
     }
 
+    /// A twig at its cheapest: a ring of `sides` corners at `foot` drawn to a point at
+    /// `tip`, one triangle a side. Its wood is counted; it is no limb of the plant.
+    pub fn spike(
+        &mut self,
+        foot: TubePoint,
+        tip: TubePoint,
+        sides: u32,
+        uv_repeat: Vec2,
+        phase: f32,
+    ) {
+        let along = tip.pos - foot.pos;
+        let length = along.length();
+        if length <= 0.0 {
+            return;
+        }
+        self.volume += std::f32::consts::FRAC_PI_3 * length * foot.radius * foot.radius;
+        // Levels of detail keep what it stands on and what it carries where they are.
+        for pos in [foot.pos, tip.pos] {
+            self.anchors.push(Anchor { pos, thick: true });
+        }
+        let tangent = along / length;
+        let side = perpendicular(tangent);
+        let up = tangent.cross(side);
+        let sides = sides.max(3);
+        let first = self.positions.len() as u32;
+        for s in 0..=sides {
+            let a = s as f32 / sides as f32 * std::f32::consts::TAU;
+            let normal = side * a.cos() + up * a.sin();
+            self.vertex(
+                foot.pos + normal * foot.radius,
+                normal,
+                Vec2::new(s as f32 / sides as f32 * uv_repeat.x, 0.0),
+                Wind::new(foot.sway, 0.0, phase).with_limb(foot.limb),
+            );
+        }
+        let point = self.vertex(
+            tip.pos,
+            tangent,
+            Vec2::new(uv_repeat.x * 0.5, length * uv_repeat.y),
+            Wind::new(tip.sway, 0.0, phase).with_limb(tip.limb),
+        );
+        for s in 0..sides {
+            self.triangle(first + s, first + s + 1, point);
+        }
+    }
+
     /// A ribbon through `points`; `u` runs from `u_range.0` on the left edge to
     /// `u_range.1` on the right.
     pub fn strip(&mut self, points: &[StripPoint], u_range: (f32, f32)) {

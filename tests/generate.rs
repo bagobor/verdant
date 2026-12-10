@@ -2193,6 +2193,10 @@ fn conifer_files_from_before_pines_grow_what_they_did() {
             "stubs",
             "needle_shape",
             "real_needles",
+            "fan",
+            "lift",
+            "nest",
+            "young_bark",
         ] {
             assert!(params.remove(field).is_some(), "{field}");
         }
@@ -4161,6 +4165,81 @@ fn an_old_conifer_dies_back_and_an_old_palm_yellows() {
         panic!("a palm")
     };
     assert_eq!(p.withered, 0.0);
+}
+
+/// A fir: its foliage is in the outer shell of flat sprays and not along the branches,
+/// its cones stand in the top of the crown and nowhere below, its thin upper trunk and
+/// its branches wear their young skin, and an old one's top is flat where a young
+/// one's is a point. Without the settings it is the plain conifer again.
+#[test]
+fn a_fir_has_flat_sprays_upright_cones_and_a_flat_top_when_old() {
+    const FIR: usize = 6;
+    let reach = |mesh: &verdant::meshdata::MeshData| {
+        mesh.positions
+            .iter()
+            .map(|p| p[0].hypot(p[2]))
+            .fold(0.0, f32::max)
+    };
+    for seed in [1, 7, 23] {
+        let spec = PlantSpec::preset(PlantKind::Conifer, FIR, seed);
+        let fir = generate(&spec);
+        let needles = part(&fir, "needles");
+        // Needles near the trunk are a small share: the wood there is bare.
+        let wide = reach(needles);
+        let inner = needles
+            .positions
+            .iter()
+            .filter(|p| p[1] < fir.height * 0.5 && p[0].hypot(p[2]) < wide * 0.25)
+            .count();
+        let low = needles
+            .positions
+            .iter()
+            .filter(|p| p[1] < fir.height * 0.5)
+            .count();
+        assert!(
+            (inner as f32) < low as f32 * 0.08,
+            "seed {seed}: {inner} of {low} needle corners are by the trunk"
+        );
+        let lowest = part(&fir, "cones")
+            .positions
+            .iter()
+            .map(|p| p[1])
+            .fold(f32::MAX, f32::min);
+        assert!(
+            lowest > fir.height * 0.75,
+            "seed {seed}: a cone at {lowest:.1} m of {:.1}",
+            fir.height
+        );
+        assert!(fir.parts.iter().any(|p| p.name == "young bark"));
+
+        // Without flat sprays the needles sit along the branches, far fewer of them.
+        let mut plain = spec.clone();
+        let PlantParams::Conifer(p) = &mut plain.params else {
+            panic!("a conifer")
+        };
+        (p.fan, p.lift, p.nest, p.young_bark) = (0.0, 0.0, 0.0, 0.0);
+        let plain = generate(&plain);
+        assert!(part(&plain, "needles").positions.len() * 2 < needles.positions.len());
+        assert!(plain.parts.iter().all(|p| p.name != "young bark"));
+
+        // How far the needles of the top twelfth of the tree reach, against the crown.
+        let top = |age: f32| {
+            let plant = generate(&aged(PlantKind::Conifer, FIR, seed, age));
+            let needles = part(&plant, "needles");
+            let high = needles
+                .positions
+                .iter()
+                .filter(|p| p[1] > plant.height * (11.0 / 12.0))
+                .map(|p| p[0].hypot(p[2]))
+                .fold(0.0, f32::max);
+            high / reach(needles)
+        };
+        let (young, old) = (top(0.3), top(1.0));
+        assert!(
+            young < 0.3 && old > 0.4,
+            "seed {seed}: the top reaches {young:.2} of the crown young, {old:.2} old"
+        );
+    }
 }
 
 /// A tree never stops growing: past maturity it is taller at every step, more

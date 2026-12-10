@@ -63,6 +63,12 @@ pub enum LeafShape {
     /// small ones between. Its sprays are zigzag shoots whose leaves lie close along
     /// the twig, over one another, and grow larger towards its tip.
     Oblique,
+    /// The end of a fir's side branch, seen from above: a shoot of four years with a
+    /// pair of side shoots at each year's joint, and the older of those with a pair
+    /// of their own. Every shoot is a comb: blunt needles parted to its two
+    /// sides in one plane, close together and nearly square to it, shorter towards
+    /// its tip.
+    Comb,
 }
 
 impl LeafShape {
@@ -113,6 +119,7 @@ impl LeafShape {
             LeafShape::Shoot => "Fine shoot",
             LeafShape::Tuft => "Needle tuft",
             LeafShape::Needle => "Single needle",
+            LeafShape::Comb => "Flat shoot (fir)",
         }
     }
 
@@ -136,6 +143,7 @@ impl LeafShape {
             LeafShape::Shoot => 0.5,
             LeafShape::Tuft => 0.9,
             LeafShape::Needle => 0.045,
+            LeafShape::Comb => 0.72,
         }
     }
 }
@@ -176,10 +184,14 @@ pub enum BarkStyle {
     /// fissures that pinch shut and open again. A ridge's top is thin scales, each
     /// lifting at its upper end (wych elm).
     Ridged,
+    /// A pale skin cracked into small flat plates, a little taller than wide, some
+    /// parted by a hairline and some by an open crack that shows red-brown inside.
+    /// Its young skin is silver grey, with resin blisters (silver fir).
+    Checked,
 }
 
 impl BarkStyle {
-    pub const ALL: [BarkStyle; 14] = [
+    pub const ALL: [BarkStyle; 15] = [
         BarkStyle::Furrowed,
         BarkStyle::Smooth,
         BarkStyle::Birch,
@@ -194,6 +206,7 @@ impl BarkStyle {
         BarkStyle::Plated,
         BarkStyle::Netted,
         BarkStyle::Ridged,
+        BarkStyle::Checked,
     ];
 
     pub fn label(self) -> &'static str {
@@ -212,6 +225,7 @@ impl BarkStyle {
             BarkStyle::Plated => "Plated",
             BarkStyle::Netted => "Netted",
             BarkStyle::Ridged => "Ridged",
+            BarkStyle::Checked => "Checked",
         }
     }
 
@@ -752,6 +766,10 @@ fn deadwood(style: BarkStyle, color: Rgb, seed: u32, years: f32, uv: Vec2) -> Te
 const SKIN_OLIVE: Rgb = [0.46, 0.42, 0.25];
 /// The grey of a young elm's skin.
 const SKIN_GREY: Rgb = [0.4, 0.4, 0.36];
+/// The silver grey of a young fir's skin, and the red-brown inside the cracks of its
+/// old bark.
+const SKIN_SILVER: Rgb = [0.5, 0.52, 0.5];
+const CHECK_RED: Rgb = [0.34, 0.2, 0.14];
 /// The pale cork of a lenticel.
 const LENTICEL: Rgb = [0.78, 0.66, 0.46];
 /// Lenticels across a tile and along it: two in five cells of this net have none.
@@ -992,6 +1010,33 @@ fn bark(style: BarkStyle, color: Rgb, seed: u32, youth: f32, uv: Vec2) -> Texel 
                     * (0.82 + 0.36 * pits),
             )
         }
+        BarkStyle::Checked => {
+            // The skin could not keep up with the trunk and has cracked into plates:
+            // the cells of a net a little taller than wide, each with its own shade
+            // and thickness. Some part from their neighbours by a hairline and some
+            // by an open crack, and a plate has begun to lift at one end.
+            const NET: (i32, i32) = (32, 24);
+            let bend = Vec2::new(
+                fbm(uv, (4, 4), 3, seed + 81) - 0.5,
+                fbm(uv, (4, 5), 3, seed + 82) - 0.5,
+            );
+            let ragged = Vec2::new(
+                fbm(uv, (30, 24), 2, seed + 83) - 0.5,
+                fbm(uv, (24, 30), 2, seed + 84) - 0.5,
+            );
+            let at = uv + bend * 0.05 + ragged * 0.016;
+            let (edge, cell, within) = facets(at, NET, seed);
+            let own = |k: u32| noise(cell, NET, seed + 85 + k);
+            let crack = smoothstep(0.0, 0.05 + 0.09 * own(3), edge);
+            let pits = fbm(uv, (60, 60), 3, seed + 19);
+            let lift = within.y * (own(1) - 0.4) * 0.5;
+            let plate = 0.56 + 0.22 * own(0) + lift + 0.2 * pits + 0.05 * fine;
+            let h = (plate * (0.1 + 0.9 * crack)).clamp(0.0, 1.0);
+            (
+                h,
+                (0.66 + 0.46 * h) * (0.8 + 0.4 * own(2)) * (0.84 + 0.32 * pits),
+            )
+        }
         BarkStyle::Fluted => {
             // A few broad ridges that wander and turn slowly round the stem, rounded
             // like sinews under a thin, smooth skin. One turn of the twist per tile
@@ -1017,6 +1062,12 @@ fn bark(style: BarkStyle, color: Rgb, seed: u32, youth: f32, uv: Vec2) -> Texel 
         color[1] * shade,
         color[2] * shade * (1.0 - tint * 0.16),
     ];
+    // The open cracks of a fir's plates show the red-brown of the bark under them.
+    let c = if style == BarkStyle::Checked {
+        mix3(c, CHECK_RED, 0.55 * (1.0 - smoothstep(0.08, 0.3, height)))
+    } else {
+        c
+    };
     if youth <= 0.0 {
         return Texel {
             color: c,
@@ -1028,12 +1079,14 @@ fn bark(style: BarkStyle, color: Rgb, seed: u32, youth: f32, uv: Vec2) -> Texel 
     // first along the bark's own furrows, the lowest of its heights, and in
     // patches, then over the ridges and plates between them.
     let (skin_height, skin_shade, lenticel) = young_skin(seed, uv);
-    let young = if style == BarkStyle::Ridged {
-        SKIN_GREY
-    } else {
-        SKIN_OLIVE
+    // A fir's skin has resin blisters where another has lenticels: the same low
+    // bumps across the stem, a little darker than the skin and not pale cork.
+    let (young, bump) = match style {
+        BarkStyle::Ridged => (SKIN_GREY, LENTICEL),
+        BarkStyle::Checked => (SKIN_SILVER, scale3(SKIN_SILVER, 0.72)),
+        _ => (SKIN_OLIVE, LENTICEL),
     };
-    let skin = mix3(mix3(color, young, 0.8), LENTICEL, lenticel * 0.85);
+    let skin = mix3(mix3(color, young, 0.8), bump, lenticel * 0.85);
     let skin = [0, 1, 2].map(|i| skin[i] * skin_shade * (1.0 + tint * [0.1, 0.0, -0.1][i]));
     let patch = fbm(uv, (3, 4), 2, seed + 67);
     let open = (1.0 - height) * 0.75 + 0.25 * patch;
@@ -1356,6 +1409,7 @@ fn leaf_outline(shape: LeafShape, p: Vec2) -> (f32, f32) {
             (1.0 - t).powf(0.75) * smoothstep(0.0, 0.12, t) + 0.05
         }),
         LeafShape::Shoot => shoot(q, aspect),
+        LeafShape::Comb => comb(q, aspect),
         LeafShape::Tuft => tuft(q, aspect),
         // The whole strip, rounded at the base and drawn to a point over the last fifth.
         LeafShape::Needle => {
@@ -1410,6 +1464,69 @@ fn shoot(q: Vec2, aspect: f32) -> (f32, f32) {
         let a = Vec2::new(0.0, y);
         let b = a + Vec2::new(side * length * (0.7 + 0.2 * wobble), length * 0.65);
         twig(a, b, 0.042, 31.0 * (i + 1) as f32);
+    }
+    (best, vein)
+}
+
+/// A fir's flat shoot, see [`LeafShape::Comb`]. The card is as long as the shoot and
+/// as wide as its lowest pair of side shoots reaches.
+fn comb(q: Vec2, aspect: f32) -> (f32, f32) {
+    // Needles: how far they reach from their shoot, how far apart they stand along
+    // it, how far they lean towards its tip for each unit they reach out, and half
+    // their width. On a card half a metre long a needle is 2.4 cm.
+    const REACH: f32 = 0.052;
+    const GAP: f32 = 0.0105;
+    const LEAN: f32 = 0.5;
+    const HALF: f32 = 0.0029;
+    // Where each year's growth of the main shoot ends, and how long the side shoots
+    // of that joint are.
+    const YEARS: [(f32, f32); 4] = [(0.07, 0.34), (0.29, 0.4), (0.52, 0.28), (0.74, 0.16)];
+    let half = aspect * 0.5;
+    let mut best = -1.0f32;
+    let mut vein = f32::MAX;
+    let mut shoot = |a: Vec2, b: Vec2, key: f32| {
+        let (d, t) = segment(q, a, b);
+        let ab = b - a;
+        let len = ab.length().max(1e-6);
+        let across = ((q - a).perp_dot(ab) / len).abs();
+        best = best.max(0.0045 * (1.0 - 0.5 * t) - d);
+        vein = vein.min(d);
+        // Shorter needles over the last of the shoot, and at its very foot.
+        let reach = REACH * (1.0 - 0.4 * t * t) * (0.6 + 0.4 * (t * len / 0.03).min(1.0));
+        let along = (q - a).dot(ab) / len - across * LEAN;
+        if across > reach || along < 0.0 || along > len - 0.4 * GAP {
+            return;
+        }
+        let k = (along / GAP).round();
+        let hash = ((k + key) * 12.9898).sin() * 43_758.547;
+        let hash = hash - hash.floor();
+        // Blunt: a needle keeps its width to its end.
+        if across > reach * (0.82 + 0.18 * hash) {
+            return;
+        }
+        best = best.max(HALF - (along - k * GAP).abs());
+    };
+    shoot(Vec2::ZERO, Vec2::new(0.0, 0.95), 0.0);
+    for (i, (y, length)) in YEARS.into_iter().enumerate() {
+        for side in [-1.0f32, 1.0] {
+            let wobble = ((i as f32 * 2.0 + side + 2.0) * 78.233).sin() * 0.5 + 0.5;
+            let out = (half - REACH * 0.8).min(length * (0.8 + 0.06 * wobble));
+            let a = Vec2::new(0.0, y);
+            let b = a + Vec2::new(side * out, length * (0.52 + 0.1 * wobble));
+            shoot(a, b, 31.0 * (i as f32 * 2.0 + side + 2.0));
+            // The side shoots of the first two years are old enough to have a pair
+            // of their own, one of them outwards and one towards the tip of the card.
+            if i < 2 {
+                let from = a.lerp(b, 0.5);
+                let along = (b - a).normalize();
+                let turned = Vec2::new(-along.y, along.x) * side;
+                for (turn, reach) in [(-1.0f32, 0.13), (1.0, 0.11)] {
+                    let to = from + (along * 0.62 + turned * turn * 0.78) * reach;
+                    let to = Vec2::new(to.x.clamp(-half + REACH, half - REACH), to.y);
+                    shoot(from, to, 57.0 * (side + turn * 3.0 + 5.0));
+                }
+            }
+        }
     }
     (best, vein)
 }
@@ -2282,6 +2399,7 @@ fn glow_at(spec: &TextureSpec, cells: f32, pattern: GlowPattern, uv: Vec2, texel
                     BarkStyle::Plated => (0.1, 0.4),
                     BarkStyle::Netted => (0.1, 0.4),
                     BarkStyle::Ridged => (0.1, 0.4),
+                    BarkStyle::Checked => (0.1, 0.4),
                 };
                 1.0 - smoothstep(low, high, bark(style, color, seed, 0.0, uv).height)
             }

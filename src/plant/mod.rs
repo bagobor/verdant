@@ -2624,6 +2624,24 @@ pub struct ConiferParams {
     /// Share of the sprigs and tufts whose needles have yellowed or browned on the
     /// branch, more of them high in the crown. 0 (the default) keeps every one green.
     pub withered: f32,
+    /// Flat sprays, 0 (the default: a pair of sprigs at each joint of a branch) to 1.
+    /// Above 0 each joint bears a side branch to either side in the branch's own
+    /// plane, longer the further it is from the branch's tip, with sprigs in a row
+    /// along its outer end and bare wood behind them: the flat plate of a fir's
+    /// branch, bare near the trunk.
+    pub fan: f32,
+    /// How much more upright the top ring's branches leave the trunk than the lowest
+    /// ring's, in degrees; 0 by default. A fir's upper branches rise and its lowest
+    /// hang.
+    pub lift: f32,
+    /// How flat the top of the crown is, 0 (a pointed leader, the default) to 1: the
+    /// branches under the leader stay long and grow up past it, the "stork's nest" of
+    /// an old fir.
+    pub nest: f32,
+    /// The trunk radius, in metres, up to which the trunk wears its smooth young skin;
+    /// the bark has all of it at three times this. 0 (the default) is bark from the
+    /// first year. Branches thinner than twice this wear the skin too.
+    pub young_bark: f32,
     /// How the plant changes with age, from a sapling to a very old plant.
     pub growth: Growth,
 }
@@ -2636,15 +2654,19 @@ pub enum ConeShape {
     Cone,
     /// A round, fleshy berry with a pale bloom, sitting on the shoot: juniper.
     Berry,
+    /// A long cone standing upright on the branches of the top of the crown, and
+    /// nowhere below: fir.
+    Upright,
 }
 
 impl ConeShape {
-    pub const ALL: [ConeShape; 2] = [ConeShape::Cone, ConeShape::Berry];
+    pub const ALL: [ConeShape; 3] = [ConeShape::Cone, ConeShape::Berry, ConeShape::Upright];
 
     pub fn label(self) -> &'static str {
         match self {
             ConeShape::Cone => "Woody cones",
             ConeShape::Berry => "Berries (juniper)",
+            ConeShape::Upright => "Upright cone (fir)",
         }
     }
 }
@@ -2714,6 +2736,10 @@ impl Default for ConiferParams {
             real_needles: false,
             dead: 0.0,
             withered: 0.0,
+            fan: 0.0,
+            lift: 0.0,
+            nest: 0.0,
+            young_bark: 0.0,
             growth: Growth::default(),
         }
     }
@@ -2844,38 +2870,44 @@ impl ConiferParams {
                 cone_size: 0.12,
                 ..Self::default()
             },
-            // Silver fir: level branches of flat shoots of dark needles on a smooth grey
-            // trunk. No cones: a fir's stand upright at the top and fall apart there, and
-            // the generator hangs them from the branches.
+            // Silver fir: tiers of flat plates of dark needles, the upper ones rising and
+            // the lowest hanging, on a trunk that stays smooth and pale grey for decades.
+            // An open-grown tree of about a hundred years, branched low, with its cones
+            // standing upright in the top of the crown.
             6 => Self {
                 wood: Wood {
                     density: 800.0,
                     flexibility: 1.0,
                     strength: 40.0,
-                    bark_base: 0.008,
+                    bark_base: 0.014,
                     bark_top: 0.002,
                     bark_falloff: 1.0,
                     ..Wood::default()
                 },
-                height: 18.0,
-                trunk_radius: 0.34,
-                crown_start: 0.25,
-                whorls: 24,
-                branches_per_whorl: 5,
-                branch_length: 0.22,
-                droop: 4.0,
-                crown_shape: 0.6,
-                bark: BarkStyle::Smooth,
-                bark_color: [0.42, 0.42, 0.4],
-                sprig_size: 0.8,
-                sprig_density: 5.0,
-                needle_shape: LeafShape::Shoot,
-                needle_color: [0.06, 0.2, 0.1],
-                needle_accent: [0.42, 0.52, 0.42],
-                cones: false,
-                cone_density: 0.08,
-                cone_size: 0.13,
-                cone_color: [0.45, 0.33, 0.2],
+                height: 26.0,
+                trunk_radius: 0.46,
+                crown_start: 0.14,
+                whorls: 32,
+                branches_per_whorl: 6,
+                branch_length: 0.19,
+                droop: 14.0,
+                lift: 32.0,
+                nest: 0.35,
+                crown_shape: 0.75,
+                bark: BarkStyle::Checked,
+                young_bark: 0.13,
+                bark_color: [0.58, 0.57, 0.54],
+                sprig_size: 0.55,
+                sprig_density: 1.8,
+                fan: 1.0,
+                needle_shape: LeafShape::Comb,
+                needle_color: [0.05, 0.15, 0.05],
+                needle_accent: [0.22, 0.36, 0.14],
+                cones: true,
+                cone_density: 0.5,
+                cone_size: 0.14,
+                cone_shape: ConeShape::Upright,
+                cone_color: [0.42, 0.36, 0.2],
                 ..Self::default()
             },
             // European larch: an airy, open cone of level branches with hanging twigs,
@@ -3684,7 +3716,19 @@ impl Stature {
             if foot.y <= 0.01 {
                 // Its radius a tenth of the way up, above the swell of its foot, as a
                 // forester measures a trunk above the butt.
-                let top = path.iter().map(|p| p.0.y).fold(0.0, f32::max);
+                // A trunk drawn in two skins is two tubes, the upper going on from the
+                // very ring the lower ends with: its height is that of both.
+                let mut top = path.iter().map(|p| p.0.y).fold(0.0, f32::max);
+                let mut end = path[path.len() - 1];
+                while let Some(next) = wood.iter().find(|next| {
+                    next.len() > 1
+                        && next[0].0.y > 0.01
+                        && next[0].0.distance_squared(end.0) < 1e-10
+                        && (next[0].1 - end.1).abs() < 1e-6
+                }) {
+                    top = next.iter().map(|p| p.0.y).fold(top, f32::max);
+                    end = next[next.len() - 1];
+                }
                 let at = top * Stature::MEASURED_AT;
                 let radius = path
                     .windows(2)

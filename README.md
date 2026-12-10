@@ -191,10 +191,24 @@ Three options make any conifer look like one grown in a crowded forest:
 - **Stubs on the trunk** (`stubs`): short dead branch stubs on the bare trunk below
   the crown.
 
-The **needle picture** is one of three textures: the old fan of needles, a fine shoot
-(a bottlebrush of side twigs, used by the Norway spruce) or a needle tuft (a pine's
-bundle of long needles). All of these are off in the old presets, which grow what they
-always did.
+The **needle picture** is one of four textures: the old fan of needles, a fine shoot
+(a bottlebrush of side twigs, used by the Norway spruce), a flat shoot (a fir's spray
+seen from above) or a needle tuft (a pine's bundle of long needles). All of these are
+off in the old presets, which grow what they always did.
+
+Four more make a fir, as the silver fir preset uses them:
+
+- **Flat sprays** (`fan`, 0 to 1): each branch bears side branches to either side in
+  its own plane, so a ring of branches is a tier of flat plates. The needles are at
+  the outer end of each side branch and the wood behind them is bare.
+- **Upper branches rise** (`lift`, degrees) and **flat top** (`nest`, 0 to 1): the
+  upper rings point up while the lowest hang, and the top rings stay long, which
+  rounds an old tree's top into a "stork's nest". Age raises `nest` on its own.
+- **Young skin below** (`young_bark`, metres of trunk radius): thinner wood wears the
+  bark's smooth young skin, the trunk's upper part included. The **checked** bark is
+  a fir's: silver-grey skin with resin blisters that cracks into small pale plates.
+- **Upright cones** (cone shape): slim cones that stand on the branches of the top of
+  the crown and nowhere below.
 
 **Single needles up close** (`real_needles`, pines only, on for the Scots pine) draws
 the full level of detail the way virtual geometry does it: every needle is a blade of
