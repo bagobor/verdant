@@ -492,6 +492,40 @@ The Lombardy poplar brought the rhombic leaf and the netted bark:
   of the wave the furrows were dark diamonds a hand wide: black poplar furrows
   are slits. `Furrowed` on the same trunk was a blur beside the photographs.
 
+The wych elm brought the oblique leaf, the ridged bark and limbs that outgrow
+the trunk:
+
+- `LeafShape::Oblique` (last in the list and in `BROAD`, a zigzag shape) is 0.56
+  as wide as long and widest at 0.56 of its length, with a tapering point, a
+  double saw edge (fifteen large teeth a side, three small ones to each) and
+  fifteen vein pairs (`OBLIQUE_VEINS`). Its base is lopsided: the half towards
+  the shoot tip starts at 0.02 of the length and rounds over the stalk, the
+  other half at 0.1. `spray_leaves` mirrors the leaves of one side so the long
+  half always faces the tip, lays them close along a nearly straight twig
+  (`toothed_node` turns it 0.008 a leaf, a beech's 0.022) and draws the lowest
+  at 0.58 of the last ones' length. `toothed_shoot` gives this shape a `reach`
+  of 5 and a longest leaf of 0.38 of the card (others 2.9 and 0.36), so the
+  leaves overlap their neighbours as an elm's do. Its first card had small
+  leaves far apart on a thick zigzag twig and read as a hornbeam.
+- A zigzag shoot now draws up to twenty-six leaves (`spray_count`, was twenty),
+  for the old elm's card. The editor's slider follows.
+- `BarkStyle::Ridged` (last in `ALL`) is old elm bark: thirteen ridges round the
+  stem that wander together (`fbm` 3 by 2) and weave past each other (7 by 5).
+  The fissure between two ridges widens, pinches shut and opens again (`gap`),
+  so ridges run together for a stretch. Each ridge is cracked across into five
+  flakes a tile at its own heights; a flake has its own shade and thickness
+  (`noise` at the flake's cell), lifts towards its upper end and breaks off
+  there over a crack. Its first version took the higher of two leaning wave
+  families, as `Netted` does, and was nearly all ridge with lens-shaped pits.
+  The second had smooth lips for flakes and read as ribbons of wood grain.
+- A `Ridged` tree's young skin is grey (`SKIN_GREY`); every other style keeps
+  the olive skin. `bark` picks the colour by style, so no preset changes.
+- `WoodyParams::limbs` (1 by default, "limb length" in the editor) multiplies
+  the length of the branches that leave the trunk and of no others. Over 1 the
+  limbs outgrow a short trunk, which then reads as a stem that parts low into
+  its limbs. Without it a tree here is a leader with side branches, and no
+  setting of `branch_start`, `branch_length` or `leader` forks it.
+
 Pines, gaps, hanging shoots and stubs came later (`ConiferParams::habit`, `gaps`,
 `hang`, `stubs`, `needle_shape`; all off by default):
 
@@ -1243,7 +1277,7 @@ further in the wind, an old crown shades itself and sheds more.
   card 39 cm long at 13.5 a metre: the same leaf area (159 kg, was 160 kg),
   leaves of the same 5.3 cm, and 117,000 triangles. `toothed_shoot` gives
   the leaf's length for a count of leaves, so pick the count that keeps the
-  leaf life-size on the longer card (a zigzag shoot draws up to twenty).
+  leaf life-size on the longer card (a zigzag shoot draws up to twenty-six).
   The crown reads a little more open from afar, since fewer twig joints
   mean fewer places for a card to start. Triangles no longer rise at every
   step: on two seeds in five they fall by 2 to 6% over the last tenth, where
@@ -1275,6 +1309,44 @@ further in the wind, an old crown shades itself and sheds more.
   twentieth than the tree grew, on four seeds in five). Its
   `young_bark` is 0.035. The mature crown is still more open at its edge than
   the solid mass of the photographs, and the old tree more so.
+- **The wych elm parts low into long limbs under a broad dome.** Until its
+  own PR it was a leader with twelve side branches in flat two-ranked sprays:
+  18.5 m by 16.0 m at the preset's age with 105 kg of leaf on a 71 cm stem and
+  32,000 triangles, an open crown you could see through, in the beech's leaf
+  and furrowed bark. Winter photographs and the floras agree on the build: a
+  short bole that divides low into long ascending limbs (78% of trees fork low
+  in one survey, 6% keep a single stem), which arch out under a dense dome
+  0.6 to 0.7 as wide as it is tall (15 to 20 m across at 25 to 35 m; one
+  measured in the open was 15.1 m by 10.8 m). That is a 7 m trunk with seven
+  limbs from 0.28 of its height at 26°, each 2.8 times a side branch's length
+  (`limbs`), four orders with `ramify` 3.4, an `upward` of 0.25 and a spiral
+  arrangement. At `upward` 0.1 the crown was as wide as tall. Two-ranked limbs gave
+  pagoda trays, a negative `upward` a weeping willow, long `branch_length`
+  whips of 4 m, and three orders with `limbs` a bare tree. It is 18.2 m by
+  15.4 m at the preset's age on an 86 cm stem with 383 kg of leaf, and 27.2 m
+  by 29.8 m at age 1 on 166 cm (open-grown veterans measure about 25 m on 160
+  to 230 cm). Its ranges: a sapling is one slender stem 1.5 m tall and 5 cm
+  thick with `limbs` 1, the limbs reach 1.8 on the young tree and 2.7 on the
+  old one, they leave the stem at 45° on a sapling and 25° on an old tree,
+  and the trunk thickens on a curve of 2.6 so a young tree stays slim (6.6 m
+  on 17 cm at 0.3, 10.6 m on 36 cm at 0.45; a planted one reached 20 m and
+  60 cm in forty years). The card is 0.8 of the preset's on the young tree
+  with about eleven leaves (each 1.2 of the size) and 1.13 on the old one with
+  twenty-six for sixteen (each 0.7) at 0.9 of the cards a metre. Triangles:
+  156,000 at the preset's age (74,000 twigs, 59,000 leaves, 23,000 young
+  bark), 239,000 at 0.85, 262,000 at age 1. `broken` stays 0 and `dead` ends
+  at 0.06 on a `late` of 2.5: with 0.12 on 2 and `broken` 0.06 the tree lost
+  height on two seeds in five and leaves on all five over the last tenth.
+  `ramify` is the strong lever and steps: 3.4 to 3.9 on an even pace took the
+  old tree from 827 kg of leaf to 1.1 t in its last twentieth, so it ends at
+  1.08 of the preset's and slows with the crown. Height, leaf mass and stem rise at
+  every one of 21 ages for seeds 1 to 5, triangles too but for one step of
+  0.5% on one seed at 0.4, and the limits thicken no trunk. Shortfalls: the mature stem is stouter than a tree of that
+  height measures in a wood (the leaf it carries sets it); the flakes are
+  smoother than the photographs' and there is no stage of red-brown flaking
+  between the grey skin and the ridges; strong shoots' three-pointed leaves
+  are not drawn; the old crown is wider than it is tall; the crown's edge
+  is feathery where the photographs show a solid mass.
 - **Leaves jump where a branch order comes out.** Leaves sit only on the last
   order, twigs under 2% of the trunk are skipped, and a new order starts as
   short shoots with at least two cards each. So when `levels` steps, the leaves

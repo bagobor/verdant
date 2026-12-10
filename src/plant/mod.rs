@@ -1177,6 +1177,10 @@ pub struct WoodyParams {
     pub arrangement: Phyllotaxis,
     /// Length of a branch relative to its parent.
     pub branch_length: f32,
+    /// How long the limbs that leave the trunk grow, against what `branch_length`
+    /// gives them: 1 the same. Over 1 they outgrow a short trunk, which then parts
+    /// into its limbs low down, as a wych elm's does.
+    pub limbs: f32,
     /// How crooked the wood grows.
     pub gnarl: f32,
     /// Positive: branches turn up towards the light. Negative: they weep.
@@ -1291,6 +1295,7 @@ impl Default for WoodyParams {
             branch_angle: 52.0,
             arrangement: Phyllotaxis::Spiral,
             branch_length: 0.62,
+            limbs: 1.0,
             gnarl: 0.55,
             upward: 0.45,
             light: 0.7,
@@ -1982,10 +1987,13 @@ impl WoodyParams {
                 young_bark: 0.035,
                 ..Self::default()
             },
-            // Elm: a vase of long limbs rising steeply from the trunk and arching out,
-            // their twigs carrying leaves in two rows.
+            // Wych elm: a short trunk that parts low into long limbs, which rise
+            // steeply and arch out under a broad, dense dome, the outer twigs
+            // hanging a little. Large rough leaves on a lopsided base lie in two
+            // rows along the shoots, the largest at each shoot's tip. Old bark is
+            // grey-brown, in long flat ridges; young stems are smooth and grey.
             16 => Self {
-                arrangement: Phyllotaxis::TwoRanked,
+                arrangement: Phyllotaxis::Spiral,
                 wood: Wood {
                     density: 900.0,
                     flexibility: 0.9,
@@ -1995,26 +2003,31 @@ impl WoodyParams {
                     bark_falloff: 1.5,
                     ..Wood::default()
                 },
-                height: 10.0,
-                trunk_radius: 0.27,
-                levels: 3,
+                height: 7.0,
+                trunk_radius: 0.335,
+                levels: 4,
                 branches: 7,
-                branch_start: 0.35,
-                branch_angle: 32.0,
-                branch_length: 0.7,
+                branch_start: 0.28,
+                branch_angle: 26.0,
+                branch_length: 0.62,
+                limbs: 2.8,
                 gnarl: 0.5,
-                upward: 0.15,
-                crown_taper: 0.0,
-                bark: BarkStyle::Furrowed,
-                bark_color: [0.38, 0.31, 0.25],
-                leaf_shape: LeafShape::Ovate,
+                upward: 0.25,
+                crown_taper: 0.3,
+                bark: BarkStyle::Ridged,
+                bark_color: [0.42, 0.39, 0.34],
+                leaf_shape: LeafShape::Oblique,
                 leaf_size: 0.5,
-                leaf_density: 16.0,
-                leaf_color: [0.14, 0.34, 0.08],
-                leaf_accent: [0.28, 0.42, 0.1],
+                leaf_density: 5.0,
+                leaf_color: [0.11, 0.27, 0.08],
+                leaf_accent: [0.22, 0.36, 0.1],
                 leaf_droop: 0.45,
-                ramify: 1.4,
-                shed: 0.05,
+                ramify: 3.4,
+                shed: 0.2,
+                light: 0.0,
+                leaf_spray: 16,
+                young_wood: 0.8,
+                young_bark: 0.04,
                 ..Self::default()
             },
             _ => Self::default(),
