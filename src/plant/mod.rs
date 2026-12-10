@@ -1269,7 +1269,9 @@ pub struct WoodyParams {
     #[serde(default)]
     pub organs: Organs,
     /// How far the last order of branches has grown, 0 to 1: a young plant's newest
-    /// shoots are still short. 1 (the default) grows them to full length.
+    /// shoots are still short. 1 (the default) grows them to full length. Below 0.3
+    /// the order is still coming out: its shoots start one after another, and the
+    /// branches they grow from still hold some of the leaves.
     pub shoots: f32,
     /// How the plant changes with age, from a sapling to a very old plant.
     pub growth: Growth,

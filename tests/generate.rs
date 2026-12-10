@@ -4196,6 +4196,45 @@ fn an_old_tree_grows_on() {
     }
 }
 
+/// A new order of branches comes out over a stretch of years, not in one step: its
+/// shoots start one after another, and the branches they leave keep their leaves and
+/// hand them over as the shoots lengthen. Before that the order appeared as a crowd of
+/// stubs: between ages 0.44 and 0.45 a linden's leaves went from 85 kg to 131 kg and
+/// its triangles from 74,000 to 180,000.
+#[test]
+fn a_new_order_of_branches_comes_out_gradually() {
+    for word in ["beech", "linden"] {
+        let preset = PlantKind::Tree
+            .presets()
+            .iter()
+            .position(|name| name.to_lowercase().contains(word))
+            .unwrap_or_else(|| panic!("no {word} among the trees"));
+        for seed in [1, 7] {
+            let mut last: Option<(f32, usize)> = None;
+            for step in 0..=12 {
+                let age = 0.4 + 0.01 * step as f32;
+                let plant = generate(&aged(PlantKind::Tree, preset, seed, age));
+                let now = (plant.mass.leaves, plant.triangle_count());
+                if let Some(before) = last {
+                    assert!(
+                        now.0 > before.0 * 0.99 && now.0 < before.0 * 1.3,
+                        "{word}, seed {seed} at {age}: {} kg of leaf after {} kg",
+                        now.0,
+                        before.0
+                    );
+                    assert!(
+                        (now.1 as f32) < before.1 as f32 * 1.5,
+                        "{word}, seed {seed} at {age}: {} triangles after {}",
+                        now.1,
+                        before.1
+                    );
+                }
+                last = Some(now);
+            }
+        }
+    }
+}
+
 /// The plants the remains tests cut down: an oak, a weeping willow, a tree with organs,
 /// a bush, a spruce, a Scots pine, a palm and a recipe plant.
 fn remains_cases() -> Vec<(PlantKind, usize)> {
