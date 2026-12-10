@@ -1347,20 +1347,41 @@ further in the wind, an old crown shades itself and sheds more.
   between the grey skin and the ridges; strong shoots' three-pointed leaves
   are not drawn; the old crown is wider than it is tall; the crown's edge
   is feathery where the photographs show a solid mass.
-- **Leaves jump where a branch order comes out.** Leaves sit only on the last
-  order, twigs under 2% of the trunk are skipped, and a new order starts as
-  short shoots with at least two cards each. So when `levels` steps, the leaves
-  move from long twigs to short new ones and the leaf mass can fall or leap. On
-  the alder a fourth order dropped the leaves from 50 kg to 34 kg at age 0.45,
-  a fourth order in youth left the crown bare (29 g of leaf), and three orders
-  with the full `ramify` leapt from 15 kg to 119 kg at age 0.32. The alder
-  goes round it: both its orders are out by age 0.3 (`through(levels, 2)`) and
-  `ramify` is ranged from 0.4 to 2.8, so side branches come in over the tree's
-  whole life. Its height, leaf mass, stem and triangle count rise at every one
-  of nine ages for seeds 1 to 5, and the limits thicken no trunk. An old alder
-  wants a third order and cannot have it for this step. The generator still
-  has the step; a fix would bring a new order's leaves in as its parent's go,
-  and would change every tree between its preset ages.
+- **A branch order comes out over a stretch of age, and the leaves cross with it.**
+  Leaves sit on the last order. A new order used to appear as a crowd of stubs
+  the moment `levels` passed a whole number plus 0.1, each stub with over half
+  of a twig's leaves: between ages 0.44 and 0.45 a linden went from 85 kg of
+  leaf to 131 kg and from 74,000 triangles to 180,000. Now, while `shoots` is
+  below `HANDED_OVER` (0.3, in `woody.rs`), the order is coming out: its shoots
+  start one after another (`SHOOT_STAGGER`), each bears leaves in step with its
+  length, and the branch they grow from holds the rest of the leaves it bore as
+  a twig. The same linden goes 85, 87, 92, 100, 113, 126, 134 kg over ages 0.44
+  to 0.50. What to know before touching it:
+  - From `shoots` 0.3 up, and so at every preset's own age and at every
+    species' sapling (`levels` 1.35 is `shoots` 0.35), a plant is bit for bit
+    what it was. A wider handover is smoother still and was tried (the whole of
+    an order's emergence): it thinned every sapling to a third of its leaves
+    and changed every tree between its preset ages, so it went.
+  - A shoot that has not started is grown as if shed, so branch numbers and
+    random numbers stay put while its siblings come out. Skipping it instead
+    renumbers every later branch, and the limbs that die or break (chosen by
+    number) change from one age to the next.
+  - To the light pass the branch and its coming shoots are one twig: the
+    shoots' foliage is filed under the branch, and `shed_bare_branches` keeps a
+    branch shed by its own foliage shed. Judging the stubs one by one shed more
+    of them than the finished order loses, and the leaf mass dipped mid-way.
+  - The rise across an order is as large as before, only spread over about
+    0.05 of age: at steps of 0.05 the numbers look as they did. At steps of
+    0.01 the worst triangle step of the oak, birch, beech, hornbeam, linden
+    and elm (seed 1) fell from between ×2.0 and ×3.3 to between ×1.2 and ×1.6. `a_new_order_of_branches_comes_out_gradually` holds a beech
+    and a linden to it.
+  - Twigs under 2% of the trunk are still skipped, so an order of them takes
+    its branches' leaves and gives none back: an old maple falls from 14 kg to
+    12 kg past age 0.72, as it did, now across the handover. The alder's
+    ranges still go round that (both its orders are out by age 0.3,
+    `through(levels, 2)`, and `ramify` runs from 0.4 to 2.8), so the alder
+    never brings out an order after its sapling's and is unchanged at every
+    age; an old alder still wants a third order and cannot have it.
 - **A tree never stops growing.** Height (old 1.15 times the preset's) slows with
   `SLOWING` (0.5): it goes on at about the pace it grew up at (0.8 of it, held by
   `height_grows_on_past_maturity_ever_more_slowly`) and adds little near 1. The

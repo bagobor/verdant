@@ -94,6 +94,14 @@ const STILL_YELLOW: (f32, f32) = (0.6, 0.3);
 /// The shortest a young shoot is drawn, as a share of its full length: shorter ones
 /// would be leaves on a point.
 const SHORTEST_SHOOT: f32 = 0.1;
+/// A new order of shoots has all the crown's leaves once the shoots are this far
+/// out (see `WoodyParams::shoots`). Until then the order comes out: its shoots start
+/// one after another and the branches they leave still hold leaves.
+const HANDED_OVER: f32 = 0.3;
+/// The last shoot of a branch starts this far through the handing over.
+const SHOOT_STAGGER: f32 = 0.7;
+const SHOOT_SEED: u64 = 0x5348_4f4f_5453;
+const LENT_SEED: u64 = 0x4c45_4e54;
 
 /// The push of a fresh breeze (wind of strength 1, about 10 m/s) on what stands square
 /// to it: ½ ρ v² with air at 1.2 kg/m³, N/m².
@@ -246,6 +254,12 @@ struct Branch {
     top: f32,
     /// How far a young twig has grown, 0 to 1 (see `WoodyParams::shoots`).
     shoot: f32,
+    /// The share of its leaves a shoot bears while its order comes out, 0 to 1: the
+    /// branch it grows from holds the rest (see `HANDED_OVER`).
+    leaves: f32,
+    /// What decides whether a share of the leaves is rounded up or down, 0 to 1, the
+    /// twig's own: the twigs of a crown then gain their leaves one after another.
+    dither: f32,
 }
 
 pub(crate) fn build(
@@ -396,6 +410,8 @@ fn pass(
             dead: false,
             top: 1.0,
             shoot: 1.0,
+            leaves: 1.0,
+            dither: 0.0,
         };
         grower.grow(&branch, &mut r);
     }
@@ -763,26 +779,33 @@ impl Grower<'_> {
 
         if last_level {
             // What the twig holds up to the light, whether or not the plant is in leaf.
-            let area = self.leaf_nodes(b) as f32
+            let nodes = self.leaf_nodes(b);
+            let area = nodes as f32
                 * p.leaf_size
                 * p.leaf_size
                 * leaf_card_aspect(p.leaf_shape, p.leaf_spray)
                 * LEAF_COVER;
             // What grows from a broken branch is not there to shade anything. A dead
             // twig still counts as it was when its limb grew: the crown took its shape
-            // while it was alive, and dying takes only its leaves.
-            if self.broken == 0 {
+            // while it was alive, and dying takes only its leaves. While its order
+            // comes out, a shoot's foliage counts as the branch's it grows from: the
+            // light pass sheds that branch as the one twig it was, or keeps it.
+            let twig = match b.parent {
+                Some(parent) if b.leaves < 1.0 => parent,
+                _ => index,
+            };
+            if self.broken == 0 && (b.leaves >= 1.0 || nodes > 0) {
                 for t in [0.4, 0.7, 1.0] {
                     self.foliage.push(Foliage {
                         pos: at(t).0,
                         area: area / 3.0,
-                        twig: index,
+                        twig,
                     });
                 }
             }
             // A dead twig bears nothing.
             if !b.dead {
-                let (leaves, catch) = self.foliage(b, index, &at, r);
+                let (leaves, catch) = self.foliage(b, index, nodes, &at, r);
                 weight.merge(leaves);
                 drag.merge(catch);
             }
@@ -827,6 +850,44 @@ impl Grower<'_> {
         } else {
             0.22
         };
+        // A new order of shoots is coming out of this branch. Until they have come
+        // out it keeps the leaves it bore as a twig, fewer as they lengthen, so the
+        // crown's leaves pass from one order to the next and never leap to a crowd
+        // of stubs. They draw from a generator of their own: the branch and its
+        // shoots are grown from the same numbers at every stage. To the light pass
+        // the branch and its shoots are the one twig it was, shed or kept together.
+        let coming = b.level + 1 >= p.levels && p.shoots < HANDED_OVER;
+        let mut lent = 0.0;
+        if coming && !b.broken {
+            let out = (0..count).map(|k| self.shoot_out(index, k).0).sum::<f32>() / count as f32;
+            let whole = self.whole_nodes(b.length);
+            let mut dice = Rng::new(
+                (u64::from(self.seed) << 32)
+                    ^ (index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                    ^ LENT_SEED,
+            );
+            let nodes = (whole as f32 * (1.0 - out) + dice.f32()).floor() as u32;
+            if nodes > 0 && self.broken == 0 {
+                let area = nodes as f32
+                    * p.leaf_size
+                    * p.leaf_size
+                    * leaf_card_aspect(p.leaf_shape, p.leaf_spray)
+                    * LEAF_COVER;
+                for t in [0.4, 0.7, 1.0] {
+                    self.foliage.push(Foliage {
+                        pos: at(t).0,
+                        area: area / 3.0,
+                        twig: index,
+                    });
+                }
+            }
+            if nodes > 0 && !b.dead {
+                lent = nodes as f32 / whole as f32;
+                let (leaves, catch) = self.foliage(b, index, nodes, &at, &mut dice);
+                weight.merge(leaves);
+                drag.merge(catch);
+            }
+        }
         let spin = r.f32() * TAU;
         let mut forks = Vec::with_capacity(count as usize);
         let mut shift = 0.0;
@@ -865,10 +926,17 @@ impl Grower<'_> {
             }
             // A young plant's newest shoots are still short. Which twigs there are is
             // still decided on their full length, so they lengthen as the plant ages.
-            let shoot = if b.level + 1 >= p.levels && p.shoots < 1.0 {
-                p.shoots.max(SHORTEST_SHOOT)
+            // While the order comes out, a shoot that has not started is grown like
+            // one that was shed, so that the rest is grown from the same numbers, and
+            // one on its way bears its leaves in step with its length.
+            let (shoot, leaves, dither) = if coming {
+                let (out, dither) = self.shoot_out(index, k);
+                let full = p.shoots.max(SHORTEST_SHOOT);
+                (SHORTEST_SHOOT + (full - SHORTEST_SHOOT) * out, out, dither)
+            } else if b.level + 1 >= p.levels && p.shoots < 1.0 {
+                (p.shoots.max(SHORTEST_SHOOT), 1.0, 0.0)
             } else {
-                1.0
+                (1.0, 1.0, 0.0)
             };
             let length = b.length * grown * shoot;
             let child_index = self.loads.len();
@@ -888,7 +956,7 @@ impl Grower<'_> {
                 .fates
                 .and_then(|fates| fates.get(child_index).copied());
             // Everything on a broken branch is gone with what broke off.
-            let shed = fate.is_some_and(|fate| fate.shed) || b.broken;
+            let shed = fate.is_some_and(|fate| fate.shed) || b.broken || leaves <= 0.0;
             // A branch in good light grows longer than its siblings in the shade.
             let length = length * fate.map_or(1.0, |fate| fate.vigour);
             // Limbs, not twigs, break; by the branch's number alone, so every pass and
@@ -971,6 +1039,8 @@ impl Grower<'_> {
                 dead: b.dead || dies,
                 top,
                 shoot,
+                leaves,
+                dither,
             };
             // A lower level of detail leaves out some twigs with all they carry.
             let bare = !p.leaves && !p.flowers && !p.organs.dress_twigs();
@@ -1016,7 +1086,8 @@ impl Grower<'_> {
             self.out.end_cluster();
         }
         self.loads[index] = Load {
-            pipes: forks.iter().map(|f| f.1).sum(),
+            // The leaves the branch still holds for its shoots count as its own twig.
+            pipes: forks.iter().map(|f| f.1).sum::<f32>() + b.length * lent,
             forks,
             ..load_of(weight, drag, b.start)
         };
@@ -1074,7 +1145,35 @@ impl Grower<'_> {
         } else {
             b.length
         };
+        let whole = self.whole_nodes(length);
+        if b.leaves >= 1.0 {
+            whole
+        } else {
+            (whole as f32 * b.leaves + b.dither).floor() as u32
+        }
+    }
+
+    /// [`Grower::leaf_nodes`] of a twig `length` long that bears all its leaves.
+    fn whole_nodes(&self, length: f32) -> u32 {
         ((self.p.leaf_density * length * self.detail.clamp(0.5, 1.5)).round() as u32).max(2)
+    }
+
+    /// How far shoot `k` of branch `index` has come out while its order comes out, 0
+    /// (not started) to 1, and the shoot's own number for rounding. The shoots start
+    /// one after another, the last `SHOOT_STAGGER` of the way through, and all are
+    /// out together when `shoots` reaches `HANDED_OVER`. By the branch's number
+    /// alone, so every pass grows the same ones.
+    fn shoot_out(&self, index: usize, k: u32) -> (f32, f32) {
+        let through =
+            ((self.p.shoots - SHORTEST_SHOOT) / (HANDED_OVER - SHORTEST_SHOOT)).clamp(0.0, 1.0);
+        let mut dice = Rng::new(
+            (u64::from(self.seed) << 32)
+                ^ (index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                ^ u64::from(k).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
+                ^ SHOOT_SEED,
+        );
+        let late = dice.f32() * SHOOT_STAGGER;
+        (((through - late) / (1.0 - late)).max(0.0), dice.f32())
     }
 
     /// Leaves, blossoms and fruits along one twig.
@@ -1082,6 +1181,7 @@ impl Grower<'_> {
         &mut self,
         b: &Branch,
         index: usize,
+        nodes: u32,
         at: &dyn Fn(f32) -> (Vec3, Vec3, f32, f32, Limb),
         r: &mut Rng,
     ) -> (Weight, Weight) {
@@ -1089,7 +1189,6 @@ impl Grower<'_> {
         let mut weight = Weight::default();
         let mut drag = Weight::default();
         let leaf_aspect = leaf_card_aspect(p.leaf_shape, p.leaf_spray);
-        let nodes = self.leaf_nodes(b);
         let segments = detailed(2.0, self.detail, 1);
         let mut shift = 0.0;
         for i in 0..nodes {
@@ -1472,7 +1571,13 @@ fn shed(p: &WoodyParams, grown: &Grown, fates: &mut [Fate]) {
     if p.shed <= 0.0 {
         return;
     }
-    let twigs = grown.foliage.len() / 3;
+    // A branch handing its leaves over to its shoots is one twig with them, however
+    // many pieces of foliage that makes.
+    let mut twigs = 0;
+    let mut seen = vec![false; fates.len()];
+    for f in grown.foliage.iter().step_by(3) {
+        twigs += usize::from(!std::mem::replace(&mut seen[f.twig], true));
+    }
     let mut gone = 0;
     for round in 0..4 {
         let canopy = Canopy::new(&grown.foliage, |f| fates[f.twig].shed);
@@ -1486,6 +1591,7 @@ fn shed(p: &WoodyParams, grown: &Grown, fates: &mut [Fate]) {
             .filter(|&(light, _)| light < p.shed)
             .collect();
         dark.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        dark.dedup_by_key(|d| d.1);
         // Half of them each round, and all that are left in the last.
         let take = if round == 3 {
             dark.len()
@@ -1508,9 +1614,14 @@ fn shed(p: &WoodyParams, grown: &Grown, fates: &mut [Fate]) {
 fn shed_bare_branches(parents: &[Option<usize>], foliage: &[Foliage], fates: &mut [Fate]) {
     let mut alive = vec![false; fates.len()];
     let mut twiggy = vec![false; fates.len()];
+    // A branch handing its leaves over to its shoots (see the grower) holds their
+    // foliage with its own and was shed, or not, as one twig: its shoots, which hold
+    // none, are no reason to keep it.
+    let mut own = vec![false; fates.len()];
     for f in foliage {
         alive[f.twig] = !fates[f.twig].shed;
         twiggy[f.twig] = true;
+        own[f.twig] = true;
     }
     // Branches grow after the branch they grow from, so going backwards every branch
     // is reached after all of its own.
@@ -1519,7 +1630,9 @@ fn shed_bare_branches(parents: &[Option<usize>], foliage: &[Foliage], fates: &mu
             Some(parent) => {
                 alive[i] |= !twiggy[i];
                 fates[i].shed = !alive[i];
-                alive[parent] |= alive[i];
+                if twiggy[i] || !own[parent] {
+                    alive[parent] |= alive[i];
+                }
                 twiggy[parent] |= twiggy[i];
             }
             None => fates[i].shed = false,
