@@ -2626,9 +2626,10 @@ pub struct ConiferParams {
     pub withered: f32,
     /// Flat sprays, 0 (the default: a pair of sprigs at each joint of a branch) to 1.
     /// Above 0 each joint bears a side branch to either side in the branch's own
-    /// plane, longer the further it is from the branch's tip, with sprigs in a row
-    /// along its outer end and bare wood behind them: the flat plate of a fir's
-    /// branch, bare near the trunk.
+    /// plane, longer the further it is from the branch's tip. A sprig closes it as
+    /// the end of the branch, smaller ones fork from the wood behind that one, and
+    /// the wood further in is bare: the flat plate of a fir's branch, bare near the
+    /// trunk.
     pub fan: f32,
     /// How much more upright the top ring's branches leave the trunk than the lowest
     /// ring's, in degrees; 0 by default. A fir's upper branches rise and its lowest
@@ -2901,8 +2902,8 @@ impl ConiferParams {
                 sprig_density: 1.8,
                 fan: 1.0,
                 needle_shape: LeafShape::Comb,
-                needle_color: [0.05, 0.15, 0.05],
-                needle_accent: [0.22, 0.36, 0.14],
+                needle_color: [0.12, 0.24, 0.08],
+                needle_accent: [0.31, 0.43, 0.16],
                 cones: true,
                 cone_density: 0.5,
                 cone_size: 0.14,

@@ -587,19 +587,43 @@ upright cones (`ConiferParams::fan`, `lift`, `nest`, `young_bark`, all 0 by defa
 - `fan` turns each joint's pair of sprigs into a pair of side branches in the branch's
   plane. A side branch is as long as the branch has grown past its joint (`FAN_GROWTH`,
   at most `FAN_LONGEST`), so a tier is a triangle of wood with its needles in the outer
-  shell: the last `FAN_NEEDLED` places of each side branch, two sprigs at each, one
-  nearly level and one standing. Level sprigs alone are lines from the side; before the
-  second sprig the crown counted 446 cards by the trunk and 55 at its edge. Three
-  places are about eleven years of shoot, and a fir keeps its needles eight to twelve;
-  the innermost place of a long side branch has the level sprig only.
-- A tier of level plates is a line from the side with sky over it, so the plates of one
-  tier lie at different heights: the branches of a ring leave within `FAN_SPREAD` of
-  one angle and each side branch sags by its own share of `FAN_SAG_SPREAD`. Above
-  `FAN_SUN` of the crown the two sprigs of a place make a V (`FAN_SUN_ROLL`), as the
-  needles of a sun shoot stand up round it. A sprig is no longer than `FAN_YOUNG` times
-  its branch, or the year-old branches under the leader carry four years of shoot.
+  shell.
+- The fir's card (`LeafShape::Comb`) is the end of a branch, twigs and all, so it is
+  placed as one and never as a leaf. One sprig closes each side branch and carries on
+  from its wood; behind it up to `FAN_PAIRS` pairs of smaller ones (`FAN_SIDE`) fork
+  from the wood at `FAN_FORK` degrees, `FAN_PAIR_STEP` of a sprig apart, as the card's
+  own side shoots fork from its twig. The branch itself bears `FAN_AXIS` more behind
+  the sprig at its end, at joints. All lie in the plane of the spray: a sprig rolls
+  about its length by `FAN_ROLL` at most, and by `FAN_SUN_ROLL` more above `FAN_SUN`
+  of the crown, where a sun shoot's needles stand up round it. The first placing
+  hung two sprigs at each of three places along the side branch, one of them stood
+  on edge so that the tier showed from the side: with a card that draws its own
+  twigs that read as leaves on a stick, and half of them showed their pale backs.
+- What shows a tier from the side now is its fall, as on the tree. The branches of a
+  ring leave within `FAN_SPREAD` of one angle, each side branch sags by its own share
+  of `FAN_SAG_SPREAD` and no more than `FAN_DROP` metres in all, and a sprig that
+  forks falls by `FAN_FALL` for each radian it turns. The young fir hangs its branches
+  nearly as far as the mature one (`droop` from 0.9 of the preset's): at 0.3 its
+  tiers were level lines with sky between them.
+- Sprigs are life-size: with `FAN_LIFE` the mean sprig at the foot of the crown is
+  `sprig_size`, the 55 cm the card was measured at. A sprig is no longer than
+  `FAN_YOUNG` times its branch, or the year-old branches under the leader carry four
+  years of shoot.
+- A side branch's wood is `FAN_WOOD` of its branch's thickness and 12 mm at most, and
+  falls no more than `FAN_DROP` below where it leaves by its sag. A sprig crosses that
+  wood with the middle of its foot edge, between the spike's two ends, and wind does
+  not move the three alike: where a vertex stands low and sways far the shader bows
+  its path (`over` in `wind_offset`), which is not linear along a spike. On a side
+  branch 2.1 m long that hung from 2.2 m to 0.9 m the sprig came 2.5 mm off a spike
+  1.3 mm thick there. Thicker wood and less fall only made that rarer, so
+  `triangles_touch` now also joins two triangles whose edges pass within the
+  tolerance (`segments_apart`); before, the tolerance held for corners only.
+- A young fir has 1.8 times the side branches to the metre (`sprig_density` in the age
+  arm) and an old one 0.9: a young branch is needled to the trunk, and the young tree
+  has triangles to spare. The leader is two sprigs stood upright and crossed, the
+  other two of the four lie out under it.
 - `FAN_BETWEEN` short shoots grow between two rings (a fir's weaker branches between
-  its whorls). They are spikes with sprigs, of no cluster, and are left out where
+  its whorls). They are spikes with sprigs along all their wood, of no cluster, and are left out where
   cards or voxels draw the branches: drawn there, the voxel level kept three spikes
   with nothing to hold them (`voxels_are_the_same_plant_with_less`).
 - A fir's branches are three-sided tubes: the plates hide them.
@@ -625,6 +649,9 @@ upright cones (`ConiferParams::fan`, `lift`, `nest`, `young_bark`, all 0 by defa
   blisters, a little darker than the skin.
 - `ConeShape::Upright` stands a slim ellipsoid on the branch and takes only the rings
   above `CONE_TOP` of the crown, from nearer the trunk than hanging cones (`s > 0.15`).
+  On a flat spray cones start at `FAN_CONES` of the branch, where it is needled, and
+  come twice as often there. They stay on the branch's own wood: on a side branch
+  they came off at the lower levels, which drop the spikes.
 - `LeafShape::Comb` is the end of a side branch from above, drawn stroke by stroke
   (`comb_card` in `texture.rs`): a list of needles, twigs and buds built once from a
   fixed seed and found for each texel through a grid. A leading shoot of four years

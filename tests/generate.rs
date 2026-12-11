@@ -399,6 +399,47 @@ fn segment_hits(p: V3, q: V3, [a, b, c]: [V3; 3]) -> bool {
     u >= 0.0 && v >= 0.0 && u + v <= 1.0 && (0.0..=1.0).contains(&t)
 }
 
+/// The square of the least distance between the segments `p1`–`q1` and `p2`–`q2`.
+fn segments_apart(p1: V3, q1: V3, p2: V3, q2: V3) -> f32 {
+    let (d1, d2, r) = (sub(q1, p1), sub(q2, p2), sub(p1, p2));
+    let (a, e, f) = (dot(d1, d1), dot(d2, d2), dot(d2, r));
+    let (s, t);
+    if a <= 1e-12 && e <= 1e-12 {
+        return dot(r, r);
+    }
+    if a <= 1e-12 {
+        (s, t) = (0.0, (f / e).clamp(0.0, 1.0));
+    } else {
+        let c = dot(d1, r);
+        if e <= 1e-12 {
+            (s, t) = ((-c / a).clamp(0.0, 1.0), 0.0);
+        } else {
+            let b = dot(d1, d2);
+            let denom = a * e - b * b;
+            let s0 = if denom > 1e-12 {
+                ((b * f - c * e) / denom).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let t0 = (b * s0 + f) / e;
+            if t0 < 0.0 {
+                (s, t) = ((-c / a).clamp(0.0, 1.0), 0.0);
+            } else if t0 > 1.0 {
+                (s, t) = (((b - c) / a).clamp(0.0, 1.0), 1.0);
+            } else {
+                (s, t) = (s0, t0);
+            }
+        }
+    }
+    let d = sub(add(p1, mul(d1, s)), add(p2, mul(d2, t)));
+    dot(d, d)
+}
+
+/// Whether two triangles pass through one another or come within `tolerance`: a corner
+/// of one by the other, or an edge of one by an edge of the other. The edges count
+/// because a needle card crosses its twig with the middle of an edge, and a twig drawn
+/// to a point is thinner there than wind moves the two apart: on a fir's side branch
+/// two metres long and a metre off the ground, 2.5 mm where the twig is 1.3 mm thick.
 fn triangles_touch(s: [V3; 3], t: [V3; 3], tolerance: f32) -> bool {
     let near = |p: V3, tri: [V3; 3]| {
         let d = sub(p, closest_on_triangle(p, tri));
@@ -407,6 +448,11 @@ fn triangles_touch(s: [V3; 3], t: [V3; 3], tolerance: f32) -> bool {
     (0..3).any(|i| near(s[i], t) || near(t[i], s))
         || (0..3)
             .any(|i| segment_hits(s[i], s[(i + 1) % 3], t) || segment_hits(t[i], t[(i + 1) % 3], s))
+        || (0..3).any(|i| {
+            (0..3).any(|j| {
+                segments_apart(s[i], s[(i + 1) % 3], t[j], t[(j + 1) % 3]) <= tolerance * tolerance
+            })
+        })
 }
 
 fn find(parent: &mut [u32], mut i: u32) -> u32 {

@@ -1043,10 +1043,20 @@ fn conifer(p: &ConiferParams, name: &str) -> Vec<AgeRange> {
             set(&mut ranges, range("crown_shape", 0.95, 0.5));
             set(&mut ranges, curved("nest", 0.0, 0.9, 3.0));
             set(&mut ranges, range("lift", p.lift * 1.3, p.lift * 0.8));
-            set(&mut ranges, range("droop", p.droop * 0.3, p.droop * 1.6));
+            set(&mut ranges, range("droop", p.droop * 0.9, p.droop * 1.6));
             set(
                 &mut ranges,
                 range("sprig_size", p.sprig_size * 0.75, p.sprig_size),
+            );
+            // A young fir's branches are needled to the trunk and close set with
+            // side branches; an old one's are long, and bare for most of their length.
+            set(
+                &mut ranges,
+                range(
+                    "sprig_density",
+                    p.sprig_density * 1.8,
+                    p.sprig_density * 0.9,
+                ),
             );
         }
         // A cypress or a juniper keeps its branches to the ground all its life.

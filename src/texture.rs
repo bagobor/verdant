@@ -182,7 +182,7 @@ impl LeafShape {
     /// an exported plant does not carry this.
     pub fn pale_below(self) -> f32 {
         match self {
-            LeafShape::Comb => 0.5,
+            LeafShape::Comb => 0.3,
             _ => 0.0,
         }
     }
