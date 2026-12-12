@@ -648,8 +648,9 @@ upright cones (`ConiferParams::fan`, `lift`, `nest`, `young_bark`, all 0 by defa
     it, 7 cm apart at the top of the oldest tree where the young one's stand 40 cm
     apart. The top branches then reach `nest² × FAN_FLAT` of the lowest ring's reach.
   - The preset has 46 rings of five (it had 32 of six): 49 cm apart on the mature
-    tree and 28 cm on the 6 m one. No source gave a leader's length in centimetres;
-    the proportions are the photographs'.
+    tree and 28 cm on the 6 m one. The growth accounts give 40 to 63 cm of height a
+    year at the most; no source gave a leader's thickness, and the proportions of
+    the top are the photographs'.
   - A bearing branch has up to three cones at a joint, in a row along it
     (`FAN_CONE_GROUP`); half the branches of the cone zone bear none.
   - The trunk has at least eight joints and a branch starts nearer its axis
