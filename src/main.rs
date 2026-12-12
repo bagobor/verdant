@@ -2595,7 +2595,7 @@ fn conifer_controls(e: &mut Editor, p: &mut ConiferParams) {
         e.f("height (m)", &mut p.height, 1.0..=30.0);
         e.f("trunk radius (m)", &mut p.trunk_radius, 0.03..=0.8);
         e.f("bare trunk", &mut p.crown_start, 0.0..=0.8);
-        e.u("rings of branches", &mut p.whorls, 3..=36);
+        e.u("rings of branches", &mut p.whorls, 3..=60);
         e.u("branches per ring", &mut p.branches_per_whorl, 3..=10);
         e.f("branch length", &mut p.branch_length, 0.04..=0.5);
         e.f("droop (°)", &mut p.droop, -75.0..=45.0);

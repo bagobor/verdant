@@ -212,14 +212,18 @@ Four more make a fir, as the silver fir preset uses them:
   smaller ones fork from the wood behind it, and all lie in the plane of the spray.
   The wood further in is bare. Short shoots grow from the trunk between the rings.
   The picture is pale on its underside in the viewer, as a fir's needles are.
+  The trunk ends in a leader as thin as a shoot, one year's shoot long. The two
+  rings under it are single shoots and forked ones, and a branch is no longer than
+  its years allow, so the top is a cone about half as far out as it is deep.
 - **Upper branches rise** (`lift`, degrees) and **flat top** (`nest`, 0 to 1): the
   upper rings point up while the lowest hang, and the top rings stay long, which
-  rounds an old tree's top into a "stork's nest". Age raises `nest` on its own.
+  rounds an old tree's top into a "stork's nest". Age raises `nest` on its own, and
+  the rings of a flat top crowd under a leader that has all but stopped.
 - **Young skin below** (`young_bark`, metres of trunk radius): thinner wood wears the
   bark's smooth young skin, the trunk's upper part included. The **checked** bark is
   a fir's: silver-grey skin with resin blisters that cracks into small pale plates.
 - **Upright cones** (cone shape): slim cones that stand on the branches of the top of
-  the crown and nowhere below.
+  the crown and nowhere below, up to three in a row on a branch that bears them.
 
 **Single needles up close** (`real_needles`, pines only, on for the Scots pine) draws
 the full level of detail the way virtual geometry does it: every needle is a blade of

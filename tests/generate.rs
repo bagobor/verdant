@@ -4288,6 +4288,94 @@ fn a_fir_has_flat_sprays_upright_cones_and_a_flat_top_when_old() {
     }
 }
 
+/// The top of a fir before it goes flat, as on a photograph of one: the trunk ends as
+/// thin as a shoot, nothing but that shoot's needles stands at its tip, the crown under
+/// it is a cone about half as far out as it is deep, and a bearing tree's cones stand
+/// in rows of two and three.
+#[test]
+fn a_fir_top_is_a_leader_over_a_cone_of_young_branches() {
+    const FIR: usize = 6;
+    for seed in [1, 7, 23] {
+        for age in [0.1, 0.3, 0.7] {
+            let fir = generate(&aged(PlantKind::Conifer, FIR, seed, age));
+            let wood: Vec<[f32; 3]> = fir
+                .parts
+                .iter()
+                .filter(|p| p.name == "bark" || p.name == "young bark")
+                .flat_map(|p| p.mesh.positions.iter().copied())
+                .collect();
+            let tip = wood
+                .iter()
+                .copied()
+                .max_by(|a, b| a[1].total_cmp(&b[1]))
+                .expect("a trunk");
+            let off = |p: &[f32; 3]| (p[0] - tip[0]).hypot(p[2] - tip[2]);
+            let thick = wood
+                .iter()
+                .filter(|p| p[1] > tip[1] - 0.01)
+                .map(off)
+                .fold(0.0, f32::max);
+            assert!(
+                thick < 0.015,
+                "seed {seed}, age {age}: the trunk's tip is {:.1} cm across",
+                thick * 100.0
+            );
+            let needles = part(&fir, "needles");
+            let leader = needles
+                .positions
+                .iter()
+                .filter(|p| p[1] > tip[1] - 0.05)
+                .map(off)
+                .fold(0.0, f32::max);
+            assert!(
+                leader > 0.005 && leader < 0.06,
+                "seed {seed}, age {age}: needles {:.1} cm from the leader's tip",
+                leader * 100.0
+            );
+            let top = needles.positions.iter().map(|p| p[1]).fold(0.0, f32::max);
+            let out = needles
+                .positions
+                .iter()
+                .filter(|p| p[1] > top - 2.0)
+                .map(off)
+                .fold(0.0, f32::max)
+                / 2.0;
+            assert!(
+                (0.35..0.75).contains(&out),
+                "seed {seed}, age {age}: 2 m down the top reaches {out:.2} of its depth"
+            );
+        }
+        // A cone is 25 corners; one of a row has another within its own length.
+        let fir = generate(&PlantSpec::preset(PlantKind::Conifer, FIR, seed));
+        let cones = part(&fir, "cones");
+        assert_eq!(cones.positions.len() % 25, 0);
+        let feet: Vec<[f32; 3]> = cones
+            .positions
+            .chunks(25)
+            .map(|c| {
+                let low = c.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
+                let foot: Vec<&[f32; 3]> = c.iter().filter(|p| p[1] < low + 0.01).collect();
+                let n = foot.len() as f32;
+                [0, 1, 2].map(|k| foot.iter().map(|p| p[k]).sum::<f32>() / n)
+            })
+            .collect();
+        let rowed = feet
+            .iter()
+            .filter(|a| {
+                feet.iter().any(|b| {
+                    let d = (a[0] - b[0]).hypot(a[2] - b[2]).hypot(a[1] - b[1]);
+                    d > 1e-4 && d < 0.1
+                })
+            })
+            .count();
+        assert!(
+            rowed * 2 > feet.len(),
+            "seed {seed}: {rowed} of {} cones stand beside another",
+            feet.len()
+        );
+    }
+}
+
 /// A fir's shoot card against a shoot photographed beside a ruler, 55 cm long as on
 /// the mature tree: every needle stands apart, the band of needles is as wide and as
 /// full as on the photograph, and a twig shows between the two sides. The card is

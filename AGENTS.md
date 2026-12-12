@@ -620,12 +620,47 @@ upright cones (`ConiferParams::fan`, `lift`, `nest`, `young_bark`, all 0 by defa
   tolerance (`segments_apart`); before, the tolerance held for corners only.
 - A young fir has 1.8 times the side branches to the metre (`sprig_density` in the age
   arm) and an old one 0.9: a young branch is needled to the trunk, and the young tree
-  has triangles to spare. The leader is two sprigs stood upright and crossed, the
-  other two of the four lie out under it.
+  has triangles to spare.
+- The top is measured against photographs of tops (the rule for every plant: compare
+  the leader, the top rings and the tip's thickness with a photo of a real top, and
+  each feature's size with the others). The first top had a trunk 2 to 14 cm thick
+  at its tip, half a metre of it bare over the top ring, a tuft of four four-year
+  sprigs for a leader and top branches a third as long as the photographed ones.
+  - The trunk ends as thick as a shoot (`FAN_LEADER`, 4 mm radius) and a branch takes
+    of its cross-section by the square of its reach (`FAN_PIPE`), so the trunk thins
+    over the whole top: 1 cm at the tip and 3 cm 1.3 m below it on the young tree.
+  - The top ring leaves one leader's length below the tip, and the leader is one
+    shoot of a year from that ring to the tip (`shoot`): a strip of the card's last
+    year (`FAN_SHOOT_U`, `FAN_SHOOT_V`, through `Leaf::v_range`), laid piece by piece,
+    two crossed. A sprig card there would be four years of shoot on a shoot of one.
+  - A branch is as long as its years allow (`FAN_YOUNG_REACH`): its first shoot is 0.7
+    of the leader, each later year adds 0.45 of the leader's growth. The crown then
+    reaches 0.55 to 0.6 of its depth one to three metres down, as photographed (0.65
+    three rings down, 0.47 lower). At 0.65 for every year it reached 0.8.
+  - The branches of the top `FAN_SHOOTS` rings are shoots too: one in the first year,
+    a leading shoot with a pair of side shoots in the second (the card's own fork).
+    From the third ring down a branch ends in a sprig, and its wood is the shorter
+    by the sprig's length.
+  - Young branches stand up beside the leader (`FAN_RISE`: 25 degrees more at the top
+    ring, 1/e of it eight rings down) and none stands higher over the tip than
+    `FAN_OVERTOP` of its length, which matters on the old tree.
+  - As the top goes flat the leader grows less (`FAN_SLOWS`): the rings crowd under
+    it, 7 cm apart at the top of the oldest tree where the young one's stand 40 cm
+    apart. The top branches then reach `nest² × FAN_FLAT` of the lowest ring's reach.
+  - The preset has 46 rings of five (it had 32 of six): 49 cm apart on the mature
+    tree and 28 cm on the 6 m one. No source gave a leader's length in centimetres;
+    the proportions are the photographs'.
+  - A bearing branch has up to three cones at a joint, in a row along it
+    (`FAN_CONE_GROUP`); half the branches of the cone zone bear none.
+  - The trunk has at least eight joints and a branch starts nearer its axis
+    (`FAN_TRUNK`). Wind bows a trunk joint by joint: at detail 0.4 the top joint was
+    6.5 m long, its middle stood 2 cm off the curve its branches follow, and the
+    trunk there is now 3 cm thick. A thick top hid that.
 - `FAN_BETWEEN` short shoots grow between two rings (a fir's weaker branches between
   its whorls). They are spikes with sprigs along all their wood, of no cluster, and are left out where
   cards or voxels draw the branches: drawn there, the voxel level kept three spikes
-  with nothing to hold them (`voxels_are_the_same_plant_with_less`).
+  with nothing to hold them (`voxels_are_the_same_plant_with_less`). The leader bears
+  none, and between the two rings under it they are single shoots of a year.
 - A fir's branches are three-sided tubes: the plates hide them.
 - A side branch is a `spike` (`meshdata.rs`): three corners drawn to a point, three
   triangles where a tube takes nine. There are about 2 400 of them on the mature tree,
@@ -634,7 +669,7 @@ upright cones (`ConiferParams::fan`, `lift`, `nest`, `young_bark`, all 0 by defa
 - `lift` raises the upper rings (by `tn^1.5`), `nest` keeps the top rings long and
   raises them again over the top `NEST_SHARE`: the "stork's nest" of an old fir, whose
   leader has slowed and whose side shoots have overtopped it. Age takes `nest` from 0
-  to 0.9, late (`curved(.., 3.0)`), and `crown_shape` from a cone to a cylinder. A
+  to 0.9, late (`curved(.., 3.0)`), and `crown_shape` from 0.78 to 0.5. A
   young fir's branches are 1.4 times as long for its height as a mature one's: at 1.1
   the top third was rings on a pole.
 - `young_bark` works as a tree's does: the trunk's bark is mixed with its young skin by

@@ -1040,7 +1040,7 @@ fn conifer(p: &ConiferParams, name: &str) -> Vec<AgeRange> {
                 &mut ranges,
                 late(range("withered", 0.0, p.withered.max(0.06)), 3.0),
             );
-            set(&mut ranges, range("crown_shape", 0.95, 0.5));
+            set(&mut ranges, range("crown_shape", 0.78, 0.5));
             set(&mut ranges, curved("nest", 0.0, 0.9, 3.0));
             set(&mut ranges, range("lift", p.lift * 1.3, p.lift * 0.8));
             set(&mut ranges, range("droop", p.droop * 0.9, p.droop * 1.6));

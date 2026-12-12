@@ -1042,7 +1042,7 @@ impl MeshData {
                 pos,
                 side: across * width,
                 normal: shaded,
-                v: 1.0 - t,
+                v: leaf.v_range.0 + (leaf.v_range.1 - leaf.v_range.0) * t,
                 wind: Wind::new(
                     leaf.wind.sway + leaf.sway_gain * t,
                     leaf.wind.flutter * t,
@@ -1181,7 +1181,7 @@ impl MeshData {
                 grid.push((
                     pos + side * (half * x) + face * lift,
                     shaded,
-                    Vec2::new(u, 1.0 - t),
+                    Vec2::new(u, leaf.v_range.0 + (leaf.v_range.1 - leaf.v_range.0) * t),
                     wind,
                 ));
             }
@@ -1573,6 +1573,10 @@ pub struct Leaf {
     /// Extra sway gained along the leaf (long fronds and blades swing at the tip).
     pub sway_gain: f32,
     pub u_range: (f32, f32),
+    /// The picture's `v` at the foot of the leaf and at its tip: `(1, 0)` shows all
+    /// of it. A card that shows a part of the picture takes less, as a fir's young
+    /// shoot takes the last year of its card's leading shoot.
+    pub v_range: (f32, f32),
     /// Blend shading normals towards "away from this point" for a soft, full crown.
     pub puff: Option<(Vec3, f32)>,
     /// Width multiplier along the leaf for shapes cut in geometry instead of alpha.
@@ -1595,6 +1599,7 @@ impl Default for Leaf {
             wind: Wind::default(),
             sway_gain: 0.0,
             u_range: (0.0, 1.0),
+            v_range: (1.0, 0.0),
             puff: None,
             floor: None,
             taper: None,
