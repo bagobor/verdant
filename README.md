@@ -191,10 +191,11 @@ Three options make any conifer look like one grown in a crowded forest:
 - **Stubs on the trunk** (`stubs`): short dead branch stubs on the bare trunk below
   the crown.
 
-The **needle picture** is one of four textures: the old fan of needles, a fine shoot
+The **needle picture** is one of five textures: the old fan of needles, a fine shoot
 (a bottlebrush of side twigs, used by the Norway spruce), a flat shoot (a fir's spray
-seen from above) or a needle tuft (a pine's bundle of long needles). All of these are
-off in the old presets, which grow what they always did.
+seen from above), a rosette twig (a larch's hanging branchlets) or a needle tuft (a
+pine's bundle of long needles). All of these are off in the old presets, which grow
+what they always did.
 
 The flat shoot is drawn needle by needle: 55 cm of forking shoot with blunt needles
 1.4 mm wide, 70 degrees to a pale twig, a rank of short ones lying forward over it,
@@ -224,6 +225,25 @@ Four more make a fir, as the silver fir preset uses them:
   a fir's: silver-grey skin with resin blisters that cracks into small pale plates.
 - **Upright cones** (cone shape): slim cones that stand on the branches of the top of
   the crown and nowhere below, up to three in a row on a branch that bears them.
+
+One more makes a larch, as the European larch preset uses it:
+
+- **Limp branchlets** (`weep`, 0 to 1): the needles hang in curtains. The rosette
+  twig picture is a piece of curtain, six limp branchlets side by side: rosettes of
+  thirty-odd soft needles stand on the knobs of their older wood, and single needles
+  along the year's straw-yellow shoot. Pieces hang under each branch and under its
+  side branches, which leave it to one side and the other by turns. They hang
+  straight down at 1 and half way to level at 0.5. The branch turns up at its end
+  and closes in a whip, a shoot lined with rosettes. The branches of the top six
+  rings are whips with side whips under a leader as thin as a shoot, so the top is a
+  spire. A thick branch is a rounder tube than a fir's: a larch's wood shows between
+  its curtains. The picture is drawn needle by needle at twice the texture size, as
+  the flat shoot is.
+- The **flaked** bark is a larch's: grey-brown plates of flakes that lie over one
+  another, between fissures that wander up the stem, red-brown inside and pinkish
+  where a flake has come off. Its young skin is grey-brown with small warts.
+- **Small upright cones** (cone shape): egg-shaped cones, 3.5 cm on the preset, that
+  stand on the branches all along the crown.
 
 **Single needles up close** (`real_needles`, pines only, on for the Scots pine) draws
 the full level of detail the way virtual geometry does it: every needle is a blade of

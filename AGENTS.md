@@ -679,7 +679,7 @@ upright cones (`ConiferParams::fan`, `lift`, `nest`, `young_bark`, all 0 by defa
   is then two tubes that share a ring, and `Stature::of` follows the second for the
   stem's height. Measured on the lower tube alone, "a tenth of the way up" fell into
   the foot and the stem read 82 cm where it is 65.
-- `BarkStyle::Checked` (last in `ALL`) is `facets` on a net of 32 by 24, plates taller
+- `BarkStyle::Checked` is `facets` on a net of 32 by 24, plates taller
   than wide, with a crack of its own width round each plate and `CHECK_RED` inside the
   open ones. Its young skin is `SKIN_SILVER` and its lenticels are drawn as resin
   blisters, a little darker than the skin.
@@ -729,6 +729,73 @@ upright cones (`ConiferParams::fan`, `lift`, `nest`, `young_bark`, all 0 by defa
 - The fir's age arm sets `dead` and `withered` to 0.06 at most: an old fir loses its
   low branches whole and its top does not brown. With the general 0.15 and 0.2 its
   leaf mass fell from 639 to 581 kg between ages 0.85 and 1.
+
+The European larch brought limp branchlets, the flaked bark and a small upright cone
+(`ConiferParams::weep`, 0 by default; `LeafShape::Rosettes`, `BarkStyle::Flaked`,
+`ConeShape::Egg`):
+
+- `weep` shares the fir's rings a year apart, its thin leader and its young top
+  (`yearly` in `build`), with strips and reaches of its own (`LIMP_*`). Every fir
+  expression stays as it was written: the fir's snapshot lines did not change.
+- The card (`LeafShape::Rosettes`, `rosette_card` in `texture.rs`) is a piece of the
+  curtain under a branch: six branchlets leave the card's foot edge, which lies
+  along the wood, and hang down the card with side twigs beside them. It reuses the
+  fir's stroke list (`CombCard`, `card_hit`, `card_cells`), which now carries its own
+  half width, needle width and band. The first card was one branchlet. A tree of
+  those took 32,000 triangles and read thin.
+- Its figures: needles of 28 mm by 1 mm (published 23 to 35 by 0.5 to 1), 28 to 38
+  to a rosette (30 to 40), a rosette on a knob of 4 mm every 17 mm of twig, a
+  branchlet that grows 8 to 11 cm a year, single needles at 50 degrees along the
+  year's shoot, which is straw yellow, where older wood is grey-brown. A rosette
+  seen from the side is a fan and one seen from in front a star
+  (`ROSETTE_CUP`). A quarter of the card is needle, and `ROSETTE_WEIGHT` (0.2)
+  counts it at 0.1 kg to the square metre of card.
+- The first branchlet (`ROSETTE_STRINGS[0]`) hangs straight, bears no side twigs and
+  has the card's first `ROSETTE_CLEAR` of the width to itself. `LIMP_WHIP` shows that
+  strip from foot to bud and `LIMP_STRIP` its last year: a whip, a young branch and
+  the leader are one more use of the same picture.
+  `a_larchs_card_is_branchlets_of_rosettes_hung_from_its_foot` keeps every other
+  stroke out of the strip.
+- A branch of the top `LIMP_YOUNG` rings is a whip: `shoot` strips along its wood and
+  a pair of side `whip`s at each joint. The trunk between those rings bears rosettes
+  too, and `LIMP_BETWEEN` weak shoots. With three weak shoots to a ring the top was
+  sticks beside a photographed one.
+- An older branch hangs two pieces of curtain at each place along it (`curtain` in
+  `build`), each `LIMP_BARB` degrees off the wood to one side, as the barbs of a
+  feather, so that the pieces show a face from any side. A place
+  lies between two joints and takes the sway of the wood there (`LIMP_JOINT` places
+  to a joint). A side branch (`spike`) leaves each place, to one side and the other
+  by turns, with pieces along it and a whip at its end.
+- A piece is never cropped. Cut from its tip, the shorter branchlets came off the
+  wood. A young branch hangs smaller pieces (`LIMP_GROWN`), needles and all, so
+  its needles are 0.6 of their size there. That is a known shortfall.
+- The wood between a branch's last curtain and its end bears rosettes (a `LIMP_WHIP`
+  strip), and the end is a crossed whip. Without the strip the upswept branches of an
+  old tree's flat top were bare wires with a tuft at the end.
+- The branches of a flat top stand in the youngest rings and are long. A branch
+  counts as old as its length makes it (`LIMP_YEAR`), so their curtains are full
+  size.
+- A branch is a three-sided tube as a fir's, a four-sided one from 1.5 cm at its
+  foot and a five-sided one from 3.5 cm (`LIMP_ROUND`): a larch's wood shows
+  between its curtains, and a thick three-sided branch was a prism at eye level.
+- `BarkStyle::Flaked` (last in `ALL`) draws fissures along the ridge line of a
+  stretched `fbm`, and the plate between two of them as `facets` at two sizes, long
+  flakes with smaller ones over about half of them. A flake lifts towards its lower
+  rim. `fresh` marks the flakes that have come off: `FLAKE_FRESH` there and
+  `FLAKE_RED` in the fissures. Its young skin is `SKIN_BROWN`.
+- `ConeShape::Egg` is an ellipsoid two thirds as wide as long, of three rings at
+  full detail: two make a diamond of it. It takes every ring of the crown, from
+  `s > 0.15` of the branch, and stands on the wood.
+- The age arm follows the yield tables: 1.9 m at age 0, 5.2 m at 0.1, 11.7 m at
+  0.3, 18.3 m at 0.5, 24 m at 0.7 and 32 m at 1. An old tree has a quarter more
+  rings, longer curtains (`sprig_size` 1.25 times) and fewer of them
+  (`sprig_density` 0.75 times), `dead` of 0.05 at most and nothing withered: a
+  larch drops its needles each autumn, and brown curtains in an old top read as
+  blocks. With the general old-age losses its needles fell from 83 to 58 kg
+  between ages 0.85 and 1.
+  `a_larch_grows_at_every_age_and_an_old_one_costs_little_more` holds height, reach
+  and needle mass to growing at every step.
+- Its trunk is 0.41 m at 24 m: at 0.38 it stood 2.9 times below buckling.
 
 Palms (`frond.rs`) plan the crown before the trunk, because the trunk bends under it:
 fronds and coconuts are drawn into `Frond` and `Nut` lists first, in the order the

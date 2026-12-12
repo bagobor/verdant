@@ -170,6 +170,92 @@ const FAN_TRUNK: (u32, f32) = (8, 0.03);
 /// as it is long).
 const FAN_CONE_GROUP: (f32, u32, f32) = (0.8, 3, 0.36);
 
+/// Where on a sprig's card a shoot of one year is, for [`shoot`]: the middle of it
+/// and half its width as shares of the card's, `v` at its foot, where a piece that
+/// another follows is cut, at its bud and past the needles round the bud, and how
+/// many times as long as on the card a piece is drawn.
+struct Strip {
+    centre: f32,
+    u: f32,
+    v: [f32; 4],
+    stretch: f32,
+}
+const FAN_STRIP: Strip = Strip {
+    centre: 0.5,
+    u: FAN_SHOOT_U,
+    v: FAN_SHOOT_V,
+    stretch: FAN_SHOOT_STRETCH,
+};
+/// A larch's: this year's long shoot at the end of its card's straight branchlet,
+/// with single needles. A leader grows several times what a hanging branchlet does.
+const LIMP_STRIP: Strip = Strip {
+    centre: 0.07,
+    u: 0.045,
+    v: [0.235, 0.09, 0.045, 0.02],
+    stretch: 1.5,
+};
+/// A larch's whip: all of that branchlet. Its wood of earlier years with the
+/// rosettes on it is drawn piece by piece, and the last piece ends in this year's
+/// long shoot. A young branch is one, and so is the end of an old branch.
+const LIMP_WHIP: Strip = Strip {
+    centre: 0.07,
+    u: 0.07,
+    v: [0.99, 0.45, 0.045, 0.015],
+    stretch: 1.0,
+};
+/// A larch's branch (`ConiferParams::weep`) is a whip with side whips for its first
+/// `LIMP_YOUNG` years: the top of the tree is a spire of them. A side whip is
+/// `LIMP_SIDE` of what is left of the branch beyond its joint.
+const LIMP_YOUNG: u32 = 6;
+const LIMP_SIDE: (f32, f32) = (0.45, 0.7);
+/// Between two rings of whips the trunk bears this many weak shoots, each this
+/// share of the reach of the ring under it.
+const LIMP_BETWEEN: (u32, f32, f32) = (5, 0.3, 0.8);
+/// An older branch bears side branches, to one side and the other by turns: each as
+/// long as this share of what is left of the branch beyond it, and never over
+/// `LIMP_LONGEST` metres. It leaves at `LIMP_FORK` degrees to the branch and falls
+/// `LIMP_SAG` below it for each unit it runs, give or take.
+const LIMP_GROWTH: f32 = 0.45;
+const LIMP_LONGEST: f32 = 1.6;
+const LIMP_FORK: (f32, f32) = (48.0, 66.0);
+const LIMP_SAG: f32 = 0.3;
+/// A side branch's wood against its branch's at the joint, and its greatest radius.
+const LIMP_WOOD: (f32, f32) = (0.45, 0.012);
+/// Pieces of curtain hang along a side branch one every this share of a card's
+/// width, and along the branch itself beyond this share of its length: the wood
+/// near the trunk is bare.
+const LIMP_STEP: f32 = 1.0;
+const LIMP_BARE: f32 = 0.15;
+/// A larch's branch is a four-sided tube from the first of these radii at its foot
+/// and five-sided from the second; thinner ones are three-sided.
+const LIMP_ROUND: (f32, f32) = (0.015, 0.035);
+/// A larch's branch has a joint for every this many places a curtain hangs from.
+const LIMP_JOINT: u32 = 2;
+/// A piece of curtain stands at this many degrees to its wood, seen from above.
+const LIMP_BARB: (f32, f32) = (30.0, 55.0);
+/// How big a piece of curtain is against `sprig_size` on a branch that has just
+/// stopped being a whip, and how many years later it is full size: the branchlets
+/// of a young branch are a year or two long.
+const LIMP_GROWN: (f32, f32) = (0.6, 10.0);
+/// A branch grows about this many metres a year. The branches of an old tree's flat
+/// top stand in its youngest rings and are as old as they are long.
+const LIMP_YEAR: f32 = 0.3;
+/// A branch's own end and a side branch's: a whip this many card lengths long.
+const LIMP_END: f32 = 0.7;
+/// The outer half of a larch's branch turns up by this many radians in all:
+/// "downswept branches, ascending near the ends".
+const LIMP_UPTURN: f32 = 0.55;
+/// As `FAN_YOUNG_REACH`, for a larch: the whips of its top reach up beside the
+/// leader, and the top is a cone as wide as it is deep three metres down.
+const LIMP_YOUNG_REACH: (f32, f32) = (0.7, 0.55);
+/// A larch's branches stand in uneven tiers: each leaves the trunk up to this share
+/// of the way to the next ring above or below its own, and `LIMP_SPREAD` degrees
+/// above or below the others. This share of them are smaller branches between the
+/// main ones, so much shorter.
+const LIMP_JITTER: f32 = 0.45;
+const LIMP_SPREAD: f32 = 9.0;
+const LIMP_MINOR: (f32, f32, f32) = (0.35, 0.45, 0.75);
+
 /// The crown's top branches never reach less than this share of the lowest ring's
 /// reach when the top is all flat (`ConiferParams::nest` 1), and those of the top
 /// ring rise this many degrees more than they would. The rise sets in over the top
@@ -244,6 +330,16 @@ pub(crate) fn build(
     let mut ragged = Rng::new(u64::from(seed) ^ RAGGED_SEED);
     let fan = p.fan.clamp(0.0, 1.0);
     let nest = p.nest.clamp(0.0, 1.0);
+    let weep = p.weep.clamp(0.0, 1.0);
+    // A fir and a larch grow a ring of branches a year under a leader as thin as a
+    // shoot, and their youngest branches are shoots.
+    let yearly = fan > 0.0 || weep > 0.0;
+    let strip = if fan > 0.0 { &FAN_STRIP } else { &LIMP_STRIP };
+    let young_span = if fan > 0.0 {
+        FAN_YOUNG_REACH
+    } else {
+        LIMP_YOUNG_REACH
+    };
 
     // Where the rings of branches leave the trunk, and how far each reaches: a branch
     // takes a share of the trunk's cross-section in proportion to its reach.
@@ -258,10 +354,8 @@ pub(crate) fn build(
     };
     // How long a fir's branch that leaves at `t` has had the years to grow.
     let leader = 1.0 - fir_ring(whorls - 1);
-    let young_reach = |t: f32| {
-        p.height
-            * (FAN_YOUNG_REACH.1 * (1.0 - t) + (FAN_YOUNG_REACH.0 - FAN_YOUNG_REACH.1) * leader)
-    };
+    let young_reach =
+        |t: f32| p.height * (young_span.1 * (1.0 - t) + (young_span.0 - young_span.1) * leader);
     let rings: Vec<(f32, f32)> = (0..whorls)
         .map(|w| {
             let tn = w as f32 / whorls as f32;
@@ -271,7 +365,7 @@ pub(crate) fn build(
                     .powf(p.crown_shape.max(0.05))
                     .max(0.06)
                     .max(nest * NEST_REACH);
-            if fan > 0.0 {
+            if yearly {
                 // A fir's branches are as long as their years let them be, or where
                 // the top has gone flat as long as that makes them: those have
                 // outgrown the leader.
@@ -279,7 +373,15 @@ pub(crate) fn build(
                 let young = young_reach(t);
                 // Past the shoots of the top rings a branch ends in a sprig, which
                 // reaches its own length beyond the wood: the wood is that much less.
-                let young = if whorls - w > FAN_SHOOTS {
+                let young = if weep > 0.0 {
+                    // A larch's whip is all wood; an older branch ends in a whip
+                    // that reaches beyond its wood.
+                    if whorls - w > LIMP_YOUNG {
+                        (young - LIMP_END * p.sprig_size).max(0.25 * young)
+                    } else {
+                        young
+                    }
+                } else if whorls - w > FAN_SHOOTS {
                     let sprig = p.sprig_size * (0.6 + 0.4 * (1.0 - tn) + fan * FAN_TOP * tn);
                     (young - sprig * FAN_LIFE).max(0.25 * young)
                 } else {
@@ -295,7 +397,7 @@ pub(crate) fn build(
             }
         })
         .collect();
-    let taper = if fan > 0.0 {
+    let taper = if yearly {
         let tip = (FAN_LEADER / p.trunk_radius.max(1e-3))
             .powi(2)
             .min(LEADER_SHARE);
@@ -310,14 +412,14 @@ pub(crate) fn build(
     let twig = Taper::even(0.0, TWIG_TIP_SHARE);
 
     // Trunk.
-    let segments = if fan > 0.0 {
+    let segments = if yearly {
         detailed(10.0, detail, 4).max(FAN_TRUNK.0)
     } else {
         detailed(10.0, detail, 4)
     };
     // How far from the trunk's axis a branch starts.
     let seat = |outward: Vec3, trunk_r: f32| {
-        if fan > 0.0 {
+        if yearly {
             outward * ((trunk_r - FAN_TRUNK.1).max(0.0) * 0.6)
         } else {
             outward * trunk_r * 0.6
@@ -400,8 +502,8 @@ pub(crate) fn build(
         // How many years a fir's ring has grown, and whether its branches are still
         // shoots; how much more they rise for being young.
         let years = whorls - w;
-        let shoots = fan > 0.0
-            && years <= FAN_SHOOTS
+        let shoots = yearly
+            && years <= if weep > 0.0 { LIMP_YOUNG } else { FAN_SHOOTS }
             && p.height * p.branch_length * nest * nest * FAN_FLAT <= young_reach(t);
         let rise =
             FAN_RISE.0.to_radians() * (-((years - 1) as f32) / FAN_RISE.1).exp() * (1.0 - nest);
@@ -414,6 +516,13 @@ pub(crate) fn build(
         let ring_carded = ring && out.begin_cluster(&[ring_joint(t)], ring_phase(w), crown);
         for b in 0..per_whorl {
             let mut r = rng.fork();
+            // A larch's branch leaves the trunk a little above or below its ring.
+            let (origin, trunk_r) = if weep > 0.0 && !shoots {
+                let next = rings.get(w as usize + 1).map_or(1.0, |ring| ring.0);
+                trunk_at(t + (next - t) * LIMP_JITTER * r.signed())
+            } else {
+                (origin, trunk_r)
+            };
             // A lower level of detail leaves out some branches with all they carry,
             // unless voxels draw them.
             let kept = out.keeps_twig(false);
@@ -439,6 +548,10 @@ pub(crate) fn build(
             if dead {
                 length *= 0.7;
             }
+            // Between a larch's main branches stand smaller ones.
+            if weep > 0.0 && !shoots && r.chance(LIMP_MINOR.0) {
+                length *= r.range(LIMP_MINOR.1, LIMP_MINOR.2);
+            }
             // An old crown's lowest branches die, shaded by those above.
             let dies = p.dead > 0.0
                 && !(lost || dead)
@@ -450,6 +563,8 @@ pub(crate) fn build(
             // grow up past it.
             let angle = if fan > 0.0 {
                 angle + fan * FAN_SPREAD * r.signed()
+            } else if weep > 0.0 {
+                angle + LIMP_SPREAD.to_radians() * r.signed()
             } else {
                 angle
             };
@@ -461,7 +576,7 @@ pub(crate) fn build(
             };
             // A fir's branch stands no higher over the leader's tip than `FAN_OVERTOP`
             // of its length: the branches of a flat top spread level under it.
-            let angle = if fan > 0.0 {
+            let angle = if yearly {
                 let over = (p.height * (1.0 - t) + FAN_OVERTOP * length) / length.max(1e-3);
                 (angle + rise).min(over.min(1.0).asin())
             } else {
@@ -471,7 +586,15 @@ pub(crate) fn build(
             // Sprigs and cones sit at the joints of their branch: wind bends a branch
             // joint by joint, and anything fixed between two joints would come off it.
             let steps = if shoots {
-                2
+                if weep > 0.0 {
+                    (years + 1).clamp(2, 6)
+                } else {
+                    2
+                }
+            } else if weep > 0.0 {
+                // A larch's branch is straight between its joints, and wind moves
+                // what hangs between two of them as it moves the wood there.
+                (pairs + 1).div_ceil(LIMP_JOINT).max(2)
             } else {
                 detailed(4.0, detail, 2).max(pairs)
             };
@@ -493,10 +616,32 @@ pub(crate) fn build(
                 let reach = (fan * FAN_GROWTH * (1.0 - s) * length).min(FAN_LONGEST);
                 ((reach / (size * FAN_STEP)).round() as u32).max(1)
             };
-            let sprigs = if shoots {
+            // How long a larch's side branch at `s` along the branch is, and how much
+            // of its card a hanging branchlet here shows.
+            let side_reach = |s: f32| (LIMP_GROWTH * (1.0 - s) * length).min(LIMP_LONGEST);
+            let since = ((years as f32).max(length / LIMP_YEAR) - (LIMP_YOUNG + 1) as f32).max(0.0);
+            let grown = LIMP_GROWN.0 + (1.0 - LIMP_GROWN.0) * (since / LIMP_GROWN.1).min(1.0);
+            let sprigs = if shoots && weep > 0.0 {
+                // A whip and its side whips, as strips of needles.
+                let grown = if years > 1 { 1.8 } else { 1.0 };
+                let strip = if years > 1 { &LIMP_WHIP } else { strip };
+                grown * length * 4.0 * strip.u * p.sprig_size / (sprig * sprig)
+            } else if shoots {
                 // A shoot and what forks from it, as strips of needles.
                 let grown = if years > 1 { 1.6 } else { 1.0 };
-                grown * length * 4.0 * FAN_SHOOT_U / sprig
+                grown * length * 4.0 * strip.u / sprig
+            } else if weep > 0.0 {
+                // The pieces of curtain under the branch and its side branches, and
+                // the whips at their ends.
+                let card = p.sprig_size * grown;
+                let stride = card * aspect * LIMP_STEP;
+                let hung: f32 = (0..pairs)
+                    .map(|k| {
+                        let reach = 0.9 * side_reach((k as f32 + 0.5) / pairs as f32);
+                        2.15 + (reach / stride).round()
+                    })
+                    .sum();
+                (0.5 + hung) * (card / sprig).powi(2)
             } else if fan > 0.0 {
                 // One sprig at the end of each side branch and pairs of smaller ones
                 // behind it, each the area of its size squared.
@@ -554,6 +699,11 @@ pub(crate) fn build(
                 dirs.push(dir);
                 dir = (dir + Vec3::Y * 0.5 * droop.max(0.0) / steps as f32 + r.unit_vec3() * 0.05)
                     .normalize();
+                // A larch's branch turns up over its outer half.
+                if weep > 0.0 {
+                    let outer = ((s - 0.4) / 0.6).clamp(0.0, 1.0);
+                    dir = (dir + Vec3::Y * LIMP_UPTURN * outer / (0.3 * steps as f32)).normalize();
+                }
                 // Sag: the weight further out bends the branch down.
                 let moment = GRAVITY
                     * mass
@@ -576,10 +726,14 @@ pub(crate) fn build(
             // as it was.
             let cluster = clustered(out) && !ring;
             let carded = cluster && out.begin_cluster(&path, phase, crown);
-            // A fir's branch is three-sided wood: its plates hide it.
+            // A fir's branch is three-sided wood: its plates hide it. A larch's shows
+            // between its curtains, so a thick one is rounder.
             let (wood, sides) = if carded {
                 (coarse(&path, &out.cluster_anchors()), 3)
-            } else if fan > 0.0 {
+            } else if weep > 0.0 && radius > LIMP_ROUND.0 {
+                let sides = if radius > LIMP_ROUND.1 { 5.0 } else { 4.0 };
+                (path.clone(), detailed(sides, detail, 3))
+            } else if yearly {
                 (path.clone(), 3)
             } else {
                 (path.clone(), detailed(4.0, detail, 3))
@@ -613,16 +767,60 @@ pub(crate) fn build(
             let sprigged = if shoots {
                 // The branch of a top ring: a shoot from the trunk, and in its second
                 // year another from the end of that with a pair of side shoots beside it.
-                let size = p.sprig_size * high * FAN_LIFE;
+                let size = if weep > 0.0 {
+                    p.sprig_size
+                } else {
+                    p.sprig_size * high * FAN_LIFE
+                };
                 let joint = |i: usize| (path[i].pos, path[i].sway);
                 let (foot, end) = (joint(0), joint(steps as usize));
                 let run = (end.0 - foot.0).normalize_or(outward);
                 let level = run.cross(Vec3::Y).normalize_or(Vec3::X);
                 let up = level.cross(run).normalize_or(Vec3::Y);
                 let mut draw = |from: (Vec3, f32), to: (Vec3, f32)| {
-                    shoot(out, &needles, from, to, up, size, aspect, phase, origin);
+                    shoot(
+                        out, &needles, from, to, up, size, aspect, phase, origin, strip, true,
+                    );
                 };
-                if years == 1 {
+                if weep > 0.0 && years > 1 {
+                    // A larch's young branch is a whip: its wood of earlier years
+                    // bears rosettes, and a pair of side whips leaves each joint.
+                    // The older the branch, the more they hang.
+                    let last = steps as usize - 1;
+                    for i in 0..=last {
+                        let ends = i == last;
+                        shoot(
+                            out,
+                            &needles,
+                            joint(i),
+                            joint(i + 1),
+                            up,
+                            size,
+                            aspect,
+                            phase,
+                            origin,
+                            &LIMP_WHIP,
+                            ends,
+                        );
+                    }
+                    for i in 1..=last {
+                        let fork = joint(i);
+                        let left = (end.0 - fork.0).length();
+                        for turn in [-1.0f32, 1.0] {
+                            let angle = r.range(LIMP_FORK.0, LIMP_FORK.1).to_radians() * turn;
+                            let reach = left * r.range(LIMP_SIDE.0, LIMP_SIDE.1);
+                            let sag = weep * LIMP_SAG * (years - 1) as f32 / LIMP_YOUNG as f32
+                                * r.range(0.5, 1.5);
+                            let dir = (run * angle.cos() + level * angle.sin() - Vec3::Y * sag)
+                                .normalize();
+                            let gain = (end.1 - fork.1) * reach / left.max(1e-4);
+                            whip(
+                                out, "needles", &needles, fork, dir, up, reach, size, aspect, gain,
+                                phase, origin, true,
+                            );
+                        }
+                    }
+                } else if years == 1 {
                     draw(foot, end);
                 } else {
                     let fork = joint(steps as usize / 2);
@@ -645,15 +843,40 @@ pub(crate) fn build(
                 let tip = k == pairs;
                 let s = if tip {
                     1.0
+                } else if weep > 0.0 {
+                    (k + 1) as f32 / (pairs + 1) as f32
                 } else {
                     (k as f32 + 0.35 + 0.3 * r.f32()) / pairs as f32
                 };
                 let joint = ((s * steps as f32).round() as usize).clamp(1, steps as usize);
-                let base = path[joint].pos;
-                let along = dirs[joint];
-                let sway = path[joint].sway;
+                let (base, along, sway, thick) = if weep > 0.0 && !tip {
+                    // Where on the wood between two joints the curtain hangs.
+                    let at = s * steps as f32;
+                    let i = (at as usize).min(steps as usize - 1);
+                    let (a, b) = (&path[i], &path[i + 1]);
+                    let k = at - i as f32;
+                    (
+                        a.pos.lerp(b.pos, k),
+                        (b.pos - a.pos).normalize_or(dirs[i]),
+                        a.sway + (b.sway - a.sway) * k,
+                        a.radius + (b.radius - a.radius) * k,
+                    )
+                } else {
+                    (
+                        path[joint].pos,
+                        dirs[joint],
+                        path[joint].sway,
+                        path[joint].radius,
+                    )
+                };
                 let across = along.cross(Vec3::Y).normalize_or(Vec3::X);
-                let sides: &[f32] = if tip { &[0.0] } else { &[-1.0, 1.0] };
+                let sides: &[f32] = if tip {
+                    &[0.0]
+                } else if weep > 0.0 {
+                    &[1.0]
+                } else {
+                    &[-1.0, 1.0]
+                };
                 for &side in sides {
                     let mut size = p.sprig_size * r.range(0.75, 1.15) * high;
                     // A fir's youngest branches, under the leader, are a year or two
@@ -695,6 +918,168 @@ pub(crate) fn build(
                     } else {
                         ("needles", &needles)
                     };
+                    if weep > 0.0 {
+                        // A larch's sprig is a piece of the curtain under a branch:
+                        // branchlets side by side, hung from the wood. Its foot lies
+                        // along `wood` through `from`, and it hangs `weep` of the way
+                        // from level to straight down, to either side of its wood.
+                        let card = p.sprig_size * grown * r.range(0.9, 1.1);
+                        let curtain =
+                            |out: &mut Builder, from: Vec3, wood: Vec3, turn: f32, r: &mut Rng| {
+                                let limp = (weep * r.range(0.85, 1.15)).min(1.0);
+                                let level = wood.cross(Vec3::Y).normalize_or(across) * turn;
+                                let dir = (level * (1.0 - limp)
+                                    + Vec3::NEG_Y * limp
+                                    + r.unit_vec3() * 0.08)
+                                    .normalize();
+                                // Its branchlets leave twigs that stand off the wood to
+                                // one side and the other by turns, as the barbs of a
+                                // feather: the pieces show their faces from any side.
+                                let barb = r.range(LIMP_BARB.0, LIMP_BARB.1).to_radians();
+                                let wood = wood * barb.cos() + level * barb.sin();
+                                let flip = r.chance(0.5);
+                                out.part(part, material).leaf(&Leaf {
+                                    base: from,
+                                    dir,
+                                    normal: wood.cross(dir).normalize_or(level),
+                                    length: card,
+                                    width: card * aspect,
+                                    bend: 0.0,
+                                    fold: 0.0,
+                                    segments: 1,
+                                    wind: Wind::new(sway, 0.5, phase),
+                                    sway_gain: 0.12,
+                                    u_range: if flip { (1.0, 0.0) } else { (0.0, 1.0) },
+                                    puff: Some((origin, 0.4)),
+                                    floor: Some(0.02),
+                                    ..Leaf::default()
+                                });
+                            };
+                        let end = LIMP_END * p.sprig_size;
+                        if tip {
+                            // The wood beyond the last curtain is young: it bears
+                            // rosettes, as a whip does. That curtain hangs from the
+                            // branch's last piece of wood, which is straight.
+                            if !withers {
+                                let (a, b) = (&path[steps as usize - 1], &path[steps as usize]);
+                                let k = pairs as f32 / (pairs + 1) as f32 * steps as f32
+                                    - (steps - 1) as f32;
+                                let level = along.cross(Vec3::Y).normalize_or(Vec3::X);
+                                shoot(
+                                    out,
+                                    &needles,
+                                    (a.pos.lerp(b.pos, k), a.sway + (b.sway - a.sway) * k),
+                                    (b.pos, b.sway),
+                                    level.cross(along).normalize_or(Vec3::Y),
+                                    p.sprig_size,
+                                    aspect,
+                                    phase,
+                                    origin,
+                                    &LIMP_WHIP,
+                                    false,
+                                );
+                            }
+                            // The branch ends in a whip that reaches beyond its wood.
+                            let along = (along + r.unit_vec3() * 0.06).normalize();
+                            let reach = end * r.range(0.8, 1.2);
+                            whip(
+                                out,
+                                part,
+                                material,
+                                (base, sway),
+                                along,
+                                Vec3::Y,
+                                reach,
+                                p.sprig_size,
+                                aspect,
+                                0.1,
+                                phase,
+                                origin,
+                                true,
+                            );
+                            continue;
+                        }
+                        // The curtain under the branch itself.
+                        if s > LIMP_BARE {
+                            curtain(out, base, along, -side, &mut r);
+                            curtain(out, base, along, side, &mut r);
+                        }
+                        // The side branch: a straight stick that moves as the wood
+                        // it leaves does, with pieces of curtain along it.
+                        let side = if k % 2 == 0 { -1.0 } else { 1.0 };
+                        let reach = side_reach(s) * r.range(0.7, 1.1);
+                        let cards = (reach / (card * aspect * LIMP_STEP)).round() as u32;
+                        let fork = r.range(LIMP_FORK.0, LIMP_FORK.1).to_radians();
+                        let mut lead = (along * fork.cos() + across * (side * fork.sin())
+                            - Vec3::Y * LIMP_SAG * r.range(0.5, 1.5)
+                            + r.unit_vec3() * 0.08)
+                            .normalize();
+                        if cards == 0 {
+                            // Too near the branch's end for one: a side whip.
+                            let reach = reach.max(0.3 * end) * r.range(0.8, 1.2);
+                            whip(
+                                out,
+                                part,
+                                material,
+                                (base, sway),
+                                lead,
+                                Vec3::Y,
+                                reach,
+                                p.sprig_size,
+                                aspect,
+                                0.1,
+                                phase,
+                                origin,
+                                false,
+                            );
+                            continue;
+                        }
+                        // One that reaches the ground lies on it.
+                        let floor = p.sprig_size * 0.3;
+                        if lead.y < 0.0 && base.y + lead.y * reach < floor {
+                            lead.y = ((floor - base.y) / reach).clamp(lead.y, 0.0);
+                            lead = lead.normalize_or(across * side);
+                        }
+                        let thick = (thick * LIMP_WOOD.0).clamp(0.003, LIMP_WOOD.1);
+                        let [foot, top] =
+                            [(0.0, thick), (reach, 0.0)].map(|(at, radius)| TubePoint {
+                                pos: base + lead * at,
+                                radius,
+                                sway,
+                                limb: Limb::ZERO,
+                            });
+                        out.part(wood_part, wood_material).spike(
+                            foot,
+                            top,
+                            3,
+                            Vec2::new(1.0, bark_v),
+                            phase,
+                        );
+                        for c in 0..cards {
+                            let at = (c as f32 + 0.35 + 0.3 * r.f32()) / cards as f32;
+                            let turn = if c % 2 == 0 { side } else { -side };
+                            curtain(out, base + lead * (reach * at), lead, turn, &mut r);
+                        }
+                        // Its end is a whip, turned up a little.
+                        let on = (lead + Vec3::Y * 0.25 * r.f32()).normalize();
+                        let reach_end = end * r.range(0.5, 1.0);
+                        whip(
+                            out,
+                            part,
+                            material,
+                            (base + lead * (reach * 0.92), sway),
+                            on,
+                            Vec3::Y,
+                            reach_end,
+                            p.sprig_size,
+                            aspect,
+                            0.1,
+                            phase,
+                            origin,
+                            false,
+                        );
+                        continue;
+                    }
                     if fan > 0.0 && !tip {
                         // A flat spray: a side branch in the plane of its branch, a
                         // straight stick that moves as the joint it leaves does. A
@@ -826,7 +1211,7 @@ pub(crate) fn build(
                 // shoots of its last years, and twice as often there.
                 let cone_from = if fan > 0.0 {
                     FAN_CONES
-                } else if p.cone_shape == ConeShape::Upright {
+                } else if matches!(p.cone_shape, ConeShape::Upright | ConeShape::Egg) {
                     0.15
                 } else {
                     0.4
@@ -841,6 +1226,12 @@ pub(crate) fn build(
                         0.08
                     } else {
                         0.2
+                    };
+                    // A larch's cone stands on its branch, more or less upright.
+                    let lean = if p.cone_shape == ConeShape::Egg {
+                        0.3
+                    } else {
+                        lean
                     };
                     // A fir's stand a few in a row on the branch, about the joint.
                     let group = if fan > 0.0 {
@@ -915,6 +1306,8 @@ pub(crate) fn build(
                             aspect,
                             r.f32(),
                             foot,
+                            strip,
+                            true,
                         );
                     }
                     continue;
@@ -994,6 +1387,58 @@ pub(crate) fn build(
                 }
             }
         }
+        if weep > 0.0 && shoots && years > 1 {
+            // The trunk of a larch's top bears rosettes on its wood of earlier years,
+            // and weak shoots between its rings: the top is a bushy spire.
+            let next = rings.get(w as usize + 1).map_or(1.0, |ring| ring.0);
+            let mut r = rng.fork();
+            let kept = out.keeps_twig(false);
+            out.mute(!kept || clustered(out));
+            let (low, high) = (trunk_at(t).0, trunk_at(next).0);
+            let a = r.f32() * TAU;
+            shoot(
+                out,
+                &needles,
+                (low, 0.0),
+                (high, 0.0),
+                Vec3::new(a.cos(), 0.0, a.sin()),
+                p.sprig_size,
+                aspect,
+                r.f32(),
+                low,
+                &LIMP_WHIP,
+                false,
+            );
+            for b in 0..LIMP_BETWEEN.0 {
+                let at = t + (next - t) * (b as f32 + 0.2 + 0.6 * r.f32()) / LIMP_BETWEEN.0 as f32;
+                let (foot, trunk_r) = trunk_at(at);
+                let a = spin + (b as f32 + 0.5 + r.signed() * 0.3) / LIMP_BETWEEN.0 as f32 * TAU;
+                let outward = Vec3::new(a.cos(), 0.0, a.sin());
+                let angle = -droop * r.range(0.8, 1.2)
+                    + LIMP_SPREAD.to_radians() * r.signed()
+                    + (p.lift * tn.powf(1.5)).to_radians()
+                    + rise;
+                let dir = (outward * angle.cos() + Vec3::Y * angle.sin()).normalize();
+                let reach = reach * r.range(LIMP_BETWEEN.1, LIMP_BETWEEN.2);
+                let level = dir.cross(Vec3::Y).normalize_or(Vec3::X);
+                let swing = 0.55 * (reach / (p.height * FULL_SWAY_LENGTH).max(1e-3)).min(1.0);
+                whip(
+                    out,
+                    "needles",
+                    &needles,
+                    (foot + seat(outward, trunk_r), 0.0),
+                    dir,
+                    level.cross(dir).normalize_or(Vec3::Y),
+                    reach,
+                    p.sprig_size,
+                    aspect,
+                    swing,
+                    r.f32(),
+                    foot,
+                    true,
+                );
+            }
+        }
         if ring {
             out.end_cluster();
         }
@@ -1010,7 +1455,7 @@ pub(crate) fn build(
     let (top, _) = trunk_at(1.0);
     let mut first = Vec3::X;
     // A fir's leader is last year's shoot, needled all round, from the top ring up.
-    let sprigs = if fan > 0.0 {
+    let sprigs = if yearly {
         let (foot, _) = trunk_at(rings.last().map_or(1.0, |ring| ring.0));
         let a = rng.f32() * TAU;
         shoot(
@@ -1019,10 +1464,16 @@ pub(crate) fn build(
             (foot, 0.0),
             (top, 0.0),
             Vec3::new(a.cos(), 0.0, a.sin()),
-            p.sprig_size * (0.6 + fan * FAN_TOP) * FAN_LIFE,
+            if weep > 0.0 {
+                p.sprig_size
+            } else {
+                p.sprig_size * (0.6 + fan * FAN_TOP) * FAN_LIFE
+            },
             aspect,
             rng.f32(),
             foot,
+            strip,
+            true,
         );
         0
     } else {
@@ -1083,24 +1534,35 @@ fn shoot(
     aspect: f32,
     phase: f32,
     centre: Vec3,
+    strip: &Strip,
+    ends: bool,
 ) {
     let length = (to.0 - from.0).length();
     if length < 1e-4 {
         return;
     }
     let dir = (to.0 - from.0) / length;
-    let [foot, cut, bud, end] = FAN_SHOOT_V;
-    let piece = (foot - cut) * card * FAN_SHOOT_STRETCH;
-    let last = (foot - bud) * card * FAN_SHOOT_STRETCH;
-    let pieces = ((length - last) / piece).round().max(0.0) as u32;
+    let [foot, cut, bud, end] = strip.v;
+    let piece = (foot - cut) * card * strip.stretch;
+    let (last, pieces) = if ends {
+        let last = (foot - bud) * card * strip.stretch;
+        (last, ((length - last) / piece).round().max(0.0) as u32)
+    } else {
+        // A shoot that another follows is all pieces.
+        (0.0, (length / piece).round().max(1.0) as u32 - 1)
+    };
     // The pieces fill the shoot exactly: all are drawn a little longer or shorter.
-    let fit = length / (pieces as f32 * piece + last);
+    let fit = if ends {
+        length / (pieces as f32 * piece + last)
+    } else {
+        length / ((pieces + 1) as f32 * piece)
+    };
     let side = dir.cross(up).normalize_or(Vec3::X);
     for k in 0..=pieces {
-        let closes = k == pieces;
+        let closes = ends && k == pieces;
         let at = k as f32 * piece * fit;
         let (long, tip) = if closes {
-            ((foot - end) * card * FAN_SHOOT_STRETCH * fit, end)
+            ((foot - end) * card * strip.stretch * fit, end)
         } else {
             (piece * fit, cut)
         };
@@ -1111,19 +1573,66 @@ fn shoot(
                 dir,
                 normal,
                 length: long,
-                width: 2.0 * FAN_SHOOT_U * aspect * card,
+                width: 2.0 * strip.u * aspect * card,
                 bend: 0.0,
                 fold: 0.0,
                 segments: 1,
                 // Only the last piece flutters: the others meet edge to edge.
                 wind: Wind::new(sway(at), if closes { 0.5 } else { 0.0 }, phase),
                 sway_gain: sway(at + long) - sway(at),
-                u_range: (0.5 - FAN_SHOOT_U, 0.5 + FAN_SHOOT_U),
+                u_range: (strip.centre - strip.u, strip.centre + strip.u),
                 v_range: (foot, tip),
                 puff: Some((centre, 0.4)),
                 ..Leaf::default()
             });
         }
+    }
+}
+
+/// A larch's whip of `length` from `from` (where, and how far it sways) along `dir`:
+/// the end of its card's straight branchlet, as much of it as is that long, on a
+/// card that lies across `up`; `crossed` adds one that stands in it. Its tip sways
+/// `gain` more than its foot.
+#[allow(clippy::too_many_arguments)]
+fn whip(
+    out: &mut Builder,
+    part: &'static str,
+    material: &dyn Fn() -> MaterialSpec,
+    from: (Vec3, f32),
+    dir: Vec3,
+    up: Vec3,
+    length: f32,
+    card: f32,
+    aspect: f32,
+    gain: f32,
+    phase: f32,
+    centre: Vec3,
+    crossed: bool,
+) {
+    let [foot, _, _, end] = LIMP_WHIP.v;
+    let shown = (length / card).min(foot - end);
+    let side = dir.cross(up).normalize_or(Vec3::X);
+    let lying = side.cross(dir).normalize_or(Vec3::Y);
+    for normal in [lying, side].into_iter().take(if crossed { 2 } else { 1 }) {
+        out.part(part, material).leaf(&Leaf {
+            base: from.0,
+            dir,
+            normal,
+            length: shown * card,
+            width: 2.0 * LIMP_WHIP.u * aspect * card,
+            bend: 0.0,
+            fold: 0.0,
+            segments: 1,
+            wind: Wind::new(from.1, 0.5, phase),
+            sway_gain: gain,
+            u_range: (
+                LIMP_WHIP.centre - LIMP_WHIP.u,
+                LIMP_WHIP.centre + LIMP_WHIP.u,
+            ),
+            v_range: (end + shown, end),
+            puff: Some((centre, 0.4)),
+            ..Leaf::default()
+        });
     }
 }
 
@@ -2023,6 +2532,19 @@ fn cone(
                     Vec3::new(size * 0.17, size * 0.5, size * 0.17),
                     axis,
                     detailed(4.0, detail, 3),
+                    detailed(4.0, detail, 3),
+                    wind,
+                );
+        }
+        ConeShape::Egg => {
+            out.part("cones", || bark_material(BarkStyle::Scaly, p.cone_color, 7))
+                .ellipsoid(
+                    // The foot of the cone reaches into the branch it stands on.
+                    top + axis * size * 0.4,
+                    Vec3::new(size * 0.33, size * 0.5, size * 0.33),
+                    axis,
+                    // Two rings make a diamond of it, three an egg.
+                    detailed(3.0, detail, 2),
                     detailed(4.0, detail, 3),
                     wind,
                 );

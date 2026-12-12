@@ -2616,6 +2616,7 @@ fn conifer_controls(e: &mut Editor, p: &mut ConiferParams) {
         e.f("density (per m)", &mut p.sprig_density, 0.5..=8.0);
         e.f("hanging", &mut p.hang, 0.0..=1.0);
         e.f("flat sprays", &mut p.fan, 0.0..=1.0);
+        e.f("limp branchlets", &mut p.weep, 0.0..=1.0);
         e.pick(
             "picture",
             &mut p.needle_shape,
@@ -2623,6 +2624,7 @@ fn conifer_controls(e: &mut Editor, p: &mut ConiferParams) {
                 LeafShape::Needles,
                 LeafShape::Shoot,
                 LeafShape::Comb,
+                LeafShape::Rosettes,
                 LeafShape::Tuft,
             ],
             LeafShape::label,

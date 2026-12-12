@@ -1059,6 +1059,60 @@ fn conifer(p: &ConiferParams, name: &str) -> Vec<AgeRange> {
                 ),
             );
         }
+        // A young larch is a narrow spire of whips that reach up, a metre and more of
+        // leader a year or two after planting. As its branches lengthen they level
+        // off, sweep down and hang their branchlets in curtains, and the crown
+        // broadens. An old one stands on a clear trunk under long, heavy limbs and a
+        // top gone blunt.
+        "European larch" => {
+            set(
+                &mut ranges,
+                late(range("height", h * 0.08, h * 1.3), SLOWING),
+            );
+            set(
+                &mut ranges,
+                curved("trunk_radius", h * 0.08 / 150.0, p.trunk_radius * 1.6, 1.35),
+            );
+            // A ring of branches a year: a sapling has a handful.
+            set(&mut ranges, range("whorls", 5.0, p.whorls as f32 * 1.25));
+            set(
+                &mut ranges,
+                range("crown_start", 0.03, (p.crown_start + 0.12).min(0.75)),
+            );
+            set(
+                &mut ranges,
+                range(
+                    "branch_length",
+                    p.branch_length * 1.15,
+                    p.branch_length * 1.2,
+                ),
+            );
+            set(&mut ranges, range("crown_shape", 1.0, 0.45));
+            set(&mut ranges, curved("nest", 0.0, 0.7, 3.0));
+            set(&mut ranges, range("weep", 0.35, 1.0));
+            set(&mut ranges, range("lift", p.lift * 1.4, p.lift * 0.6));
+            set(&mut ranges, range("droop", p.droop * 0.5, p.droop * 1.4));
+            set(&mut ranges, range("gaps", 0.0, (p.gaps + 0.04).min(0.8)));
+            // Its needles are nearly full size from the first year. On an old tree
+            // the branchlets have grown on: its curtains hang longer, and fewer to
+            // the metre of branch.
+            set(
+                &mut ranges,
+                range("sprig_size", p.sprig_size * 0.85, p.sprig_size * 1.25),
+            );
+            set(
+                &mut ranges,
+                range(
+                    "sprig_density",
+                    p.sprig_density * 1.2,
+                    p.sprig_density * 0.75,
+                ),
+            );
+            // It sheds its shaded branches whole, and its needles every autumn:
+            // little dead wood, and nothing brown in summer.
+            set(&mut ranges, late(range("dead", 0.0, p.dead.max(0.05)), 2.5));
+            set(&mut ranges, range("withered", 0.0, p.withered));
+        }
         // A cypress or a juniper keeps its branches to the ground all its life.
         "Cypress" | "Common juniper" => set(&mut ranges, range("crown_start", 0.0, p.crown_start)),
         _ => {}

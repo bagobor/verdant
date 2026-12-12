@@ -70,6 +70,13 @@ pub enum LeafShape {
     /// short ones lying forward over it. The card is measured from a shoot laid by
     /// a ruler, see `comb_card`.
     Comb,
+    /// A piece of the curtain under a larch's branch: six limp branchlets side by
+    /// side, hanging from the edge of the card that lies along the branch, each a
+    /// thin twig of three to five years with a few side twigs that hang beside it.
+    /// On the wood of earlier years stand short shoots, each a knob with a rosette of
+    /// thirty-odd soft needles; this year's growth at every tip is a long shoot with
+    /// single needles. Every needle is drawn on its own, see `rosette_card`.
+    Rosettes,
 }
 
 impl LeafShape {
@@ -121,6 +128,7 @@ impl LeafShape {
             LeafShape::Tuft => "Needle tuft",
             LeafShape::Needle => "Single needle",
             LeafShape::Comb => "Flat shoot (fir)",
+            LeafShape::Rosettes => "Rosette twig (larch)",
         }
     }
 
@@ -145,6 +153,7 @@ impl LeafShape {
             LeafShape::Tuft => 0.9,
             LeafShape::Needle => 0.045,
             LeafShape::Comb => 0.72,
+            LeafShape::Rosettes => 0.9,
         }
     }
 
@@ -152,19 +161,22 @@ impl LeafShape {
     /// their twig ([`crate::plant::NEEDLE_KG_PER_M2`]). A fir's flat shoot shows its
     /// top layer of needles on a quarter of its card: 0.3 kg of needles to the square
     /// metre of needle, and half as much again for those under the ones drawn.
+    /// A larch's branchlet is mostly air, see `ROSETTE_WEIGHT`.
     pub fn weight(self) -> f32 {
         match self {
             LeafShape::Comb => 0.3,
+            LeafShape::Rosettes => ROSETTE_WEIGHT,
             _ => 1.0,
         }
     }
 
     /// Whether a card of this shape is drawn stroke by stroke, each far narrower
-    /// than the card: a fir's is 55 cm of shoot with needles under 2 mm wide. Such a
-    /// card is drawn [`LeafShape::detail`] times finer than asked for, and again at
-    /// each smaller size ([`TextureData::levels`]).
+    /// than the card: a fir's is 55 cm of shoot with needles under 2 mm wide, a
+    /// larch's 50 cm of branchlets with needles of 1 mm. Such a card is drawn
+    /// [`LeafShape::detail`] times finer than asked for, and again at each smaller
+    /// size ([`TextureData::levels`]).
     pub fn fine(self) -> bool {
-        self == LeafShape::Comb
+        matches!(self, LeafShape::Comb | LeafShape::Rosettes)
     }
 
     /// How many times finer than the size asked for a card of this shape is drawn. At
@@ -228,10 +240,15 @@ pub enum BarkStyle {
     /// parted by a hairline and some by an open crack that shows red-brown inside.
     /// Its young skin is silver grey, with resin blisters (silver fir).
     Checked,
+    /// Thick grey-brown plates between deep fissures that wander up the stem and run
+    /// into each other. A plate is thin flakes lying over one another, each lifting
+    /// at its rim; where one has come off the bark under it is pinkish brown, and
+    /// the fissures show red-brown inside (larch).
+    Flaked,
 }
 
 impl BarkStyle {
-    pub const ALL: [BarkStyle; 15] = [
+    pub const ALL: [BarkStyle; 16] = [
         BarkStyle::Furrowed,
         BarkStyle::Smooth,
         BarkStyle::Birch,
@@ -247,6 +264,7 @@ impl BarkStyle {
         BarkStyle::Netted,
         BarkStyle::Ridged,
         BarkStyle::Checked,
+        BarkStyle::Flaked,
     ];
 
     pub fn label(self) -> &'static str {
@@ -266,6 +284,7 @@ impl BarkStyle {
             BarkStyle::Netted => "Netted",
             BarkStyle::Ridged => "Ridged",
             BarkStyle::Checked => "Checked",
+            BarkStyle::Flaked => "Flaked",
         }
     }
 
@@ -688,6 +707,14 @@ fn shade_plain(spec: &TextureSpec, cells: f32, uv: Vec2, texel: f32) -> Texel {
             color,
             accent,
             spray,
+        } if shape == LeafShape::Rosettes && spray <= 1 => {
+            rosette_texel(color, accent, cells, uv, texel)
+        }
+        TextureSpec::Leaf {
+            shape,
+            color,
+            accent,
+            spray,
         } => leaf(shape, color, accent, spray, cells, uv, texel),
         TextureSpec::Blade { base, tip, dry } => blade(base, tip, dry, uv),
         TextureSpec::Petal {
@@ -857,7 +884,13 @@ const SKIN_GREY: Rgb = [0.4, 0.4, 0.36];
 /// The silver grey of a young fir's skin, and the red-brown inside the cracks of its
 /// old bark.
 const SKIN_SILVER: Rgb = [0.5, 0.52, 0.5];
+/// A young larch's: grey-brown.
+const SKIN_BROWN: Rgb = [0.37, 0.33, 0.28];
 const CHECK_RED: Rgb = [0.34, 0.2, 0.14];
+/// Inside the fissures of a larch's bark, and the bark under a flake that has
+/// just come off.
+const FLAKE_RED: Rgb = [0.33, 0.17, 0.12];
+const FLAKE_FRESH: Rgb = [0.56, 0.36, 0.28];
 /// The pale cork of a lenticel.
 const LENTICEL: Rgb = [0.78, 0.66, 0.46];
 /// Lenticels across a tile and along it: two in five cells of this net have none.
@@ -887,6 +920,8 @@ fn young_skin(seed: u32, uv: Vec2) -> (f32, f32, f32) {
 
 fn bark(style: BarkStyle, color: Rgb, seed: u32, youth: f32, uv: Vec2) -> Texel {
     let fine = fbm(uv, (24, 24), 3, seed + 7);
+    // How far the texel is bark that a flake has just come off (`BarkStyle::Flaked`).
+    let mut fresh = 0.0;
     let (height, shade) = match style {
         BarkStyle::Furrowed => {
             let n = fbm(uv, (7, 2), 4, seed);
@@ -1125,6 +1160,57 @@ fn bark(style: BarkStyle, color: Rgb, seed: u32, youth: f32, uv: Vec2) -> Texel 
                 (0.66 + 0.46 * h) * (0.8 + 0.4 * own(2)) * (0.84 + 0.32 * pits),
             )
         }
+        BarkStyle::Flaked => {
+            // Fissures wander up the stem and run into each other. The plate
+            // between two of them is flakes: the cells of a net, long ones, and over
+            // half of them smaller ones. A flake has its own thickness and shade and
+            // lifts towards its lower rim, so it stands off the one under it there,
+            // as a shingle does.
+            const LONG: (i32, i32) = (26, 6);
+            const SMALL: (i32, i32) = (42, 13);
+            let bend = Vec2::new(
+                fbm(uv, (5, 4), 3, seed + 101) - 0.5,
+                fbm(uv, (4, 6), 3, seed + 102) - 0.5,
+            );
+            let ragged = Vec2::new(
+                fbm(uv, (40, 26), 3, seed + 103) - 0.5,
+                fbm(uv, (26, 40), 3, seed + 104) - 0.5,
+            );
+            let at = uv + bend * 0.06 + ragged * 0.03;
+            let run = fbm(at, (10, 2), 3, seed + 105);
+            let fissure = smoothstep(0.0, 0.11, (2.0 * run - 1.0).abs());
+            let (edge, cell, within) = facets(at, LONG, seed + 106);
+            let (small_edge, small, small_within) = facets(at + ragged * 0.01, SMALL, seed + 107);
+            let own = |k: u32| noise(cell, LONG, seed + 108 + k);
+            let its = |k: u32| noise(small, SMALL, seed + 116 + k);
+            let on = if its(0) > 0.45 { 1.0 } else { 0.0 };
+            let rim =
+                smoothstep(0.0, 0.035, edge) * mix(1.0, smoothstep(0.0, 0.04, small_edge), on);
+            let lift = 0.5 * within.y + on * (0.45 * small_within.y + 0.12);
+            let grain = fbm(uv, (80, 14), 3, seed + 17);
+            let pits = fbm(uv, (52, 44), 2, seed + 19);
+            let plate = 0.42
+                + 0.2 * own(0)
+                + 0.1 * on * its(1)
+                + 0.3 * lift
+                + 0.14 * grain
+                + 0.1 * pits
+                + 0.04 * fine;
+            let h = (plate * (0.1 + 0.9 * fissure) * (0.62 + 0.38 * rim)).clamp(0.0, 1.0);
+            fresh = fissure
+                * mix(
+                    smoothstep(0.82, 0.9, own(2)),
+                    smoothstep(0.74, 0.84, its(2)),
+                    on,
+                );
+            (
+                h,
+                (0.5 + 0.7 * h)
+                    * (0.82 + 0.36 * mix(own(3), its(3), on))
+                    * (0.86 + 0.28 * grain)
+                    * (0.9 + 0.2 * pits),
+            )
+        }
         BarkStyle::Fluted => {
             // A few broad ridges that wander and turn slowly round the stem, rounded
             // like sinews under a thin, smooth skin. One turn of the twist per tile
@@ -1153,6 +1239,11 @@ fn bark(style: BarkStyle, color: Rgb, seed: u32, youth: f32, uv: Vec2) -> Texel 
     // The open cracks of a fir's plates show the red-brown of the bark under them.
     let c = if style == BarkStyle::Checked {
         mix3(c, CHECK_RED, 0.55 * (1.0 - smoothstep(0.08, 0.3, height)))
+    } else if style == BarkStyle::Flaked {
+        // A larch's weathered flakes are grey-brown; the bark a flake left behind
+        // is pinkish, and the fissures are red-brown inside.
+        let c = mix3(c, scale3(FLAKE_FRESH, shade), 0.75 * fresh);
+        mix3(c, FLAKE_RED, 0.7 * (1.0 - smoothstep(0.05, 0.22, height)))
     } else {
         c
     };
@@ -1171,6 +1262,7 @@ fn bark(style: BarkStyle, color: Rgb, seed: u32, youth: f32, uv: Vec2) -> Texel 
     // bumps across the stem, a little darker than the skin and not pale cork.
     let (young, bump) = match style {
         BarkStyle::Ridged => (SKIN_GREY, LENTICEL),
+        BarkStyle::Flaked => (SKIN_BROWN, LENTICEL),
         BarkStyle::Checked => (SKIN_SILVER, scale3(SKIN_SILVER, 0.72)),
         _ => (SKIN_OLIVE, LENTICEL),
     };
@@ -1498,6 +1590,7 @@ fn leaf_outline(shape: LeafShape, p: Vec2) -> (f32, f32) {
         }),
         LeafShape::Shoot => shoot(q, aspect),
         LeafShape::Comb => comb(q),
+        LeafShape::Rosettes => rosettes(q),
         LeafShape::Tuft => tuft(q, aspect),
         // The whole strip, rounded at the base and drawn to a point over the last fifth.
         LeafShape::Needle => {
@@ -1632,11 +1725,20 @@ struct CombStroke {
     band: f32,
 }
 
-/// The strokes of a fir's card and, for each cell of a grid over it, those that come
-/// near the cell.
+/// The strokes of a card drawn needle by needle (a fir's, a larch's) and, for each
+/// cell of a grid over it, those that come near the cell.
 struct CombCard {
     strokes: Vec<CombStroke>,
     cells: Vec<Vec<u32>>,
+    /// Half the card's width against its length.
+    half: f32,
+    /// Half a needle's width: where a texel is wider than a needle, the needles of a
+    /// shoot run together.
+    needle: f32,
+    /// How far of its needles' reach a shoot's band goes then, see `COMB_BAND`.
+    band: f32,
+    /// How much of its width a needle loses towards its tip.
+    tip: f32,
 }
 
 /// The card: a leading shoot of four years and the stub of a fifth, with a pair of
@@ -1679,20 +1781,34 @@ fn comb_card() -> &'static CombCard {
             }
             at = to;
         }
-        let mut cells = vec![Vec::new(); COMB_GRID.0 * COMB_GRID.1];
-        for (i, s) in strokes.iter().enumerate() {
-            let pad = s.half.max(s.band);
-            let (low, high) = (s.a.min(s.b) - pad, s.a.max(s.b) + pad);
-            let (x0, y0) = comb_cell(low, half);
-            let (x1, y1) = comb_cell(high, half);
-            for y in y0..=y1 {
-                for x in x0..=x1 {
-                    cells[y * COMB_GRID.0 + x].push(i as u32);
-                }
+        let cells = card_cells(&strokes, half);
+        CombCard {
+            strokes,
+            cells,
+            half,
+            needle: COMB_HALF,
+            band: COMB_BAND,
+            tip: 0.2,
+        }
+    })
+}
+
+/// For each cell of the grid over a card of this `half` width, the strokes that come
+/// near it.
+fn card_cells(strokes: &[CombStroke], half: f32) -> Vec<Vec<u32>> {
+    let mut cells = vec![Vec::new(); COMB_GRID.0 * COMB_GRID.1];
+    for (i, s) in strokes.iter().enumerate() {
+        let pad = s.half.max(s.band);
+        let (low, high) = (s.a.min(s.b) - pad, s.a.max(s.b) + pad);
+        let (x0, y0) = comb_cell(low, half);
+        let (x1, y1) = comb_cell(high, half);
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                cells[y * COMB_GRID.0 + x].push(i as u32);
             }
         }
-        CombCard { strokes, cells }
-    })
+    }
+    cells
 }
 
 /// The grid cell of a point of the card, the nearest one for a point off it.
@@ -1851,8 +1967,12 @@ struct CombHit {
 /// wider than a needle, the needles of a shoot run together into the band they fill,
 /// as they do to the eye from far off.
 fn comb_hit(q: Vec2, texel: f32) -> CombHit {
-    let card = comb_card();
-    let (x, y) = comb_cell(q, LeafShape::Comb.aspect() * 0.5);
+    card_hit(comb_card(), q, texel)
+}
+
+/// See [`CombHit`], for any card drawn needle by needle.
+fn card_hit(card: &'static CombCard, q: Vec2, texel: f32) -> CombHit {
+    let (x, y) = comb_cell(q, card.half);
     let mut hit = CombHit {
         d: -1.0,
         twig: f32::MAX,
@@ -1869,14 +1989,20 @@ fn comb_hit(q: Vec2, texel: f32) -> CombHit {
             CombPart::Lower | CombPart::Upper => {
                 s.half
                     * (0.55 + 0.45 * smoothstep(0.0, 0.18, t))
-                    * (1.0 - 0.2 * smoothstep(0.6, 1.0, t))
+                    * (1.0 - card.tip * smoothstep(0.6, 1.0, t))
             }
             CombPart::Twig => {
                 hit.twig = hit.twig.min(dist);
-                band = band.max(s.band * COMB_BAND - dist);
+                band = band.max(s.band * card.band - dist);
                 s.half
             }
-            CombPart::Bud => s.half * (1.0 - (2.0 * t - 1.0).powi(2) * 0.6),
+            CombPart::Bud => {
+                // A larch's short shoot: its rosette fills a disc about it.
+                if s.band > 0.0 {
+                    band = band.max(s.band * card.band - dist);
+                }
+                s.half * (1.0 - (2.0 * t - 1.0).powi(2) * 0.6)
+            }
         };
         let inside = half - dist;
         if inside > hit.d {
@@ -1890,7 +2016,7 @@ fn comb_hit(q: Vec2, texel: f32) -> CombHit {
             hit.on = Some((s, t, dist / half));
         }
     }
-    let blur = smoothstep(0.8, 2.0, texel / (2.0 * COMB_HALF));
+    let blur = smoothstep(0.8, 2.0, texel / (2.0 * card.needle));
     hit.d = mix(hit.d, band, blur);
     hit
 }
@@ -1962,6 +2088,386 @@ fn comb_texel(color: Rgb, accent: Rgb, cells: f32, uv: Vec2, texel: f32) -> Texe
                 * (0.9 + 0.45 * gloss)
                 * (0.78 + 0.26 * smoothstep(0.0, 0.5, t));
             (scale3(c, lit), if upper { 0.5 } else { 0.3 } + 0.35 * round)
+        }
+    };
+    Texel {
+        color: c,
+        alpha,
+        height,
+    }
+}
+
+/// A larch's hanging branchlet, see [`LeafShape::Rosettes`]: the distance into the
+/// nearest needle or twig of [`rosette_card`] and the distance to the nearest twig.
+fn rosettes(q: Vec2) -> (f32, f32) {
+    let hit = card_hit(rosette_card(), q, 0.0);
+    (hit.d, hit.twig)
+}
+
+/// A millimetre on a larch's card, for the card of the mature tree, 50 cm long.
+const ROSETTE_MM: f32 = 1.0 / 500.0;
+/// A needle of a short shoot, and half its width. Published: 23 to 35 mm by 0.5 to
+/// 1 mm.
+const ROSETTE_NEEDLE: f32 = 28.0 * ROSETTE_MM;
+const ROSETTE_HALF: f32 = 0.5 * ROSETTE_MM;
+/// The needles of one short shoot. Published: 30 to 40.
+const ROSETTE_COUNT: (f32, f32) = (28.0, 38.0);
+/// How far apart the short shoots stand along a twig. No account gives it; on
+/// photographed branchlets one stands every 0.5 to 0.8 of a needle's length.
+const ROSETTE_PITCH: f32 = 17.0 * ROSETTE_MM;
+/// A short shoot: how far it stands out of its twig and half its thickness.
+/// Published: 3 to 10 mm long.
+const ROSETTE_SPUR: (f32, f32) = (4.0 * ROSETTE_MM, 1.7 * ROSETTE_MM);
+/// How far to each side of a short shoot's own direction its needles spread where
+/// it is seen from the side: they stand in a cup that opens away from the twig.
+const ROSETTE_CUP: f32 = 100.0;
+/// The single needles of a long shoot: how far apart those to one side stand, at
+/// what angle to the shoot and how long against a rosette's. Published: pressed to
+/// the shoot or spreading to 45 degrees. The card's spread to 50, give or take 10,
+/// and less towards the shoot's end.
+const ROSETTE_SINGLE_PITCH: f32 = 4.0 * ROSETTE_MM;
+const ROSETTE_SINGLE_ANGLE: f32 = 50.0;
+const ROSETTE_SINGLE: f32 = 0.85;
+/// Half the width of a twig of the year: a twelfth of a needle's length across on
+/// the photographed ones.
+const ROSETTE_TWIG: f32 = 1.1 * ROSETTE_MM;
+/// How far of a rosette's reach its disc goes where needles are too small to draw.
+/// Thirty needles of 1 mm side by side fill half the ring at 0.6 of their length
+/// and a third of it at their tips.
+const ROSETTE_BAND: f32 = 0.62;
+/// What a hanging branchlet grows in a year, the oldest year first: 8 to 11 cm. The
+/// last is this year's long shoot.
+const ROSETTE_GROWTH: [f32; 5] = [0.22, 0.2, 0.18, 0.16, 0.195];
+/// The six branchlets of the card: where each leaves the edge that lies along the
+/// branch, as a share of the card's width, and how many years old it is. The first
+/// hangs straight, bears no side twigs and has the card's first `ROSETTE_CLEAR` to
+/// itself: a tree's whips and its young shoots are cut from it (`LIMP_WHIP` and
+/// `LIMP_STRIP` in the conifer).
+pub(crate) const ROSETTE_STRINGS: [(f32, usize); 6] = [
+    (0.07, 5),
+    (0.25, 4),
+    (0.42, 5),
+    (0.59, 3),
+    (0.755, 5),
+    (0.92, 4),
+];
+pub(crate) const ROSETTE_CLEAR: f32 = 0.14;
+/// A side twig leaves at the end of a year that is at least two years back: how
+/// long the longer of a pair is, by the years since. It hangs no further than
+/// `ROSETTE_ROOM` from its branchlet.
+const ROSETTE_SIDES: [f32; 3] = [0.13, 0.2, 0.26];
+const ROSETTE_ROOM: f32 = 0.075;
+/// What a square metre of the card weighs against a card of needles all round their
+/// twig. The card's needles, each 1 mm wide, are a quarter of its area. A larch's
+/// needle is thin: 117 cm2 to the gram dry, about a quarter of a kilogram fresh to
+/// the square metre of needle. As on a fir's card, half as many again lie under
+/// those drawn: 0.1 kg to the square metre of card.
+pub(crate) const ROSETTE_WEIGHT: f32 = 0.2;
+
+/// The card: six branchlets that hang from the bottom edge of the picture, which
+/// lies along the branch, and side twigs that left them at a year's end and hang
+/// beside them. Lengths, angles and needles vary from a fixed seed: every card is
+/// the same picture, and the plant turns them.
+fn rosette_card() -> &'static CombCard {
+    static CARD: std::sync::OnceLock<CombCard> = std::sync::OnceLock::new();
+    CARD.get_or_init(|| {
+        let half = LeafShape::Rosettes.aspect() * 0.5;
+        let mut strokes = Vec::new();
+        let mut r = Rng::new(7);
+        for (n, &(u, years)) in ROSETTE_STRINGS.iter().enumerate() {
+            let mut r = r.fork();
+            let straight = n == 0;
+            let axis = (u * 2.0 - 1.0) * half;
+            // A younger branchlet is the last years of an older one.
+            let grown = if straight { 1.0 } else { r.range(0.88, 1.0) };
+            let mut at = Vec2::new(axis, 0.0);
+            for (k, grows) in ROSETTE_GROWTH[ROSETTE_GROWTH.len() - years..]
+                .iter()
+                .enumerate()
+            {
+                let year = (years - 1 - k) as u32;
+                let sway = if straight { 0.0 } else { r.signed() * 0.012 };
+                let to = Vec2::new(
+                    (at.x + sway).clamp(axis - 0.02, axis + 0.02),
+                    at.y + grows * grown,
+                );
+                rosette_grow(&mut strokes, &mut r.fork(), at, to, year, 1.0);
+                if year > 1 && !straight {
+                    for side in [-1.0f32, 1.0] {
+                        let mut r = r.fork();
+                        // One of a pair often fails.
+                        if r.chance(0.3) {
+                            continue;
+                        }
+                        let length = ROSETTE_SIDES[(year as usize - 2).min(2)] * r.range(0.6, 1.0);
+                        let lean = r.range(38.0, 55.0).to_radians() * side;
+                        let dir = Vec2::from_angle(-lean).rotate(Vec2::Y);
+                        rosette_side(&mut strokes, &mut r, to, dir, year, length, axis, half);
+                    }
+                }
+                at = to;
+            }
+        }
+        // Nothing is drawn off the card: a needle that would leave it is cut short.
+        let edge = 0.003;
+        for s in &mut strokes {
+            let d = s.b - s.a;
+            let mut fits = 1.0f32;
+            for (from, by, low, high) in [
+                (s.a.x, d.x, -half + edge, half - edge),
+                (s.a.y, d.y, edge, 1.0 - edge),
+            ] {
+                if from + by > high {
+                    fits = fits.min((high - from) / by);
+                } else if from + by < low {
+                    fits = fits.min((low - from) / by);
+                }
+            }
+            s.b = s.a + d * fits.max(0.0);
+        }
+        let cells = card_cells(&strokes, half);
+        CombCard {
+            strokes,
+            cells,
+            half,
+            needle: ROSETTE_HALF,
+            band: ROSETTE_BAND,
+            tip: 0.6,
+        }
+    })
+}
+
+/// A side twig of `years` years from `from`, `length` long in all: each year it grows
+/// a little less, and it hangs, so each year's growth points further down the card.
+/// It stays within `ROSETTE_ROOM` of its branchlet, which hangs at `axis`.
+#[allow(clippy::too_many_arguments)]
+fn rosette_side(
+    out: &mut Vec<CombStroke>,
+    r: &mut Rng,
+    from: Vec2,
+    dir: Vec2,
+    years: u32,
+    length: f32,
+    axis: f32,
+    half: f32,
+) {
+    const SLOWS: f32 = 0.8;
+    let total: f32 = (0..years).map(|k| SLOWS.powi(k as i32)).sum();
+    // Its rosettes keep clear of the straight branchlet's strip and of the card's edge.
+    let rosette = ROSETTE_NEEDLE + ROSETTE_SPUR.0 + 0.004;
+    let (low, high) = (
+        (axis - ROSETTE_ROOM).max((2.0 * ROSETTE_CLEAR - 1.0) * half + rosette),
+        (axis + ROSETTE_ROOM).min(half - rosette),
+    );
+    let (mut at, mut dir) = (from, dir);
+    for n in 0..years {
+        let year = years - 1 - n;
+        let len = length * SLOWS.powi(n as i32) / total;
+        // Where its room ends it hangs straight down.
+        let mut to = at + dir * len;
+        to.x = to.x.clamp(low, high);
+        to.y = to.y.min(0.955);
+        if (to - at).length() < 6.0 * ROSETTE_MM {
+            return;
+        }
+        rosette_grow(out, &mut r.fork(), at, to, year, 0.9);
+        dir = ((to - at).normalize_or(Vec2::Y) + Vec2::Y * 0.8).normalize();
+        dir = Vec2::from_angle(r.signed() * 0.06).rotate(dir);
+        at = to;
+    }
+}
+
+/// One year's growth of a twig from `a` to `b`. This year's is a long shoot: single
+/// needles set all round it that point towards its tip, and a bud. On older wood
+/// those needles are gone and a short shoot stands where each bud was, with its
+/// rosette.
+fn rosette_grow(out: &mut Vec<CombStroke>, r: &mut Rng, a: Vec2, b: Vec2, year: u32, vigour: f32) {
+    let len = (b - a).length().max(1e-6);
+    let along = (b - a) / len;
+    let across = along.perp();
+    let twig = ROSETTE_TWIG * (1.0 + 0.25 * year as f32) * vigour;
+    let needle = ROSETTE_NEEDLE * vigour;
+    if year > 0 {
+        out.push(CombStroke {
+            a,
+            b,
+            half: twig,
+            part: CombPart::Twig,
+            year,
+            shade: r.f32(),
+            band: 0.0,
+        });
+        let count = (len / ROSETTE_PITCH).round().max(1.0) as u32;
+        // They stand in a spiral round the twig: each a good third of a turn on.
+        let start = r.f32();
+        for k in 0..count {
+            let s = (k as f32 + 0.5 + r.signed() * 0.25) / count as f32;
+            let turn = (start + k as f32 * 0.382 + r.signed() * 0.04) * std::f32::consts::TAU;
+            // How far to the side of the twig it stands, and how far towards the eye.
+            let (side, near) = turn.sin_cos();
+            let foot = a + along * (s * len) + across * (side * twig * 0.6);
+            let axis = (across * side + along * 0.45).normalize_or(along);
+            let head = foot + axis * (ROSETTE_SPUR.0 * side.abs());
+            let (part, thick) = if near > -0.3 {
+                (CombPart::Upper, ROSETTE_SPUR.1)
+            } else {
+                // Behind the twig: its needles show past it, the knob does not.
+                (CombPart::Lower, twig * 0.9)
+            };
+            let count = r.range(ROSETTE_COUNT.0, ROSETTE_COUNT.1) as u32;
+            // Seen from the side the cup is a fan; seen into, a star, its needles
+            // foreshortened.
+            let spread = mix(ROSETTE_CUP, 180.0, near.abs()).to_radians();
+            for n in 0..count {
+                let at = ((n as f32 + r.f32()) / count as f32 * 2.0 - 1.0) * spread;
+                let dir = Vec2::from_angle(at).rotate(axis);
+                let long = needle * r.range(0.62, 1.0) * (1.0 - 0.18 * near.abs());
+                out.push(CombStroke {
+                    a: head,
+                    b: head + dir * long,
+                    half: ROSETTE_HALF * r.range(0.85, 1.1),
+                    part,
+                    year,
+                    shade: r.f32(),
+                    band: 0.0,
+                });
+            }
+            out.push(CombStroke {
+                a: foot,
+                b: head,
+                half: thick,
+                part: CombPart::Bud,
+                year,
+                shade: r.f32(),
+                band: needle,
+            });
+        }
+        return;
+    }
+    let reach = needle * ROSETTE_SINGLE;
+    out.push(CombStroke {
+        a,
+        b,
+        half: twig,
+        part: CombPart::Twig,
+        year,
+        shade: r.f32(),
+        band: reach * ROSETTE_SINGLE_ANGLE.to_radians().sin(),
+    });
+    let count = (len / ROSETTE_SINGLE_PITCH).round().max(1.0) as u32;
+    for k in 0..count {
+        // To either side, and one that lies over the twig.
+        for side in [-1.0f32, 1.0, 0.0] {
+            let s = (k as f32 + 0.5 + r.signed() * 0.3) / count as f32;
+            // Short at the foot of the shoot, and at its end, where they are still
+            // growing and stand closer to it.
+            let grown =
+                (0.6 + 0.4 * smoothstep(0.0, 0.25, s)) * (1.0 - 0.45 * smoothstep(0.6, 1.0, s));
+            let open = 1.0 - 0.4 * smoothstep(0.7, 1.0, s);
+            let angle = if side == 0.0 {
+                r.signed() * 14.0
+            } else {
+                side * (ROSETTE_SINGLE_ANGLE + r.signed() * 10.0) * open
+            };
+            let dir = Vec2::from_angle(-angle.to_radians()).rotate(along);
+            let foot = a + along * (s * len) + across * (side * twig * 0.6);
+            let long = reach * grown * r.range(0.8, 1.1) * if side == 0.0 { 0.8 } else { 1.0 };
+            out.push(CombStroke {
+                a: foot,
+                b: foot + dir * long,
+                half: ROSETTE_HALF * r.range(0.85, 1.1),
+                part: if side == 0.0 {
+                    CombPart::Upper
+                } else {
+                    CombPart::Lower
+                },
+                year,
+                shade: r.f32(),
+                band: 0.0,
+            });
+        }
+    }
+    out.push(CombStroke {
+        a: b - along * (0.5 * ROSETTE_MM),
+        b: b + along * (2.0 * ROSETTE_MM),
+        half: 1.3 * ROSETTE_MM,
+        part: CombPart::Bud,
+        year,
+        shade: r.f32(),
+        band: 0.0,
+    });
+}
+
+/// A larch's long shoot of the year, straw yellow ("light yellow to greyish yellow"
+/// in the accounts), the grey-brown it turns in two or three years, and a short
+/// shoot's dark knob.
+const ROSETTE_TWIG_YOUNG: Rgb = [0.62, 0.52, 0.3];
+const ROSETTE_TWIG_OLD: Rgb = [0.27, 0.23, 0.18];
+const ROSETTE_KNOB: Rgb = [0.21, 0.15, 0.1];
+
+/// A larch's branchlet in colour: every needle its own light green, a long shoot's
+/// single needles the lightest, each paler at its foot; the twigs straw yellow in
+/// their first year and grey-brown after, with a dark knob under every rosette. A
+/// card that is not green (a withered one, or the yellow of autumn) keeps its own
+/// colours and brown twigs.
+fn rosette_texel(color: Rgb, accent: Rgb, cells: f32, uv: Vec2, texel: f32) -> Texel {
+    if cells > 0.0 {
+        return leaf(LeafShape::Rosettes, color, accent, 1, cells, uv, texel);
+    }
+    let card = rosette_card();
+    let p = Vec2::new(uv.x * 2.0 - 1.0, 1.0 - uv.y);
+    let q = Vec2::new(p.x * card.half, p.y);
+    let hit = card_hit(card, q, texel);
+    let alpha = smoothstep(-texel, texel, hit.d);
+    // Texels outside every stroke keep a needle's colour so that filtering does not
+    // rim the needles in another one.
+    let plain = mix3(color, accent, 0.4);
+    let Some((stroke, t, off)) = hit.on.filter(|_| alpha >= 0.02) else {
+        return Texel {
+            color: plain,
+            alpha,
+            height: 0.0,
+        };
+    };
+    let green = ((color[1] - color[0].max(color[2])) * 8.0).clamp(0.0, 1.0);
+    let round = 1.0 - off * off;
+    let (c, height) = match stroke.part {
+        CombPart::Twig | CombPart::Bud => {
+            let live = if stroke.part == CombPart::Bud {
+                ROSETTE_KNOB
+            } else {
+                mix3(
+                    ROSETTE_TWIG_YOUNG,
+                    ROSETTE_TWIG_OLD,
+                    (stroke.year as f32 / 2.0).min(1.0),
+                )
+            };
+            let c = mix3(scale3(SHOOT_BROWN, 0.9), live, green);
+            (
+                scale3(c, (0.9 + 0.2 * stroke.shade) * (0.75 + 0.25 * round)),
+                0.5 + 0.3 * round,
+            )
+        }
+        CombPart::Lower | CombPart::Upper => {
+            // A long shoot's needles are this summer's, the lightest; a rosette's
+            // differ one from the next.
+            let fresh = if stroke.year == 0 {
+                0.8
+            } else {
+                0.15 + 0.4 * stroke.shade
+            };
+            let c = mix3(color, accent, fresh);
+            // Needles behind the twig are in the shade of the rest.
+            let depth = if stroke.part == CombPart::Lower && stroke.year > 0 {
+                0.8
+            } else {
+                1.0
+            };
+            let lit = depth
+                * (0.84 + 0.3 * stroke.shade)
+                * (0.86 + 0.18 * smoothstep(0.0, 0.5, t))
+                * (0.85 + 0.15 * round);
+            (scale3(c, lit), 0.3 + 0.4 * round)
         }
     };
     Texel {
@@ -2840,6 +3346,7 @@ fn glow_at(spec: &TextureSpec, cells: f32, pattern: GlowPattern, uv: Vec2, texel
                     BarkStyle::Netted => (0.1, 0.4),
                     BarkStyle::Ridged => (0.1, 0.4),
                     BarkStyle::Checked => (0.1, 0.4),
+                    BarkStyle::Flaked => (0.1, 0.4),
                 };
                 1.0 - smoothstep(low, high, bark(style, color, seed, 0.0, uv).height)
             }
@@ -3084,6 +3591,151 @@ mod tests {
         }
         let (young, old) = (young.0 / young.1 as f32, old.0 / old.1 as f32);
         assert!(young > old * 1.15, "{young} against {old}");
+    }
+
+    /// The larch's card at point `q` of it.
+    fn on_rosettes(q: Vec2, color: Rgb, accent: Rgb) -> Texel {
+        let half = LeafShape::Rosettes.aspect() * 0.5;
+        let uv = Vec2::new((q.x / half + 1.0) * 0.5, 1.0 - q.y);
+        rosette_texel(color, accent, 0.0, uv, 0.0005)
+    }
+
+    #[test]
+    fn a_larchs_card_is_branchlets_of_rosettes_hung_from_its_foot() {
+        let card = rosette_card();
+        let half = LeafShape::Rosettes.aspect() * 0.5;
+        let mm = |s: &CombStroke| (s.b - s.a).length() / ROSETTE_MM;
+        let needle = |s: &&CombStroke| matches!(s.part, CombPart::Lower | CombPart::Upper);
+        for s in &card.strokes {
+            for p in [s.a, s.b] {
+                assert!(
+                    p.x.abs() <= half && (0.0..=1.0).contains(&p.y),
+                    "a stroke leaves the card at {p}"
+                );
+            }
+        }
+        // Six branchlets leave the card's foot, which lies along the branch, where
+        // `ROSETTE_STRINGS` says, and each ends in this year's long shoot and its bud.
+        let mut feet: Vec<f32> = card
+            .strokes
+            .iter()
+            .filter(|s| s.part == CombPart::Twig && s.a.y == 0.0)
+            .map(|s| s.a.x)
+            .collect();
+        feet.sort_by(f32::total_cmp);
+        assert_eq!(feet.len(), ROSETTE_STRINGS.len());
+        for (x, (u, _)) in feet.iter().zip(ROSETTE_STRINGS) {
+            assert!((x - (u * 2.0 - 1.0) * half).abs() < 1e-5, "a foot at {x}");
+        }
+        let buds = card
+            .strokes
+            .iter()
+            .filter(|s| s.part == CombPart::Bud && s.year == 0)
+            .count();
+        assert!(buds >= ROSETTE_STRINGS.len(), "{buds} end buds");
+        // Wood of earlier years bears short shoots, each a knob with its rosette.
+        // Published: 30 to 40 needles of 23 to 35 mm. The card's are that long where
+        // they lie in its plane and shorter where they point at the eye.
+        let knobs = card
+            .strokes
+            .iter()
+            .filter(|s| s.part == CombPart::Bud && s.year > 0)
+            .count();
+        let rosette: Vec<f32> = card
+            .strokes
+            .iter()
+            .filter(needle)
+            .filter(|s| s.year > 0)
+            .map(mm)
+            .collect();
+        let each = rosette.len() as f32 / knobs as f32;
+        assert!(
+            knobs > 100 && (28.0..38.0).contains(&each),
+            "{knobs} rosettes of {each:.1} needles"
+        );
+        let longest = rosette.iter().copied().fold(0.0, f32::max);
+        let full = rosette.iter().filter(|&&l| l > 14.0).count();
+        assert!(
+            (26.0..28.5).contains(&longest) && full * 10 > rosette.len() * 9,
+            "the longest needle is {longest:.1} mm, {full} of {} over 14 mm",
+            rosette.len()
+        );
+        // A long shoot's needles stand singly along it and are shorter.
+        let single: Vec<f32> = card
+            .strokes
+            .iter()
+            .filter(needle)
+            .filter(|s| s.year == 0)
+            .map(mm)
+            .collect();
+        let longest = single.iter().copied().fold(0.0, f32::max);
+        assert!(
+            single.len() > 300 && longest < 27.0,
+            "{} single needles, the longest {longest:.1} mm",
+            single.len()
+        );
+        // The first branchlet has the card's first `ROSETTE_CLEAR` to itself: a
+        // tree's whips are cut from there, and nothing of a neighbour may show in
+        // them. Whatever reaches into that strip starts on that branchlet.
+        let clear = (2.0 * ROSETTE_CLEAR - 1.0) * half;
+        let axis = (2.0 * ROSETTE_STRINGS[0].0 - 1.0) * half;
+        let mut inside = 0;
+        for s in &card.strokes {
+            if s.a.x.min(s.b.x) < clear {
+                inside += 1;
+                assert!(
+                    (s.a.x - axis).abs() < 7.0 * ROSETTE_MM,
+                    "a stroke from {} reaches the first branchlet's strip",
+                    s.a
+                );
+            }
+        }
+        assert!(inside > 500, "{inside} strokes in the strip");
+    }
+
+    #[test]
+    fn a_larchs_long_shoots_are_the_lightest_and_a_withered_card_stays_brown() {
+        let (green, accent) = ([0.56, 0.66, 0.24], [0.72, 0.8, 0.36]);
+        let (rust, edge) = ([0.48, 0.3, 0.14], [0.56, 0.4, 0.18]);
+        let (mut young, mut old) = ((0.0, 0), (0.0, 0));
+        let (mut straw, mut grey) = ((0.0, 0), (0.0, 0));
+        for s in &rosette_card().strokes {
+            let q = s.a.lerp(s.b, 0.8);
+            let withered = on_rosettes(q, rust, edge);
+            if withered.alpha > 0.5 {
+                let c = withered.color;
+                assert!(c[0] > c[1] && c[1] > c[2], "{c:?} at {q}");
+            }
+            let live = on_rosettes(q, green, accent);
+            if live.alpha < 0.5 {
+                continue;
+            }
+            let sum = match (s.part, s.year) {
+                (CombPart::Lower | CombPart::Upper, 0) => &mut young,
+                (CombPart::Lower | CombPart::Upper, 2..) => &mut old,
+                // The wood shows where no needle lies over it: a texel that is not
+                // green.
+                (CombPart::Twig, year) if live.color[0] > live.color[1] => {
+                    if year == 0 {
+                        &mut straw
+                    } else if year >= 2 {
+                        &mut grey
+                    } else {
+                        continue;
+                    }
+                }
+                _ => continue,
+            };
+            *sum = (sum.0 + luma(live.color), sum.1 + 1);
+        }
+        let mean = |(sum, count): (f32, i32)| sum / count as f32;
+        assert!(young.1 > 300 && old.1 > 3000, "{} and {}", young.1, old.1);
+        let (young, old) = (mean(young), mean(old));
+        assert!(young > old * 1.05, "{young} against {old}");
+        // This year's twig is straw yellow, older wood grey-brown.
+        assert!(straw.1 > 0 && grey.1 > 3, "{} and {}", straw.1, grey.1);
+        let (straw, grey) = (mean(straw), mean(grey));
+        assert!(straw > grey * 1.5, "{straw} against {grey}");
     }
 
     #[test]

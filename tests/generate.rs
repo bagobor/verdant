@@ -4482,6 +4482,198 @@ fn a_fir_shoot_card_is_close_set_pale_below_and_light() {
     }
 }
 
+/// A larch: its needles hang in curtains under its branches, cards that stand on
+/// edge where a plain conifer's sprigs lie; its small cones stand all along the
+/// crown, and its thin wood wears its young skin. Until its top goes flat it is a
+/// spire: the trunk ends as thin as a shoot, with nothing but that shoot's needles
+/// at its tip, over a cone of whips a quarter to two thirds as far out as it is deep.
+#[test]
+fn a_larch_hangs_curtains_bears_cones_all_over_and_ends_in_a_spire() {
+    const LARCH: usize = 7;
+    // The share of a mesh's area that stands on edge, its normal nearer level than
+    // upright.
+    let hung = |mesh: &verdant::meshdata::MeshData| {
+        let (mut on_edge, mut all) = (0.0f32, 0.0f32);
+        for t in mesh.indices.chunks(3) {
+            let [a, b, c] =
+                [0, 1, 2].map(|k| bevy::math::Vec3::from_array(mesh.positions[t[k] as usize]));
+            let n = (b - a).cross(c - a);
+            all += n.length();
+            if n.y.abs() < 0.5 * n.length() {
+                on_edge += n.length();
+            }
+        }
+        on_edge / all
+    };
+    for seed in [1, 7, 23] {
+        let spec = PlantSpec::preset(PlantKind::Conifer, LARCH, seed);
+        let larch = generate(&spec);
+        let share = hung(part(&larch, "needles"));
+        assert!(share > 0.85, "seed {seed}: {share:.2} of the needles hang");
+        let cones = part(&larch, "cones");
+        let (low, high) = cones
+            .positions
+            .iter()
+            .fold((f32::MAX, 0.0f32), |(low, high), p| {
+                (low.min(p[1]), high.max(p[1]))
+            });
+        assert!(
+            low < larch.height * 0.3 && high > larch.height * 0.75,
+            "seed {seed}: cones from {low:.1} to {high:.1} m of {:.1}",
+            larch.height
+        );
+        assert!(larch.parts.iter().any(|p| p.name == "young bark"));
+
+        // Without limp branchlets its sprigs lie along the branches.
+        let mut plain = spec.clone();
+        let PlantParams::Conifer(p) = &mut plain.params else {
+            panic!("a conifer")
+        };
+        p.weep = 0.0;
+        let share = hung(part(&generate(&plain), "needles"));
+        assert!(share < 0.1, "seed {seed}: {share:.2} hang without `weep`");
+
+        for age in [0.1, 0.3, 0.7] {
+            let larch = generate(&aged(PlantKind::Conifer, LARCH, seed, age));
+            let wood: Vec<[f32; 3]> = larch
+                .parts
+                .iter()
+                .filter(|p| p.name == "bark" || p.name == "young bark")
+                .flat_map(|p| p.mesh.positions.iter().copied())
+                .collect();
+            let tip = wood
+                .iter()
+                .copied()
+                .max_by(|a, b| a[1].total_cmp(&b[1]))
+                .expect("a trunk");
+            let off = |p: &[f32; 3]| (p[0] - tip[0]).hypot(p[2] - tip[2]);
+            let thick = wood
+                .iter()
+                .filter(|p| p[1] > tip[1] - 0.01)
+                .map(off)
+                .fold(0.0, f32::max);
+            assert!(
+                thick < 0.015,
+                "seed {seed}, age {age}: the trunk's tip is {:.1} cm across",
+                thick * 100.0
+            );
+            let needles = part(&larch, "needles");
+            let leader = needles
+                .positions
+                .iter()
+                .filter(|p| p[1] > tip[1] - 0.05)
+                .map(off)
+                .fold(0.0, f32::max);
+            assert!(
+                leader > 0.005 && leader < 0.04,
+                "seed {seed}, age {age}: needles {:.1} cm from the leader's tip",
+                leader * 100.0
+            );
+            let top = needles.positions.iter().map(|p| p[1]).fold(0.0, f32::max);
+            let out = needles
+                .positions
+                .iter()
+                .filter(|p| p[1] > top - 2.0)
+                .map(off)
+                .fold(0.0, f32::max)
+                / 2.0;
+            assert!(
+                (0.2..0.8).contains(&out),
+                "seed {seed}, age {age}: 2 m down the top reaches {out:.2} of its depth"
+            );
+        }
+    }
+}
+
+/// A larch's card, 50 cm long as on the mature tree: a quarter of it is needle, as
+/// `LeafShape::weight` counts; a rosette is drawn needle by needle, with light
+/// between; twigs show among the needles; and the strip a tree's whips are cut from
+/// holds one branchlet from the card's foot to its end.
+#[test]
+fn a_larch_card_is_a_light_curtain_with_a_branchlet_for_whips() {
+    use verdant::texture::{LeafShape, Paint, TextureSpec, render_with};
+    const ASKED: u32 = 512;
+    let card = TextureSpec::Leaf {
+        shape: LeafShape::Rosettes,
+        color: [0.56, 0.66, 0.24],
+        accent: [0.72, 0.8, 0.36],
+        spray: 1,
+    };
+    let texture = render_with(&card, &Paint::default(), ASKED);
+    // Drawn twice as fine as asked: a needle 1 mm wide is two texels.
+    assert!(texture.size == 2 * ASKED && texture.levels.len() == 5);
+    let size = texture.size as usize;
+    let opaque: Vec<bool> = texture.rgba.chunks(4).map(|p| p[3] > 127).collect();
+    let share = opaque.iter().filter(|&&o| o).count() as f32 / opaque.len() as f32;
+    assert!(
+        (0.2..0.3).contains(&share),
+        "{share:.2} of the card is needle"
+    );
+    // A row crosses six branchlets and their side twigs, each a row of rosettes: it
+    // goes from clear to needle tens of times. Needles run together would be six.
+    let runs: usize = opaque
+        .chunks(size)
+        .map(|row| row.windows(2).filter(|w| !w[0] && w[1]).count())
+        .sum();
+    let runs = runs as f32 / size as f32;
+    assert!((25.0..90.0).contains(&runs), "{runs:.0} needles to a row");
+    // Twigs: straw yellow or grey-brown where every needle is green.
+    let twig = texture
+        .rgba
+        .chunks(4)
+        .filter(|p| p[3] > 127 && p[0] > p[1])
+        .count();
+    assert!(twig > opaque.len() / 400, "{twig} texels of twig");
+    // The whips' strip is the card's first 0.14: it is needled in every tenth of
+    // the card's length, about the branchlet at 0.07 of the width.
+    let strip = (0.14 * size as f32) as usize;
+    for tenth in 0..10 {
+        let rows = tenth * size / 10..(tenth + 1) * size / 10;
+        let (mut count, mut sum) = (0usize, 0usize);
+        for y in rows {
+            for x in 0..strip {
+                if opaque[y * size + x] {
+                    count += 1;
+                    sum += x;
+                }
+            }
+        }
+        let filled = count as f32 / (strip * size / 10) as f32;
+        let middle = sum as f32 / count.max(1) as f32 / size as f32;
+        assert!(
+            filled > 0.08 && (0.05..0.09).contains(&middle),
+            "tenth {tenth} of the strip: {filled:.2} needle, about {middle:.3}"
+        );
+    }
+}
+
+/// A larch grows at every step from sapling to old tree: taller, wider and heavier
+/// with needles. Its curtains are few large cards, so an old tree is drawn with no
+/// more than a third more triangles than a mature one.
+#[test]
+fn a_larch_grows_at_every_age_and_an_old_one_costs_little_more() {
+    const LARCH: usize = 7;
+    for seed in [1, 7, 23] {
+        let mut last = (0.0f32, 0.0f32, 0.0f32);
+        let mut triangles = Vec::new();
+        for age in [0.0, 0.1, 0.3, 0.5, 0.7, 0.85, 1.0] {
+            let larch = generate(&aged(PlantKind::Conifer, LARCH, seed, age));
+            let now = (larch.height, larch.radius, larch.mass.leaves);
+            assert!(
+                now.0 > last.0 && now.1 > last.1 && now.2 > last.2,
+                "seed {seed} at {age}: {now:?} after {last:?}"
+            );
+            last = now;
+            triangles.push(larch.triangle_count());
+        }
+        let (mature, most) = (triangles[4], *triangles.iter().max().expect("ages"));
+        assert!(
+            most * 3 < mature * 4,
+            "seed {seed}: {most} triangles at most, {mature} mature"
+        );
+    }
+}
+
 /// A tree never stops growing: past maturity it is taller at every step, more
 /// branched, and thicker in the trunk.
 #[test]

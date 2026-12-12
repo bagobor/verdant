@@ -2643,6 +2643,14 @@ pub struct ConiferParams {
     /// the bark has all of it at three times this. 0 (the default) is bark from the
     /// first year. Branches thinner than twice this wear the skin too.
     pub young_bark: f32,
+    /// Limp branchlets, 0 (the default: sprigs in pairs along the branch) to 1. Above
+    /// 0 a sprig is a piece of curtain, several branchlets side by side: pieces hang
+    /// under the branch and under its side branches, which leave it to one side and
+    /// the other by turns. They hang straight down at 1 and half way between that
+    /// and level at 0.5. The branch turns up at its end and closes in a whip, a
+    /// shoot set with rosettes. The branches of the top rings are whips with side
+    /// whips, under a leader as thin as a shoot. A larch.
+    pub weep: f32,
     /// How the plant changes with age, from a sapling to a very old plant.
     pub growth: Growth,
 }
@@ -2650,7 +2658,7 @@ pub struct ConiferParams {
 /// What a conifer bears.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ConeShape {
-    /// A woody cone of scales, hanging from its branch: spruce, pine, fir, larch.
+    /// A woody cone of scales, hanging from its branch: spruce, pine.
     #[default]
     Cone,
     /// A round, fleshy berry with a pale bloom, sitting on the shoot: juniper.
@@ -2658,16 +2666,24 @@ pub enum ConeShape {
     /// A long cone standing upright on the branches of the top of the crown, and
     /// nowhere below: fir.
     Upright,
+    /// A small egg of a cone standing on its branch, anywhere in the crown: larch.
+    Egg,
 }
 
 impl ConeShape {
-    pub const ALL: [ConeShape; 3] = [ConeShape::Cone, ConeShape::Berry, ConeShape::Upright];
+    pub const ALL: [ConeShape; 4] = [
+        ConeShape::Cone,
+        ConeShape::Berry,
+        ConeShape::Upright,
+        ConeShape::Egg,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             ConeShape::Cone => "Woody cones",
             ConeShape::Berry => "Berries (juniper)",
             ConeShape::Upright => "Upright cone (fir)",
+            ConeShape::Egg => "Small upright cone (larch)",
         }
     }
 }
@@ -2741,6 +2757,7 @@ impl Default for ConiferParams {
             lift: 0.0,
             nest: 0.0,
             young_bark: 0.0,
+            weep: 0.0,
             growth: Growth::default(),
         }
     }
@@ -2911,40 +2928,43 @@ impl ConiferParams {
                 cone_color: [0.42, 0.36, 0.2],
                 ..Self::default()
             },
-            // European larch: an airy, open cone of level branches with hanging twigs,
-            // soft light-green needles in tufts on short shoots, small cones and thick
-            // reddish bark.
+            // European larch: a light, pointed crown of downswept branches that turn up
+            // at their ends, hung with limp branchlets; soft light-green needles in
+            // rosettes on short shoots, small upright cones, thick scaly bark.
             7 => Self {
                 wood: Wood {
                     density: 900.0,
-                    flexibility: 1.0,
-                    strength: 50.0,
+                    flexibility: 0.85,
+                    strength: 55.0,
                     bark_base: 0.03,
                     bark_top: 0.003,
                     bark_falloff: 1.0,
                     ..Wood::default()
                 },
-                height: 16.0,
-                trunk_radius: 0.3,
-                crown_start: 0.25,
-                whorls: 18,
-                branches_per_whorl: 4,
-                branch_length: 0.26,
-                droop: 14.0,
-                crown_shape: 0.8,
-                hang: 0.7,
-                bark: BarkStyle::Furrowed,
-                bark_color: [0.4, 0.26, 0.2],
-                sprig_size: 0.45,
-                sprig_density: 4.0,
-                needle_color: [0.3, 0.48, 0.14],
-                needle_accent: [0.44, 0.58, 0.2],
+                height: 24.0,
+                trunk_radius: 0.41,
+                crown_start: 0.2,
+                whorls: 44,
+                branches_per_whorl: 5,
+                branch_length: 0.25,
+                droop: 25.0,
+                lift: 45.0,
+                crown_shape: 0.7,
+                weep: 0.9,
+                young_bark: 0.06,
+                bark: BarkStyle::Flaked,
+                bark_color: [0.4, 0.36, 0.32],
+                sprig_size: 0.5,
+                sprig_density: 2.0,
+                needle_color: [0.56, 0.66, 0.24],
+                needle_accent: [0.72, 0.8, 0.36],
                 cones: true,
-                cone_density: 0.2,
-                cone_size: 0.04,
+                cone_density: 0.1,
+                cone_size: 0.035,
+                cone_shape: ConeShape::Egg,
                 cone_color: [0.45, 0.3, 0.2],
-                needle_shape: LeafShape::Tuft,
-                gaps: 0.2,
+                needle_shape: LeafShape::Rosettes,
+                gaps: 0.1,
                 ..Self::default()
             },
             // Douglas fir: a tall spire, its lower branches drooping with hanging shoots,
