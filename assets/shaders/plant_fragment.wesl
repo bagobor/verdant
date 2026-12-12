@@ -16,7 +16,7 @@ import bevy_pbr::render::{
         STANDARD_MATERIAL_FLAGS_ALPHA_MODE_ALPHA_TO_COVERAGE,
     },
 };
-import super::wind::{gradient, sheen, film, lightness, card_kept};
+import super::wind::{gradient, sheen, film, lightness, card_kept, underside};
 
 @fragment
 fn fragment(
@@ -72,6 +72,13 @@ fn fragment(
         gradient(pbr_input.material.base_color.rgb, in.uv_b.y),
         pbr_input.material.base_color.a
     );
+
+    if !is_front {
+        pbr_input.material.base_color = vec4<f32>(
+            underside(pbr_input.material.base_color.rgb),
+            pbr_input.material.base_color.a
+        );
+    }
 
     let strength = sheen();
     if strength > 0.0 {

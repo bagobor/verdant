@@ -1073,7 +1073,11 @@ pub fn render(atlas: &CardAtlas, size: u32) -> TextureData {
     let images: Vec<TextureData> = bake
         .sources
         .iter()
-        .map(|s| texture::render_with(&s.spec, &s.paint, 512))
+        // A picture drawn stroke by stroke is asked for small: an atlas is seen from
+        // where a fir's needles run together into the bands they fill, and drawn
+        // small they do (see `comb_hit`). Sampled from the full picture, a band comes
+        // out speckled.
+        .map(|s| texture::render_with(&s.spec, &s.paint, 512 / s.spec.detail().pow(2)))
         .collect();
     let mut rgba = vec![0u8; size_us * size_us * 4];
     let mut normals = [128u8, 128, 255, 255].repeat(size_us * size_us);
@@ -1258,6 +1262,7 @@ pub fn render(atlas: &CardAtlas, size: u32) -> TextureData {
         normal: normals,
         masked: true,
         tiles: false,
+        levels: Vec::new(),
     }
 }
 

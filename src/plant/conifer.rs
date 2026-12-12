@@ -11,7 +11,7 @@ use crate::texture::{LeafShape, NEEDLE_SHADES, mix3, needle_shade_u};
 use super::{
     Builder, CONE_KG_PER_M3, ConeShape, ConiferHabit, ConiferParams, GRAVITY, Glow, Look,
     MaterialSpec, NEEDLE_KG_PER_M2, Taper, WindResponse, add_bark, bark_material, detailed,
-    leaf_material, voxels,
+    leaf_material, skin_material, voxels,
     woody::{WEATHERED, dieback},
 };
 use crate::{
@@ -44,6 +44,153 @@ const WITHERED_SEED: u64 = 0x5749_5448_434f;
 const RUST: [f32; 3] = [0.56, 0.31, 0.11];
 const RUST_EDGE: [f32; 3] = [0.66, 0.45, 0.17];
 const RUST_SHARE: f32 = 0.8;
+
+/// A side branch of a flat spray (`ConiferParams::fan`) grows this much for every
+/// metre its branch has grown past it, and no longer than `FAN_LONGEST` metres.
+const FAN_GROWTH: f32 = 1.0;
+const FAN_LONGEST: f32 = 3.2;
+/// A side branch is as many of these shares of a sprig long as it has grown, and a
+/// sprig beyond. A sprig's card is the end of a branch, twigs and all: one closes
+/// the side branch as its last four years, and behind it at most `FAN_PAIRS` pairs
+/// of smaller ones fork from the wood, `FAN_PAIR_STEP` of a sprig apart, as the
+/// card's own side shoots fork from its twig. A fir keeps its needles eight to
+/// twelve years: the wood behind those is bare.
+const FAN_STEP: f32 = 0.8;
+const FAN_PAIRS: u32 = 3;
+const FAN_PAIR_STEP: f32 = 0.5;
+/// The branch itself is needled as far back: behind the sprig at its end lie this
+/// many more along it, a little smaller, so that a young branch of the top is green
+/// to the trunk as a fir's is.
+const FAN_AXIS: u32 = 2;
+/// How far along its branch a flat spray's first cone may stand: past here the branch
+/// is needled, and a fir's cones stand on the shoots of the last years.
+const FAN_CONES: f32 = 0.55;
+/// The angle such a sprig leaves its branch at, in degrees, and its size against the
+/// one at the end: the photographed shoot's side shoots leave at 46 to 60 degrees
+/// and are 0.52 to 0.69 as long as what their branch grew beside them.
+const FAN_FORK: (f32, f32) = (46.0, 60.0);
+const FAN_SIDE: (f32, f32) = (0.7, 0.9);
+/// How far a sprig that forks from its branch falls below it, for each radian it
+/// turns from it: the sides of a spray hang a little, so a plate has some depth seen
+/// from the side.
+const FAN_FALL: f32 = 0.35;
+/// A side branch's wood is this share as thick as its branch where it leaves it, and
+/// no thicker than `FAN_WOOD.1` metres: a fir's side branches are a finger thick.
+const FAN_WOOD: (f32, f32) = (0.45, 0.012);
+/// How far a side branch falls below its branch, as a share of its length: the plate
+/// is a shallow roof, which shows from the side where a flat one would be a line.
+const FAN_SAG: f32 = 0.3;
+/// The side branches of a flat spray do not all sag alike, and the branches of a ring
+/// do not all leave the trunk at one angle (radians either way): the plates of one
+/// tier lie at different heights and close the gap to the next.
+const FAN_SAG_SPREAD: (f32, f32) = (0.1, 2.3);
+/// And no side branch falls more than this many metres below where it leaves.
+const FAN_DROP: f32 = 0.6;
+const FAN_SPREAD: f32 = 0.2;
+/// A fir grows weaker branches between its rings, `FAN_BETWEEN` to a gap, that reach
+/// `FAN_BETWEEN_REACH` as far as the ring under them and carry sprigs at their last
+/// `FAN_BETWEEN_NEEDLED` places. They close the gap a tier leaves by the trunk.
+const FAN_BETWEEN: u32 = 2;
+const FAN_BETWEEN_REACH: f32 = 0.5;
+const FAN_BETWEEN_NEEDLED: u32 = 3;
+/// Where up the crown (0 its foot, 1 its top) a fir's shade shoots give way to sun
+/// shoots.
+const FAN_SUN: (f32, f32) = (0.55, 0.9);
+const FAN_SUN_ROLL: f32 = 0.45;
+/// A sprig of a flat spray is at most this many times as long as its branch.
+const FAN_YOUNG: f32 = 2.0;
+/// How much less a flat spray's sprigs shrink towards the top of the tree.
+const FAN_TOP: f32 = 0.3;
+/// How far a sprig of a flat spray rolls about its own length to either side, in
+/// radians: a fir's shade shoots lie in the plane of their branch, and the plates
+/// show from the side by the fall of their branches. In the light of the upper crown
+/// the shoots stand less level, by up to `FAN_SUN_ROLL` more.
+const FAN_ROLL: f32 = 0.3;
+/// A flat spray's sprigs against `sprig_size`: with the spread they are drawn in, a
+/// sprig at the foot of the crown is on average the size the card was measured at.
+const FAN_LIFE: f32 = 1.05;
+/// A fir's leader ends in a shoot of the year, this thick under its bud (radius,
+/// metres): its trunk keeps that much of its cross-section at the very top, and
+/// never more than `LEADER_SHARE`.
+const FAN_LEADER: f32 = 0.004;
+/// How much less a fir's leader grows each year as its top goes flat
+/// (`ConiferParams::nest`): the height of ring `w` of `n` below the tip goes with
+/// `(w / n)` to the power of 1 and this much of `nest`, so the rings of a flat top
+/// crowd under it and those of a young tree stand evenly.
+const FAN_SLOWS: f32 = 0.5;
+/// The top branches of a fir whose top is all flat (`ConiferParams::nest` 1) reach
+/// this share of the lowest ring's reach, and with less of it the square of that
+/// share: a tree of a hundred years still has a leader over shoots of a year.
+const FAN_FLAT: f32 = 0.52;
+/// See where a ring's branches are turned up: how far over the leader's tip one may
+/// stand, as a share of its length.
+const FAN_OVERTOP: f32 = 0.25;
+/// What a fir's branch takes of the trunk's cross-section grows with its reach to
+/// this power: it feeds a plate of sprays, and their needles grow with its area.
+/// The trunk then thins towards the top as a fir's does, to 3 cm three leaders
+/// below the tip of a photographed one.
+const FAN_PIPE: f32 = 2.0;
+/// A fir's branch is no longer than it has had the years to grow: its first shoot
+/// is `FAN_YOUNG_REACH.0` of the leader of its year, and each year after it grows
+/// `FAN_YOUNG_REACH.1` of what the leader does. On the photographed top the branches
+/// of the youngest ring are 0.7 of the leader, and the crown reaches 0.65 of its
+/// depth three rings down, 0.55 four rings down and 0.47 below that.
+const FAN_YOUNG_REACH: (f32, f32) = (0.7, 0.45);
+/// The branches of a fir's top ring rise this many degrees more than its `lift`
+/// gives, and those of each ring below less, 1/e of it every `FAN_RISE.1` rings:
+/// young branches stand up beside the leader, and their weight bends them down as
+/// they grow. Those of the photographed top ring rise 13 to 77 degrees, and those
+/// of the eight rings under it 30 to 40.
+const FAN_RISE: (f32, f32) = (25.0, 8.0);
+/// The branches of a fir's top `FAN_SHOOTS` rings are too young for a sprig's card,
+/// which is four years of shoot. Those of the top ring are one shoot of last year;
+/// those of the second have grown on and put out a pair of side shoots, each
+/// `FAN_SHOOT_SIDE` of what the branch grew beside it (as on the card).
+/// Where the top has gone flat (`ConiferParams::nest`) no ring is that young.
+const FAN_SHOOTS: u32 = 2;
+const FAN_SHOOT_SIDE: (f32, f32) = (0.52, 0.66);
+/// Where on the card a shoot of one year is, clear of its side shoots: the last
+/// year of the leading shoot. Half its width as a share of the card's, then `v`
+/// at its foot, where a piece that another follows is cut, at its bud and past
+/// the needles round the bud.
+const FAN_SHOOT_U: f32 = 0.07;
+const FAN_SHOOT_V: [f32; 4] = [0.15, 0.07, 0.055, 0.025];
+/// A young shoot is drawn piece by piece, each the card's shoot drawn this many
+/// times as long: a shoot of the top grows several times what the card's shade
+/// shoot grew in its year, and its needles are no longer.
+const FAN_SHOOT_STRETCH: f32 = 2.5;
+/// A fir's trunk has at least `FAN_TRUNK.0` joints, and a branch starts `FAN_TRUNK.1`
+/// metres nearer its axis than a conifer's does. Wind bows a trunk joint by joint;
+/// between two joints 6.5 m apart the top of a fir stands 2 cm off where its branches
+/// are, and there it is 3 cm thick.
+const FAN_TRUNK: (u32, f32) = (8, 0.03);
+/// A fir's cones stand in groups: a branch that bears them has up to
+/// `FAN_CONE_GROUP.1` at this share of its places, in a row along it, each
+/// `FAN_CONE_GROUP.2` of a cone's length from the next (a cone is a third as thick
+/// as it is long).
+const FAN_CONE_GROUP: (f32, u32, f32) = (0.8, 3, 0.36);
+
+/// The crown's top branches never reach less than this share of the lowest ring's
+/// reach when the top is all flat (`ConiferParams::nest` 1), and those of the top
+/// ring rise this many degrees more than they would. The rise sets in over the top
+/// `NEST_SHARE` of the crown.
+const NEST_REACH: f32 = 0.46;
+const NEST_RISE: f32 = 42.0;
+const NEST_SHARE: f32 = 0.3;
+/// Upright cones (`ConeShape::Upright`) stand only on the rings above this share of
+/// the crown's height.
+const CONE_TOP: f32 = 0.78;
+
+/// How much of its smooth young skin a stem of this radius still wears, see
+/// [`ConiferParams::young_bark`]: 1 all of it, 0 none.
+fn skin_youth(p: &ConiferParams, radius: f32) -> f32 {
+    let skin = p.young_bark;
+    if skin <= 0.0 {
+        return 0.0;
+    }
+    let t = ((radius - skin) / (2.0 * skin)).clamp(0.0, 1.0);
+    1.0 - t * t * (3.0 - 2.0 * t)
+}
 
 /// How often a conifer branch at `tn` (0 the foot of the crown, 1 its top) dies
 /// against the crown's mean. An old conifer's branches die from the foot of its crown
@@ -85,31 +232,97 @@ pub(crate) fn build(
     if p.habit == ConiferHabit::Pine {
         return pine(p, detail, seed, rng, out);
     }
-    let bark = || bark_material(p.bark, p.bark_color, seed);
+    // The trunk's bark is as young as the trunk is thin, and a branch much thinner
+    // than the trunk still wears its skin where the trunk has bark.
+    let youth = skin_youth(p, p.trunk_radius);
+    let bark = || skin_material(p.bark, p.bark_color, seed, youth);
+    let skin = || skin_material(p.bark, p.bark_color, seed, 1.0);
     let needles = || leaf_material(p.needle_shape, p.needle_color, p.needle_accent, 1);
     let (grey, dry) = old_age(p, seed);
     let aspect = p.needle_shape.aspect();
     let bark_v = 1.0 / (TAU * p.trunk_radius).max(0.05);
     let mut ragged = Rng::new(u64::from(seed) ^ RAGGED_SEED);
+    let fan = p.fan.clamp(0.0, 1.0);
+    let nest = p.nest.clamp(0.0, 1.0);
 
     // Where the rings of branches leave the trunk, and how far each reaches: a branch
     // takes a share of the trunk's cross-section in proportion to its reach.
     let whorls = p.whorls.max(1);
     let per_whorl = detailed(p.branches_per_whorl as f32, detail.clamp(0.6, 1.2), 3);
+    // Where a fir's ring `w` leaves. Its top ring leaves where last year's leader
+    // began, one gap below the tip. As the top goes flat the leader grows less each
+    // year: the rings under it stand closer.
+    let fir_ring = |w: u32| {
+        let below = 1.0 - (w as f32 + 0.3) / (whorls as f32 + 0.3);
+        1.0 - (1.0 - p.crown_start) * below.powf(1.0 + FAN_SLOWS * nest)
+    };
+    // How long a fir's branch that leaves at `t` has had the years to grow.
+    let leader = 1.0 - fir_ring(whorls - 1);
+    let young_reach = |t: f32| {
+        p.height
+            * (FAN_YOUNG_REACH.1 * (1.0 - t) + (FAN_YOUNG_REACH.0 - FAN_YOUNG_REACH.1) * leader)
+    };
     let rings: Vec<(f32, f32)> = (0..whorls)
         .map(|w| {
             let tn = w as f32 / whorls as f32;
-            (
-                p.crown_start + (1.0 - p.crown_start) * (tn + 0.3 / whorls as f32) * 0.97,
-                p.height * p.branch_length * (1.0 - tn).powf(p.crown_shape.max(0.05)).max(0.06),
-            )
+            let reach = p.height
+                * p.branch_length
+                * (1.0 - tn)
+                    .powf(p.crown_shape.max(0.05))
+                    .max(0.06)
+                    .max(nest * NEST_REACH);
+            if fan > 0.0 {
+                // A fir's branches are as long as their years let them be, or where
+                // the top has gone flat as long as that makes them: those have
+                // outgrown the leader.
+                let t = fir_ring(w);
+                let young = young_reach(t);
+                // Past the shoots of the top rings a branch ends in a sprig, which
+                // reaches its own length beyond the wood: the wood is that much less.
+                let young = if whorls - w > FAN_SHOOTS {
+                    let sprig = p.sprig_size * (0.6 + 0.4 * (1.0 - tn) + fan * FAN_TOP * tn);
+                    (young - sprig * FAN_LIFE).max(0.25 * young)
+                } else {
+                    young
+                };
+                let flat = p.height * p.branch_length * nest * nest * FAN_FLAT;
+                (t, reach.min(young.max(flat)))
+            } else {
+                (
+                    p.crown_start + (1.0 - p.crown_start) * (tn + 0.3 / whorls as f32) * 0.97,
+                    reach,
+                )
+            }
         })
         .collect();
-    let taper = Taper::forked(&rings, LEADER_SHARE).unwrap_or(Taper::even(0.0, LEADER_SHARE));
+    let taper = if fan > 0.0 {
+        let tip = (FAN_LEADER / p.trunk_radius.max(1e-3))
+            .powi(2)
+            .min(LEADER_SHARE);
+        let fed: Vec<(f32, f32)> = rings
+            .iter()
+            .map(|&(t, reach)| (t, reach.powf(FAN_PIPE)))
+            .collect();
+        Taper::forked(&fed, tip).unwrap_or(Taper::even(0.0, tip))
+    } else {
+        Taper::forked(&rings, LEADER_SHARE).unwrap_or(Taper::even(0.0, LEADER_SHARE))
+    };
     let twig = Taper::even(0.0, TWIG_TIP_SHARE);
 
     // Trunk.
-    let segments = detailed(10.0, detail, 4);
+    let segments = if fan > 0.0 {
+        detailed(10.0, detail, 4).max(FAN_TRUNK.0)
+    } else {
+        detailed(10.0, detail, 4)
+    };
+    // How far from the trunk's axis a branch starts.
+    let seat = |outward: Vec3, trunk_r: f32| {
+        if fan > 0.0 {
+            outward * ((trunk_r - FAN_TRUNK.1).max(0.0) * 0.6)
+        } else {
+            outward * trunk_r * 0.6
+        }
+    };
     let lean = rng.unit_vec3() * 0.01;
     let mut trunk: Vec<TubePoint> = (0..=segments)
         .map(|i| {
@@ -124,15 +337,32 @@ pub(crate) fn build(
         .collect();
     let rough = add_bark(&p.wood, &mut trunk, p.height);
     let (drawn, drawn_rough) = shown_trunk(out, &trunk, &rough, p.height);
+    // Where an old trunk has thinned to a young stem, up in the crown, it wears its
+    // skin as the branches there do.
+    let skinned = (p.young_bark > 0.0 && youth < 1.0 && drawn_rough.len() == drawn.len())
+        .then(|| drawn.iter().position(|j| skin_youth(p, j.radius) > 0.5))
+        .flatten()
+        .filter(|&i| i > 0 && i + 1 < drawn.len())
+        .unwrap_or(drawn.len() - 1);
     out.part("bark", bark).tube_sunk(
-        &drawn,
-        &drawn_rough,
+        &drawn[..=skinned],
+        &drawn_rough[..(skinned + 1).min(drawn_rough.len())],
         detailed(9.0, detail, 5),
         Vec2::new(2.0, bark_v),
         0.0,
         0.0,
         p.wood.sink,
     );
+    if skinned + 1 < drawn.len() {
+        out.part("young bark", skin).tube_rough(
+            &drawn[skinned..],
+            &drawn_rough[skinned..],
+            detailed(9.0, detail, 5),
+            Vec2::new(2.0, bark_v),
+            0.0,
+            0.0,
+        );
+    }
     let trunk_at = |t: f32| -> (Vec3, f32) {
         let f = t.clamp(0.0, 1.0) * segments as f32;
         let i = (f as usize).min(segments as usize - 1);
@@ -157,11 +387,24 @@ pub(crate) fn build(
 
     let droop = p.droop.to_radians();
     let crown = crown_centre(p);
+    // How far a flat spray at `tn` up the crown is a sun shoot, 0 to 1.
+    let sun_at = |tn: f32| {
+        let sun = ((tn - FAN_SUN.0) / (FAN_SUN.1 - FAN_SUN.0)).clamp(0.0, 1.0);
+        p.fan.clamp(0.0, 1.0) * sun * sun * (3.0 - 2.0 * sun)
+    };
     let mut spin = rng.f32() * TAU;
     for w in 0..whorls {
         let tn = w as f32 / whorls as f32;
         let (t, reach) = rings[w as usize];
         let (origin, trunk_r) = trunk_at(t);
+        // How many years a fir's ring has grown, and whether its branches are still
+        // shoots; how much more they rise for being young.
+        let years = whorls - w;
+        let shoots = fan > 0.0
+            && years <= FAN_SHOOTS
+            && p.height * p.branch_length * nest * nest * FAN_FLAT <= young_reach(t);
+        let rise =
+            FAN_RISE.0.to_radians() * (-((years - 1) as f32) / FAN_RISE.1).exp() * (1.0 - nest);
         // Leonardo's rule: the branches of the ring share what the trunk loses here.
         let pipe = p.trunk_radius * taper.child(w as usize) / (per_whorl as f32).sqrt();
         spin += 0.7 + rng.f32();
@@ -203,17 +446,74 @@ pub(crate) fn build(
             let phase = r.f32();
             // Hanging branches lift again at the tip; upswept ones stay close to the trunk.
             let angle = -droop * r.range(0.8, 1.2);
+            // A fir's upper branches rise, and those under the leader of an old one
+            // grow up past it.
+            let angle = if fan > 0.0 {
+                angle + fan * FAN_SPREAD * r.signed()
+            } else {
+                angle
+            };
+            let angle = if p.lift != 0.0 || nest > 0.0 {
+                let top = ((tn - (1.0 - NEST_SHARE)) / NEST_SHARE).clamp(0.0, 1.0);
+                angle + (p.lift * tn.powf(1.5) + nest * NEST_RISE * top * top).to_radians()
+            } else {
+                angle
+            };
+            // A fir's branch stands no higher over the leader's tip than `FAN_OVERTOP`
+            // of its length: the branches of a flat top spread level under it.
+            let angle = if fan > 0.0 {
+                let over = (p.height * (1.0 - t) + FAN_OVERTOP * length) / length.max(1e-3);
+                (angle + rise).min(over.min(1.0).asin())
+            } else {
+                angle
+            };
             let pairs = ((length * p.sprig_density * detail.clamp(0.5, 1.5)).round() as u32).max(1);
             // Sprigs and cones sit at the joints of their branch: wind bends a branch
             // joint by joint, and anything fixed between two joints would come off it.
-            let steps = detailed(4.0, detail, 2).max(pairs);
+            let steps = if shoots {
+                2
+            } else {
+                detailed(4.0, detail, 2).max(pairs)
+            };
             let step = length / steps as f32;
             let swing = 0.55 * (length / (p.height * FULL_SWAY_LENGTH).max(1e-3)).min(1.0);
 
             // What the branch carries: its sprigs of needles, its cones (as many as it
             // has on average) and its own wood.
-            let sprig = p.sprig_size * (0.6 + 0.4 * (1.0 - tn));
-            let mut foliage = (2 * pairs + 1) as f32 * sprig * sprig * aspect * NEEDLE_KG_PER_M2;
+            // A sprig is smaller higher up; a fir's less so, its top is as dense as the rest.
+            let high = if fan > 0.0 {
+                0.6 + 0.4 * (1.0 - tn) + fan * FAN_TOP * tn
+            } else {
+                0.6 + 0.4 * (1.0 - tn)
+            };
+            let sprig = p.sprig_size * high;
+            let sun = sun_at(tn);
+            // The sprigs of a flat spray's side branch at `s` along the branch.
+            let fanned = |s: f32, size: f32| -> u32 {
+                let reach = (fan * FAN_GROWTH * (1.0 - s) * length).min(FAN_LONGEST);
+                ((reach / (size * FAN_STEP)).round() as u32).max(1)
+            };
+            let sprigs = if shoots {
+                // A shoot and what forks from it, as strips of needles.
+                let grown = if years > 1 { 1.6 } else { 1.0 };
+                grown * length * 4.0 * FAN_SHOOT_U / sprig
+            } else if fan > 0.0 {
+                // One sprig at the end of each side branch and pairs of smaller ones
+                // behind it, each the area of its size squared.
+                let side = 0.5 * (FAN_SIDE.0 + FAN_SIDE.1);
+                (1 + FAN_AXIS) as f32
+                    + 2.0
+                        * (0..pairs)
+                            .map(|k| {
+                                let cards = fanned((k as f32 + 0.5) / pairs as f32, sprig);
+                                1.0 + 2.0 * (cards - 1).min(FAN_PAIRS) as f32 * side * side
+                            })
+                            .sum::<f32>()
+            } else {
+                (2 * pairs + 1) as f32
+            };
+            let mut foliage =
+                sprigs * sprig * sprig * aspect * NEEDLE_KG_PER_M2 * p.needle_shape.weight();
             if p.cones {
                 foliage += pairs as f32
                     * 0.6
@@ -240,7 +540,7 @@ pub(crate) fn build(
             let mass = load(radius);
 
             let mut dir = outward * angle.cos() + Vec3::Y * angle.sin();
-            let mut pos = origin + outward * trunk_r * 0.6;
+            let mut pos = origin + seat(outward, trunk_r);
             let mut path = Vec::with_capacity(steps as usize + 1);
             let mut dirs = Vec::with_capacity(steps as usize + 1);
             for i in 0..=steps {
@@ -276,13 +576,18 @@ pub(crate) fn build(
             // as it was.
             let cluster = clustered(out) && !ring;
             let carded = cluster && out.begin_cluster(&path, phase, crown);
+            // A fir's branch is three-sided wood: its plates hide it.
             let (wood, sides) = if carded {
                 (coarse(&path, &out.cluster_anchors()), 3)
+            } else if fan > 0.0 {
+                (path.clone(), 3)
             } else {
                 (path.clone(), detailed(4.0, detail, 3))
             };
             let (wood_part, wood_material): (_, &dyn Fn() -> MaterialSpec) = if dies {
                 ("dead wood", &grey)
+            } else if youth < 1.0 && skin_youth(p, radius) > 0.5 {
+                ("young bark", &skin)
             } else {
                 ("bark", &bark)
             };
@@ -302,7 +607,41 @@ pub(crate) fn build(
             if dead || dies {
                 out.mute(true);
             }
-            for k in 0..=pairs {
+            // A fir's branch bears its cones in groups, or none.
+            let bears =
+                fan > 0.0 && r.chance((2.0 * p.cone_density).min(1.0) / (FAN_CONE_GROUP.0 * 2.0));
+            let sprigged = if shoots {
+                // The branch of a top ring: a shoot from the trunk, and in its second
+                // year another from the end of that with a pair of side shoots beside it.
+                let size = p.sprig_size * high * FAN_LIFE;
+                let joint = |i: usize| (path[i].pos, path[i].sway);
+                let (foot, end) = (joint(0), joint(steps as usize));
+                let run = (end.0 - foot.0).normalize_or(outward);
+                let level = run.cross(Vec3::Y).normalize_or(Vec3::X);
+                let up = level.cross(run).normalize_or(Vec3::Y);
+                let mut draw = |from: (Vec3, f32), to: (Vec3, f32)| {
+                    shoot(out, &needles, from, to, up, size, aspect, phase, origin);
+                };
+                if years == 1 {
+                    draw(foot, end);
+                } else {
+                    let fork = joint(steps as usize / 2);
+                    draw(foot, fork);
+                    draw(fork, end);
+                    let grown = (end.0 - fork.0).length();
+                    for turn in [-1.0f32, 1.0] {
+                        let angle = r.range(FAN_FORK.0, FAN_FORK.1).to_radians() * turn;
+                        let reach = grown * r.range(FAN_SHOOT_SIDE.0, FAN_SHOOT_SIDE.1);
+                        let dir = (run * angle.cos() + level * angle.sin()).normalize();
+                        let sway = fork.1 + (end.1 - fork.1) * reach / grown.max(1e-4);
+                        draw(fork, (fork.0 + dir * reach, sway));
+                    }
+                }
+                0..0
+            } else {
+                0..pairs + 1
+            };
+            for k in sprigged {
                 let tip = k == pairs;
                 let s = if tip {
                     1.0
@@ -316,7 +655,13 @@ pub(crate) fn build(
                 let across = along.cross(Vec3::Y).normalize_or(Vec3::X);
                 let sides: &[f32] = if tip { &[0.0] } else { &[-1.0, 1.0] };
                 for &side in sides {
-                    let mut size = p.sprig_size * r.range(0.75, 1.15) * (0.6 + 0.4 * (1.0 - tn));
+                    let mut size = p.sprig_size * r.range(0.75, 1.15) * high;
+                    // A fir's youngest branches, under the leader, are a year or two
+                    // of shoot: their sprigs are no longer than that.
+                    if fan > 0.0 {
+                        size *= FAN_LIFE;
+                        size = size.min((length * FAN_YOUNG).max(p.sprig_size * 0.3));
+                    }
                     let mut dir = (along * 0.75 + across * side * 0.8
                         - Vec3::Y * 0.25 * droop.max(0.0)
                         + r.unit_vec3() * 0.15)
@@ -350,6 +695,85 @@ pub(crate) fn build(
                     } else {
                         ("needles", &needles)
                     };
+                    if fan > 0.0 && !tip {
+                        // A flat spray: a side branch in the plane of its branch, a
+                        // straight stick that moves as the joint it leaves does. A
+                        // sprig is the end of a branch with its own twigs, so one
+                        // closes the stick and carries on from it, and smaller ones
+                        // fork from the wood behind it, all in the plane of the spray.
+                        let cards = fanned(s, size);
+                        let stride = size * FAN_STEP;
+                        // A long one falls no further below its branch than a short one:
+                        // it is stiff wood by then.
+                        let run = stride * cards as f32;
+                        let sag = (FAN_SAG * r.range(FAN_SAG_SPREAD.0, FAN_SAG_SPREAD.1))
+                            .min(FAN_DROP / run);
+                        dir = (dir - Vec3::Y * sag).normalize();
+                        // One that reaches the ground lies on it.
+                        let floor = p.sprig_size * 0.3;
+                        if dir.y < 0.0 && base.y + dir.y * run < floor {
+                            dir.y = ((floor - base.y) / run).clamp(dir.y, 0.0);
+                            dir = dir.normalize_or(across * side);
+                        }
+                        let end = stride * (cards - 1) as f32;
+                        if cards > 1 {
+                            let thick = (path[joint].radius * FAN_WOOD.0).clamp(0.003, FAN_WOOD.1);
+                            let [foot, end] =
+                                [(0.0, thick), (end + 0.3 * stride, 0.0)].map(|(at, radius)| {
+                                    TubePoint {
+                                        pos: base + dir * at,
+                                        radius,
+                                        sway,
+                                        limb: Limb::ZERO,
+                                    }
+                                });
+                            out.part(wood_part, wood_material).spike(
+                                foot,
+                                end,
+                                3,
+                                Vec2::new(1.0, bark_v),
+                                phase,
+                            );
+                        }
+                        // The plate's own level: across it, and up from it.
+                        let level = dir.cross(normal).normalize_or(across);
+                        let up = level.cross(dir).normalize_or(normal);
+                        let roll = FAN_ROLL + FAN_SUN_ROLL * sun;
+                        let stick = dir;
+                        let mut sprig = |at: f32, turn: f32, size: f32, r: &mut Rng| {
+                            let dir = (dir * turn.cos() + level * turn.sin()
+                                - Vec3::Y * FAN_FALL * turn.abs()
+                                + r.unit_vec3() * 0.06)
+                                .normalize();
+                            let roll = r.signed() * roll;
+                            let side = dir.cross(up).normalize_or(level);
+                            out.part(part, material).leaf(&Leaf {
+                                base: base + stick * at,
+                                dir,
+                                normal: (up * roll.cos() + side * roll.sin()).normalize_or(up),
+                                length: size,
+                                width: size * aspect,
+                                bend: -0.12 * r.range(0.5, 1.5),
+                                fold: 0.0,
+                                segments: 1,
+                                wind: Wind::new(sway, 0.5, phase),
+                                sway_gain: 0.1,
+                                puff: Some((origin, 0.4)),
+                                ..Leaf::default()
+                            });
+                        };
+                        sprig(end, 0.0, size, &mut r);
+                        for pair in 0..(cards - 1).min(FAN_PAIRS) {
+                            for turn in [-1.0f32, 1.0] {
+                                let at = end
+                                    - (pair as f32 + 0.3 + 0.4 * r.f32()) * FAN_PAIR_STEP * size;
+                                let fork = r.range(FAN_FORK.0, FAN_FORK.1).to_radians() * turn;
+                                let small = size * r.range(FAN_SIDE.0, FAN_SIDE.1);
+                                sprig(at.max(0.0), fork, small, &mut r);
+                            }
+                        }
+                        continue;
+                    }
                     out.part(part, material).leaf(&Leaf {
                         base,
                         dir,
@@ -365,19 +789,80 @@ pub(crate) fn build(
                         floor: (hang > 0.0).then_some(0.02),
                         ..Leaf::default()
                     });
+                    if fan > 0.0 {
+                        // They sit at joints, as all a branch carries does.
+                        let mut last = steps as usize;
+                        for back in 1..=FAN_AXIS {
+                            let behind = back as f32 * FAN_STEP * size;
+                            let i = (((length - behind) / step).round().max(0.0) as usize)
+                                .min(last.saturating_sub(1));
+                            if i == 0 {
+                                break;
+                            }
+                            last = i;
+                            let roll = r.signed() * (FAN_ROLL + FAN_SUN_ROLL * sun);
+                            let along = (dirs[i] + r.unit_vec3() * 0.05).normalize();
+                            let level = along.cross(Vec3::Y).normalize_or(across);
+                            let up = level.cross(along).normalize_or(Vec3::Y);
+                            out.part(part, material).leaf(&Leaf {
+                                base: path[i].pos,
+                                dir: along,
+                                normal: (up * roll.cos() + level * roll.sin()).normalize_or(up),
+                                length: size * 0.9,
+                                width: size * 0.9 * aspect,
+                                bend: -0.12 * r.range(0.5, 1.5),
+                                fold: 0.0,
+                                segments: 1,
+                                wind: Wind::new(path[i].sway, 0.5, phase),
+                                sway_gain: 0.1,
+                                puff: Some((origin, 0.4)),
+                                ..Leaf::default()
+                            });
+                        }
+                    }
                 }
-                if p.cones && !tip && s > 0.4 && r.chance(p.cone_density) {
-                    let size = p.cone_size * r.range(0.8, 1.15);
-                    let axis = (Vec3::Y + r.unit_vec3() * 0.2).normalize();
-                    cone(
-                        out,
-                        p,
-                        base,
-                        axis,
-                        size,
-                        detail,
-                        Wind::new(sway, 0.0, phase),
-                    );
+                let cone_ring = p.cone_shape != ConeShape::Upright || tn > CONE_TOP;
+                // A fir's cones stand on the needled end of the branch, among the
+                // shoots of its last years, and twice as often there.
+                let cone_from = if fan > 0.0 {
+                    FAN_CONES
+                } else if p.cone_shape == ConeShape::Upright {
+                    0.15
+                } else {
+                    0.4
+                };
+                let cone_chance = if fan > 0.0 {
+                    if bears { FAN_CONE_GROUP.0 } else { 0.0 }
+                } else {
+                    p.cone_density
+                };
+                if p.cones && !tip && s > cone_from && cone_ring && r.chance(cone_chance) {
+                    let lean = if p.cone_shape == ConeShape::Upright {
+                        0.08
+                    } else {
+                        0.2
+                    };
+                    // A fir's stand a few in a row on the branch, about the joint.
+                    let group = if fan > 0.0 {
+                        1 + (r.f32() * FAN_CONE_GROUP.1 as f32) as u32
+                    } else {
+                        1
+                    };
+                    for g in 0..group {
+                        let size = p.cone_size * r.range(0.8, 1.15);
+                        let axis = (Vec3::Y + r.unit_vec3() * lean).normalize();
+                        let off =
+                            (g as f32 - 0.5 * (group - 1) as f32) * FAN_CONE_GROUP.2 * p.cone_size;
+                        cone(
+                            out,
+                            p,
+                            base + along * off,
+                            axis,
+                            size,
+                            detail,
+                            Wind::new(sway, 0.0, phase),
+                        );
+                    }
                 }
             }
             if dead || lost || carded || dies {
@@ -385,6 +870,128 @@ pub(crate) fn build(
             }
             if cluster {
                 out.end_cluster();
+            }
+        }
+        if fan > 0.0 {
+            let next = rings.get(w as usize + 1).map_or(1.0, |ring| ring.0);
+            let high = 0.6 + 0.4 * (1.0 - tn) + fan * FAN_TOP * tn;
+            for b in 0..FAN_BETWEEN {
+                let mut r = rng.fork();
+                let kept = out.keeps_twig(false);
+                // The lowest are lost to the shade as the crown opens.
+                let lost = fate(seed, DEAD_SEED, w, 64 + b) < 2.0 * p.gaps * (1.0 - tn).powi(2);
+                // Where cards or voxels draw the branches they are left out: they are
+                // of no cluster, and too small to miss there.
+                out.mute(lost || !kept || clustered(out));
+                let at = t + (next - t) * (b as f32 + 0.3 + 0.4 * r.f32()) / FAN_BETWEEN as f32;
+                let (foot, trunk_r) = trunk_at(at);
+                let a = spin + (b as f32 + 0.5 + r.signed() * 0.3) / FAN_BETWEEN as f32 * TAU;
+                let outward = Vec3::new(a.cos(), 0.0, a.sin());
+                let top = ((tn - (1.0 - NEST_SHARE)) / NEST_SHARE).clamp(0.0, 1.0);
+                let angle = -droop * r.range(0.8, 1.2)
+                    + fan * FAN_SPREAD * r.signed()
+                    + (p.lift * tn.powf(1.5) + nest * NEST_RISE * top * top).to_radians()
+                    + rise;
+                let dir = (outward * angle.cos() + Vec3::Y * angle.sin() + r.unit_vec3() * 0.08)
+                    .normalize();
+                let size = p.sprig_size * r.range(0.75, 1.0) * high * FAN_LIFE;
+                if shoots {
+                    // Nothing stands on the leader but its needles. The trunk under
+                    // it, a year older, has put out shoots of a year between its rings.
+                    if years > 1 {
+                        let from = foot + seat(outward, trunk_r);
+                        let reach = (next - t) * p.height * r.range(0.25, 0.45);
+                        let level = dir.cross(Vec3::Y).normalize_or(Vec3::X);
+                        let up = level.cross(dir).normalize_or(Vec3::Y);
+                        let swing =
+                            0.55 * (reach / (p.height * FULL_SWAY_LENGTH).max(1e-3)).min(1.0);
+                        shoot(
+                            out,
+                            &needles,
+                            (from, 0.0),
+                            (from + dir * reach, swing),
+                            up,
+                            size,
+                            aspect,
+                            r.f32(),
+                            foot,
+                        );
+                    }
+                    continue;
+                }
+                let stride = size * FAN_STEP;
+                let length = (reach * FAN_BETWEEN_REACH * r.range(0.7, 1.1)).max(stride);
+                let places = ((length / stride).round() as u32).clamp(1, FAN_BETWEEN_NEEDLED);
+                let swing = 0.55 * (length / (p.height * FULL_SWAY_LENGTH).max(1e-3)).min(1.0);
+                let phase = r.f32();
+                let joint = |s: f32, radius: f32| TubePoint {
+                    pos: foot + seat(outward, trunk_r) + dir * length * s,
+                    radius,
+                    sway: swing * s,
+                    limb: Limb::ZERO,
+                };
+                let thick = (trunk_r * 0.2).clamp(0.003, 0.02);
+                let (wood_part, wood_material): (_, &dyn Fn() -> MaterialSpec) =
+                    if youth < 1.0 && skin_youth(p, thick) > 0.5 {
+                        ("young bark", &skin)
+                    } else {
+                        ("bark", &bark)
+                    };
+                out.part(wood_part, wood_material).spike(
+                    joint(0.0, thick),
+                    joint(1.0, 0.0),
+                    3,
+                    Vec2::new(1.0, bark_v),
+                    phase,
+                );
+                // As on a ring's side branch: a sprig closes the branch, and pairs
+                // of smaller ones fork from it behind that one.
+                let level = dir.cross(Vec3::Y).normalize_or(Vec3::X);
+                let up = level.cross(dir).normalize_or(Vec3::Y);
+                let roll = FAN_ROLL + FAN_SUN_ROLL * sun_at(tn);
+                let mut sprig = |s: f32, turn: f32, size: f32, r: &mut Rng| {
+                    let base = joint(s, 0.0);
+                    let dir = (dir * turn.cos() + level * turn.sin()
+                        - Vec3::Y * FAN_FALL * turn.abs()
+                        + r.unit_vec3() * 0.06)
+                        .normalize();
+                    let roll = r.signed() * roll;
+                    let side = dir.cross(up).normalize_or(level);
+                    out.part("needles", needles).leaf(&Leaf {
+                        base: base.pos,
+                        dir,
+                        normal: (up * roll.cos() + side * roll.sin()).normalize_or(up),
+                        length: size,
+                        width: size * aspect,
+                        bend: -0.12 * r.range(0.5, 1.5),
+                        fold: 0.0,
+                        segments: 1,
+                        wind: Wind::new(base.sway, 0.5, phase),
+                        sway_gain: 0.1,
+                        puff: Some((foot, 0.4)),
+                        ..Leaf::default()
+                    });
+                };
+                // The one at the end lies along the last of the wood, and more behind
+                // it while there is wood: these branches are young, and needled to
+                // the trunk.
+                let end = (1.0 - 0.75 * size / length).max(0.05);
+                sprig(end, 0.0, size, &mut r);
+                for back in 1..=FAN_AXIS {
+                    let s = end - back as f32 * FAN_STEP * size / length;
+                    if s < 0.05 {
+                        break;
+                    }
+                    sprig(s, 0.0, size * 0.9, &mut r);
+                }
+                for pair in 0..(places - 1).min(FAN_PAIRS) {
+                    for turn in [-1.0f32, 1.0] {
+                        let back = (pair as f32 + 0.3 + 0.4 * r.f32()) * FAN_PAIR_STEP * size;
+                        let fork = r.range(FAN_FORK.0, FAN_FORK.1).to_radians() * turn;
+                        let small = size * r.range(FAN_SIDE.0, FAN_SIDE.1);
+                        sprig((end - back / length).max(0.0), fork, small, &mut r);
+                    }
+                }
             }
         }
         if ring {
@@ -401,14 +1008,47 @@ pub(crate) fn build(
     let carded = cluster && out.begin_cluster(&trunk[segments as usize - 1..], 0.0, crown);
     out.mute(carded);
     let (top, _) = trunk_at(1.0);
-    for k in 0..4 {
+    let mut first = Vec3::X;
+    // A fir's leader is last year's shoot, needled all round, from the top ring up.
+    let sprigs = if fan > 0.0 {
+        let (foot, _) = trunk_at(rings.last().map_or(1.0, |ring| ring.0));
+        let a = rng.f32() * TAU;
+        shoot(
+            out,
+            &needles,
+            (foot, 0.0),
+            (top, 0.0),
+            Vec3::new(a.cos(), 0.0, a.sin()),
+            p.sprig_size * (0.6 + fan * FAN_TOP) * FAN_LIFE,
+            aspect,
+            rng.f32(),
+            foot,
+        );
+        0
+    } else {
+        4
+    };
+    for k in 0..sprigs {
         let a = k as f32 / 4.0 * TAU + rng.f32();
-        let dir = (Vec3::Y + Vec3::new(a.cos(), 0.0, a.sin()) * 0.35).normalize();
+        let out_of = Vec3::new(a.cos(), 0.0, a.sin());
+        let dir = (Vec3::Y + out_of * 0.35).normalize();
         let size = p.sprig_size * 0.7;
+        // A fir's sprig is a shoot with its side shoots: two of them stood upright
+        // and crossed are the leader and the rings of its last years. The others
+        // lie out from under it as the youngest ring.
+        let (dir, normal) = match (fan > 0.0, k) {
+            (false, _) => (dir, out_of),
+            (true, 0) => {
+                first = out_of;
+                (Vec3::Y, out_of)
+            }
+            (true, 1) => (Vec3::Y, first.cross(Vec3::Y)),
+            (true, _) => ((out_of + Vec3::Y * 0.7).normalize(), Vec3::Y),
+        };
         out.part("needles", needles).leaf(&Leaf {
             base: top - Vec3::Y * size * 0.5,
             dir,
-            normal: Vec3::new(a.cos(), 0.0, a.sin()),
+            normal,
             length: size,
             width: size * aspect,
             segments: 1,
@@ -425,6 +1065,66 @@ pub(crate) fn build(
     stubs(p, detail, &mut ragged, &trunk_at, out, bark);
     out.mute(false);
     wind(p)
+}
+
+/// A fir's young shoot from `from` to `to` (where, and how far each sways), needled
+/// all round: two crossed cards, one lying across `up` and one standing in it. They
+/// show the one year of shoot on a sprig's card that is `card` metres long, piece
+/// by piece (see `FAN_SHOOT_STRETCH`), and are as wide as that shoot is on the card.
+/// The last piece ends in the bud, past `to`.
+#[allow(clippy::too_many_arguments)]
+fn shoot(
+    out: &mut Builder,
+    material: &dyn Fn() -> MaterialSpec,
+    from: (Vec3, f32),
+    to: (Vec3, f32),
+    up: Vec3,
+    card: f32,
+    aspect: f32,
+    phase: f32,
+    centre: Vec3,
+) {
+    let length = (to.0 - from.0).length();
+    if length < 1e-4 {
+        return;
+    }
+    let dir = (to.0 - from.0) / length;
+    let [foot, cut, bud, end] = FAN_SHOOT_V;
+    let piece = (foot - cut) * card * FAN_SHOOT_STRETCH;
+    let last = (foot - bud) * card * FAN_SHOOT_STRETCH;
+    let pieces = ((length - last) / piece).round().max(0.0) as u32;
+    // The pieces fill the shoot exactly: all are drawn a little longer or shorter.
+    let fit = length / (pieces as f32 * piece + last);
+    let side = dir.cross(up).normalize_or(Vec3::X);
+    for k in 0..=pieces {
+        let closes = k == pieces;
+        let at = k as f32 * piece * fit;
+        let (long, tip) = if closes {
+            ((foot - end) * card * FAN_SHOOT_STRETCH * fit, end)
+        } else {
+            (piece * fit, cut)
+        };
+        let sway = |x: f32| from.1 + (to.1 - from.1) * x / length;
+        for normal in [up, side] {
+            out.part("needles", material).leaf(&Leaf {
+                base: from.0 + dir * at,
+                dir,
+                normal,
+                length: long,
+                width: 2.0 * FAN_SHOOT_U * aspect * card,
+                bend: 0.0,
+                fold: 0.0,
+                segments: 1,
+                // Only the last piece flutters: the others meet edge to edge.
+                wind: Wind::new(sway(at), if closes { 0.5 } else { 0.0 }, phase),
+                sway_gain: sway(at + long) - sway(at),
+                u_range: (0.5 - FAN_SHOOT_U, 0.5 + FAN_SHOOT_U),
+                v_range: (foot, tip),
+                puff: Some((centre, 0.4)),
+                ..Leaf::default()
+            });
+        }
+    }
 }
 
 fn wind(p: &ConiferParams) -> WindResponse {
@@ -1312,6 +2012,18 @@ fn cone(
                     axis,
                     detailed(4.0, detail, 3),
                     detailed(6.0, detail, 4),
+                    wind,
+                );
+        }
+        ConeShape::Upright => {
+            out.part("cones", || bark_material(BarkStyle::Scaly, p.cone_color, 7))
+                .ellipsoid(
+                    // The foot of the cone reaches into the branch it stands on.
+                    top + axis * size * 0.46,
+                    Vec3::new(size * 0.17, size * 0.5, size * 0.17),
+                    axis,
+                    detailed(4.0, detail, 3),
+                    detailed(4.0, detail, 3),
                     wind,
                 );
         }

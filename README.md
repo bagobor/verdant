@@ -191,10 +191,39 @@ Three options make any conifer look like one grown in a crowded forest:
 - **Stubs on the trunk** (`stubs`): short dead branch stubs on the bare trunk below
   the crown.
 
-The **needle picture** is one of three textures: the old fan of needles, a fine shoot
-(a bottlebrush of side twigs, used by the Norway spruce) or a needle tuft (a pine's
-bundle of long needles). All of these are off in the old presets, which grow what they
-always did.
+The **needle picture** is one of four textures: the old fan of needles, a fine shoot
+(a bottlebrush of side twigs, used by the Norway spruce), a flat shoot (a fir's spray
+seen from above) or a needle tuft (a pine's bundle of long needles). All of these are
+off in the old presets, which grow what they always did.
+
+The flat shoot is drawn needle by needle: 55 cm of forking shoot with blunt needles
+1.4 mm wide, 70 degrees to a pale twig, a rank of short ones lying forward over it,
+lighter on the year's growth, a bud at every tip. Needles that fine need texels: the
+picture comes at twice the texture size asked for (1024 at the default 512), and the
+viewer draws it again for each smaller mip level, where a shoot is the band its
+needles fill. An exported glTF holds the full picture, and its reader makes the
+smaller levels.
+
+Four more make a fir, as the silver fir preset uses them:
+
+- **Flat sprays** (`fan`, 0 to 1): each branch bears side branches to either side in
+  its own plane, so a ring of branches is a tier of flat plates. The flat shoot
+  picture is the end of a branch with its own twigs: one closes each side branch,
+  smaller ones fork from the wood behind it, and all lie in the plane of the spray.
+  The wood further in is bare. Short shoots grow from the trunk between the rings.
+  The picture is pale on its underside in the viewer, as a fir's needles are.
+  The trunk ends in a leader as thin as a shoot, one year's shoot long. The two
+  rings under it are single shoots and forked ones, and a branch is no longer than
+  its years allow, so the top is a cone about half as far out as it is deep.
+- **Upper branches rise** (`lift`, degrees) and **flat top** (`nest`, 0 to 1): the
+  upper rings point up while the lowest hang, and the top rings stay long, which
+  rounds an old tree's top into a "stork's nest". Age raises `nest` on its own, and
+  the rings of a flat top crowd under a leader that has all but stopped.
+- **Young skin below** (`young_bark`, metres of trunk radius): thinner wood wears the
+  bark's smooth young skin, the trunk's upper part included. The **checked** bark is
+  a fir's: silver-grey skin with resin blisters that cracks into small pale plates.
+- **Upright cones** (cone shape): slim cones that stand on the branches of the top of
+  the crown and nowhere below, up to three in a row on a branch that bears them.
 
 **Single needles up close** (`real_needles`, pines only, on for the Scots pine) draws
 the full level of detail the way virtual geometry does it: every needle is a blade of

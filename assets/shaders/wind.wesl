@@ -37,7 +37,7 @@ struct WindUniform {
     // the far end takes.
     tint: vec4<f32>,
     // x: iridescence, 0 to 1; y: thickness of its film, nanometres; z: how light the
-    // part's own colour is.
+    // part's own colour is; w: how pale the underside of a leaf is, 0 to 1.
     look: vec4<f32>,
 };
 
@@ -94,6 +94,12 @@ fn gradient(base: vec3<f32>, along: f32) -> vec3<f32> {
     let k = clamp(along, 0.0, 1.0) * wind.tint.a;
     let light = clamp(lightness(base) / max(wind.look.z, 0.004), 0.55, 1.5);
     return mix(base, wind.tint.rgb * light, k);
+}
+
+// A leaf seen from below: the colour of its underside, where that is paler than its
+// top (the white bands under a fir's needles). `base` is the top's colour, linear.
+fn underside(base: vec3<f32>) -> vec3<f32> {
+    return mix(base, vec3<f32>(0.2, 0.3, 0.2), wind.look.w);
 }
 
 // How strong the plant's iridescence is, 0 to 1.

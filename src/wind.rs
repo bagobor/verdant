@@ -41,7 +41,8 @@ pub struct WindUniform {
     /// much of it the far end takes. Each vertex says how far along it is.
     pub tint: Vec4,
     /// x: iridescence, 0 to 1; y: thickness of its film in nanometres; z: how light
-    /// the part's own colour is, which the gradient colour is shaded against.
+    /// the part's own colour is, which the gradient colour is shaded against; w: how
+    /// pale the underside of a leaf is, see [`crate::texture::LeafShape::pale_below`].
     pub look: Vec4,
 }
 
@@ -109,7 +110,10 @@ impl WindExtension {
             look.iridescence.clamp(0.0, 1.0),
             look.film.clamp(50.0, 1200.0),
             0.3 * own.red + 0.55 * own.green + 0.15 * own.blue,
-            0.0,
+            match &spec.texture {
+                TextureSpec::Leaf { shape, .. } => shape.pale_below(),
+                _ => 0.0,
+            },
         );
         self.wind.shape.y = if matches!(spec.texture, TextureSpec::Cards(_)) {
             1.0

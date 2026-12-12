@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     plant::{CardAtlas, VoxelPalette},
-    rng::{fbm, noise},
+    rng::{Rng, fbm, noise},
 };
 
 /// Colour as sRGB components in `[0, 1]`.
@@ -63,6 +63,13 @@ pub enum LeafShape {
     /// small ones between. Its sprays are zigzag shoots whose leaves lie close along
     /// the twig, over one another, and grow larger towards its tip.
     Oblique,
+    /// The end of a fir's side branch, seen from above: a shoot of four years with a
+    /// pair of side shoots at each year's joint, which have grown and forked every
+    /// year since. Every shoot is a comb: blunt needles parted to its two sides in
+    /// one plane, each drawn on its own, 70 degrees to their twig, with a rank of
+    /// short ones lying forward over it. The card is measured from a shoot laid by
+    /// a ruler, see `comb_card`.
+    Comb,
 }
 
 impl LeafShape {
@@ -113,6 +120,7 @@ impl LeafShape {
             LeafShape::Shoot => "Fine shoot",
             LeafShape::Tuft => "Needle tuft",
             LeafShape::Needle => "Single needle",
+            LeafShape::Comb => "Flat shoot (fir)",
         }
     }
 
@@ -136,6 +144,46 @@ impl LeafShape {
             LeafShape::Shoot => 0.5,
             LeafShape::Tuft => 0.9,
             LeafShape::Needle => 0.045,
+            LeafShape::Comb => 0.72,
+        }
+    }
+
+    /// What a square metre of the card weighs against a card of needles all round
+    /// their twig ([`crate::plant::NEEDLE_KG_PER_M2`]). A fir's flat shoot shows its
+    /// top layer of needles on a quarter of its card: 0.3 kg of needles to the square
+    /// metre of needle, and half as much again for those under the ones drawn.
+    pub fn weight(self) -> f32 {
+        match self {
+            LeafShape::Comb => 0.3,
+            _ => 1.0,
+        }
+    }
+
+    /// Whether a card of this shape is drawn stroke by stroke, each far narrower
+    /// than the card: a fir's is 55 cm of shoot with needles under 2 mm wide. Such a
+    /// card is drawn [`LeafShape::detail`] times finer than asked for, and again at
+    /// each smaller size ([`TextureData::levels`]).
+    pub fn fine(self) -> bool {
+        self == LeafShape::Comb
+    }
+
+    /// How many times finer than the size asked for a card of this shape is drawn. At
+    /// the usual 512 texels a fir's needle is two texels wide and the needles run
+    /// together; at 1024 each stands apart as on the shoot. A texture is never over
+    /// 2048 texels.
+    pub fn detail(self) -> u32 {
+        if self.fine() { 2 } else { 1 }
+    }
+
+    /// How pale the underside of the leaf is against its top, 0 (the same) to 1: the
+    /// viewer shows a face seen from behind this much whiter. A fir's needles are dark
+    /// and glossy above and have two white bands of wax below, so a branch seen from
+    /// under it is silver-green. A glTF file has no colour for the back of a face, so
+    /// an exported plant does not carry this.
+    pub fn pale_below(self) -> f32 {
+        match self {
+            LeafShape::Comb => 0.3,
+            _ => 0.0,
         }
     }
 }
@@ -176,10 +224,14 @@ pub enum BarkStyle {
     /// fissures that pinch shut and open again. A ridge's top is thin scales, each
     /// lifting at its upper end (wych elm).
     Ridged,
+    /// A pale skin cracked into small flat plates, a little taller than wide, some
+    /// parted by a hairline and some by an open crack that shows red-brown inside.
+    /// Its young skin is silver grey, with resin blisters (silver fir).
+    Checked,
 }
 
 impl BarkStyle {
-    pub const ALL: [BarkStyle; 14] = [
+    pub const ALL: [BarkStyle; 15] = [
         BarkStyle::Furrowed,
         BarkStyle::Smooth,
         BarkStyle::Birch,
@@ -194,6 +246,7 @@ impl BarkStyle {
         BarkStyle::Plated,
         BarkStyle::Netted,
         BarkStyle::Ridged,
+        BarkStyle::Checked,
     ];
 
     pub fn label(self) -> &'static str {
@@ -212,6 +265,7 @@ impl BarkStyle {
             BarkStyle::Plated => "Plated",
             BarkStyle::Netted => "Netted",
             BarkStyle::Ridged => "Ridged",
+            BarkStyle::Checked => "Checked",
         }
     }
 
@@ -300,6 +354,15 @@ pub enum TextureSpec {
 }
 
 impl TextureSpec {
+    /// How many times finer than asked for the texture is drawn, see
+    /// [`LeafShape::detail`].
+    pub fn detail(&self) -> u32 {
+        match self {
+            TextureSpec::Leaf { shape, spray, .. } if *spray <= 1 => shape.detail(),
+            _ => 1,
+        }
+    }
+
     /// Whether the alpha channel cuts out a silhouette.
     pub fn masked(&self) -> bool {
         matches!(
@@ -398,7 +461,25 @@ pub struct TextureData {
     pub normal: Vec<u8>,
     pub masked: bool,
     pub tiles: bool,
+    /// The picture drawn again at half the size, a quarter and so on, for one drawn
+    /// in strokes finer than the texels of those sizes ([`LeafShape::fine`]). The
+    /// average of a fir's needles and the gaps between them is a grey that the
+    /// cut-off turns into speckle; drawn small, a shoot is the band its needles
+    /// fill. Empty for every other picture, whose levels are averaged
+    /// ([`mip_chain`]).
+    pub levels: Vec<TextureLevel>,
 }
+
+/// One smaller level of a [`TextureData`].
+#[derive(Clone, Debug)]
+pub struct TextureLevel {
+    pub size: u32,
+    pub rgba: Vec<u8>,
+    pub normal: Vec<u8>,
+}
+
+/// The smallest level that is drawn; those under it are averaged.
+const DRAWN_LEVEL: u32 = 32;
 
 struct Texel {
     color: Rgb,
@@ -444,7 +525,29 @@ pub fn render_with(spec: &TextureSpec, paint: &Paint, size: u32) -> TextureData 
     if let TextureSpec::Voxels(palette) = spec {
         return palette.render();
     }
-    let size = size.clamp(16, 2048);
+    let size = (size.clamp(16, 2048) * spec.detail()).min(2048);
+    let (rgba, normal) = draw(spec, paint, size);
+    let mut levels = Vec::new();
+    if spec.detail() > 1 {
+        let mut size = size / 2;
+        while size >= DRAWN_LEVEL {
+            let (rgba, normal) = draw(spec, paint, size);
+            levels.push(TextureLevel { size, rgba, normal });
+            size /= 2;
+        }
+    }
+    TextureData {
+        size,
+        rgba,
+        normal,
+        masked: spec.masked(),
+        tiles: spec.tiles(),
+        levels,
+    }
+}
+
+/// The colour and the normal map of `spec` at exactly `size` texels.
+fn draw(spec: &TextureSpec, paint: &Paint, size: u32) -> (Vec<u8>, Vec<u8>) {
     let n = (size * size) as usize;
     let mut rgba = vec![0u8; n * 4];
     let mut heights = vec![0f32; n];
@@ -467,14 +570,7 @@ pub fn render_with(spec: &TextureSpec, paint: &Paint, size: u32) -> TextureData 
         TextureSpec::Centre { .. } => 3.0,
         _ => 1.6,
     };
-    let normal = normal_map(&heights, size, tiles, strength);
-    TextureData {
-        size,
-        rgba,
-        normal,
-        masked: spec.masked(),
-        tiles,
-    }
+    (rgba, normal_map(&heights, size, tiles, strength))
 }
 
 fn normal_map(heights: &[f32], size: u32, wrap: bool, strength: f32) -> Vec<u8> {
@@ -581,6 +677,12 @@ fn shade_plain(spec: &TextureSpec, cells: f32, uv: Vec2, texel: f32) -> Texel {
             accent,
             spray,
         } if shape == LeafShape::Tuft && spray <= 1 => tuft_texel(color, accent, cells, uv, texel),
+        TextureSpec::Leaf {
+            shape,
+            color,
+            accent,
+            spray,
+        } if shape == LeafShape::Comb && spray <= 1 => comb_texel(color, accent, cells, uv, texel),
         TextureSpec::Leaf {
             shape,
             color,
@@ -752,6 +854,10 @@ fn deadwood(style: BarkStyle, color: Rgb, seed: u32, years: f32, uv: Vec2) -> Te
 const SKIN_OLIVE: Rgb = [0.46, 0.42, 0.25];
 /// The grey of a young elm's skin.
 const SKIN_GREY: Rgb = [0.4, 0.4, 0.36];
+/// The silver grey of a young fir's skin, and the red-brown inside the cracks of its
+/// old bark.
+const SKIN_SILVER: Rgb = [0.5, 0.52, 0.5];
+const CHECK_RED: Rgb = [0.34, 0.2, 0.14];
 /// The pale cork of a lenticel.
 const LENTICEL: Rgb = [0.78, 0.66, 0.46];
 /// Lenticels across a tile and along it: two in five cells of this net have none.
@@ -992,6 +1098,33 @@ fn bark(style: BarkStyle, color: Rgb, seed: u32, youth: f32, uv: Vec2) -> Texel 
                     * (0.82 + 0.36 * pits),
             )
         }
+        BarkStyle::Checked => {
+            // The skin could not keep up with the trunk and has cracked into plates:
+            // the cells of a net a little taller than wide, each with its own shade
+            // and thickness. Some part from their neighbours by a hairline and some
+            // by an open crack, and a plate has begun to lift at one end.
+            const NET: (i32, i32) = (32, 24);
+            let bend = Vec2::new(
+                fbm(uv, (4, 4), 3, seed + 81) - 0.5,
+                fbm(uv, (4, 5), 3, seed + 82) - 0.5,
+            );
+            let ragged = Vec2::new(
+                fbm(uv, (30, 24), 2, seed + 83) - 0.5,
+                fbm(uv, (24, 30), 2, seed + 84) - 0.5,
+            );
+            let at = uv + bend * 0.05 + ragged * 0.016;
+            let (edge, cell, within) = facets(at, NET, seed);
+            let own = |k: u32| noise(cell, NET, seed + 85 + k);
+            let crack = smoothstep(0.0, 0.05 + 0.09 * own(3), edge);
+            let pits = fbm(uv, (60, 60), 3, seed + 19);
+            let lift = within.y * (own(1) - 0.4) * 0.5;
+            let plate = 0.56 + 0.22 * own(0) + lift + 0.2 * pits + 0.05 * fine;
+            let h = (plate * (0.1 + 0.9 * crack)).clamp(0.0, 1.0);
+            (
+                h,
+                (0.66 + 0.46 * h) * (0.8 + 0.4 * own(2)) * (0.84 + 0.32 * pits),
+            )
+        }
         BarkStyle::Fluted => {
             // A few broad ridges that wander and turn slowly round the stem, rounded
             // like sinews under a thin, smooth skin. One turn of the twist per tile
@@ -1017,6 +1150,12 @@ fn bark(style: BarkStyle, color: Rgb, seed: u32, youth: f32, uv: Vec2) -> Texel 
         color[1] * shade,
         color[2] * shade * (1.0 - tint * 0.16),
     ];
+    // The open cracks of a fir's plates show the red-brown of the bark under them.
+    let c = if style == BarkStyle::Checked {
+        mix3(c, CHECK_RED, 0.55 * (1.0 - smoothstep(0.08, 0.3, height)))
+    } else {
+        c
+    };
     if youth <= 0.0 {
         return Texel {
             color: c,
@@ -1028,12 +1167,14 @@ fn bark(style: BarkStyle, color: Rgb, seed: u32, youth: f32, uv: Vec2) -> Texel 
     // first along the bark's own furrows, the lowest of its heights, and in
     // patches, then over the ridges and plates between them.
     let (skin_height, skin_shade, lenticel) = young_skin(seed, uv);
-    let young = if style == BarkStyle::Ridged {
-        SKIN_GREY
-    } else {
-        SKIN_OLIVE
+    // A fir's skin has resin blisters where another has lenticels: the same low
+    // bumps across the stem, a little darker than the skin and not pale cork.
+    let (young, bump) = match style {
+        BarkStyle::Ridged => (SKIN_GREY, LENTICEL),
+        BarkStyle::Checked => (SKIN_SILVER, scale3(SKIN_SILVER, 0.72)),
+        _ => (SKIN_OLIVE, LENTICEL),
     };
-    let skin = mix3(mix3(color, young, 0.8), LENTICEL, lenticel * 0.85);
+    let skin = mix3(mix3(color, young, 0.8), bump, lenticel * 0.85);
     let skin = [0, 1, 2].map(|i| skin[i] * skin_shade * (1.0 + tint * [0.1, 0.0, -0.1][i]));
     let patch = fbm(uv, (3, 4), 2, seed + 67);
     let open = (1.0 - height) * 0.75 + 0.25 * patch;
@@ -1356,6 +1497,7 @@ fn leaf_outline(shape: LeafShape, p: Vec2) -> (f32, f32) {
             (1.0 - t).powf(0.75) * smoothstep(0.0, 0.12, t) + 0.05
         }),
         LeafShape::Shoot => shoot(q, aspect),
+        LeafShape::Comb => comb(q),
         LeafShape::Tuft => tuft(q, aspect),
         // The whole strip, rounded at the base and drawn to a point over the last fifth.
         LeafShape::Needle => {
@@ -1412,6 +1554,421 @@ fn shoot(q: Vec2, aspect: f32) -> (f32, f32) {
         twig(a, b, 0.042, 31.0 * (i + 1) as f32);
     }
     (best, vein)
+}
+
+/// A fir's flat shoot, see [`LeafShape::Comb`]: the distance into the nearest needle
+/// or twig of [`comb_card`] and the distance to the nearest twig.
+fn comb(q: Vec2) -> (f32, f32) {
+    let hit = comb_hit(q, 0.0);
+    (hit.d, hit.twig)
+}
+
+/// A millimetre on a fir's shoot card, for the card of the mature tree, 55 cm long.
+const COMB_MM: f32 = 1.0 / 550.0;
+/// The longest needles of the leading shoot, and half a needle's width. Published:
+/// 15 to 30 mm by 1.5 to 3 mm. A shoot photographed by a ruler has needles up to
+/// 21 mm long and 1.1 to 1.8 mm across.
+const COMB_NEEDLE: f32 = 21.0 * COMB_MM;
+const COMB_HALF: f32 = 0.68 * COMB_MM;
+/// How far apart the needles to one side of a shoot stand, and how much shorter than
+/// the longest a needle may be. No account gives a spacing; on the photographed shoot
+/// a line 5 to 11 mm from the twig crosses a needle every 2.2 to 2.8 mm and one 14 mm
+/// from it, past the shorter ones, every 3.1 to 3.6 mm.
+const COMB_PITCH: f32 = 2.4 * COMB_MM;
+const COMB_SHORT: f32 = 0.66;
+/// The angle between a needle and its twig, towards the tip: 67 to 72 degrees on the
+/// photographed shoot.
+const COMB_ANGLE: f32 = 70.0;
+/// The upper rank: short needles that lie forward over the twig ("those of the
+/// upper-most rank consistently shorter than those of the lower"), how far apart,
+/// at what angle to it and how long against the longest.
+const COMB_UPPER_PITCH: f32 = 4.0 * COMB_MM;
+const COMB_UPPER_ANGLE: f32 = 30.0;
+const COMB_UPPER: f32 = 0.46;
+/// Half the width of a twig of the year. The photographed one is 2 mm across.
+const COMB_TWIG: f32 = 0.9 * COMB_MM;
+/// How far of its needles' reach a shoot's band goes where needles are too small
+/// to draw. A line along the photographed shoot is half needle 11 mm from the twig
+/// and a third 14 mm from it, of 17: past three quarters a far shoot is more gap
+/// than needle.
+const COMB_BAND: f32 = 0.75;
+/// The angle a side shoot leaves its parent at: 46 to 60 degrees on the photograph.
+const COMB_FORK: (f32, f32) = (46.0, 60.0);
+/// A side shoot's first year against what its parent grew beyond the joint that year:
+/// 6.3 and 6.9 cm beside 11.8, 4.3 and 4.6 beside 6.7. The side shoots of a side
+/// shoot come nearer to it: 4.0 and 4.2 cm beside 5.2.
+const COMB_SIDE: (f32, f32) = (0.52, 0.66);
+const COMB_SIDE_OF_SIDE: (f32, f32) = (0.66, 0.84);
+/// What a side shoot grows in a year against the year before: 5.2 cm after 6.9.
+const COMB_SLOWS: (f32, f32) = (0.7, 0.84);
+/// Needles on a side shoot, and on a side shoot of one, against the leading shoot's.
+const COMB_VIGOUR: [f32; 3] = [1.0, 0.84, 0.72];
+
+/// The cells of the grid that finds the strokes near a point of the card.
+const COMB_GRID: (usize, usize) = (48, 64);
+
+/// What a stroke of a fir's card is, in the order they are drawn over one another:
+/// the needles that spread to the sides from under the twig, the twig, and the short
+/// needles of the upper rank that lie forward over it.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum CombPart {
+    Lower,
+    Twig,
+    Upper,
+    Bud,
+}
+
+/// One needle, one year's growth of a twig, or a bud.
+struct CombStroke {
+    a: Vec2,
+    b: Vec2,
+    half: f32,
+    part: CombPart,
+    /// How many years ago the shoot it stands on grew: 0 is this year's.
+    year: u32,
+    /// Its own share of light and dark, 0 to 1.
+    shade: f32,
+    /// A twig's: how far its needles reach to either side of it.
+    band: f32,
+}
+
+/// The strokes of a fir's card and, for each cell of a grid over it, those that come
+/// near the cell.
+struct CombCard {
+    strokes: Vec<CombStroke>,
+    cells: Vec<Vec<u32>>,
+}
+
+/// The card: a leading shoot of four years and the stub of a fifth, with a pair of
+/// side shoots at each year's joint that have grown, and forked, every year since.
+/// Lengths, angles and needles vary from a fixed seed: every card is the same picture,
+/// and the plant turns them.
+fn comb_card() -> &'static CombCard {
+    static CARD: std::sync::OnceLock<CombCard> = std::sync::OnceLock::new();
+    CARD.get_or_init(|| {
+        let half = LeafShape::Comb.aspect() * 0.5;
+        let mut strokes = Vec::new();
+        let mut r = Rng::new(12);
+        // The stub of the year the card is cut in, then four years of leading shoot
+        // 11 to 13 cm long, as the photographed one's 11.8.
+        let joints = [0.0, 0.06, 0.29, 0.5, 0.74, 0.945];
+        let mut dir = Vec2::Y;
+        let mut at = Vec2::ZERO;
+        for (n, pair) in joints.windows(2).enumerate() {
+            let year = (joints.len() - 2 - n) as u32;
+            let to = Vec2::new(at.x + dir.x * (pair[1] - pair[0]), pair[1]);
+            comb_shoot(&mut strokes, &mut r.fork(), at, to, year, 0);
+            if year > 0 {
+                let next = joints[n + 2] - pair[1];
+                for side in [-1.0f32, 1.0] {
+                    let fork = r.range(COMB_FORK.0, COMB_FORK.1).to_radians() * side;
+                    let first = next * r.range(COMB_SIDE.0, COMB_SIDE.1);
+                    let turned = Vec2::from_angle(-fork).rotate(dir);
+                    comb_grow(
+                        &mut strokes,
+                        &mut r.fork(),
+                        to,
+                        turned,
+                        year,
+                        first,
+                        1,
+                        half,
+                    );
+                }
+                dir = Vec2::from_angle(r.signed() * 0.03).rotate(Vec2::Y);
+            }
+            at = to;
+        }
+        let mut cells = vec![Vec::new(); COMB_GRID.0 * COMB_GRID.1];
+        for (i, s) in strokes.iter().enumerate() {
+            let pad = s.half.max(s.band);
+            let (low, high) = (s.a.min(s.b) - pad, s.a.max(s.b) + pad);
+            let (x0, y0) = comb_cell(low, half);
+            let (x1, y1) = comb_cell(high, half);
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    cells[y * COMB_GRID.0 + x].push(i as u32);
+                }
+            }
+        }
+        CombCard { strokes, cells }
+    })
+}
+
+/// The grid cell of a point of the card, the nearest one for a point off it.
+fn comb_cell(q: Vec2, half: f32) -> (usize, usize) {
+    let x = ((q.x + half) / (2.0 * half) * COMB_GRID.0 as f32).floor();
+    let y = (q.y * COMB_GRID.1 as f32).floor();
+    (
+        x.clamp(0.0, COMB_GRID.0 as f32 - 1.0) as usize,
+        y.clamp(0.0, COMB_GRID.1 as f32 - 1.0) as usize,
+    )
+}
+
+/// A side shoot of `years` years from `from`: each year it grows on, a little less
+/// than the year before, and leaves a pair of side shoots of its own at the joint.
+/// A shoot of a shoot of a side shoot is weak, and one of a pair often fails.
+#[allow(clippy::too_many_arguments)]
+fn comb_grow(
+    out: &mut Vec<CombStroke>,
+    r: &mut Rng,
+    from: Vec2,
+    dir: Vec2,
+    years: u32,
+    first: f32,
+    order: u32,
+    half: f32,
+) {
+    let (mut at, mut dir, mut len) = (from, dir, first);
+    for n in 0..years {
+        let year = years - 1 - n;
+        // Nothing grows off the card: a shoot that would is shorter.
+        let room = half - COMB_NEEDLE * COMB_VIGOUR[order.min(2) as usize] - 0.004;
+        let mut to = at + dir * len;
+        if to.x.abs() > room && dir.x.abs() > 1e-3 {
+            let fits = ((room - at.x.abs()) / (to.x.abs() - at.x.abs())).clamp(0.0, 1.0);
+            to = at + dir * len * fits;
+        }
+        to.y = to.y.clamp(0.012, 0.97);
+        if (to - at).length() < 4.0 * COMB_MM {
+            return;
+        }
+        comb_shoot(out, &mut r.fork(), at, to, year, order);
+        if year > 0 {
+            let next = len * r.range(COMB_SLOWS.0, COMB_SLOWS.1);
+            for side in [-1.0f32, 1.0] {
+                if order >= 2 && r.chance(0.35) {
+                    continue;
+                }
+                let fork = r.range(COMB_FORK.0, COMB_FORK.1).to_radians() * side;
+                let first = next * r.range(COMB_SIDE_OF_SIDE.0, COMB_SIDE_OF_SIDE.1);
+                let turned = Vec2::from_angle(-fork).rotate(dir);
+                comb_grow(out, &mut r.fork(), to, turned, year, first, order + 1, half);
+            }
+            dir = Vec2::from_angle(r.signed() * 0.07).rotate(dir);
+            len = next;
+        }
+        at = to;
+    }
+}
+
+/// One year's growth of a shoot from `a` to `b`: its twig, and needles in two ranks
+/// to either side. They are shorter at the foot of the year's growth and before its
+/// end, and on this year's growth the last of them swing forward round the bud.
+fn comb_shoot(out: &mut Vec<CombStroke>, r: &mut Rng, a: Vec2, b: Vec2, year: u32, order: u32) {
+    let len = (b - a).length().max(1e-6);
+    let along = (b - a) / len;
+    let across = along.perp();
+    let reach = COMB_NEEDLE * COMB_VIGOUR[order.min(2) as usize];
+    let twig = COMB_TWIG * (1.0 + 0.2 * year as f32) * if order == 0 { 1.0 } else { 0.8 };
+    out.push(CombStroke {
+        a,
+        b,
+        half: twig,
+        part: CombPart::Twig,
+        year,
+        shade: r.f32(),
+        band: reach * COMB_ANGLE.to_radians().sin(),
+    });
+    for upper in [false, true] {
+        let (pitch, part) = if upper {
+            (COMB_UPPER_PITCH, CombPart::Upper)
+        } else {
+            (COMB_PITCH, CombPart::Lower)
+        };
+        let count = (len / pitch).round().max(1.0) as u32;
+        for k in 0..count {
+            for side in [-1.0f32, 1.0] {
+                let s = (k as f32 + 0.5 + r.signed() * 0.22) / count as f32;
+                // Needles lean further forward at the foot of a year's growth, and
+                // on this year's they swing forward round the bud.
+                let swing = if year == 0 {
+                    smoothstep(0.72, 1.0, s)
+                } else {
+                    0.0
+                };
+                let forward = (1.0 - 0.5 * swing) * (0.8 + 0.2 * smoothstep(0.0, 0.16, s));
+                let (angle, share) = if upper {
+                    (
+                        COMB_UPPER_ANGLE + r.signed() * 12.0,
+                        COMB_UPPER * r.range(0.75, 1.2),
+                    )
+                } else {
+                    // More long needles than short ones.
+                    let long = 1.0 - (1.0 - COMB_SHORT) * r.f32().powi(2);
+                    (COMB_ANGLE + r.signed() * 5.0, long)
+                };
+                // Short at the foot of the year's growth and before its end.
+                let profile = (0.5 + 0.5 * smoothstep(0.0, 0.2, s))
+                    * (1.0 - 0.3 * (1.0 - swing) * smoothstep(0.7, 1.0, s));
+                let angle = (angle * forward).to_radians();
+                let length = reach * share * profile;
+                let half = COMB_HALF * r.range(0.88, 1.1);
+                let shade = r.f32();
+                if !(0.0..=1.0).contains(&s) {
+                    continue;
+                }
+                let foot =
+                    a + along * (s * len) + across * (side * twig * if upper { 0.2 } else { 0.7 });
+                let dir = along * angle.cos() + across * (side * angle.sin());
+                out.push(CombStroke {
+                    a: foot,
+                    b: foot + dir * length,
+                    half,
+                    part,
+                    year,
+                    shade,
+                    band: 0.0,
+                });
+            }
+        }
+    }
+    if year == 0 {
+        out.push(CombStroke {
+            a: b - along * (0.5 * COMB_MM),
+            b: b + along * (2.5 * COMB_MM),
+            half: 1.5 * COMB_MM,
+            part: CombPart::Bud,
+            year,
+            shade: r.f32(),
+            band: 0.0,
+        });
+    }
+}
+
+/// Where a point of a fir's card lies among its strokes.
+struct CombHit {
+    /// How far inside the nearest stroke the point is, negative outside all of them.
+    d: f32,
+    /// The distance to the nearest twig.
+    twig: f32,
+    /// The stroke on top at the point, or the nearest one: which, how far along it
+    /// (0 to 1) and how far from its middle line (0) to its edge (1).
+    on: Option<(&'static CombStroke, f32, f32)>,
+}
+
+/// See [`CombHit`]. `texel` is the size of a texel in card lengths: where a texel is
+/// wider than a needle, the needles of a shoot run together into the band they fill,
+/// as they do to the eye from far off.
+fn comb_hit(q: Vec2, texel: f32) -> CombHit {
+    let card = comb_card();
+    let (x, y) = comb_cell(q, LeafShape::Comb.aspect() * 0.5);
+    let mut hit = CombHit {
+        d: -1.0,
+        twig: f32::MAX,
+        on: None,
+    };
+    let mut top = None;
+    let mut band = -1.0f32;
+    for &i in &card.cells[y * COMB_GRID.0 + x] {
+        let s = &card.strokes[i as usize];
+        let (dist, t) = segment(q, s.a, s.b);
+        let half = match s.part {
+            // A needle is narrow where it leaves the twig and keeps most of its
+            // width to a blunt end.
+            CombPart::Lower | CombPart::Upper => {
+                s.half
+                    * (0.55 + 0.45 * smoothstep(0.0, 0.18, t))
+                    * (1.0 - 0.2 * smoothstep(0.6, 1.0, t))
+            }
+            CombPart::Twig => {
+                hit.twig = hit.twig.min(dist);
+                band = band.max(s.band * COMB_BAND - dist);
+                s.half
+            }
+            CombPart::Bud => s.half * (1.0 - (2.0 * t - 1.0).powi(2) * 0.6),
+        };
+        let inside = half - dist;
+        if inside > hit.d {
+            hit.d = inside;
+            if top.is_none() {
+                hit.on = Some((s, t, (dist / half).min(1.0)));
+            }
+        }
+        if inside > 0.0 && top.is_none_or(|(part, _)| s.part >= part) {
+            top = Some((s.part, i));
+            hit.on = Some((s, t, dist / half));
+        }
+    }
+    let blur = smoothstep(0.8, 2.0, texel / (2.0 * COMB_HALF));
+    hit.d = mix(hit.d, band, blur);
+    hit
+}
+
+/// A fir twig of the year, yellowish grey-brown ("pale yellow-grey or grey-brown" in
+/// the accounts), and one of two years or more, dark under its needles on the
+/// photographed shoot. Its bud is light red-brown.
+const COMB_TWIG_YOUNG: Rgb = [0.52, 0.47, 0.25];
+const COMB_TWIG_OLD: Rgb = [0.2, 0.19, 0.13];
+const COMB_BUD: Rgb = [0.42, 0.25, 0.13];
+
+/// A fir's flat shoot in colour: every needle its own dark green, the upper rank a
+/// little lighter than the lower, this year's needles lighter than those of the years
+/// before, each lit along its middle; the twigs between them yellow-brown, greyer
+/// with age, with a red-brown bud at every tip. A card that is not green (a withered
+/// one) keeps its own colours and brown twigs.
+fn comb_texel(color: Rgb, accent: Rgb, cells: f32, uv: Vec2, texel: f32) -> Texel {
+    if cells > 0.0 {
+        return leaf(LeafShape::Comb, color, accent, 1, cells, uv, texel);
+    }
+    let p = Vec2::new(uv.x * 2.0 - 1.0, 1.0 - uv.y);
+    let q = Vec2::new(p.x * LeafShape::Comb.aspect() * 0.5, p.y);
+    let hit = comb_hit(q, texel);
+    let alpha = smoothstep(-texel, texel, hit.d);
+    // Texels outside every stroke keep a needle's colour so that filtering does not
+    // rim the needles in another one.
+    let plain = mix3(color, accent, 0.36);
+    let Some((stroke, t, off)) = hit.on.filter(|_| alpha >= 0.02) else {
+        return Texel {
+            color: plain,
+            alpha,
+            height: 0.0,
+        };
+    };
+    let green = ((color[1] - color[0].max(color[2])) * 8.0).clamp(0.0, 1.0);
+    let round = 1.0 - off * off;
+    let (c, height) = match stroke.part {
+        CombPart::Twig | CombPart::Bud => {
+            let live = if stroke.part == CombPart::Bud {
+                COMB_BUD
+            } else {
+                mix3(
+                    COMB_TWIG_YOUNG,
+                    COMB_TWIG_OLD,
+                    (stroke.year as f32 / 2.0).min(1.0),
+                )
+            };
+            let c = mix3(scale3(SHOOT_BROWN, 0.9), live, green);
+            (
+                scale3(c, (0.9 + 0.2 * stroke.shade) * (0.8 + 0.2 * round)),
+                0.5 + 0.3 * round,
+            )
+        }
+        CombPart::Lower | CombPart::Upper => {
+            let upper = stroke.part == CombPart::Upper;
+            let years = stroke.year.min(4) as usize;
+            let fresh = [0.36, 0.2, 0.13, 0.1, 0.08][years];
+            let mut c = mix3(color, accent, fresh);
+            if upper {
+                // The upper rank is lighter and yellower, most on the youngest growth.
+                let pale = mix3(accent, mix3(COMB_TWIG_YOUNG, accent, 1.0 - green), 0.25);
+                c = mix3(c, scale3(pale, 1.1), 0.62 - 0.13 * years as f32);
+            }
+            // Glossy: the edge of a needle that faces the tip of the card is lit and
+            // the other dark. Darker at the foot, under the rank above.
+            let axis = (stroke.b - stroke.a).normalize_or_zero();
+            let gloss = -off * (q - stroke.a).perp_dot(axis).signum() * axis.x;
+            let lit = (0.74 + 0.5 * stroke.shade)
+                * (0.9 + 0.45 * gloss)
+                * (0.78 + 0.26 * smoothstep(0.0, 0.5, t));
+            (scale3(c, lit), if upper { 0.5 } else { 0.3 } + 0.35 * round)
+        }
+    };
+    Texel {
+        color: c,
+        alpha,
+        height,
+    }
 }
 
 /// Long needles fanning out from a point near the base, of uneven length and spread,
@@ -2282,6 +2839,7 @@ fn glow_at(spec: &TextureSpec, cells: f32, pattern: GlowPattern, uv: Vec2, texel
                     BarkStyle::Plated => (0.1, 0.4),
                     BarkStyle::Netted => (0.1, 0.4),
                     BarkStyle::Ridged => (0.1, 0.4),
+                    BarkStyle::Checked => (0.1, 0.4),
                 };
                 1.0 - smoothstep(low, high, bark(style, color, seed, 0.0, uv).height)
             }
@@ -2407,6 +2965,19 @@ pub fn mip_chain(rgba: &[u8], size: u32, masked: bool) -> (Vec<u8>, u32) {
     (out, count)
 }
 
+/// The mip levels of a picture whose first levels are drawn ([`TextureData::levels`]):
+/// `drawn` are those, the picture itself first, each half the size of the one before.
+/// The levels under the last drawn are averaged from it as [`mip_chain`] does.
+pub fn mip_chain_from(drawn: &[&[u8]], size: u32, masked: bool) -> (Vec<u8>, u32) {
+    let Some((last, larger)) = drawn.split_last() else {
+        return (Vec::new(), 0);
+    };
+    let mut out: Vec<u8> = larger.concat();
+    let (rest, count) = mip_chain(last, size >> larger.len(), masked);
+    out.extend_from_slice(&rest);
+    (out, count + larger.len() as u32)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2445,5 +3016,142 @@ mod tests {
             let c = on_needle(i, rust, edge);
             assert!(c[0] > c[1] && c[1] > c[2], "needle {i}: {c:?}");
         }
+    }
+
+    /// The colour of the fir's card at point `q` of it.
+    fn on_comb(q: Vec2, color: Rgb, accent: Rgb) -> Texel {
+        let half = LeafShape::Comb.aspect() * 0.5;
+        let uv = Vec2::new((q.x / half + 1.0) * 0.5, 1.0 - q.y);
+        comb_texel(color, accent, 0.0, uv, 0.0005)
+    }
+
+    #[test]
+    fn a_firs_card_is_needles_on_twigs_inside_the_card() {
+        let card = comb_card();
+        let half = LeafShape::Comb.aspect() * 0.5;
+        let (mut twigs, mut needles, mut buds) = (0, 0, 0);
+        for s in &card.strokes {
+            for p in [s.a, s.b] {
+                assert!(
+                    p.x.abs() <= half && (0.0..=1.0).contains(&p.y),
+                    "a stroke leaves the card at {p}"
+                );
+            }
+            let mm = (s.b - s.a).length() / COMB_MM;
+            match s.part {
+                CombPart::Twig => twigs += 1,
+                CombPart::Bud => buds += 1,
+                // Published: 15 to 30 mm, shorter in the upper rank.
+                CombPart::Lower => {
+                    needles += 1;
+                    assert!((3.0..23.0).contains(&mm), "a needle of {mm} mm");
+                }
+                CombPart::Upper => assert!((2.0..13.0).contains(&mm), "an upper needle of {mm} mm"),
+            }
+        }
+        // Five years of leading shoot, and side shoots that fork every year: tens of
+        // shoots, each ending in a bud, and thousands of needles.
+        assert!(
+            twigs > 40 && buds > 15 && needles > 2000,
+            "{twigs} {buds} {needles}"
+        );
+    }
+
+    #[test]
+    fn a_firs_young_needles_are_lighter_and_a_withered_card_stays_brown() {
+        let (green, accent) = ([0.05, 0.15, 0.05], [0.22, 0.36, 0.14]);
+        let (rust, edge) = ([0.48, 0.3, 0.14], [0.56, 0.4, 0.18]);
+        let (mut young, mut old) = ((0.0, 0), (0.0, 0));
+        for s in &comb_card().strokes {
+            let q = s.a.lerp(s.b, 0.8);
+            let withered = on_comb(q, rust, edge);
+            if withered.alpha > 0.5 {
+                let c = withered.color;
+                assert!(c[0] > c[1] && c[1] > c[2], "{c:?} at {q}");
+            }
+            if s.part != CombPart::Lower {
+                continue;
+            }
+            let live = on_comb(q, green, accent);
+            let sum = if s.year == 0 {
+                &mut young
+            } else if s.year >= 3 {
+                &mut old
+            } else {
+                continue;
+            };
+            *sum = (sum.0 + luma(live.color), sum.1 + 1);
+        }
+        let (young, old) = (young.0 / young.1 as f32, old.0 / old.1 as f32);
+        assert!(young > old * 1.15, "{young} against {old}");
+    }
+
+    #[test]
+    fn a_fine_pictures_smaller_levels_are_drawn_as_bands() {
+        let card = TextureSpec::Leaf {
+            shape: LeafShape::Comb,
+            color: [0.05, 0.15, 0.05],
+            accent: [0.22, 0.36, 0.14],
+            spray: 1,
+        };
+        let texture = render(&card, 256);
+        assert_eq!(texture.size, 512);
+        let sizes: Vec<u32> = texture.levels.iter().map(|l| l.size).collect();
+        assert_eq!(sizes, [256, 128, 64, 32]);
+        // How much of a level is opaque, and how many times a row of it goes from
+        // clear to opaque.
+        let read = |rgba: &[u8], size: u32| {
+            let opaque: Vec<bool> = rgba.chunks(4).map(|p| p[3] > 127).collect();
+            let share = opaque.iter().filter(|&&o| o).count() as f32 / opaque.len() as f32;
+            let starts: usize = opaque
+                .chunks(size as usize)
+                .map(|row| row.windows(2).filter(|w| !w[0] && w[1]).count())
+                .sum();
+            (share, starts as f32 / size as f32)
+        };
+        let (whole, _) = read(&texture.rgba, texture.size);
+        let (averaged, _) = mip_chain(&texture.rgba, texture.size, true);
+        let mut at = (texture.size * texture.size * 4) as usize;
+        for level in &texture.levels {
+            assert_eq!(level.rgba.len(), (level.size * level.size * 4) as usize);
+            assert_eq!(level.normal.len(), level.rgba.len());
+            let (share, starts) = read(&level.rgba, level.size);
+            // The needles under those drawn close a band: more of a level is opaque
+            // than of the picture, and well under the whole card.
+            assert!(
+                share > whole && share < whole * 1.8,
+                "{share} of level {} opaque, {whole} of the picture",
+                level.size
+            );
+            // A row crosses a few shoots. The same level averaged from the picture
+            // is cut into more pieces, where needles and gaps come out grey.
+            let len = (level.size * level.size * 4) as usize;
+            let (_, speckled) = read(&averaged[at..at + len], level.size);
+            at += len;
+            assert!(starts < 8.0, "{starts} runs a row at {}", level.size);
+            if level.size >= 128 {
+                assert!(starts < speckled, "{starts} drawn, {speckled} averaged");
+            }
+        }
+        // The chain is the picture, its drawn levels, and the rest averaged.
+        let drawn: Vec<&[u8]> = std::iter::once(texture.rgba.as_slice())
+            .chain(texture.levels.iter().map(|l| l.rgba.as_slice()))
+            .collect();
+        let (chain, count) = mip_chain_from(&drawn, texture.size, true);
+        assert_eq!(count, 10);
+        assert_eq!(chain.len(), averaged.len());
+        assert_eq!(chain[..texture.rgba.len()], texture.rgba[..]);
+        let second = texture.rgba.len();
+        assert_eq!(chain[second..second + drawn[1].len()], *drawn[1]);
+        // One level is the plain chain.
+        assert_eq!(mip_chain_from(&drawn[..1], texture.size, true).0, averaged);
+        // Every other picture has no drawn levels.
+        let leaf = TextureSpec::Leaf {
+            shape: LeafShape::Ovate,
+            color: [0.1, 0.3, 0.1],
+            accent: [0.3, 0.4, 0.2],
+            spray: 1,
+        };
+        assert!(render(&leaf, 64).levels.is_empty());
     }
 }

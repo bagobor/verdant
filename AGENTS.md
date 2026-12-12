@@ -580,6 +580,156 @@ Pines, gaps, hanging shoots and stubs came later (`ConiferParams::habit`, `gaps`
 - The Norway spruce's trunk is 0.36 m at 20 m: at 0.3 it stood only 2.8 times below
   buckling, and `trunks_stand_well_below_their_buckling_height` wants 3.
 
+The silver fir brought flat sprays, a crown whose top goes flat, the checked bark and
+upright cones (`ConiferParams::fan`, `lift`, `nest`, `young_bark`, all 0 by default;
+`LeafShape::Comb`, `BarkStyle::Checked`, `ConeShape::Upright`):
+
+- `fan` turns each joint's pair of sprigs into a pair of side branches in the branch's
+  plane. A side branch is as long as the branch has grown past its joint (`FAN_GROWTH`,
+  at most `FAN_LONGEST`), so a tier is a triangle of wood with its needles in the outer
+  shell.
+- The fir's card (`LeafShape::Comb`) is the end of a branch, twigs and all, so it is
+  placed as one and never as a leaf. One sprig closes each side branch and carries on
+  from its wood; behind it up to `FAN_PAIRS` pairs of smaller ones (`FAN_SIDE`) fork
+  from the wood at `FAN_FORK` degrees, `FAN_PAIR_STEP` of a sprig apart, as the card's
+  own side shoots fork from its twig. The branch itself bears `FAN_AXIS` more behind
+  the sprig at its end, at joints. All lie in the plane of the spray: a sprig rolls
+  about its length by `FAN_ROLL` at most, and by `FAN_SUN_ROLL` more above `FAN_SUN`
+  of the crown, where a sun shoot's needles stand up round it. The first placing
+  hung two sprigs at each of three places along the side branch, one of them stood
+  on edge so that the tier showed from the side: with a card that draws its own
+  twigs that read as leaves on a stick, and half of them showed their pale backs.
+- What shows a tier from the side now is its fall, as on the tree. The branches of a
+  ring leave within `FAN_SPREAD` of one angle, each side branch sags by its own share
+  of `FAN_SAG_SPREAD` and no more than `FAN_DROP` metres in all, and a sprig that
+  forks falls by `FAN_FALL` for each radian it turns. The young fir hangs its branches
+  nearly as far as the mature one (`droop` from 0.9 of the preset's): at 0.3 its
+  tiers were level lines with sky between them.
+- Sprigs are life-size: with `FAN_LIFE` the mean sprig at the foot of the crown is
+  `sprig_size`, the 55 cm the card was measured at. A sprig is no longer than
+  `FAN_YOUNG` times its branch, or the year-old branches under the leader carry four
+  years of shoot.
+- A side branch's wood is `FAN_WOOD` of its branch's thickness and 12 mm at most, and
+  falls no more than `FAN_DROP` below where it leaves by its sag. A sprig crosses that
+  wood with the middle of its foot edge, between the spike's two ends, and wind does
+  not move the three alike: where a vertex stands low and sways far the shader bows
+  its path (`over` in `wind_offset`), which is not linear along a spike. On a side
+  branch 2.1 m long that hung from 2.2 m to 0.9 m the sprig came 2.5 mm off a spike
+  1.3 mm thick there. Thicker wood and less fall only made that rarer, so
+  `triangles_touch` now also joins two triangles whose edges pass within the
+  tolerance (`segments_apart`); before, the tolerance held for corners only.
+- A young fir has 1.8 times the side branches to the metre (`sprig_density` in the age
+  arm) and an old one 0.9: a young branch is needled to the trunk, and the young tree
+  has triangles to spare.
+- The top is measured against photographs of tops (the rule for every plant: compare
+  the leader, the top rings and the tip's thickness with a photo of a real top, and
+  each feature's size with the others). The first top had a trunk 2 to 14 cm thick
+  at its tip, half a metre of it bare over the top ring, a tuft of four four-year
+  sprigs for a leader and top branches a third as long as the photographed ones.
+  - The trunk ends as thick as a shoot (`FAN_LEADER`, 4 mm radius) and a branch takes
+    of its cross-section by the square of its reach (`FAN_PIPE`), so the trunk thins
+    over the whole top: 1 cm at the tip and 3 cm 1.3 m below it on the young tree.
+  - The top ring leaves one leader's length below the tip, and the leader is one
+    shoot of a year from that ring to the tip (`shoot`): a strip of the card's last
+    year (`FAN_SHOOT_U`, `FAN_SHOOT_V`, through `Leaf::v_range`), laid piece by piece,
+    two crossed. A sprig card there would be four years of shoot on a shoot of one.
+  - A branch is as long as its years allow (`FAN_YOUNG_REACH`): its first shoot is 0.7
+    of the leader, each later year adds 0.45 of the leader's growth. The crown then
+    reaches 0.55 to 0.6 of its depth one to three metres down, as photographed (0.65
+    three rings down, 0.47 lower). At 0.65 for every year it reached 0.8.
+  - The branches of the top `FAN_SHOOTS` rings are shoots too: one in the first year,
+    a leading shoot with a pair of side shoots in the second (the card's own fork).
+    From the third ring down a branch ends in a sprig, and its wood is the shorter
+    by the sprig's length.
+  - Young branches stand up beside the leader (`FAN_RISE`: 25 degrees more at the top
+    ring, 1/e of it eight rings down) and none stands higher over the tip than
+    `FAN_OVERTOP` of its length, which matters on the old tree.
+  - As the top goes flat the leader grows less (`FAN_SLOWS`): the rings crowd under
+    it, 7 cm apart at the top of the oldest tree where the young one's stand 40 cm
+    apart. The top branches then reach `nest² × FAN_FLAT` of the lowest ring's reach.
+  - The preset has 46 rings of five (it had 32 of six): 49 cm apart on the mature
+    tree and 28 cm on the 6 m one. The growth accounts give 40 to 63 cm of height a
+    year at the most; no source gave a leader's thickness, and the proportions of
+    the top are the photographs'.
+  - A bearing branch has up to three cones at a joint, in a row along it
+    (`FAN_CONE_GROUP`); half the branches of the cone zone bear none.
+  - The trunk has at least eight joints and a branch starts nearer its axis
+    (`FAN_TRUNK`). Wind bows a trunk joint by joint: at detail 0.4 the top joint was
+    6.5 m long, its middle stood 2 cm off the curve its branches follow, and the
+    trunk there is now 3 cm thick. A thick top hid that.
+- `FAN_BETWEEN` short shoots grow between two rings (a fir's weaker branches between
+  its whorls). They are spikes with sprigs along all their wood, of no cluster, and are left out where
+  cards or voxels draw the branches: drawn there, the voxel level kept three spikes
+  with nothing to hold them (`voxels_are_the_same_plant_with_less`). The leader bears
+  none, and between the two rings under it they are single shoots of a year.
+- A fir's branches are three-sided tubes: the plates hide them.
+- A side branch is a `spike` (`meshdata.rs`): three corners drawn to a point, three
+  triangles where a tube takes nine. There are about 2 400 of them on the mature tree,
+  and as tubes they were more than half its triangles. A spike is no tube: it has no
+  path, so it adds its volume and no wind drag to `Stature`.
+- `lift` raises the upper rings (by `tn^1.5`), `nest` keeps the top rings long and
+  raises them again over the top `NEST_SHARE`: the "stork's nest" of an old fir, whose
+  leader has slowed and whose side shoots have overtopped it. Age takes `nest` from 0
+  to 0.9, late (`curved(.., 3.0)`), and `crown_shape` from 0.78 to 0.5. A
+  young fir's branches are 1.4 times as long for its height as a mature one's: at 1.1
+  the top third was rings on a pole.
+- `young_bark` works as a tree's does: the trunk's bark is mixed with its young skin by
+  the trunk's radius, branches thinner than twice the setting are the part
+  `young bark`, and so is the trunk above the ring where it thins to that. The trunk
+  is then two tubes that share a ring, and `Stature::of` follows the second for the
+  stem's height. Measured on the lower tube alone, "a tenth of the way up" fell into
+  the foot and the stem read 82 cm where it is 65.
+- `BarkStyle::Checked` (last in `ALL`) is `facets` on a net of 32 by 24, plates taller
+  than wide, with a crack of its own width round each plate and `CHECK_RED` inside the
+  open ones. Its young skin is `SKIN_SILVER` and its lenticels are drawn as resin
+  blisters, a little darker than the skin.
+- `ConeShape::Upright` stands a slim ellipsoid on the branch and takes only the rings
+  above `CONE_TOP` of the crown, from nearer the trunk than hanging cones (`s > 0.15`).
+  On a flat spray cones start at `FAN_CONES` of the branch, where it is needled, and
+  come twice as often there. They stay on the branch's own wood: on a side branch
+  they came off at the lower levels, which drop the spikes.
+- `LeafShape::Comb` is the end of a side branch from above, drawn stroke by stroke
+  (`comb_card` in `texture.rs`): a list of needles, twigs and buds built once from a
+  fixed seed and found for each texel through a grid. A leading shoot of four years
+  bears a pair of side shoots at each joint, and those grow on and fork every year
+  (`comb_grow`), each by its own share, so no two sides are alike. The first cards
+  were a ruled figure with three stubby pairs and read as an oak leaf from mid
+  distance.
+- Its figures are measured on a shoot photographed by a ruler, and the published
+  ones give the needle (15 to 30 mm long, blunt, glossy above; the twig pale
+  yellow-grey, the buds red-brown). Needles stand 70 degrees to their twig
+  (`COMB_ANGLE`; the first cards leaned them 63 and 39), one every 2.4 mm on either
+  side, up to 21 mm long and 1.4 mm wide, shorter at the foot and the end of a year's
+  growth, with a rank of short ones lying forward over the twig. The band is 3.2 cm
+  wide (3.4 on the photograph), and a line along the shoot is 0.65 needle 5 mm from
+  the twig and 0.43 at 14 mm (0.68 to 0.73 and 0.27 to 0.49). Side shoots are 0.52
+  to 0.66 of their year's growth and leave at 46 to 60 degrees. The twig is 2 mm of
+  yellow-grey that darkens with age. Needles of the year are lighter and one edge of
+  each needle is lit. A quarter of the card is needle. The first cards drew needles
+  2 mm wide every 3.3 mm on a twig 5 mm wide, all one green.
+- A needle 1.4 mm wide is under two texels of a 512 card of 55 cm, and the needles
+  ran together into a ribbon. `LeafShape::fine` marks a picture of such strokes:
+  `LeafShape::detail` draws it at twice the size asked for (1024 texels at the usual
+  512), and `TextureData::levels` holds it drawn again at every smaller size down to
+  32, where a shoot is the band its needles fill (`COMB_BAND`, three quarters of
+  their reach). The viewer uses those as mip levels (`mip_chain_from`). Levels
+  averaged from the picture turn needles and gaps into a grey that the cut-off makes
+  speckle, and with the alpha nudge a blot. glTF carries the full picture alone.
+- Far cards ask for a fine picture small, so they bake bands. Voxels read it at the
+  size that shows the needles: from the bands they counted half as much again
+  hidden, kept sparser cells and turned grey with the bark in them.
+- One picture serves both faces. `LeafShape::pale_below` says how much whiter the
+  viewer shows a face seen from behind (`WindUniform::look.w`, `underside` in
+  `wind.wesl`): the wax bands under a fir's needles. It is the face's winding that
+  tells, not its normal, which a crown rounds. glTF has no colour for a back face, so
+  exports, cards and voxels do not carry it.
+- `LeafShape::weight` scales `NEEDLE_KG_PER_M2` for the flat shoot (0.3): that figure
+  is for a card that stands for needles all round a twig, and counted the fir's
+  needles at 753 kg where one layer on a quarter of each card is 226.
+- The fir's age arm sets `dead` and `withered` to 0.06 at most: an old fir loses its
+  low branches whole and its top does not brown. With the general 0.15 and 0.2 its
+  leaf mass fell from 639 to 581 kg between ages 0.85 and 1.
+
 Palms (`frond.rs`) plan the crown before the trunk, because the trunk bends under it:
 fronds and coconuts are drawn into `Frond` and `Nut` lists first, in the order the
 random numbers were always drawn, then the trunk is bent and everything is built. Dead

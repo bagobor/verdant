@@ -184,6 +184,7 @@ impl VoxelPalette {
             normal: [128u8, 128, 255, 255].repeat((size * size) as usize),
             masked: false,
             tiles: false,
+            levels: Vec::new(),
         }
     }
 }
@@ -397,7 +398,11 @@ pub(crate) fn plan(
         {
             Some((_, _, image)) => image.clone(),
             None => {
-                let image = Arc::new(texture::render_with(&part.material.texture, &paint, 128));
+                // A picture drawn stroke by stroke is read at the size that shows the
+                // strokes: its smaller sizes fill the gaps between a fir's needles,
+                // and the voxels would hide half as much again as the needles do.
+                let size = 128 * part.material.texture.detail();
+                let image = Arc::new(texture::render_with(&part.material.texture, &paint, size));
                 images.push((part.material.texture.clone(), paint, image.clone()));
                 image
             }

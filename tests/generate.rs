@@ -399,6 +399,47 @@ fn segment_hits(p: V3, q: V3, [a, b, c]: [V3; 3]) -> bool {
     u >= 0.0 && v >= 0.0 && u + v <= 1.0 && (0.0..=1.0).contains(&t)
 }
 
+/// The square of the least distance between the segments `p1`–`q1` and `p2`–`q2`.
+fn segments_apart(p1: V3, q1: V3, p2: V3, q2: V3) -> f32 {
+    let (d1, d2, r) = (sub(q1, p1), sub(q2, p2), sub(p1, p2));
+    let (a, e, f) = (dot(d1, d1), dot(d2, d2), dot(d2, r));
+    let (s, t);
+    if a <= 1e-12 && e <= 1e-12 {
+        return dot(r, r);
+    }
+    if a <= 1e-12 {
+        (s, t) = (0.0, (f / e).clamp(0.0, 1.0));
+    } else {
+        let c = dot(d1, r);
+        if e <= 1e-12 {
+            (s, t) = ((-c / a).clamp(0.0, 1.0), 0.0);
+        } else {
+            let b = dot(d1, d2);
+            let denom = a * e - b * b;
+            let s0 = if denom > 1e-12 {
+                ((b * f - c * e) / denom).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let t0 = (b * s0 + f) / e;
+            if t0 < 0.0 {
+                (s, t) = ((-c / a).clamp(0.0, 1.0), 0.0);
+            } else if t0 > 1.0 {
+                (s, t) = (((b - c) / a).clamp(0.0, 1.0), 1.0);
+            } else {
+                (s, t) = (s0, t0);
+            }
+        }
+    }
+    let d = sub(add(p1, mul(d1, s)), add(p2, mul(d2, t)));
+    dot(d, d)
+}
+
+/// Whether two triangles pass through one another or come within `tolerance`: a corner
+/// of one by the other, or an edge of one by an edge of the other. The edges count
+/// because a needle card crosses its twig with the middle of an edge, and a twig drawn
+/// to a point is thinner there than wind moves the two apart: on a fir's side branch
+/// two metres long and a metre off the ground, 2.5 mm where the twig is 1.3 mm thick.
 fn triangles_touch(s: [V3; 3], t: [V3; 3], tolerance: f32) -> bool {
     let near = |p: V3, tri: [V3; 3]| {
         let d = sub(p, closest_on_triangle(p, tri));
@@ -407,6 +448,11 @@ fn triangles_touch(s: [V3; 3], t: [V3; 3], tolerance: f32) -> bool {
     (0..3).any(|i| near(s[i], t) || near(t[i], s))
         || (0..3)
             .any(|i| segment_hits(s[i], s[(i + 1) % 3], t) || segment_hits(t[i], t[(i + 1) % 3], s))
+        || (0..3).any(|i| {
+            (0..3).any(|j| {
+                segments_apart(s[i], s[(i + 1) % 3], t[j], t[(j + 1) % 3]) <= tolerance * tolerance
+            })
+        })
 }
 
 fn find(parent: &mut [u32], mut i: u32) -> u32 {
@@ -2193,6 +2239,10 @@ fn conifer_files_from_before_pines_grow_what_they_did() {
             "stubs",
             "needle_shape",
             "real_needles",
+            "fan",
+            "lift",
+            "nest",
+            "young_bark",
         ] {
             assert!(params.remove(field).is_some(), "{field}");
         }
@@ -4161,6 +4211,275 @@ fn an_old_conifer_dies_back_and_an_old_palm_yellows() {
         panic!("a palm")
     };
     assert_eq!(p.withered, 0.0);
+}
+
+/// A fir: its foliage is in the outer shell of flat sprays and not along the branches,
+/// its cones stand in the top of the crown and nowhere below, its thin upper trunk and
+/// its branches wear their young skin, and an old one's top is flat where a young
+/// one's is a point. Without the settings it is the plain conifer again.
+#[test]
+fn a_fir_has_flat_sprays_upright_cones_and_a_flat_top_when_old() {
+    const FIR: usize = 6;
+    let reach = |mesh: &verdant::meshdata::MeshData| {
+        mesh.positions
+            .iter()
+            .map(|p| p[0].hypot(p[2]))
+            .fold(0.0, f32::max)
+    };
+    for seed in [1, 7, 23] {
+        let spec = PlantSpec::preset(PlantKind::Conifer, FIR, seed);
+        let fir = generate(&spec);
+        let needles = part(&fir, "needles");
+        // Needles near the trunk are a small share: the wood there is bare.
+        let wide = reach(needles);
+        let inner = needles
+            .positions
+            .iter()
+            .filter(|p| p[1] < fir.height * 0.5 && p[0].hypot(p[2]) < wide * 0.25)
+            .count();
+        let low = needles
+            .positions
+            .iter()
+            .filter(|p| p[1] < fir.height * 0.5)
+            .count();
+        assert!(
+            (inner as f32) < low as f32 * 0.08,
+            "seed {seed}: {inner} of {low} needle corners are by the trunk"
+        );
+        let lowest = part(&fir, "cones")
+            .positions
+            .iter()
+            .map(|p| p[1])
+            .fold(f32::MAX, f32::min);
+        assert!(
+            lowest > fir.height * 0.75,
+            "seed {seed}: a cone at {lowest:.1} m of {:.1}",
+            fir.height
+        );
+        assert!(fir.parts.iter().any(|p| p.name == "young bark"));
+
+        // Without flat sprays the needles sit along the branches, far fewer of them.
+        let mut plain = spec.clone();
+        let PlantParams::Conifer(p) = &mut plain.params else {
+            panic!("a conifer")
+        };
+        (p.fan, p.lift, p.nest, p.young_bark) = (0.0, 0.0, 0.0, 0.0);
+        let plain = generate(&plain);
+        assert!(part(&plain, "needles").positions.len() * 2 < needles.positions.len());
+        assert!(plain.parts.iter().all(|p| p.name != "young bark"));
+
+        // How far the needles of the top twelfth of the tree reach, against the crown.
+        let top = |age: f32| {
+            let plant = generate(&aged(PlantKind::Conifer, FIR, seed, age));
+            let needles = part(&plant, "needles");
+            let high = needles
+                .positions
+                .iter()
+                .filter(|p| p[1] > plant.height * (11.0 / 12.0))
+                .map(|p| p[0].hypot(p[2]))
+                .fold(0.0, f32::max);
+            high / reach(needles)
+        };
+        let (young, old) = (top(0.3), top(1.0));
+        assert!(
+            young < 0.3 && old > 0.4,
+            "seed {seed}: the top reaches {young:.2} of the crown young, {old:.2} old"
+        );
+    }
+}
+
+/// The top of a fir before it goes flat, as on a photograph of one: the trunk ends as
+/// thin as a shoot, nothing but that shoot's needles stands at its tip, the crown under
+/// it is a cone about half as far out as it is deep, and a bearing tree's cones stand
+/// in rows of two and three.
+#[test]
+fn a_fir_top_is_a_leader_over_a_cone_of_young_branches() {
+    const FIR: usize = 6;
+    for seed in [1, 7, 23] {
+        for age in [0.1, 0.3, 0.7] {
+            let fir = generate(&aged(PlantKind::Conifer, FIR, seed, age));
+            let wood: Vec<[f32; 3]> = fir
+                .parts
+                .iter()
+                .filter(|p| p.name == "bark" || p.name == "young bark")
+                .flat_map(|p| p.mesh.positions.iter().copied())
+                .collect();
+            let tip = wood
+                .iter()
+                .copied()
+                .max_by(|a, b| a[1].total_cmp(&b[1]))
+                .expect("a trunk");
+            let off = |p: &[f32; 3]| (p[0] - tip[0]).hypot(p[2] - tip[2]);
+            let thick = wood
+                .iter()
+                .filter(|p| p[1] > tip[1] - 0.01)
+                .map(off)
+                .fold(0.0, f32::max);
+            assert!(
+                thick < 0.015,
+                "seed {seed}, age {age}: the trunk's tip is {:.1} cm across",
+                thick * 100.0
+            );
+            let needles = part(&fir, "needles");
+            let leader = needles
+                .positions
+                .iter()
+                .filter(|p| p[1] > tip[1] - 0.05)
+                .map(off)
+                .fold(0.0, f32::max);
+            assert!(
+                leader > 0.005 && leader < 0.06,
+                "seed {seed}, age {age}: needles {:.1} cm from the leader's tip",
+                leader * 100.0
+            );
+            let top = needles.positions.iter().map(|p| p[1]).fold(0.0, f32::max);
+            let out = needles
+                .positions
+                .iter()
+                .filter(|p| p[1] > top - 2.0)
+                .map(off)
+                .fold(0.0, f32::max)
+                / 2.0;
+            assert!(
+                (0.35..0.75).contains(&out),
+                "seed {seed}, age {age}: 2 m down the top reaches {out:.2} of its depth"
+            );
+        }
+        // A cone is 25 corners; one of a row has another within its own length.
+        let fir = generate(&PlantSpec::preset(PlantKind::Conifer, FIR, seed));
+        let cones = part(&fir, "cones");
+        assert_eq!(cones.positions.len() % 25, 0);
+        let feet: Vec<[f32; 3]> = cones
+            .positions
+            .chunks(25)
+            .map(|c| {
+                let low = c.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
+                let foot: Vec<&[f32; 3]> = c.iter().filter(|p| p[1] < low + 0.01).collect();
+                let n = foot.len() as f32;
+                [0, 1, 2].map(|k| foot.iter().map(|p| p[k]).sum::<f32>() / n)
+            })
+            .collect();
+        let rowed = feet
+            .iter()
+            .filter(|a| {
+                feet.iter().any(|b| {
+                    let d = (a[0] - b[0]).hypot(a[2] - b[2]).hypot(a[1] - b[1]);
+                    d > 1e-4 && d < 0.1
+                })
+            })
+            .count();
+        assert!(
+            rowed * 2 > feet.len(),
+            "seed {seed}: {rowed} of {} cones stand beside another",
+            feet.len()
+        );
+    }
+}
+
+/// A fir's shoot card against a shoot photographed beside a ruler, 55 cm long as on
+/// the mature tree: every needle stands apart, the band of needles is as wide and as
+/// full as on the photograph, and a twig shows between the two sides. The card is
+/// pale below, and weighs as one layer of needles.
+#[test]
+fn a_fir_shoot_card_is_close_set_pale_below_and_light() {
+    use verdant::texture::{LeafShape, Paint, TextureSpec, render_with};
+    const ASKED: u32 = 512;
+    let card = TextureSpec::Leaf {
+        shape: LeafShape::Comb,
+        color: [0.05, 0.15, 0.05],
+        accent: [0.22, 0.36, 0.14],
+        spray: 1,
+    };
+    let texture = render_with(&card, &Paint::default(), ASKED);
+    // Drawn twice as fine as asked: a needle 1.7 mm wide is over three texels.
+    assert!(texture.size == 2 * ASKED && texture.levels.len() == 5);
+    let size = texture.size as usize;
+    let mm = 550.0 / size as f32;
+    let opaque: Vec<bool> = texture.rgba.chunks(4).map(|p| p[3] > 127).collect();
+    let share = opaque.iter().filter(|&&o| o).count() as f32 / opaque.len() as f32;
+    // `LeafShape::weight` counts a quarter of the card as needle.
+    assert!(
+        (0.22..0.3).contains(&share),
+        "{share:.2} of the card is needle"
+    );
+    // Rows that cross the leading shoot and nothing else.
+    let bands: Vec<(usize, usize, usize, usize)> = opaque
+        .chunks(size)
+        .enumerate()
+        .filter_map(|(y, row)| {
+            let first = row.iter().position(|&o| o)?;
+            let last = row.iter().rposition(|&o| o)?;
+            let runs = row.windows(2).filter(|w| w[0] != w[1]).count();
+            (last - first < size / 6 && runs > 2)
+                .then(|| (y, first, last, row.iter().filter(|&&o| o).count()))
+        })
+        .collect();
+    assert!(
+        bands.len() > size / 20,
+        "{} rows of leading shoot",
+        bands.len()
+    );
+    // The band of needles is 3.4 cm wide on the photographed shoot, 3.7 at its
+    // widest, and narrower at the foot and the end of a year's growth. A line along
+    // the shoot crosses needle for 0.73 of its length 5 mm from the twig, 0.45 at
+    // 11 mm and 0.27 to 0.49 at 14 mm.
+    let width = bands.iter().map(|b| b.2 - b.1 + 1).sum::<usize>();
+    let filled = bands.iter().map(|b| b.3).sum::<usize>();
+    let width_cm = width as f32 / bands.len() as f32 / size as f32 * 55.0 * 0.72;
+    let closed = filled as f32 / width as f32;
+    assert!(
+        (2.8..4.0).contains(&width_cm) && (0.4..0.7).contains(&closed),
+        "the band is {width_cm:.1} cm wide, {closed:.2} of it needle"
+    );
+    // A line along the photographed shoot 8 mm from its twig crosses a needle every
+    // 2.2 to 2.8 mm in the middle of a year's growth, light between each two. The
+    // card's lines take in the foot and the end of a year's growth, where needles are
+    // short and fewer reach the line: every 3.3 mm. Needles run together would be
+    // one crossing in centimetres.
+    let mut middles: Vec<usize> = bands.iter().map(|b| (b.1 + b.2) / 2).collect();
+    middles.sort_unstable();
+    let across = 550.0 * 0.72 / size as f32;
+    let aside = (8.0 / across).round() as usize;
+    let (mut needles, mut rows) = (0, 0);
+    for pair in bands.windows(2) {
+        let (y, next) = (pair[0].0, pair[1].0);
+        if next != y + 1 {
+            continue;
+        }
+        rows += 1;
+        for column in [
+            middles[middles.len() / 2] - aside,
+            middles[middles.len() / 2] + aside,
+        ] {
+            needles += usize::from(!opaque[y * size + column] && opaque[next * size + column]);
+        }
+    }
+    let pitch = 2.0 * rows as f32 * mm / needles as f32;
+    assert!(
+        rows > size / 8 && (2.2..4.0).contains(&pitch),
+        "a needle every {pitch:.1} mm, {needles} on two lines of {rows} rows"
+    );
+    // The twig shows between the two sides: yellow-brown ("pale yellow-grey or
+    // grey-brown" in the accounts), where every needle is green.
+    let twig = texture
+        .rgba
+        .chunks(4)
+        .filter(|p| p[3] > 127 && p[0] > p[1])
+        .count();
+    assert!(twig > opaque.len() / 500, "{twig} texels of twig");
+
+    for shape in [
+        LeafShape::Comb,
+        LeafShape::Needles,
+        LeafShape::Shoot,
+        LeafShape::Tuft,
+        LeafShape::Ovate,
+    ] {
+        let fir = shape == LeafShape::Comb;
+        assert_eq!(shape.pale_below() > 0.0, fir, "{shape:?}");
+        assert_eq!(shape.weight() < 1.0, fir, "{shape:?}");
+        assert_eq!(shape.fine(), fir, "{shape:?}");
+    }
 }
 
 /// A tree never stops growing: past maturity it is taller at every step, more

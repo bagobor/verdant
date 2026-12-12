@@ -930,6 +930,52 @@ impl MeshData {
         }
     }
 
+    /// A twig at its cheapest: a ring of `sides` corners at `foot` drawn to a point at
+    /// `tip`, one triangle a side. Its wood is counted; it is no limb of the plant.
+    pub fn spike(
+        &mut self,
+        foot: TubePoint,
+        tip: TubePoint,
+        sides: u32,
+        uv_repeat: Vec2,
+        phase: f32,
+    ) {
+        let along = tip.pos - foot.pos;
+        let length = along.length();
+        if length <= 0.0 {
+            return;
+        }
+        self.volume += std::f32::consts::FRAC_PI_3 * length * foot.radius * foot.radius;
+        // Levels of detail keep what it stands on and what it carries where they are.
+        for pos in [foot.pos, tip.pos] {
+            self.anchors.push(Anchor { pos, thick: true });
+        }
+        let tangent = along / length;
+        let side = perpendicular(tangent);
+        let up = tangent.cross(side);
+        let sides = sides.max(3);
+        let first = self.positions.len() as u32;
+        for s in 0..=sides {
+            let a = s as f32 / sides as f32 * std::f32::consts::TAU;
+            let normal = side * a.cos() + up * a.sin();
+            self.vertex(
+                foot.pos + normal * foot.radius,
+                normal,
+                Vec2::new(s as f32 / sides as f32 * uv_repeat.x, 0.0),
+                Wind::new(foot.sway, 0.0, phase).with_limb(foot.limb),
+            );
+        }
+        let point = self.vertex(
+            tip.pos,
+            tangent,
+            Vec2::new(uv_repeat.x * 0.5, length * uv_repeat.y),
+            Wind::new(tip.sway, 0.0, phase).with_limb(tip.limb),
+        );
+        for s in 0..sides {
+            self.triangle(first + s, first + s + 1, point);
+        }
+    }
+
     /// A ribbon through `points`; `u` runs from `u_range.0` on the left edge to
     /// `u_range.1` on the right.
     pub fn strip(&mut self, points: &[StripPoint], u_range: (f32, f32)) {
@@ -996,7 +1042,7 @@ impl MeshData {
                 pos,
                 side: across * width,
                 normal: shaded,
-                v: 1.0 - t,
+                v: leaf.v_range.0 + (leaf.v_range.1 - leaf.v_range.0) * t,
                 wind: Wind::new(
                     leaf.wind.sway + leaf.sway_gain * t,
                     leaf.wind.flutter * t,
@@ -1135,7 +1181,7 @@ impl MeshData {
                 grid.push((
                     pos + side * (half * x) + face * lift,
                     shaded,
-                    Vec2::new(u, 1.0 - t),
+                    Vec2::new(u, leaf.v_range.0 + (leaf.v_range.1 - leaf.v_range.0) * t),
                     wind,
                 ));
             }
@@ -1527,6 +1573,10 @@ pub struct Leaf {
     /// Extra sway gained along the leaf (long fronds and blades swing at the tip).
     pub sway_gain: f32,
     pub u_range: (f32, f32),
+    /// The picture's `v` at the foot of the leaf and at its tip: `(1, 0)` shows all
+    /// of it. A card that shows a part of the picture takes less, as a fir's young
+    /// shoot takes the last year of its card's leading shoot.
+    pub v_range: (f32, f32),
     /// Blend shading normals towards "away from this point" for a soft, full crown.
     pub puff: Option<(Vec3, f32)>,
     /// Width multiplier along the leaf for shapes cut in geometry instead of alpha.
@@ -1549,6 +1599,7 @@ impl Default for Leaf {
             wind: Wind::default(),
             sway_gain: 0.0,
             u_range: (0.0, 1.0),
+            v_range: (1.0, 0.0),
             puff: None,
             floor: None,
             taper: None,
