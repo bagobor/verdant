@@ -101,6 +101,31 @@ const FAN_SUN_ROLL: f32 = 0.45;
 const FAN_YOUNG: f32 = 2.0;
 /// How much less a flat spray's sprigs shrink towards the top of the tree.
 const FAN_TOP: f32 = 0.3;
+/// A flat spray whose shoots hang (`ConiferParams::hang`, a Douglas fir's): each
+/// sprig falls this many degrees from the level of its side branch at the foot of
+/// the crown with `hang` 1, give or take the share, and `FRINGE_TOP` less of it at
+/// the top. The sprigs that fork from the wood behind the end of a side branch fall
+/// `FRINGE_SIDE` of that. The side branches stay level, so a branch is a shelf with
+/// a fringe.
+const FRINGE_FALL: f32 = 80.0;
+const FRINGE_SPREAD: (f32, f32) = (0.65, 1.15);
+const FRINGE_TOP: f32 = 0.5;
+const FRINGE_SIDE: f32 = 0.5;
+/// How many pairs of sprigs fork from the wood behind the end of such a side branch:
+/// it keeps its needles further back than a fir's does.
+const FRINGE_PAIRS: u32 = 5;
+/// As `FAN_YOUNG_REACH`, for such a tree: its branches grow faster beside the leader
+/// than a fir's, and a young crown is a broad cone from just under its top. A young
+/// Douglas fir's side shoots grow up to 50 cm a year beside a leader of 54 to 74.
+const FRINGE_YOUNG_REACH: (f32, f32) = (0.8, 0.6);
+/// Such a tree bears its cones on the rings above this share of the crown's height:
+/// a Douglas fir's hang mainly in its upper crown.
+const FRINGE_CONES: f32 = 0.4;
+/// A young shoot of its top grows further in a year than a fir's and is drawn in
+/// several pieces, so a twig runs through each shoot that leaves a fork or the trunk:
+/// every piece then stands on wood, whichever pieces a coarser level leaves out. This
+/// is how thick that twig is at its foot, in metres.
+const FRINGE_TWIG: f32 = 0.003;
 /// How far a sprig of a flat spray rolls about its own length to either side, in
 /// radians: a fir's shade shoots lie in the plane of their branch, and the plates
 /// show from the side by the fall of their branches. In the light of the upper crown
@@ -335,7 +360,9 @@ pub(crate) fn build(
     // shoot, and their youngest branches are shoots.
     let yearly = fan > 0.0 || weep > 0.0;
     let strip = if fan > 0.0 { &FAN_STRIP } else { &LIMP_STRIP };
-    let young_span = if fan > 0.0 {
+    let young_span = if fan > 0.0 && p.hang > 0.0 {
+        FRINGE_YOUNG_REACH
+    } else if fan > 0.0 {
         FAN_YOUNG_REACH
     } else {
         LIMP_YOUNG_REACH
@@ -612,6 +639,11 @@ pub(crate) fn build(
             let sprig = p.sprig_size * high;
             let sun = sun_at(tn);
             // The sprigs of a flat spray's side branch at `s` along the branch.
+            let fan_pairs = if p.hang > 0.0 {
+                FRINGE_PAIRS
+            } else {
+                FAN_PAIRS
+            };
             let fanned = |s: f32, size: f32| -> u32 {
                 let reach = (fan * FAN_GROWTH * (1.0 - s) * length).min(FAN_LONGEST);
                 ((reach / (size * FAN_STEP)).round() as u32).max(1)
@@ -651,7 +683,7 @@ pub(crate) fn build(
                         * (0..pairs)
                             .map(|k| {
                                 let cards = fanned((k as f32 + 0.5) / pairs as f32, sprig);
-                                1.0 + 2.0 * (cards - 1).min(FAN_PAIRS) as f32 * side * side
+                                1.0 + 2.0 * (cards - 1).min(fan_pairs) as f32 * side * side
                             })
                             .sum::<f32>()
             } else {
@@ -827,12 +859,36 @@ pub(crate) fn build(
                     draw(foot, fork);
                     draw(fork, end);
                     let grown = (end.0 - fork.0).length();
-                    for turn in [-1.0f32, 1.0] {
+                    let mut twigs = [(Vec3::ZERO, 0.0f32); 2];
+                    for (twig, turn) in twigs.iter_mut().zip([-1.0f32, 1.0]) {
                         let angle = r.range(FAN_FORK.0, FAN_FORK.1).to_radians() * turn;
                         let reach = grown * r.range(FAN_SHOOT_SIDE.0, FAN_SHOOT_SIDE.1);
                         let dir = (run * angle.cos() + level * angle.sin()).normalize();
                         let sway = fork.1 + (end.1 - fork.1) * reach / grown.max(1e-4);
                         draw(fork, (fork.0 + dir * reach, sway));
+                        *twig = (fork.0 + dir * reach, sway);
+                    }
+                    // A Douglas fir's side shoots are drawn in several pieces, on a
+                    // twig (see `FRINGE_TWIG`).
+                    if p.hang > 0.0 {
+                        for (pos, sway) in twigs {
+                            let [foot, tip] =
+                                [(fork, FRINGE_TWIG), ((pos, sway), 0.0)].map(|(at, radius)| {
+                                    TubePoint {
+                                        pos: at.0,
+                                        radius,
+                                        sway: at.1,
+                                        limb: Limb::ZERO,
+                                    }
+                                });
+                            out.part(wood_part, wood_material).spike(
+                                foot,
+                                tip,
+                                3,
+                                Vec2::new(1.0, bark_v),
+                                phase,
+                            );
+                        }
                     }
                 }
                 0..0
@@ -898,7 +954,7 @@ pub(crate) fn build(
                     } else {
                         p.hang * (1.0 - 0.6 * tn) * (r.f32() * 1.6 - 0.3).clamp(0.0, 1.0)
                     };
-                    if hang > 0.0 {
+                    if hang > 0.0 && fan <= 0.0 {
                         dir = dir.lerp(Vec3::NEG_Y + along * 0.2, hang.min(1.0) * 0.85);
                         dir = dir.normalize();
                         let facing = dir.cross(along).normalize_or(across);
@@ -1125,6 +1181,7 @@ pub(crate) fn build(
                         let up = level.cross(dir).normalize_or(normal);
                         let roll = FAN_ROLL + FAN_SUN_ROLL * sun;
                         let stick = dir;
+                        let fringe = p.hang.clamp(0.0, 1.0) * (1.0 - FRINGE_TOP * tn);
                         let mut sprig = |at: f32, turn: f32, size: f32, r: &mut Rng| {
                             let dir = (dir * turn.cos() + level * turn.sin()
                                 - Vec3::Y * FAN_FALL * turn.abs()
@@ -1132,10 +1189,26 @@ pub(crate) fn build(
                                 .normalize();
                             let roll = r.signed() * roll;
                             let side = dir.cross(up).normalize_or(level);
+                            let normal = (up * roll.cos() + side * roll.sin()).normalize_or(up);
+                            // A hanging one turns down about its own width, as a hand
+                            // at the wrist: its face still looks up and out.
+                            let (dir, normal) = if fringe > 0.0 {
+                                let fall = fringe
+                                    * FRINGE_FALL.to_radians()
+                                    * r.range(FRINGE_SPREAD.0, FRINGE_SPREAD.1)
+                                    * if turn == 0.0 { 1.0 } else { FRINGE_SIDE };
+                                let face = (normal - dir * normal.dot(dir)).normalize_or(up);
+                                (
+                                    dir * fall.cos() - face * fall.sin(),
+                                    face * fall.cos() + dir * fall.sin(),
+                                )
+                            } else {
+                                (dir, normal)
+                            };
                             out.part(part, material).leaf(&Leaf {
                                 base: base + stick * at,
                                 dir,
-                                normal: (up * roll.cos() + side * roll.sin()).normalize_or(up),
+                                normal,
                                 length: size,
                                 width: size * aspect,
                                 bend: -0.12 * r.range(0.5, 1.5),
@@ -1144,11 +1217,12 @@ pub(crate) fn build(
                                 wind: Wind::new(sway, 0.5, phase),
                                 sway_gain: 0.1,
                                 puff: Some((origin, 0.4)),
+                                floor: (fringe > 0.0).then_some(0.02),
                                 ..Leaf::default()
                             });
                         };
                         sprig(end, 0.0, size, &mut r);
-                        for pair in 0..(cards - 1).min(FAN_PAIRS) {
+                        for pair in 0..(cards - 1).min(fan_pairs) {
                             for turn in [-1.0f32, 1.0] {
                                 let at = end
                                     - (pair as f32 + 0.3 + 0.4 * r.f32()) * FAN_PAIR_STEP * size;
@@ -1206,7 +1280,11 @@ pub(crate) fn build(
                         }
                     }
                 }
-                let cone_ring = p.cone_shape != ConeShape::Upright || tn > CONE_TOP;
+                let cone_ring = if p.cone_shape == ConeShape::Upright {
+                    tn > CONE_TOP
+                } else {
+                    fan <= 0.0 || p.hang <= 0.0 || tn > FRINGE_CONES
+                };
                 // A fir's cones stand on the needled end of the branch, among the
                 // shoots of its last years, and twice as often there.
                 let cone_from = if fan > 0.0 {
@@ -1296,6 +1374,7 @@ pub(crate) fn build(
                         let up = level.cross(dir).normalize_or(Vec3::Y);
                         let swing =
                             0.55 * (reach / (p.height * FULL_SWAY_LENGTH).max(1e-3)).min(1.0);
+                        let phase = r.f32();
                         shoot(
                             out,
                             &needles,
@@ -1304,11 +1383,34 @@ pub(crate) fn build(
                             up,
                             size,
                             aspect,
-                            r.f32(),
+                            phase,
                             foot,
                             strip,
                             true,
                         );
+                        // A Douglas fir's is drawn in several pieces, on a twig.
+                        if p.hang > 0.0 {
+                            let (part, material): (_, &dyn Fn() -> MaterialSpec) =
+                                if youth < 1.0 && skin_youth(p, FRINGE_TWIG) > 0.5 {
+                                    ("young bark", &skin)
+                                } else {
+                                    ("bark", &bark)
+                                };
+                            let [foot, tip] =
+                                [(0.0, FRINGE_TWIG), (1.0, 0.0)].map(|(s, radius)| TubePoint {
+                                    pos: from + dir * reach * s,
+                                    radius,
+                                    sway: swing * s,
+                                    limb: Limb::ZERO,
+                                });
+                            out.part(part, material).spike(
+                                foot,
+                                tip,
+                                3,
+                                Vec2::new(1.0, bark_v),
+                                phase,
+                            );
+                        }
                     }
                     continue;
                 }

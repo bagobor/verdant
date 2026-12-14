@@ -191,10 +191,11 @@ Three options make any conifer look like one grown in a crowded forest:
 - **Stubs on the trunk** (`stubs`): short dead branch stubs on the bare trunk below
   the crown.
 
-The **needle picture** is one of five textures: the old fan of needles, a fine shoot
+The **needle picture** is one of six textures: the old fan of needles, a fine shoot
 (a bottlebrush of side twigs, used by the Norway spruce), a flat shoot (a fir's spray
-seen from above), a rosette twig (a larch's hanging branchlets) or a needle tuft (a
-pine's bundle of long needles). All of these are off in the old presets, which grow
+seen from above), a rosette twig (a larch's hanging branchlets), a soft shoot (a
+Douglas fir's spray, needled all round) or a needle tuft (a pine's bundle of long
+needles). All of these are off in the old presets, which grow
 what they always did.
 
 The flat shoot is drawn needle by needle: 55 cm of forking shoot with blunt needles
@@ -244,6 +245,22 @@ One more makes a larch, as the European larch preset uses it:
   where a flake has come off. Its young skin is grey-brown with small warts.
 - **Small upright cones** (cone shape): egg-shaped cones, 3.5 cm on the preset, that
   stand on the branches all along the crown.
+
+Flat sprays and hanging together make a Douglas fir, as its preset uses them:
+
+- **Fringed shelves** (`fan` with `hang`): the sprays lie in the plane of their
+  branch as a fir's do, and each sprig turns down at its foot, as a hand at the
+  wrist, up to 80 degrees at `hang` 1. The one that closes a side branch falls
+  furthest, the ones behind it half as far, and the top of the crown half as far as
+  its foot. Sprigs stand further back along a side branch than a fir's, a young
+  branch grows further in a year, and the cones hang in the upper crown only.
+- The **soft shoot** picture is 60 cm of a Douglas fir's spray: four years of a
+  leading shoot that forks each year, needles of 27 mm that stand all round an
+  olive twig, and a pointed red-brown bud at every tip. It is drawn needle by needle
+  at twice the texture size, as the flat shoot is.
+- The **corky** bark is a Douglas fir's: ridges of cork that run up the stem and
+  weave into each other, about two dozen round a trunk, with deep furrows between
+  them whose walls are orange-brown. Its young skin is smooth and ash grey.
 
 **Single needles up close** (`real_needles`, pines only, on for the Scots pine) draws
 the full level of detail the way virtual geometry does it: every needle is a blade of

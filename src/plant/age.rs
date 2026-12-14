@@ -1113,6 +1113,81 @@ fn conifer(p: &ConiferParams, name: &str) -> Vec<AgeRange> {
             set(&mut ranges, late(range("dead", 0.0, p.dead.max(0.05)), 2.5));
             set(&mut ranges, range("withered", 0.0, p.withered));
         }
+        // A young Douglas fir is a broad, dense cone with branches to the ground, a
+        // metre of leader a year by its tenth. It outgrows spruce and fir, cleans its
+        // trunk slowly and keeps a pointed top for a century and more; an old one
+        // is a tall column of long limbs that sweep down, over a thick bole.
+        "Douglas fir" => {
+            set(
+                &mut ranges,
+                late(range("height", h * 0.06, h * 1.22), SLOWING),
+            );
+            set(
+                &mut ranges,
+                curved("trunk_radius", h * 0.06 / 80.0, p.trunk_radius * 1.3, 1.1),
+            );
+            // A ring of branches a year: a sapling has a handful. A young tree's rings
+            // are crowded with branches, and the weak ones go first in the shade.
+            set(&mut ranges, range("whorls", 6.0, p.whorls as f32));
+            set(
+                &mut ranges,
+                range(
+                    "branches_per_whorl",
+                    p.branches_per_whorl as f32 + 2.0,
+                    p.branches_per_whorl as f32,
+                ),
+            );
+            set(
+                &mut ranges,
+                range("crown_start", 0.02, (p.crown_start + 0.12).min(0.75)),
+            );
+            set(
+                &mut ranges,
+                range(
+                    "branch_length",
+                    p.branch_length * 1.5,
+                    p.branch_length * 1.08,
+                ),
+            );
+            set(&mut ranges, range("crown_shape", 0.85, 0.5));
+            set(&mut ranges, curved("nest", 0.0, 0.3, 3.0));
+            // A young tree's sprays lie level along branches that sweep up at their
+            // ends; they hang from the long limbs of an old one.
+            set(
+                &mut ranges,
+                range("hang", p.hang * 0.2, (p.hang * 1.15).min(1.0)),
+            );
+            set(&mut ranges, range("lift", p.lift, p.lift * 0.8));
+            set(&mut ranges, range("droop", p.droop * 0.5, p.droop * 1.2));
+            set(&mut ranges, range("gaps", 0.0, (p.gaps + 0.05).min(0.8)));
+            // Its needles are full size from the first year, and a young tree's
+            // branches are needled to the trunk and close set with side branches.
+            set(
+                &mut ranges,
+                range("sprig_size", p.sprig_size * 0.83, p.sprig_size),
+            );
+            set(
+                &mut ranges,
+                curved(
+                    "sprig_density",
+                    p.sprig_density * 3.3,
+                    p.sprig_density * 0.85,
+                    0.6,
+                ),
+            );
+            // It holds dead branches under its crown for decades, and its needles
+            // do not brown.
+            set(&mut ranges, late(range("dead", 0.0, p.dead.max(0.08)), 2.5));
+            set(&mut ranges, range("withered", 0.0, p.withered));
+            set(
+                &mut ranges,
+                range(
+                    "wood.bark_base",
+                    p.wood.bark_base * 0.12,
+                    p.wood.bark_base * 1.7,
+                ),
+            );
+        }
         // A cypress or a juniper keeps its branches to the ground all its life.
         "Cypress" | "Common juniper" => set(&mut ranges, range("crown_start", 0.0, p.crown_start)),
         _ => {}

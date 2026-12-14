@@ -2608,7 +2608,11 @@ pub struct ConiferParams {
     /// ones keep their bare wood; the lower crown, in the shade, loses most.
     pub gaps: f32,
     /// How far the sprigs hang below their branch, 0 (level, the default) to 1: the
-    /// curtains of a Norway spruce.
+    /// curtains of a Norway spruce. With `fan` the branch stays a flat shelf and its
+    /// sprigs turn down at the wrist, those at the ends of its side branches most:
+    /// the fringed shelves of a Douglas fir. Such a tree keeps sprigs further back
+    /// along its side branches than a fir, its young branches grow faster beside
+    /// the leader, and its cones hang in the upper crown.
     pub hang: f32,
     /// Dead branch stubs left on the bare trunk below the crown.
     pub stubs: u32,
@@ -2967,39 +2971,44 @@ impl ConiferParams {
                 gaps: 0.1,
                 ..Self::default()
             },
-            // Douglas fir: a tall spire, its lower branches drooping with hanging shoots,
-            // on deeply furrowed, thick bark.
+            // Douglas fir: a tall spire that outgrows spruce and fir. Its branches are
+            // shelves of soft sprays that hang at their ends, the lower ones sweeping
+            // down; cones hang in its upper crown, and its bark is thick cork in
+            // deep furrows.
             8 => Self {
                 wood: Wood {
-                    density: 850.0,
-                    flexibility: 1.0,
+                    density: 750.0,
+                    flexibility: 0.85,
                     strength: 50.0,
                     bark_base: 0.06,
                     bark_top: 0.004,
                     bark_falloff: 1.0,
                     ..Wood::default()
                 },
-                height: 24.0,
-                trunk_radius: 0.45,
-                crown_start: 0.3,
-                whorls: 28,
+                height: 34.0,
+                trunk_radius: 0.62,
+                crown_start: 0.2,
+                whorls: 44,
                 branches_per_whorl: 5,
-                branch_length: 0.2,
-                droop: 32.0,
-                crown_shape: 0.8,
-                gaps: 0.15,
-                hang: 0.65,
+                branch_length: 0.24,
+                droop: 30.0,
+                crown_shape: 0.58,
+                gaps: 0.35,
+                hang: 0.75,
+                fan: 1.0,
+                lift: 44.0,
                 stubs: 6,
-                bark: BarkStyle::Furrowed,
-                bark_color: [0.36, 0.24, 0.18],
-                sprig_size: 0.8,
-                sprig_density: 4.2,
-                needle_shape: LeafShape::Shoot,
-                needle_color: [0.1, 0.28, 0.12],
-                needle_accent: [0.22, 0.38, 0.18],
+                young_bark: 0.09,
+                bark: BarkStyle::Corky,
+                bark_color: [0.36, 0.31, 0.27],
+                sprig_size: 0.6,
+                sprig_density: 0.9,
+                needle_shape: LeafShape::Brush,
+                needle_color: [0.16, 0.32, 0.1],
+                needle_accent: [0.36, 0.5, 0.2],
                 cones: true,
-                cone_density: 0.15,
-                cone_size: 0.09,
+                cone_density: 0.2,
+                cone_size: 0.075,
                 cone_color: [0.5, 0.34, 0.2],
                 ..Self::default()
             },

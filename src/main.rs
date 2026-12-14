@@ -2592,7 +2592,7 @@ fn conifer_controls(e: &mut Editor, p: &mut ConiferParams) {
             &ConiferHabit::ALL,
             ConiferHabit::label,
         );
-        e.f("height (m)", &mut p.height, 1.0..=30.0);
+        e.f("height (m)", &mut p.height, 1.0..=45.0);
         e.f("trunk radius (m)", &mut p.trunk_radius, 0.03..=0.8);
         e.f("bare trunk", &mut p.crown_start, 0.0..=0.8);
         e.u("rings of branches", &mut p.whorls, 3..=60);
@@ -2625,6 +2625,7 @@ fn conifer_controls(e: &mut Editor, p: &mut ConiferParams) {
                 LeafShape::Shoot,
                 LeafShape::Comb,
                 LeafShape::Rosettes,
+                LeafShape::Brush,
                 LeafShape::Tuft,
             ],
             LeafShape::label,

@@ -4674,6 +4674,306 @@ fn a_larch_grows_at_every_age_and_an_old_one_costs_little_more() {
     }
 }
 
+/// A Douglas fir: flat shelves as a fir's, whose sprigs turn down at the wrist, so
+/// that most of its needle cards stand nearer on edge than level; without `hang`
+/// they lie level, as a fir's do. Its side branches keep sprigs further back along
+/// their wood than a fir's. Its cones hang in the upper crown, and its thin wood
+/// wears its young skin. Until its top rounds off it ends in a leader as thin as a
+/// shoot, over a broad cone of young branches.
+#[test]
+fn a_douglas_fir_is_fringed_shelves_with_cones_in_its_upper_crown() {
+    const DOUGLAS: usize = 8;
+    // The share of a mesh's area that stands on edge, its normal nearer level than
+    // upright.
+    let hung = |mesh: &verdant::meshdata::MeshData| {
+        let (mut on_edge, mut all) = (0.0f32, 0.0f32);
+        for t in mesh.indices.chunks(3) {
+            let [a, b, c] =
+                [0, 1, 2].map(|k| bevy::math::Vec3::from_array(mesh.positions[t[k] as usize]));
+            let n = (b - a).cross(c - a);
+            all += n.length();
+            if n.y.abs() < 0.5 * n.length() {
+                on_edge += n.length();
+            }
+        }
+        on_edge / all
+    };
+    let span = |mesh: &verdant::meshdata::MeshData| {
+        mesh.positions
+            .iter()
+            .fold((f32::MAX, 0.0f32), |(low, high), p| {
+                (low.min(p[1]), high.max(p[1]))
+            })
+    };
+    for seed in [1, 7, 23] {
+        let spec = PlantSpec::preset(PlantKind::Conifer, DOUGLAS, seed);
+        let tree = generate(&spec);
+        let needles = part(&tree, "needles");
+        let share = hung(needles);
+        assert!(
+            (0.5..0.8).contains(&share),
+            "seed {seed}: {share:.2} of the needles hang"
+        );
+        let (low, high) = span(part(&tree, "cones"));
+        assert!(
+            low > tree.height * 0.4 && high > tree.height * 0.8,
+            "seed {seed}: cones from {low:.1} to {high:.1} m of {:.1}",
+            tree.height
+        );
+        assert!(tree.parts.iter().any(|p| p.name == "young bark"));
+
+        // Without hanging sprigs it is a fir's tree: plates that lie level, cones on
+        // any ring, and sprigs on the last of each side branch only.
+        let mut plain = spec.clone();
+        let PlantParams::Conifer(p) = &mut plain.params else {
+            panic!("a conifer")
+        };
+        p.hang = 0.0;
+        let plain = generate(&plain);
+        let level = part(&plain, "needles");
+        let share = hung(level);
+        assert!(share < 0.1, "seed {seed}: {share:.2} hang without `hang`");
+        let (low, _) = span(part(&plain, "cones"));
+        assert!(
+            low < plain.height * 0.3,
+            "seed {seed}: without `hang` the lowest cone is at {low:.1} m"
+        );
+        assert!(
+            needles.indices.len() * 10 > level.indices.len() * 12,
+            "seed {seed}: {} triangles of needles, {} without `hang`",
+            needles.indices.len() / 3,
+            level.indices.len() / 3
+        );
+
+        for age in [0.1, 0.3, 0.7] {
+            let tree = generate(&aged(PlantKind::Conifer, DOUGLAS, seed, age));
+            let wood: Vec<[f32; 3]> = tree
+                .parts
+                .iter()
+                .filter(|p| p.name == "bark" || p.name == "young bark")
+                .flat_map(|p| p.mesh.positions.iter().copied())
+                .collect();
+            let tip = wood
+                .iter()
+                .copied()
+                .max_by(|a, b| a[1].total_cmp(&b[1]))
+                .expect("a trunk");
+            let off = |p: &[f32; 3]| (p[0] - tip[0]).hypot(p[2] - tip[2]);
+            let thick = wood
+                .iter()
+                .filter(|p| p[1] > tip[1] - 0.01)
+                .map(off)
+                .fold(0.0, f32::max);
+            assert!(
+                thick < 0.015,
+                "seed {seed}, age {age}: the trunk's tip is {:.1} cm across",
+                thick * 100.0
+            );
+            let needles = part(&tree, "needles");
+            let leader = needles
+                .positions
+                .iter()
+                .filter(|p| p[1] > tip[1] - 0.05)
+                .map(off)
+                .fold(0.0, f32::max);
+            assert!(
+                leader > 0.005 && leader < 0.04,
+                "seed {seed}, age {age}: needles {:.1} cm from the leader's tip",
+                leader * 100.0
+            );
+            // A young Douglas fir's side shoots grow up to 50 cm a year beside a
+            // leader of 54 to 74: its top is a broader cone than a fir's.
+            let top = needles.positions.iter().map(|p| p[1]).fold(0.0, f32::max);
+            let out = needles
+                .positions
+                .iter()
+                .filter(|p| p[1] > top - 2.0)
+                .map(off)
+                .fold(0.0, f32::max)
+                / 2.0;
+            assert!(
+                (0.5..0.95).contains(&out),
+                "seed {seed}, age {age}: 2 m down the top reaches {out:.2} of its depth"
+            );
+        }
+    }
+}
+
+/// A Douglas fir's card, 60 cm long as on the mature tree: three tenths of it are
+/// needle, as `LeafShape::weight` counts; its needles are drawn one by one, with
+/// light between; twigs and buds show among them; and the last year of its leading
+/// shoot stands alone in the middle of the card's end, where a tree's young shoots
+/// are cut from it.
+#[test]
+fn a_douglas_fir_card_is_soft_shoots_with_a_leading_shoot_for_the_top() {
+    use verdant::texture::{LeafShape, Paint, TextureSpec, render_with};
+    const ASKED: u32 = 512;
+    let card = TextureSpec::Leaf {
+        shape: LeafShape::Brush,
+        color: [0.16, 0.32, 0.1],
+        accent: [0.36, 0.5, 0.2],
+        spray: 1,
+    };
+    let texture = render_with(&card, &Paint::default(), ASKED);
+    // Drawn twice as fine as asked: a needle 1.4 mm wide is over two texels.
+    assert!(texture.size == 2 * ASKED && texture.levels.len() == 5);
+    let size = texture.size as usize;
+    let opaque: Vec<bool> = texture.rgba.chunks(4).map(|p| p[3] > 127).collect();
+    let share = opaque.iter().filter(|&&o| o).count() as f32 / opaque.len() as f32;
+    assert!(
+        (0.27..0.36).contains(&share),
+        "{share:.2} of the card is needle"
+    );
+    // A row crosses several shoots, each a brush of needles: it goes from clear to
+    // needle tens of times. Needles run together would be a handful.
+    let runs: usize = opaque
+        .chunks(size)
+        .map(|row| row.windows(2).filter(|w| !w[0] && w[1]).count())
+        .sum();
+    let runs = runs as f32 / size as f32;
+    assert!((15.0..60.0).contains(&runs), "{runs:.0} needles to a row");
+    // Twigs and buds: olive yellow, grey-brown or red-brown where every needle is
+    // green.
+    let twig = texture
+        .rgba
+        .chunks(4)
+        .filter(|p| p[3] > 127 && p[0] > p[1])
+        .count();
+    assert!(twig > opaque.len() / 200, "{twig} texels of twig");
+    // The young shoots' strip is the card's middle 0.14 at its end: nothing else
+    // is drawn in the card's last tenth.
+    let (mut first, mut last, mut sum, mut count) = (size, 0, 0, 0);
+    for y in 0..size / 10 {
+        for x in 0..size {
+            if opaque[y * size + x] {
+                first = first.min(x);
+                last = last.max(x);
+                sum += x;
+                count += 1;
+            }
+        }
+    }
+    let at = |x: usize| x as f32 / size as f32;
+    let middle = sum as f32 / count.max(1) as f32 / size as f32;
+    assert!(
+        count > size * size / 500
+            && at(first) > 0.42
+            && at(last) < 0.58
+            && (0.47..0.53).contains(&middle),
+        "the leading shoot: {count} texels from {:.3} to {:.3}, about {middle:.3}",
+        at(first),
+        at(last)
+    );
+    assert!(LeafShape::Brush.fine());
+    assert!(LeafShape::Brush.pale_below() > 0.0);
+    assert!(LeafShape::Brush.weight() < 1.0);
+}
+
+/// A Douglas fir's bark: broad ridges of cork with deep furrows between, the
+/// furrow walls a warmer brown than the ridge tops. Its young skin is smooth and
+/// grey.
+#[test]
+fn corky_bark_is_ridges_over_warm_furrows_and_a_grey_young_skin() {
+    use verdant::texture::{BarkStyle, Paint, TextureSpec, render_with};
+    let render = |youth: f32| {
+        let spec = TextureSpec::Bark {
+            style: BarkStyle::Corky,
+            color: [0.36, 0.31, 0.27],
+            seed: 5,
+            youth,
+        };
+        render_with(&spec, &Paint::default(), 256)
+    };
+    let luma = |p: &[u8]| p[0] as f32 * 0.3 + p[1] as f32 * 0.59 + p[2] as f32 * 0.11;
+    let spread = |rgba: &[u8]| {
+        let lumas: Vec<f32> = rgba.chunks(4).map(luma).collect();
+        let mean = lumas.iter().sum::<f32>() / lumas.len() as f32;
+        (lumas.iter().map(|l| (l - mean).powi(2)).sum::<f32>() / lumas.len() as f32).sqrt() / mean
+    };
+    let old = render(0.0);
+    let size = old.size as usize;
+    let mean = old.rgba.chunks(4).map(luma).sum::<f32>() / (size * size) as f32;
+    // A row round the trunk crosses about twenty furrows, each a run of dark texels:
+    // ridges a hand wide on a trunk a metre through.
+    let furrows: usize = old
+        .rgba
+        .chunks_exact(4 * size)
+        .map(|row| {
+            let dark: Vec<bool> = row.chunks(4).map(|p| luma(p) < 0.6 * mean).collect();
+            dark.windows(2).filter(|w| !w[0] && w[1]).count()
+        })
+        .sum();
+    let furrows = furrows as f32 / size as f32;
+    assert!(
+        (12.0..32.0).contains(&furrows),
+        "{furrows:.1} furrows to a row"
+    );
+    // Cork shows in the furrow walls: texels redder than any of the bark's own grey-brown.
+    let warm = old
+        .rgba
+        .chunks(4)
+        .filter(|p| p[0] as f32 > 1.6 * p[2] as f32 && p[0] > 60)
+        .count() as f32
+        / (size * size) as f32;
+    assert!((0.03..0.4).contains(&warm), "{warm:.3} of the bark is cork");
+    // The young skin: little relief, and no cork.
+    let young = render(1.0);
+    assert!(
+        spread(&young.rgba) < 0.6 * spread(&old.rgba),
+        "young skin varies {:.3}, old bark {:.3}",
+        spread(&young.rgba),
+        spread(&old.rgba)
+    );
+    let warm = young
+        .rgba
+        .chunks(4)
+        .filter(|p| p[0] as f32 > 1.6 * p[2] as f32 && p[0] > 60)
+        .count() as f32
+        / (size * size) as f32;
+    assert!(warm < 0.01, "{warm:.3} of the young skin is cork");
+}
+
+/// A Douglas fir grows at every step from sapling to old tree: taller and wider.
+/// It has its full weight of needles by middle age and keeps it. An old one is drawn
+/// with no more triangles than a mature one, and no age with over a fifth more.
+#[test]
+fn a_douglas_fir_grows_at_every_age_and_an_old_one_costs_no_more() {
+    const DOUGLAS: usize = 8;
+    for seed in [1, 7, 23] {
+        let mut last = (0.0f32, 0.0f32);
+        let mut needles = Vec::new();
+        let mut triangles = Vec::new();
+        for age in [0.0, 0.1, 0.3, 0.5, 0.7, 0.85, 1.0] {
+            let tree = generate(&aged(PlantKind::Conifer, DOUGLAS, seed, age));
+            let now = (tree.height, tree.radius);
+            assert!(
+                now.0 > last.0 && now.1 > last.1,
+                "seed {seed} at {age}: {now:?} after {last:?}"
+            );
+            last = now;
+            needles.push(tree.mass.leaves);
+            triangles.push(tree.triangle_count());
+        }
+        assert!(
+            needles[..4].windows(2).all(|w| w[1] > w[0]),
+            "seed {seed}: needles {needles:?}"
+        );
+        let mature = needles[4];
+        assert!(
+            needles[3..]
+                .iter()
+                .all(|&kg| kg > mature * 0.8 && kg < mature * 1.25),
+            "seed {seed}: needles {needles:?}"
+        );
+        let (mature, old) = (triangles[4], triangles[6]);
+        let most = *triangles.iter().max().expect("ages");
+        assert!(
+            most * 5 < mature * 6 && old * 20 < mature * 21,
+            "seed {seed}: triangles {triangles:?}"
+        );
+    }
+}
+
 /// A tree never stops growing: past maturity it is taller at every step, more
 /// branched, and thicker in the trunk.
 #[test]

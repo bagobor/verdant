@@ -797,6 +797,61 @@ The European larch brought limp branchlets, the flaked bark and a small upright 
   and needle mass to growing at every step.
 - Its trunk is 0.41 m at 24 m: at 0.38 it stood 2.9 times below buckling.
 
+The Douglas fir brought fringed shelves, the corky bark and the soft shoot (`hang`
+together with `fan`; `LeafShape::Brush`, `BarkStyle::Corky`):
+
+- Its code runs only where `fan` and `hang` are both set (`FRINGE_*` in
+  `conifer.rs`). The spruce's hanging combs take `hang > 0.0 && fan <= 0.0`. The fir
+  and the larch draw the random numbers they drew: their snapshot lines did not
+  change.
+- A sprig turns down about its own width (`FRINGE_FALL`, 80 degrees at `hang` 1), the
+  end one fully and the pairs behind it `FRINGE_SIDE` of that, the top of the crown
+  `FRINGE_TOP` less. Its face still looks up and out. 65 to 69% of the needle area
+  stands on edge, and 4 to 5% on the same tree without `hang`.
+- `FRINGE_PAIRS` (5) pairs of sprigs stand behind the end of a side branch, a fir
+  has three. With three the long side branches were bare sticks with a tuft.
+- Curtains as a larch hangs them (`weep`) with this card were tried and dropped:
+  23,390 triangles, and the tree read as a sparse larch.
+- The card (`brush_card` in `texture.rs`) is 60 cm, so its needles are their true
+  27 mm on the mature tree (`BRUSH_MM`). An earlier card was drawn at a smaller scale
+  and showed them enlarged. A rank of needles stands to each side of the twig at
+  `BRUSH_ANGLE` and a shorter rank lies over it (`BRUSH_OVER`). Buds are drawn to a
+  point (`CombCard::bud`, 0 for the fir and the larch). The last year of the leading
+  shoot stands alone in the middle of the card's end, inside `FAN_STRIP`, so the
+  young shoots of the top are cut from the same picture.
+- `BRUSH_WEIGHT` (0.35) counts 0.18 kg to the square metre of card: 0.3 of the card
+  is needle, a needle weighs about 0.4 kg fresh to the square metre, and half as
+  many again stand under those drawn. A mature tree bears 293 kg, where Gholz's
+  equation gives about 410 kg fresh for a stem of 115 cm.
+- `shoot` draws a shoot in pieces that meet edge to edge and no wood under them. A
+  fir's side shoots and its shoots between rings are one piece. A Douglas fir's are
+  two to four, since its young branches grow further in a year (`FRINGE_YOUNG_REACH`).
+  A coarser level then kept a piece and left out the one that joined it to the trunk,
+  and in wind the end of one piece and the foot of the next parted (their `limb`
+  differs). A twig runs through each such shoot (`FRINGE_TWIG`). The 15-seed run at
+  six levels found the first on seeds 2, 4, 8, 9, 11 and 12, and
+  `every_age_holds_together` the second at age 0.2.
+- Cones hang on the rings above `FRINGE_CONES` of the crown. They are the spruce's
+  hanging cone: no three-pointed bracts, a known shortfall.
+- `BarkStyle::Corky` (last in `ALL`) draws `RIDGES` ridges round the stem. A furrow
+  is the gap between two ridges, and it opens and shuts along the stem, so furrows
+  are long lenses and ridges run into each other. `CORK` colours the furrow walls.
+  With ten ridges round the stem a mature trunk had planks 38 cm wide. A photographed
+  trunk shows about a dozen ridges across its face.
+- `young_bark` is 0.09: a stem up to 18 cm through wears the ash-grey skin whole and
+  one of 54 cm none of it. At 0.045 a tree of 20 years, 22 cm through, wore cork. The sources give smooth grey bark
+  with resin blisters for young trees and cork for mature ones.
+- The age arm follows the third class of Bergel's yield table: 2.1 m at age 0, 6.8 m at
+  0.1, 16.3 m at 0.3, 25.7 m at 0.5, 33.8 m at 0.7 and 41.4 m at 1. A young tree has
+  two more branches to a ring, 3.3 times the sprigs along a branch and a fifth of
+  the `hang`: a dense broad cone, as young trees in the open are. The old tree's
+  branches are 1.08 times as long and droop 1.2 times as far. Without that it was
+  narrower at age 1 than at 0.85 and had lost a third of its needles.
+- `trunk_radius` grows on a curve of 1.1. With 1.5 the tree of 6.8 m needed a trunk
+  1.46 times thicker than asked to stand.
+- Its trunk is 0.62 m at 34 m: at 0.6 it stood 2.96 times below buckling. The
+  conifer's height slider goes to 45 m for it.
+
 Palms (`frond.rs`) plan the crown before the trunk, because the trunk bends under it:
 fronds and coconuts are drawn into `Frond` and `Nut` lists first, in the order the
 random numbers were always drawn, then the trunk is bent and everything is built. Dead
