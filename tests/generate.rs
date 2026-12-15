@@ -5366,9 +5366,10 @@ fn a_hawthorn_is_a_dome_on_a_short_trunk_with_haws_and_thorns() {
 }
 
 /// A hawthorn's card, 28 cm long: a shoot of two years. Last year's grey wood bears
-/// tufts of leaves on spurs, this year's red-brown growth single leaves. A leaf is cut
-/// into lobes, so a line across the card crosses leaf, light and leaf again many
-/// times. A single leaf is a wedge from its stalk with lobes that spread wide.
+/// tufts of leaves on spurs, this year's growth, red-brown and then green, single
+/// leaves. Nothing runs off the card. A leaf is cut into lobes, so a line across the
+/// card crosses leaf, light and leaf again many times. A single leaf is a wedge from its
+/// stalk with lobes that spread wide and open notches between them.
 #[test]
 fn a_hawthorn_card_is_a_shoot_of_two_years_with_cleft_leaves() {
     use verdant::texture::{LeafShape, Paint, TextureSpec, render_with};
@@ -5411,7 +5412,14 @@ fn a_hawthorn_card_is_a_shoot_of_two_years_with_cleft_leaves() {
         (2.0..12.0).contains(&runs),
         "{runs:.1} leaves and lobes to a row"
     );
-    assert!(red > opaque.len() / 800, "{red} texels of new wood");
+    assert!(red > opaque.len() / 1600, "{red} texels of new wood");
+    let cut = (0..size)
+        .filter(|&i| opaque[i] || opaque[i * size] || opaque[i * size + size - 1])
+        .count();
+    assert_eq!(
+        cut, 0,
+        "texels of the card's top and sides that a leaf runs over"
+    );
     assert!(grey > opaque.len() / 800, "{grey} texels of old wood");
     // A single leaf: below the middle its blade is one wedge, above it lobes.
     let leaf = render(1);
@@ -5435,6 +5443,75 @@ fn a_hawthorn_card_is_a_shoot_of_two_years_with_cleft_leaves() {
         low <= 2 && high >= 3,
         "a leaf's rows cross {low} and {high} runs"
     );
+    // The notches are open: the leaf fills less than two thirds of the box it stands in.
+    let filled = leaf.rgba.chunks(4).filter(|p| p[3] > 127).count() as f32;
+    let filled = filled / (size * size) as f32;
+    assert!((0.3..0.62).contains(&filled), "a leaf fills {filled:.2}");
+}
+
+/// A hawthorn's blossom is off until it is asked for, and then comes as heads on domed
+/// cards of four triangles, 4 to 6 cm across, on the shoots in the light: most of
+/// them in the upper, outer crown. A sapling bears none, and the leaves and the wood
+/// stay where they were but for the weight of the blossom.
+#[test]
+fn a_hawthorn_blossoms_when_asked_to() {
+    const HAWTHORN: usize = 9;
+    let blossoming = |seed: u32, age: f32| {
+        let mut spec = aged(PlantKind::Bush, HAWTHORN, seed, age);
+        let PlantParams::Bush(p) = &mut spec.params else {
+            panic!("a bush")
+        };
+        assert!(!p.flowers);
+        p.flowers = true;
+        p.fruits = false;
+        spec
+    };
+    for seed in seeds() {
+        let plain = generate(&PlantSpec::preset(PlantKind::Bush, HAWTHORN, seed));
+        assert_eq!(plain.mass.flowers, 0.0);
+        let plant = generate(&blossoming(seed, 0.7));
+        let flowers = part(&plant, "flowers");
+        let heads = flowers.triangle_count() / 4;
+        assert_eq!(flowers.positions.len(), heads * 5);
+        assert!(
+            (8_000..22_000).contains(&heads),
+            "seed {seed}: {heads} flower heads"
+        );
+        for head in flowers.positions.chunks(5) {
+            // Corner to corner, whatever order the corners are in.
+            let across = (0..25)
+                .map(|k| sub(head[k / 5], head[k % 5]))
+                .map(|d| dot(d, d).sqrt())
+                .fold(0.0, f32::max);
+            let wide = across / 2f32.sqrt();
+            assert!((0.035..0.065).contains(&wide), "a head {wide:.3} m across");
+        }
+        // Blossom stands higher than leaf on the whole.
+        let leaves = mean_height(part(&plant, "leaves"));
+        assert!(
+            mean_height(flowers) > leaves + 0.1,
+            "seed {seed}: blossom at {:.2} m, leaves at {leaves:.2}",
+            mean_height(flowers)
+        );
+        assert_eq!(
+            part(&plant, "leaves").triangle_count(),
+            part(&plain, "leaves").triangle_count(),
+        );
+        let sapling = generate(&blossoming(seed, 0.0));
+        assert!(sapling.mass.flowers < 0.001, "{}", sapling.mass.flowers);
+        // In still air and in a storm, near and far, every head stays on its shoot.
+        let levels = Lod::levels(lod_count());
+        for (level, lod) in levels.iter().enumerate() {
+            let plant = plant.at_lod(lod);
+            for (strength, time) in [(0.0, 0.0), (2.5, 1.7), (2.5, 4.3)] {
+                let floating = floating_parts(&plant, strength, time);
+                assert!(
+                    floating.is_empty(),
+                    "seed {seed}, level {level}, wind {strength} at {time} s: {floating:?}"
+                );
+            }
+        }
+    }
 }
 
 /// A hawthorn's bark: small scales taller than wide over sinews, grey-brown, with

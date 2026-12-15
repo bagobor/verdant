@@ -944,6 +944,9 @@ fn bush(p: &WoodyParams, name: &str) -> Vec<AgeRange> {
             late(range("branch_start", 0.02, p.branch_start), CROWN_SLOWING),
             late(range("levels", 1.35, p.levels as f32), CROWN_SLOWING),
             range("ramify", p.ramify, p.ramify),
+            // Blossom comes with age whether or not the plant carries it now, so that
+            // switching it on does not make a sapling bloom.
+            curved("flower_density", 0.0, p.flower_density, JUVENILE),
             range("gnarl", p.gnarl * 0.6, (p.gnarl * 1.2).min(1.5)),
             // A sapling's shoots are shorter, their leaves a little smaller.
             range("leaf_size", p.leaf_size * 0.57, p.leaf_size),

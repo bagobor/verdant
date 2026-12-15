@@ -997,9 +997,13 @@ impl MeshData {
     /// facing `normal`, and curls by `bend` radians over its length (positive curls towards
     /// `normal`; a leaf that faces up droops with a negative bend). `fold` lifts the edges into a
     /// V. The image's bottom centre is the leaf's base.
-    pub fn leaf(&mut self, leaf: &Leaf) {
+    ///
+    /// Returns the length it is built at and in how many stretches, for what sits on it:
+    /// a level of detail grows and straightens the leaves it keeps. `None` for one that
+    /// it leaves out.
+    pub fn leaf(&mut self, leaf: &Leaf) -> Option<(f32, u32)> {
         if !self.thinning.next() {
-            return;
+            return None;
         }
         let thinning = self.thinning;
         let grown = thinning.grow_length > 1.0 || thinning.grow_width > 1.0;
@@ -1011,7 +1015,8 @@ impl MeshData {
             ..*leaf
         };
         if !self.form.is_plain() {
-            return self.sheet(leaf, grown);
+            self.sheet(leaf, grown);
+            return Some((leaf.length, leaf.segments));
         }
         let dir = leaf.dir.normalize_or(Vec3::Y);
         let mut normal =
@@ -1108,6 +1113,7 @@ impl MeshData {
                     .extend([first, first + 1].map(|v| (v, leaf.base.y)));
             }
         }
+        Some((leaf.length, segments))
     }
 
     /// A leaf as [`MeshData::leaf`] builds it, shaped by `self.form`: a sheet several
@@ -1232,6 +1238,47 @@ impl MeshData {
         if grown {
             self.pinned
                 .extend((0..columns).map(|j| (first + j, leaf.base.y)));
+        }
+    }
+
+    /// A square card bent into a low roof: its corners lie `size` apart around `centre`
+    /// and its middle stands `rise` over them along `normal`. Four triangles that show a
+    /// domed flower head from the side as well as from above. A level of detail builds
+    /// every one it is asked for: the caller leaves out those whose leaf is not there.
+    #[allow(clippy::too_many_arguments)]
+    pub fn domed_card(
+        &mut self,
+        anchor: Vec3,
+        centre: Vec3,
+        normal: Vec3,
+        size: f32,
+        rise: f32,
+        spin: f32,
+        wind: Wind,
+    ) {
+        let grow = self.thinning.grow_length;
+        let (size, rise) = (size * grow, rise * grow);
+        let n = normal.normalize_or(Vec3::Y);
+        let x = Quat::from_axis_angle(n, spin) * perpendicular(n);
+        let y = n.cross(x);
+        let h = size * 0.5;
+        self.anchors.push(Anchor {
+            pos: anchor,
+            thick: false,
+        });
+        let first = self.positions.len() as u32;
+        for (cx, cy) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+            let out = x * cx + y * cy;
+            self.vertex(
+                centre + out * h,
+                (n + out * 0.35).normalize(),
+                Vec2::new(cx * 0.5 + 0.5, 0.5 - cy * 0.5),
+                wind,
+            );
+        }
+        self.vertex(centre + n * rise, n, Vec2::splat(0.5), wind);
+        for i in 0..4 {
+            self.triangle(first + 4, first + i, first + (i + 1) % 4);
         }
     }
 

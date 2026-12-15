@@ -916,27 +916,43 @@ berries of two years (`ConiferHabit::Ascending`, `stems`; `LeafShape::Whorls`,
 The hawthorn (a bush preset) brought the cleft leaf, sinewy bark and thorns that old
 wood sheds (`LeafShape::Cleft`, `BarkStyle::Sinewy`, `Thorns::shed_at`):
 
-- `LeafShape::Cleft` (last in the list and in `BROAD`) is a hawthorn leaf: a wedge
-  from its stalk, cut into one to three pairs of lobes (`CLEFT_LOBES`) and an end
-  lobe (`CLEFT_END`). The sinuses reach `CLEFT_DEPTH` (0.75) of the way in to the
-  midrib. A lobe's sides are entire and its blunt end carries a few coarse teeth.
-- The card (`cleft_spray`) is a shoot of two years, `CLEFT_CARD` (0.6) as wide as it
-  is long. Last year's grey-brown wood (`CLEFT_OLD_WOOD`, the lower `CLEFT_OLD` of the
-  card) bears spurs, knobs a centimetre long, each with a tuft of about three leaves:
-  the outer ones small with one pair of lobes, the inner ones larger with two. This
-  year's red-brown growth (`CLEFT_NEW_WOOD`) bears single leaves with three pairs
-  and one at the tip, a third of the card's leaves (`cleft_shares`). Two thorns
-  stand on the shoot (`CLEFT_THORNS`). The preset draws 22 leaves: 16 drew a
-  sparser card for the same triangles. The card is a leafy shoot with no side
-  twigs, so it stands along a twig as the elm's and the poplar's do.
-- On the grown plant's card of 28 cm the blades are 3.2 to 5.6 cm long on stalks of
-  1.1 to 2.1 cm, within the sources' 1 to 6.2 cm blades and 0.5 to 3 cm stalks. With
-  blades of 2.5 to 4.5 cm the crown seen from a few metres was narrow fronds of
-  small leaves with sky between them.
-- A leaf is a seventh of the card, so its veins are drawn three times finer than a
-  single leaf's (`CLEFT_FINE`) and at a quarter of the relief. At a single leaf's
-  width a vein filled half of each lobe and stood up from it as a ridge, and every
-  leaf in the crown showed dark stripes.
+- `LeafShape::Cleft` (last in the list and in `BROAD`) is a hawthorn leaf. Its two
+  outlines are lists of points traced by hand from photographs: `CLEFT_LARGE`, a long
+  entire wedge with two pairs of lobes and an end lobe, and `CLEFT_SMALL` with one
+  pair. The notches stay open and reach two thirds of the way in and more. An earlier
+  leaf was built from a formula: it came out nearly round, with its notches shut.
+- The card (`cleft_card`) is a shoot of two years, `CLEFT_CARD` (0.6) as wide as it
+  is long. It runs nearly straight, 3 mm thick at its foot and 1 mm at its tip, as
+  thick as the twig that bears it. Last year's grey-brown wood (the lower `CLEFT_OLD`)
+  bears four spurs with tufts of three or four leaves. This year's growth, red-brown
+  and green at its tip, bears six single leaves with a toothed stipule at the foot of
+  each, and one leaf at the tip (`cleft_shares`). Two thorns stand on it. The preset
+  draws 22 leaves: 16 drew a sparser card for the same triangles. The card has no
+  side twigs, so it stands along a twig as the elm's and the poplar's do.
+- The leaves are set out once for each count (`cleft_leaves`) and lie over one
+  another, back to front, with a soft shade on what is beneath (`CleftAt`). `d` is how
+  deep a point lies in the whole picture and gives the alpha; `rim` is how deep it
+  lies in the leaf on top and gives the shading. With one number for both, leaves that
+  overlap ran together into one blob.
+- On the grown plant's card of 28 cm the blades are 3 to 6 cm long on stalks of up to
+  2.4 cm, within the sources' 1 to 6.2 cm blades and 0.5 to 3 cm stalks.
+- The card's height map is flat (`cleft_texel`), and texels near a rim or a vein are
+  the mean of four samples. A step in height from leaf to leaf, or a vein a texel
+  wide, showed up close as a row of beads. `CLEFT_CARD` at 0.66 put seed 1's voxels
+  out of shape by 0.41, over the limit of 0.4.
+- Blossom (`flower_corymb`, "heads on domed cards") draws a whole flower head as one
+  picture (`corymb` in `texture.rs`, `florets` of `TextureSpec::Blossom`) on a dome of
+  four triangles (`MeshData::domed_card`). The elder's umbel costs over a hundred
+  triangles a head, and a hawthorn bears some 15 000 heads. The heads sit on the leaf
+  cards, so a level of detail builds only those whose card it keeps (`MeshData::leaf`
+  returns what it built), and a shoot that bears heads flutters little
+  (`LADEN_FLUTTER`): both came from heads that hung loose in `floating_parts`.
+- How many heads a shoot bears follows the light it gets (`Canopy::light_at`,
+  `BLOOM_LIGHT`) and which way it faces, so the top and the outside of the crown
+  bloom and the shaded foot hardly does. Heads draw from a generator of their own:
+  the plant has the same twigs and leaves in blossom and out of it.
+- The preset keeps blossom off, since it stands in September with its haws.
+  `--flowers 1` switches it on and the haws off. In the editor the two are separate.
 - `BarkStyle::Sinewy` (last in `ALL`) is five broad sinews round the stem
   (`SINEWS`) that turn half a time round it per tile, under a skin of small scales:
   the cells of a 42 by 18 net (`facets`), taller than wide, each with its own shade

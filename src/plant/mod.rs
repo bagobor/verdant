@@ -1243,6 +1243,11 @@ pub struct WoodyParams {
     /// small florets on stalks (an umbel, as on elder). `flower_size` is then the width
     /// of the whole head.
     pub flower_head: u32,
+    /// Draw a whole flower head on one small domed card instead of blossom by blossom.
+    /// The heads then sit along the leafy shoots that get light, and `flower_density`
+    /// counts them on a shoot in the open (a corymb, as on hawthorn).
+    #[serde(default)]
+    pub flower_corymb: bool,
     pub flower_color: Rgb,
     pub flower_centre: Rgb,
 
@@ -1322,6 +1327,7 @@ impl Default for WoodyParams {
             flower_size: 0.12,
             flower_petals: 5,
             flower_head: 1,
+            flower_corymb: false,
             flower_color: [0.98, 0.9, 0.92],
             flower_centre: [0.95, 0.8, 0.2],
             fruits: false,
@@ -2263,6 +2269,16 @@ impl WoodyParams {
                 leaf_color: [0.1, 0.26, 0.07],
                 leaf_accent: [0.3, 0.45, 0.12],
                 leaf_droop: 0.25,
+                // Blossom is off: the preset stands in late summer, with its haws. In May
+                // it is heads of 11 white blossoms and 3 buds, 4 to 6 cm across.
+                flowers: false,
+                flower_density: 6.5,
+                flower_size: 0.053,
+                flower_petals: 5,
+                flower_head: 14,
+                flower_corymb: true,
+                flower_color: [0.97, 0.96, 0.92],
+                flower_centre: [0.72, 0.76, 0.3],
                 fruits: true,
                 fruit_density: 0.02,
                 fruit_size: 0.011,

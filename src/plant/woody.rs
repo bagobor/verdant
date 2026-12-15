@@ -1120,6 +1120,33 @@ impl Grower<'_> {
             // Hanging foliage follows gravity rather than the twig.
             dir = (dir - Vec3::Y * p.leaf_droop * 0.6).normalize_or(dir);
             let outward = (pos - self.crown_centre).normalize_or(Vec3::Y);
+            // The leafy shoot that starts here, which flower heads sit on.
+            let mut shoot = Shoot {
+                foot: pos,
+                dir,
+                normal: Vec3::Y,
+                length: p.leaf_size,
+                segments: 1,
+                bend: 0.0,
+                wind: Wind::new(sway, LEAF_FLUTTER, phase).with_limb(limb),
+                sway_gain: 0.0,
+            };
+            // Heads have a generator of their own, so that a plant in blossom has the
+            // twigs and the leaves it has without.
+            let mut own = Rng::new(
+                (u64::from(self.seed) << 32)
+                    ^ (index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                    ^ u64::from(i).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
+                    ^ CORYMB_SEED,
+            );
+            let heads = if p.flowers && p.flower_corymb {
+                self.heads(p, &shoot, outward, &mut own)
+            } else {
+                0
+            };
+            if heads > 0 {
+                shoot.wind.flutter *= LADEN_FLUTTER;
+            }
 
             if p.leaves {
                 let length = p.leaf_size * r.range(0.75, 1.2);
@@ -1137,6 +1164,12 @@ impl Grower<'_> {
                 let tip = self.sway(swing + LEAF_SWING * length);
                 let facing = (Vec3::Y * 0.8 + outward * 0.6 + r.unit_vec3() * 0.35).normalize();
                 let bend = -p.leaf_droop * r.range(0.4, 1.0);
+                shoot = Shoot {
+                    normal: facing,
+                    length,
+                    sway_gain: tip - sway,
+                    ..shoot
+                };
                 // A withering leaf yellows on the twig, then hangs on, brown, curled
                 // about its midrib and drooping. Both numbers come from the leaf's own
                 // generator, drawn whether it withers or not.
@@ -1168,7 +1201,8 @@ impl Grower<'_> {
                     ),
                     _ => ("leaves", p.leaf_color, p.leaf_accent),
                 };
-                self.out
+                let built = self
+                    .out
                     .part(part, || {
                         leaf_material(p.leaf_shape, color, accent, p.leaf_spray)
                     })
@@ -1190,17 +1224,26 @@ impl Grower<'_> {
                             _ => 0.0,
                         },
                         segments,
-                        wind: Wind::new(sway, 0.8, phase).with_limb(limb),
+                        wind: shoot.wind,
                         sway_gain: tip - sway,
                         puff: Some((self.crown_centre, 0.65)),
                         floor: Some(0.02),
                         ..Leaf::default()
                     });
+                let (length, segments) = built.unwrap_or((0.0, 1));
+                shoot.length = length;
+                shoot.segments = segments;
+                shoot.bend = bend / segments as f32;
+            }
+
+            if heads > 0 {
+                let load = (&mut weight, &mut drag);
+                self.corymbs(p, &shoot, heads, outward, &mut own, load);
             }
 
             // Densities above 1 put several blossoms at a node.
             let mut blossoms = p.flower_density.max(0.0);
-            while p.flowers && r.chance(blossoms.min(1.0)) {
+            while p.flowers && !p.flower_corymb && r.chance(blossoms.min(1.0)) {
                 blossoms -= 1.0;
                 let size = p.flower_size * r.range(0.75, 1.15);
                 let facing = (outward + Vec3::Y * 0.5 + r.unit_vec3() * 0.7).normalize_or(Vec3::Y);
@@ -1216,6 +1259,7 @@ impl Grower<'_> {
                         color: p.flower_color,
                         centre: p.flower_centre,
                         petals: p.flower_petals,
+                        florets: 1,
                     },
                     roughness: 0.6,
                     thin: true,
@@ -1319,6 +1363,77 @@ impl Grower<'_> {
         (weight, drag)
     }
 
+    /// How many flower heads a leafy shoot bears: `p.flower_density` of them on average
+    /// where the crown faces the open sky, and hardly any in its shade and on its
+    /// underside.
+    fn heads(&self, p: &WoodyParams, shoot: &Shoot, outward: Vec3, r: &mut Rng) -> u32 {
+        // Without a picture of the crown's shade, which way the shoot faces stands in.
+        let light = match self.known.canopy {
+            Some(canopy) => canopy.light_at(shoot.foot + shoot.dir * shoot.length * 0.5),
+            None => 0.5 + 0.5 * outward.y,
+        };
+        let sun = ((light - BLOOM_LIGHT.0) / (BLOOM_LIGHT.1 - BLOOM_LIGHT.0)).clamp(0.0, 1.0);
+        let sun = sun * (0.15 + 0.85 * (outward.y + 0.9).clamp(0.0, 1.0));
+        let heads = p.flower_density.max(0.0) * (0.02 + 0.98 * sun);
+        heads.floor() as u32 + u32::from(r.chance(heads.fract()))
+    }
+
+    /// The `count` flower heads of one leafy shoot, each drawn whole on a low dome. They
+    /// sit along it to the left and the right in turn, over its leaves, and face the
+    /// light. A level of detail that leaves the shoot out, with a length of 0, leaves
+    /// them out too.
+    fn corymbs(
+        &mut self,
+        p: &WoodyParams,
+        shoot: &Shoot,
+        count: u32,
+        outward: Vec3,
+        r: &mut Rng,
+        (weight, drag): (&mut Weight, &mut Weight),
+    ) {
+        let normal = (shoot.normal - shoot.dir * shoot.normal.dot(shoot.dir))
+            .normalize_or(perpendicular(shoot.dir));
+        let across = shoot.dir.cross(normal).normalize();
+        let mut side = if r.chance(0.5) { 1.0 } else { -1.0 };
+        for k in 0..count {
+            let size = p.flower_size * r.range(0.75, 1.15);
+            let t = 0.08 + 0.72 * (k as f32 + r.f32()) / count as f32;
+            let (pos, up, limb) = shoot.at(t, across, normal);
+            let axis =
+                (up + across * side * 0.15 + outward * 0.2 + r.unit_vec3() * 0.15).normalize_or(up);
+            // Beside the shoot, where its spurs end. The card passes through the dome, however the head is tilted: so it never hangs loose over the leaves,
+            // even when they flutter.
+            let pos = pos + across * side * size * r.range(0.2, 0.5);
+            let centre = pos - axis * size * 0.04;
+            weight.add(size * size * FLOWER_KG_PER_M2, centre);
+            drag.add(size * size * LEAF_COVER * LEAF_DRAG, centre);
+            let wind = Wind::new(
+                shoot.wind.sway + shoot.sway_gain * t,
+                shoot.wind.flutter * t,
+                shoot.wind.phase,
+            )
+            .with_limb(limb);
+            side = -side;
+            if shoot.length <= 0.0 {
+                continue;
+            }
+            self.out
+                .part("flowers", || MaterialSpec {
+                    texture: TextureSpec::Blossom {
+                        color: p.flower_color,
+                        centre: p.flower_centre,
+                        petals: p.flower_petals,
+                        florets: p.flower_head,
+                    },
+                    roughness: 0.6,
+                    thin: true,
+                    glow: Glow::default(),
+                    look: Look::default(),
+                })
+                .domed_card(pos, centre, axis, size, size * 0.35, r.f32() * TAU, wind);
+        }
+    }
+
     /// A flat-topped head of `p.flower_head` florets, `width` across, on a stalk from
     /// the twig at `pos` (an umbel): rays fan out from the top of the stalk to the
     /// florets, set by the golden angle, so the head draws no random numbers. All of it
@@ -1383,6 +1498,54 @@ impl Grower<'_> {
                 Wind::new(sway, 0.6, phase).with_limb(limb),
             );
         }
+    }
+}
+
+/// How much a leaf trembles in the wind, and the share of that left to a shoot that
+/// flower heads weigh down: they tremble on their own, and would part from it.
+const LEAF_FLUTTER: f32 = 0.8;
+const LADEN_FLUTTER: f32 = 0.06;
+
+/// What the generator of a shoot's flower heads is told apart by.
+const CORYMB_SEED: u64 = 0x5BD1_E995_0C0B_1A5E;
+
+/// The share of the open sky's light below which a shoot hardly flowers, and the share
+/// from which it flowers in full.
+const BLOOM_LIGHT: (f32, f32) = (0.3, 0.75);
+
+/// A leafy shoot drawn on one card, for what grows on it.
+#[derive(Clone, Copy)]
+struct Shoot {
+    foot: Vec3,
+    dir: Vec3,
+    normal: Vec3,
+    length: f32,
+    /// The card is this many straight stretches, each turned by `bend` radians from the
+    /// one before it, the first from `dir`.
+    segments: u32,
+    bend: f32,
+    /// The wind at its tip, and how much more it sways there than at its foot.
+    wind: Wind,
+    sway_gain: f32,
+}
+
+impl Shoot {
+    /// The point `t` (0 to 1) of the way along the card's middle, the way the card faces
+    /// there and the limb that point swings with, as `MeshData::leaf` bends it.
+    fn at(&self, t: f32, across: Vec3, normal: Vec3) -> (Vec3, Vec3, Limb) {
+        let turn = Quat::from_axis_angle(across, self.bend);
+        let (mut pos, mut dir, mut normal) = (self.foot, self.dir, normal);
+        let mut limb = self.wind.limb;
+        let step = 1.0 / self.segments as f32;
+        let mut left = t;
+        while left > 0.0 {
+            (dir, normal) = (turn * dir, turn * normal);
+            let part = left.min(step);
+            limb = limb.and(dir, self.sway_gain * part);
+            pos += dir * part * self.length;
+            left -= step;
+        }
+        (pos, normal, limb)
     }
 }
 

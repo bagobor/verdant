@@ -101,6 +101,8 @@ OPTIONS
                          bare wood, more of them high in the crown
   --withered <f>         share of the leaves withered, yellowing then brown (a
                          conifer's sprigs rusty; a palm's extra yellowing fronds)
+  --flowers <f>          trees and bushes in blossom: 0 takes it off, 1 gives all the
+                         preset's blossom and takes its fruits off
 
   trees, bushes, conifers and palms
   --age <f>              0 a sapling, 1 a very old plant; the preset is 0.7.
@@ -253,6 +255,12 @@ impl Args {
             p.flowers = self.flowers.unwrap_or(p.flowers).clamp(0.0, 1.0);
         }
         if let PlantParams::Bush(p) | PlantParams::Tree(p) = &mut spec.params {
+            // A plant in blossom has no ripe fruit yet.
+            if let Some(share) = self.flowers {
+                p.flowers = share > 0.0;
+                p.fruits &= !p.flowers;
+                p.flower_density *= share.max(0.0);
+            }
             p.light = self.light.unwrap_or(p.light).max(0.0);
             p.shed = self.shed.unwrap_or(p.shed).clamp(0.0, 1.0);
             p.broken = self.broken.unwrap_or(p.broken).clamp(0.0, 1.0);
@@ -2225,10 +2233,11 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
     });
     e.section("Flowers", |e| {
         e.check("flowers", &mut p.flowers);
-        e.f("density", &mut p.flower_density, 0.0..=4.0);
+        e.f("density", &mut p.flower_density, 0.0..=12.0);
         e.f("size (m)", &mut p.flower_size, 0.01..=0.4);
         e.u("petals", &mut p.flower_petals, 3..=12);
         e.u("blossoms per head", &mut p.flower_head, 1..=40);
+        e.check("heads on domed cards", &mut p.flower_corymb);
         e.color("petal", &mut p.flower_color);
         e.color("centre", &mut p.flower_centre);
     });
