@@ -1744,6 +1744,7 @@ impl WoodyParams {
                         width: 0.034,
                         levels: 2,
                         color: [0.62, 0.22, 0.14],
+                        shed_at: 0.0,
                     },
                     beard: Beard {
                         density: 2.0,
@@ -2219,35 +2220,66 @@ impl WoodyParams {
                 flower_head: 24,
                 ..base
             },
-            // Hawthorn: a dense, thorny, crooked shrub with lobed leaves and clusters of
-            // red haws.
+            // Hawthorn (Crataegus monogyna): a small tree of hedges and pasture, about
+            // 5.5 m tall at fifty years. Its short trunk parts low into crooked limbs,
+            // and in the open the crown is a dense dome, wider than tall, that keeps its
+            // branches down near the ground. A leaf card is a shoot of two years with
+            // cleft leaves (see `LeafShape::Cleft`). Haws are about 1 cm and red, six
+            // to a bunch. The bark is grey-brown scales over sinews, orange-brown where
+            // a scale has fallen; a stem is smooth until it is about 3 cm thick.
             9 => Self {
-                height: 3.0,
-                trunk_radius: 0.05,
-                stems: 4,
-                stem_spread: 22.0,
-                branches: 8,
+                wood: Wood {
+                    density: 850.0,
+                    flexibility: 0.7,
+                    strength: 55.0,
+                    bark_base: 0.012,
+                    bark_top: 0.001,
+                    bark_falloff: 1.2,
+                    ..Wood::default()
+                },
+                height: 2.6,
+                trunk_radius: 0.12,
+                stems: 1,
+                levels: 4,
+                branches: 9,
+                ramify: 1.6,
+                branch_start: 0.12,
+                branch_angle: 54.0,
+                branch_length: 0.5,
+                limbs: 3.4,
+                crown_taper: 0.3,
                 gnarl: 0.9,
-                upward: 0.25,
-                bark: BarkStyle::Scaly,
-                bark_color: [0.4, 0.36, 0.32],
-                leaf_shape: LeafShape::Oak,
-                leaf_size: 0.26,
-                leaf_density: 22.0,
-                leaf_color: [0.15, 0.36, 0.08],
+                leader: 0.1,
+                upward: 0.0,
+                light: 0.3,
+                shed: 0.1,
+                bark: BarkStyle::Sinewy,
+                bark_color: [0.5, 0.46, 0.4],
+                young_bark: 0.015,
+                leaf_shape: LeafShape::Cleft,
+                leaf_spray: 22,
+                leaf_size: 0.28,
+                leaf_density: 24.0,
+                leaf_color: [0.1, 0.26, 0.07],
+                leaf_accent: [0.3, 0.45, 0.12],
+                leaf_droop: 0.25,
                 fruits: true,
-                fruit_density: 0.2,
+                fruit_density: 0.02,
                 fruit_size: 0.011,
                 fruit_cluster: 6,
                 fruit_color: [0.7, 0.08, 0.06],
                 fruit_blush: [0.55, 0.1, 0.08],
                 organs: Organs {
+                    // A thorn is a short shoot that ends in a spine, 1 to 2.5 cm long, on
+                    // the shoots of the last few years. The card draws those on the
+                    // youngest; a limb sheds them as it thickens.
                     thorns: Thorns {
-                        density: 6.0,
-                        length: 0.02,
-                        width: 0.004,
-                        levels: 2,
+                        density: 4.0,
+                        length: 0.016,
+                        width: 0.003,
+                        levels: 3,
                         color: [0.36, 0.3, 0.26],
+                        shed_at: 0.02,
                     },
                     ..Organs::default()
                 },
@@ -2281,6 +2313,7 @@ impl WoodyParams {
                         width: 0.004,
                         levels: 2,
                         color: [0.2, 0.17, 0.16],
+                        shed_at: 0.0,
                     },
                     ..Organs::default()
                 },
@@ -2317,6 +2350,7 @@ impl WoodyParams {
                         width: 0.006,
                         levels: 2,
                         color: [0.55, 0.3, 0.2],
+                        shed_at: 0.0,
                     },
                     ..Organs::default()
                 },
@@ -2482,6 +2516,7 @@ impl WoodyParams {
                         width: 0.004,
                         levels: 2,
                         color: [0.5, 0.25, 0.25],
+                        shed_at: 0.0,
                     },
                     ..Organs::default()
                 },

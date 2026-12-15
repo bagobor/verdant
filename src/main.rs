@@ -2305,6 +2305,7 @@ fn organ_controls(e: &mut Editor, o: &mut Organs) {
                 e.cm("length (cm)", &mut thorns.length, 1.0..=40.0);
                 e.cm("width (cm)", &mut thorns.width, 0.3..=8.0);
                 e.u("out to branch level", &mut thorns.levels, 0..=4);
+                e.cm("shed above radius (cm)", &mut thorns.shed_at, 0.0..=20.0);
                 e.color("thorn", &mut thorns.color);
             });
         });
@@ -2469,6 +2470,7 @@ fn axis_controls(e: &mut Editor, rule: &mut AxisRule, rules: usize) {
             e.under(|e| {
                 e.cm("length (cm)", &mut thorns.length, 1.0..=40.0);
                 e.cm("width (cm)", &mut thorns.width, 0.3..=8.0);
+                e.cm("shed above radius (cm)", &mut thorns.shed_at, 0.0..=20.0);
                 e.color("thorn", &mut thorns.color);
             });
         }

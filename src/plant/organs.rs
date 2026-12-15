@@ -229,6 +229,10 @@ pub struct Thorns {
     /// file can ask for, needs it set to carry thorns on every order.
     pub levels: u32,
     pub color: Rgb,
+    /// How thick wood grows, its radius in metres, before it sheds its thorns: wood
+    /// thicker than this carries none, as a hawthorn's old limbs and trunk do. 0: wood
+    /// of any thickness keeps them.
+    pub shed_at: f32,
 }
 
 impl Default for Thorns {
@@ -240,6 +244,7 @@ impl Default for Thorns {
             // Every order a tree of the panel can have: its branching ends at 4.
             levels: 4,
             color: [0.3, 0.2, 0.16],
+            shed_at: 0.0,
         }
     }
 }
@@ -863,6 +868,11 @@ pub(crate) fn thorns(
         let radial = Quat::from_axis_angle(s.dir, around) * perpendicular(s.dir);
         let axis = (radial + s.dir * lean).normalize_or(radial);
         if !s.clears_ground(axis) {
+            continue;
+        }
+        // Old wood has shed them. The test comes after every draw, so the thorns that
+        // stay are where they would be without it.
+        if o.shed_at > 0.0 && s.radius > o.shed_at {
             continue;
         }
         // Thin wood carries small thorns.

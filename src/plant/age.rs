@@ -880,7 +880,7 @@ fn tree(p: &WoodyParams, name: &str) -> Vec<AgeRange> {
 /// A bush. A young one is a few thin stems, close together; an old one has more of
 /// them, thicker and spread wider, and bears more. A very old one has dead stems
 /// among the live ones and withered leaves.
-fn bush(p: &WoodyParams, _name: &str) -> Vec<AgeRange> {
+fn bush(p: &WoodyParams, name: &str) -> Vec<AgeRange> {
     let mut ranges = vec![
         late(range("height", p.height * 0.25, p.height * 1.15), SLOWING),
         range("ramify", p.ramify, p.ramify * 1.25),
@@ -920,6 +920,56 @@ fn bush(p: &WoodyParams, _name: &str) -> Vec<AgeRange> {
         ));
     }
     ranges.extend(organs(p, 0.5, p.height * 0.25));
+    // A young hawthorn is a thorny shrub, branched from near the ground and about as
+    // wide as it is tall. Its limbs then outgrow the short trunk and spread, and a
+    // grown one in the open is a dense dome wider than it is tall that keeps its low
+    // limbs. An old one is broader still, on a stout gnarled trunk, with a little dead
+    // wood in its crown.
+    if name == "Hawthorn" {
+        for r in [
+            // About 0.6 m at three years, 3 m at twelve, 5 m at fifty and 6 to 7 m at a
+            // century, counting the limbs that rise over the trunk.
+            through(
+                curved("height", 0.45, p.height * 1.08, 0.8),
+                p.height * 0.75,
+            ),
+            range("stems", 1.0, 1.0),
+            // A trunk of about 24 cm at fifty years, 2 mm of wood a year, and near 40 cm
+            // on an old tree.
+            curved("trunk_radius", 0.004, p.trunk_radius * 1.6, 1.3),
+            range("limbs", 1.7, p.limbs * 1.25),
+            range("leader", 0.35, p.leader),
+            range("branch_angle", 46.0, p.branch_angle - 4.0),
+            late(range("upward", 0.15, p.upward - 0.04), CROWN_SLOWING),
+            late(range("branch_start", 0.02, p.branch_start), CROWN_SLOWING),
+            late(range("levels", 1.35, p.levels as f32), CROWN_SLOWING),
+            range("ramify", p.ramify, p.ramify),
+            range("gnarl", p.gnarl * 0.6, (p.gnarl * 1.2).min(1.5)),
+            // A sapling's shoots are shorter, their leaves a little smaller.
+            range("leaf_size", p.leaf_size * 0.57, p.leaf_size),
+            // The crown keeps its count of twigs as it spreads: one twig more to a
+            // branch is a fifth more wood to draw, and a whole number of limbs or twigs
+            // can only step, so an old tree drew a quarter more triangles at one age
+            // and a quarter fewer at the next. Its limbs are a quarter longer and so
+            // are its twigs: fewer shoots and thorns to a metre hold their count to
+            // within a tenth of the grown tree's. An old shoot carries more spurs, a
+            // fifth more leaves, which fills the wider crown.
+            range("leaf_spray", p.leaf_spray as f32, p.leaf_spray as f32 + 4.0),
+            range("leaf_density", p.leaf_density, p.leaf_density * 0.65),
+            range(
+                "organs.thorns.density",
+                p.organs.thorns.density,
+                p.organs.thorns.density * 0.8,
+            ),
+            curved("fruit_density", 0.0, p.fruit_density * 0.55, JUVENILE),
+            // It keeps its low limbs, and little of an open-grown crown dies back.
+            range("shed", p.shed * 0.5, p.shed),
+            late(range("dead", 0.0, p.dead.max(0.06)), 2.0),
+            late(range("withered", 0.0, p.withered.max(0.1)), 2.5),
+        ] {
+            set(&mut ranges, r);
+        }
+    }
     ranges
 }
 

@@ -1245,6 +1245,7 @@ impl RecipeParams {
                     width: r.range(0.003, 0.08),
                     levels: 0,
                     color: color(r),
+                    shed_at: 0.0,
                 };
             }
             if r.chance(0.2) {

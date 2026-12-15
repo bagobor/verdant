@@ -1308,7 +1308,8 @@ each, its trunk from close by.
 - **Fringe.** Bristles standing out of the wood: on the stems alone, or out to a
   branch order you choose.
 - **Thorns.** Cones along the wood, out to a branch order you choose. Thin wood
-  carries shorter thorns.
+  carries shorter thorns, and wood thicker than a radius you choose carries none, as
+  a hawthorn's trunk and old limbs have shed theirs.
 - **Flesh.** The wood is drawn thicker than it is: a swollen foot, a belly at a chosen
   height, twigs with club ends. The wood inside carries the plant as before; the flesh
   around it has a density of its own (lighter than wood by default) and weighs on it.

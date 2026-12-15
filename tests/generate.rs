@@ -5303,6 +5303,237 @@ fn a_juniper_grows_at_every_age_and_an_old_one_costs_no_more() {
     }
 }
 
+/// A hawthorn in the open: a dome on a short trunk, wider than it is tall, about
+/// 5.5 m at fifty years, its leaves down near the ground. It bears haws, and its
+/// thorns stand on the young wood: none on a trunk or limb that has outgrown them.
+#[test]
+fn a_hawthorn_is_a_dome_on_a_short_trunk_with_haws_and_thorns() {
+    const HAWTHORN: usize = 9;
+    for seed in [1, 7, 23] {
+        let spec = PlantSpec::preset(PlantKind::Bush, HAWTHORN, seed);
+        let plant = generate(&spec);
+        let leaves = part(&plant, "leaves");
+        let tall = plant.height;
+        let mut reach: Vec<f32> = leaves.positions.iter().map(|p| p[0].hypot(p[2])).collect();
+        reach.sort_by(f32::total_cmp);
+        let ratio = 2.0 * reach[reach.len() * 99 / 100] / tall;
+        let lowest = leaves
+            .positions
+            .iter()
+            .map(|p| p[1])
+            .fold(f32::MAX, f32::min);
+        assert!((4.5..6.5).contains(&tall), "seed {seed}: {tall:.2} m tall");
+        assert!(
+            (1.0..1.7).contains(&ratio),
+            "seed {seed}: the crown is {ratio:.2} as wide as it is tall"
+        );
+        assert!(
+            lowest < 0.3 * tall,
+            "seed {seed}: the lowest leaves are {lowest:.2} m up"
+        );
+        assert!(plant.mass.fruits > 0.0 && plant.mass.fruits < 2.0);
+        assert!(plant.parts.iter().any(|p| p.name == "young bark"));
+        // No thorn on the trunk: none at its foot, where wood that kept its thorns
+        // carries them.
+        let at_foot = |plant: &Plant| {
+            part(plant, "thorns")
+                .positions
+                .iter()
+                .filter(|p| p[1] < 0.5 && p[0].hypot(p[2]) < 0.25)
+                .count()
+        };
+        let mut keeps = spec.clone();
+        let PlantParams::Bush(p) = &mut keeps.params else {
+            panic!("a bush")
+        };
+        p.organs.thorns.shed_at = 0.0;
+        let kept = generate(&keeps);
+        let (shed, all) = (
+            part(&plant, "thorns").triangle_count(),
+            part(&kept, "thorns").triangle_count(),
+        );
+        assert!(
+            at_foot(&plant) == 0 && at_foot(&kept) > 0,
+            "seed {seed}: {} thorn corners at the trunk's foot, {} on wood that kept them",
+            at_foot(&plant),
+            at_foot(&kept)
+        );
+        assert!(
+            shed > 0 && shed < all,
+            "seed {seed}: {shed} thorn triangles, {all} on wood that kept them all"
+        );
+    }
+}
+
+/// A hawthorn's card, 28 cm long: a shoot of two years. Last year's grey wood bears
+/// tufts of leaves on spurs, this year's red-brown growth single leaves. A leaf is cut
+/// into lobes, so a line across the card crosses leaf, light and leaf again many
+/// times. A single leaf is a wedge from its stalk with lobes that spread wide.
+#[test]
+fn a_hawthorn_card_is_a_shoot_of_two_years_with_cleft_leaves() {
+    use verdant::texture::{LeafShape, Paint, TextureSpec, render_with};
+    let render = |spray: u32| {
+        let card = TextureSpec::Leaf {
+            shape: LeafShape::Cleft,
+            color: [0.1, 0.26, 0.07],
+            accent: [0.3, 0.45, 0.12],
+            spray,
+        };
+        render_with(&card, &Paint::default(), 512)
+    };
+    let card = render(22);
+    let size = card.size as usize;
+    let opaque: Vec<bool> = card.rgba.chunks(4).map(|p| p[3] > 127).collect();
+    let share = opaque.iter().filter(|&&o| o).count() as f32 / opaque.len() as f32;
+    let runs: usize = opaque
+        .chunks(size)
+        .map(|row| row.windows(2).filter(|w| !w[0] && w[1]).count())
+        .sum();
+    let runs = runs as f32 / size as f32;
+    // Wood: red-brown new growth and grey old wood.
+    let red = card
+        .rgba
+        .chunks(4)
+        .filter(|p| p[3] > 127 && p[0] as f32 > 1.4 * p[1] as f32)
+        .count();
+    let grey = card
+        .rgba
+        .chunks(4)
+        .filter(|p| {
+            p[3] > 127 && p[0] > 60 && (p[0] as i32 - p[1] as i32).abs() < 14 && p[0] > p[2]
+        })
+        .count();
+    assert!(
+        (0.18..0.4).contains(&share),
+        "{share:.2} of the card is leaf"
+    );
+    assert!(
+        (2.0..12.0).contains(&runs),
+        "{runs:.1} leaves and lobes to a row"
+    );
+    assert!(red > opaque.len() / 800, "{red} texels of new wood");
+    assert!(grey > opaque.len() / 800, "{grey} texels of old wood");
+    // A single leaf: below the middle its blade is one wedge, above it lobes.
+    let leaf = render(1);
+    let size = leaf.size as usize;
+    let row = |y: f32| {
+        let y = ((1.0 - y) * size as f32) as usize;
+        let row: Vec<bool> = leaf.rgba[4 * y * size..4 * (y + 1) * size]
+            .chunks(4)
+            .map(|p| p[3] > 127)
+            .collect();
+        row.windows(2).filter(|w| !w[0] && w[1]).count()
+    };
+    let (low, high) = (
+        row(0.2),
+        (0..10)
+            .map(|k| row(0.45 + 0.04 * k as f32))
+            .max()
+            .unwrap_or(0),
+    );
+    assert!(
+        low <= 2 && high >= 3,
+        "a leaf's rows cross {low} and {high} runs"
+    );
+}
+
+/// A hawthorn's bark: small scales taller than wide over sinews, grey-brown, with
+/// orange-brown bark where a scale has fallen and in the cracks. Its young skin is
+/// smooth.
+#[test]
+fn sinewy_bark_is_scales_over_orange_bark_and_a_smooth_young_skin() {
+    use verdant::texture::{BarkStyle, Paint, TextureSpec, render_with};
+    let render = |youth: f32| {
+        let spec = TextureSpec::Bark {
+            style: BarkStyle::Sinewy,
+            color: [0.5, 0.46, 0.4],
+            seed: 5,
+            youth,
+        };
+        render_with(&spec, &Paint::default(), 256)
+    };
+    let luma = |p: &[u8]| p[0] as f32 * 0.3 + p[1] as f32 * 0.59 + p[2] as f32 * 0.11;
+    let spread = |rgba: &[u8]| {
+        let lumas: Vec<f32> = rgba.chunks(4).map(luma).collect();
+        let mean = lumas.iter().sum::<f32>() / lumas.len() as f32;
+        (lumas.iter().map(|l| (l - mean).powi(2)).sum::<f32>() / lumas.len() as f32).sqrt() / mean
+    };
+    // Scales taller than wide: the bark changes faster round the stem than up it.
+    let grain = |rgba: &[u8], size: usize| {
+        let at = |x: usize, y: usize| luma(&rgba[4 * (y * size + x)..]);
+        let (mut round, mut up) = (0.0f32, 0.0f32);
+        for y in 0..size - 1 {
+            for x in 0..size - 1 {
+                round += (at(x + 1, y) - at(x, y)).abs();
+                up += (at(x, y + 1) - at(x, y)).abs();
+            }
+        }
+        round / up
+    };
+    let orange = |rgba: &[u8]| {
+        rgba.chunks(4)
+            .filter(|p| p[0] as f32 > 1.6 * p[2] as f32 && p[0] > 60)
+            .count() as f32
+            / (rgba.len() / 4) as f32
+    };
+    let old = render(0.0);
+    let size = old.size as usize;
+    let lines = grain(&old.rgba, size);
+    let fresh = orange(&old.rgba);
+    let young = render(1.0);
+    assert!(
+        lines > 1.1,
+        "the bark changes {lines:.2} times faster round the stem than up it"
+    );
+    assert!(
+        (0.05..0.5).contains(&fresh),
+        "{fresh:.3} of the bark is orange-brown"
+    );
+    assert!(
+        spread(&young.rgba) < 0.6 * spread(&old.rgba),
+        "young skin varies {:.3}, old bark {:.3}",
+        spread(&young.rgba),
+        spread(&old.rgba)
+    );
+}
+
+/// A hawthorn grows at every step from sapling to old tree: taller and wider. A
+/// sapling of three years is knee high, one of about ten years twice a person's
+/// height, and the grown tree about 5.5 m. An old one is drawn with no more than a
+/// tenth more triangles than a grown one.
+#[test]
+fn a_hawthorn_grows_at_every_age_and_an_old_one_costs_no_more() {
+    const HAWTHORN: usize = 9;
+    for seed in [1, 7, 23] {
+        let mut last = (0.0f32, 0.0f32);
+        let mut heights = Vec::new();
+        let mut triangles = Vec::new();
+        for age in [0.0, 0.1, 0.2, 0.3, 0.5, 0.7, 0.85, 1.0] {
+            let plant = generate(&aged(PlantKind::Bush, HAWTHORN, seed, age));
+            let now = (plant.height, plant.radius);
+            assert!(
+                now.0 > last.0 && now.1 > last.1,
+                "seed {seed} at {age}: {now:?} after {last:?}"
+            );
+            last = now;
+            heights.push(plant.height);
+            triangles.push(plant.triangle_count());
+        }
+        assert!(
+            (0.4..1.0).contains(&heights[0])
+                && (2.0..3.2).contains(&heights[2])
+                && (4.5..6.5).contains(&heights[5]),
+            "seed {seed}: heights {heights:.2?}"
+        );
+        let mature = triangles[5];
+        let most = *triangles[5..].iter().max().expect("ages");
+        assert!(
+            most * 10 < mature * 11,
+            "seed {seed}: triangles {triangles:?}"
+        );
+    }
+}
+
 /// A tree never stops growing: past maturity it is taller at every step, more
 /// branched, and thicker in the trunk.
 #[test]

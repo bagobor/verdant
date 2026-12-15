@@ -93,10 +93,18 @@ pub enum LeafShape {
     /// tip of the shoot. The oldest wood has lost most of its needles, and the ones
     /// left on it are brown. See `whorl_card`.
     Whorls,
+    /// A hawthorn's leaf: a wedge from the stalk, cut more than halfway to the midrib
+    /// into three, five or seven blunt lobes that spread wide, entire along their
+    /// sides and coarsely toothed round their ends. Its card is a shoot of two years:
+    /// last year's grey wood carries spur shoots, each a tuft of leaves that grow
+    /// larger towards its middle, and this year's red-brown growth carries single
+    /// leaves on long stalks and ends in the youngest one. A thorn stands on the wood
+    /// of each year. See `cleft_spray`.
+    Cleft,
 }
 
 impl LeafShape {
-    pub const BROAD: [LeafShape; 11] = [
+    pub const BROAD: [LeafShape; 12] = [
         LeafShape::Ovate,
         LeafShape::Lanceolate,
         LeafShape::Round,
@@ -108,6 +116,7 @@ impl LeafShape {
         LeafShape::Notched,
         LeafShape::Rhombic,
         LeafShape::Oblique,
+        LeafShape::Cleft,
     ];
 
     /// Whether a spray of these leaves is a zigzag shoot with the leaves set apart on
@@ -121,6 +130,7 @@ impl LeafShape {
                 | LeafShape::Notched
                 | LeafShape::Rhombic
                 | LeafShape::Oblique
+                | LeafShape::Cleft
         )
     }
 
@@ -147,6 +157,7 @@ impl LeafShape {
             LeafShape::Rosettes => "Rosette twig (larch)",
             LeafShape::Brush => "Soft shoot (Douglas fir)",
             LeafShape::Whorls => "Prickly shoot (juniper)",
+            LeafShape::Cleft => "Cleft (hawthorn)",
         }
     }
 
@@ -174,6 +185,7 @@ impl LeafShape {
             LeafShape::Rosettes => 0.9,
             LeafShape::Brush => 0.66,
             LeafShape::Whorls => 0.62,
+            LeafShape::Cleft => 0.9,
         }
     }
 
@@ -221,6 +233,8 @@ impl LeafShape {
         match self {
             LeafShape::Comb => 0.3,
             LeafShape::Brush => 0.2,
+            // A hawthorn's leaf is grey-green beneath, with a bloom of wax.
+            LeafShape::Cleft => 0.15,
             _ => 0.0,
         }
     }
@@ -281,10 +295,16 @@ pub enum BarkStyle {
     /// away the bark under it shows smooth and red-brown, as the seams between the
     /// strips do. Its young skin is red-brown and smooth (juniper).
     Stringy,
+    /// Broad sinews wander up the stem and twist a little round it. Over them a
+    /// grey-brown skin has cracked into small thin scales, taller than wide, each
+    /// lifting at its lower end. Where a scale has fallen the bark under it is
+    /// orange-brown, and the cracks show the same colour. Its young skin is smooth,
+    /// yellowish grey, with narrow lenticels across the stem (hawthorn).
+    Sinewy,
 }
 
 impl BarkStyle {
-    pub const ALL: [BarkStyle; 18] = [
+    pub const ALL: [BarkStyle; 19] = [
         BarkStyle::Furrowed,
         BarkStyle::Smooth,
         BarkStyle::Birch,
@@ -303,6 +323,7 @@ impl BarkStyle {
         BarkStyle::Flaked,
         BarkStyle::Corky,
         BarkStyle::Stringy,
+        BarkStyle::Sinewy,
     ];
 
     pub fn label(self) -> &'static str {
@@ -325,6 +346,7 @@ impl BarkStyle {
             BarkStyle::Flaked => "Flaked",
             BarkStyle::Corky => "Corky",
             BarkStyle::Stringy => "Stringy",
+            BarkStyle::Sinewy => "Sinewy (hawthorn)",
         }
     }
 
@@ -956,6 +978,10 @@ const CORK: Rgb = [0.5, 0.31, 0.16];
 const STRING_GREY: Rgb = [0.5, 0.47, 0.43];
 const STRING_RED: Rgb = [0.44, 0.27, 0.19];
 const SKIN_RED: Rgb = [0.31, 0.22, 0.17];
+/// A hawthorn's young skin, yellowish grey, and the orange-brown bark under a scale
+/// that has fallen.
+const SKIN_HAW: Rgb = [0.46, 0.44, 0.34];
+const HAW_ORANGE: Rgb = [0.56, 0.32, 0.18];
 /// The pale cork of a lenticel.
 const LENTICEL: Rgb = [0.78, 0.66, 0.46];
 /// Lenticels across a tile and along it: two in five cells of this net have none.
@@ -1360,6 +1386,45 @@ fn bark(style: BarkStyle, color: Rgb, seed: u32, youth: f32, uv: Vec2) -> Texel 
                 (0.4 + 0.9 * h) * (0.9 + 0.2 * own(5)) * (0.6 + 0.8 * threads),
             )
         }
+        BarkStyle::Sinewy => {
+            // A few broad sinews wander up the stem, five round it, and turn half a
+            // time round it per tile, so the picture still tiles. Over them the skin
+            // is scales: the cells of a net, taller than wide, each its own shade and
+            // thickness, parted by cracks, and lifting towards the lower rim as a
+            // larch's flakes do. One in seven has fallen: the bark it left lies lower.
+            const SINEWS: f32 = 5.0;
+            const NET: (i32, i32) = (42, 18);
+            let wander = fbm(uv, (2, 2), 3, seed + 141) - 0.5;
+            let weave = fbm(uv, (7, 3), 2, seed + 142) - 0.5;
+            let across = uv.x * SINEWS + 0.5 * uv.y + 1.2 * wander + 0.4 * weave;
+            let sinew = (0.5 + 0.5 * (std::f32::consts::TAU * across).cos()).powf(0.8);
+            let bend = Vec2::new(
+                fbm(uv, (5, 4), 3, seed + 143) - 0.5,
+                fbm(uv, (4, 6), 3, seed + 144) - 0.5,
+            );
+            let ragged = Vec2::new(
+                fbm(uv, (40, 20), 2, seed + 145) - 0.5,
+                fbm(uv, (20, 40), 2, seed + 146) - 0.5,
+            );
+            let at = uv + bend * 0.04 + ragged * 0.022;
+            let (edge, cell, within) = facets(at, NET, seed + 147);
+            let own = |k: u32| noise(cell, NET, seed + 148 + k);
+            let crack = smoothstep(0.0, 0.04 + 0.08 * own(3), edge);
+            let gone = if own(2) > 0.86 { 1.0 } else { 0.0 };
+            let pits = fbm(uv, (60, 50), 2, seed + 19);
+            let lift = 0.3 * within.y * own(1);
+            let scale = 0.5 + 0.2 * own(0) + lift + 0.12 * pits + 0.05 * fine;
+            let skin = mix(scale * (0.15 + 0.85 * crack), 0.12 + 0.1 * pits, gone);
+            let h = (0.32 * sinew + 0.68 * skin).clamp(0.0, 1.0);
+            fresh = (0.85 * gone + (1.0 - gone) * 0.6 * (1.0 - crack)).min(1.0);
+            (
+                h,
+                (0.62 + 0.55 * h)
+                    * (0.84 + 0.32 * own(4))
+                    * (0.88 + 0.24 * pits)
+                    * (0.86 + 0.14 * sinew),
+            )
+        }
         BarkStyle::Fluted => {
             // A few broad ridges that wander and turn slowly round the stem, rounded
             // like sinews under a thin, smooth skin. One turn of the twist per tile
@@ -1402,6 +1467,10 @@ fn bark(style: BarkStyle, color: Rgb, seed: u32, youth: f32, uv: Vec2) -> Texel 
         // seams between two strips are red-brown.
         let grey = mix3(c, scale3(STRING_GREY, shade), 0.55);
         mix3(grey, scale3(STRING_RED, 0.5 + 0.7 * shade), 0.7 * fresh)
+    } else if style == BarkStyle::Sinewy {
+        // A hawthorn's scales are grey-brown; the bark a scale left behind and the
+        // cracks between two scales are orange-brown.
+        mix3(c, scale3(HAW_ORANGE, 0.55 + 0.6 * shade), 0.75 * fresh)
     } else {
         c
     };
@@ -1424,6 +1493,7 @@ fn bark(style: BarkStyle, color: Rgb, seed: u32, youth: f32, uv: Vec2) -> Texel 
         BarkStyle::Checked => (SKIN_SILVER, scale3(SKIN_SILVER, 0.72)),
         BarkStyle::Corky => (SKIN_ASH, scale3(SKIN_ASH, 0.7)),
         BarkStyle::Stringy => (SKIN_RED, scale3(SKIN_RED, 0.82)),
+        BarkStyle::Sinewy => (SKIN_HAW, LENTICEL),
         _ => (SKIN_OLIVE, LENTICEL),
     };
     let skin = mix3(mix3(color, young, 0.8), bump, lenticel * 0.85);
@@ -1753,6 +1823,7 @@ fn leaf_outline(shape: LeafShape, p: Vec2) -> (f32, f32) {
         LeafShape::Rosettes => rosettes(q),
         LeafShape::Brush => brush(q),
         LeafShape::Whorls => whorls(q),
+        LeafShape::Cleft => cleft(p, 2, CLEFT_DEPTH),
         LeafShape::Tuft => tuft(q, aspect),
         // The whole strip, rounded at the base and drawn to a point over the last fifth.
         LeafShape::Needle => {
@@ -3452,13 +3523,25 @@ fn pinnate(
 /// Width over length of a leaf card with `spray` leaves of `shape` on it.
 pub fn leaf_card_aspect(shape: LeafShape, spray: u32) -> f32 {
     if spray > 1 {
-        SPRAY_ASPECT
+        spray_aspect(shape)
     } else {
         shape.aspect()
     }
 }
 
 const SPRAY_ASPECT: f32 = 0.9;
+/// A hawthorn's shoot card is narrower: its leaves are small and reach no further to
+/// its sides than this leaves room for.
+const CLEFT_CARD: f32 = 0.6;
+
+/// Width of a spray's card divided by its length.
+fn spray_aspect(shape: LeafShape) -> f32 {
+    if shape == LeafShape::Cleft {
+        CLEFT_CARD
+    } else {
+        SPRAY_ASPECT
+    }
+}
 
 /// The outline of a heart leaf.
 struct Heart {
@@ -3627,6 +3710,273 @@ fn toothed_twig(shape: LeafShape, count: u32, q: Vec2) -> f32 {
     nearest.min(segment(q, from, Vec2::new(0.0, top)).0)
 }
 
+/// How far in towards the midrib a hawthorn leaf's sinuses reach, against its half
+/// width: more than halfway, often nearly to the midrib.
+const CLEFT_DEPTH: f32 = 0.75;
+
+/// A hawthorn leaf's side lobes, for one, two and three pairs: where each leaves the
+/// midrib (along the leaf), its angle to the midrib in degrees, how long it is and half
+/// how wide, both in leaf lengths, and how many teeth it has to a side round its end.
+const CLEFT_LOBES: [&[(f32, f32, f32, f32, f32)]; 3] = [
+    &[(0.26, 56.0, 0.5, 0.13, 2.2)],
+    &[
+        (0.21, 60.0, 0.47, 0.115, 2.2),
+        (0.43, 40.0, 0.42, 0.125, 2.2),
+    ],
+    &[
+        (0.2, 62.0, 0.42, 0.1, 1.6),
+        (0.36, 48.0, 0.42, 0.105, 2.2),
+        (0.53, 32.0, 0.34, 0.11, 2.2),
+    ],
+];
+/// Its end lobe, along the midrib: where it starts, how long it is and half how wide.
+const CLEFT_END: [(f32, f32, f32); 3] = [(0.52, 0.46, 0.16), (0.62, 0.36, 0.16), (0.7, 0.28, 0.14)];
+
+/// One lobe of a hawthorn leaf at `q`, in leaf lengths with `x` across from the midrib
+/// on either side: it leaves the midrib at `root` at `degrees` to it, `long` and `wide`
+/// (half its width), and its blunt end starts `end` of the way along with `teeth` coarse
+/// teeth to a side, each pointing out along the lobe. Its sides are entire. How far
+/// inside the lobe `q` is, and how far from its vein.
+fn cleft_lobe(
+    q: Vec2,
+    root: f32,
+    degrees: f32,
+    long: f32,
+    wide: f32,
+    teeth: f32,
+    end: f32,
+) -> (f32, f32) {
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    let r = Vec2::new(q.x.abs(), q.y - root);
+    let along = r.x * sin + r.y * cos;
+    let across = r.x * cos - r.y * sin;
+    if along < 0.0 {
+        return (-1.0, f32::MAX);
+    }
+    // Narrow where it leaves the midrib, full by a third of the way and a little
+    // narrower again towards its end.
+    let half = |t: f32| {
+        wide * (0.8 + 0.2 * smoothstep(0.0, 0.35, t)) * (1.0 - 0.12 * smoothstep(0.35, 1.0, t))
+    };
+    let t = along / long;
+    let d = if t < end {
+        half(t) - across.abs()
+    } else {
+        // The end is half an ellipse, its rim cut into teeth: from the lobe's tip out to
+        // either side the rim falls back slowly and steps out again at the next tooth.
+        let (ea, eb) = (long * (1.0 - end), half(end));
+        let u = (along - long * end) / ea;
+        let v = across / eb;
+        let rho = u.hypot(v);
+        let phi = v.atan2(u).abs();
+        let k = phi / std::f32::consts::FRAC_PI_2 * teeth + 0.25;
+        let rim = 1.0 - 0.2 * (k - k.floor()) * smoothstep(1.25, 0.95, phi);
+        (rim - rho) * ea.min(eb)
+    };
+    (d, if t < 0.9 { across.abs() } else { f32::MAX })
+}
+
+/// A hawthorn leaf with `pairs` pairs of side lobes, see [`leaf_outline`]: a wedge from
+/// the stalk out to the lowest lobes, whose sinuses reach `depth` of the way in to the
+/// midrib, and an end lobe on the midrib.
+fn cleft(p: Vec2, pairs: usize, depth: f32) -> (f32, f32) {
+    let aspect = LeafShape::Cleft.aspect();
+    let q = Vec2::new(p.x * aspect * 0.5, p.y);
+    let stalk = 0.07;
+    let petiole = segment(q, Vec2::ZERO, Vec2::new(0.0, stalk + 0.03)).0;
+    // What the sinuses leave of the blade along the midrib: a wedge from the stalk, then
+    // a band that narrows under the end lobe.
+    let band = 0.45 * (1.0 - depth) * (1.0 - 0.6 * smoothstep(0.45, 0.8, p.y));
+    let web = ((p.y - stalk).max(0.0) * 0.9).min(band) * smoothstep(0.97, 0.8, p.y);
+    let mut d = if p.y < stalk { -1.0 } else { web - q.x.abs() };
+    let mut vein = q.x.abs();
+    let i = pairs.clamp(1, 3) - 1;
+    let (root, long, wide) = CLEFT_END[i];
+    d = d.max(cleft_lobe(q, root, 0.0, long, wide, 2.2, 0.45).0);
+    for &(root, degrees, long, wide, teeth) in CLEFT_LOBES[i] {
+        let (lobe, lobe_vein) = cleft_lobe(q, root, degrees, long, wide, teeth, 0.66);
+        d = d.max(lobe);
+        // A lobe's vein is finer than the midrib.
+        vein = vein.min(lobe_vein * 1.6);
+    }
+    (d.max(0.012 - petiole), vein)
+}
+
+/// How much finer a vein is drawn on a hawthorn's card than on a single leaf.
+const CLEFT_FINE: f32 = 3.0;
+/// Where a hawthorn's card turns from last year's wood to this year's growth.
+const CLEFT_OLD: f32 = 0.42;
+/// How thick last year's wood is, half across, in card lengths; this year's narrows to
+/// two fifths less at the tip.
+const CLEFT_WOOD: f32 = 0.0065;
+/// The thorns on a hawthorn's card: where each leaves the shoot, to which side, and how
+/// long it is. One stands where a leaf would on this year's growth and one on last year's.
+const CLEFT_THORNS: [(f32, f32, f32); 2] = [
+    (CLEFT_OLD + 0.1, 1.0, 0.06),
+    (CLEFT_OLD - 0.06, -1.0, 0.065),
+];
+/// Last year's wood of a hawthorn's shoot: grey-brown. This year's is red-brown.
+const CLEFT_OLD_WOOD: Rgb = [0.4, 0.33, 0.28];
+const CLEFT_NEW_WOOD: Rgb = [0.38, 0.19, 0.12];
+
+/// How a hawthorn's card shares out `count` leaves: how many spur shoots there are on
+/// last year's wood, how many leaves they carry together, and how many single leaves
+/// stand on this year's growth. The last leaf is the one at the tip.
+fn cleft_shares(count: u32) -> (u32, u32, u32) {
+    let side = count.saturating_sub(1);
+    let singles = ((side as f32 * 0.36).round() as u32).clamp(side.min(1), side);
+    let tufted = side - singles;
+    let spurs = if tufted == 0 {
+        0
+    } else {
+        ((tufted as f32 / 3.4).round() as u32).max(1)
+    };
+    (spurs, tufted, singles)
+}
+
+/// Node `j` of a hawthorn's shoot of `count` leaves, from its foot: where it is, and
+/// which side its leaves stand to. The spurs come first, then the single leaves, then
+/// the tip. The shoot turns a little at each node, away from it.
+fn cleft_node(count: u32, j: u32) -> (Vec2, f32) {
+    let (spurs, _, singles) = cleft_shares(count);
+    let side = if j.is_multiple_of(2) { 1.0 } else { -1.0 };
+    let y = if j < spurs {
+        0.07 + (CLEFT_OLD - 0.1) * (j as f32 + 0.3) / spurs as f32
+    } else if j < spurs + singles {
+        let k = (j - spurs) as f32 / singles.saturating_sub(1).max(1) as f32;
+        CLEFT_OLD + 0.04 + (0.84 - CLEFT_OLD - 0.04) * k
+    } else {
+        0.88
+    };
+    (Vec2::new(0.008 * side, y), side)
+}
+
+/// How far inside the wood of a hawthorn's card `q` is (negative outside it): the shoot,
+/// the stubs of its spurs and its thorns.
+fn cleft_wood(count: u32, q: Vec2) -> f32 {
+    let (spurs, _, singles) = cleft_shares(count);
+    let mut inside = f32::MIN;
+    let mut from = Vec2::ZERO;
+    for j in 0..spurs + singles + 1 {
+        let (to, side) = cleft_node(count, j);
+        let (d, t) = segment(q, from, to);
+        let y = from.y + (to.y - from.y) * t;
+        inside = inside.max(CLEFT_WOOD * (1.0 - 0.4 * smoothstep(CLEFT_OLD, 0.9, y)) - d);
+        if j < spurs {
+            inside = inside.max(0.0075 - segment(q, to, cleft_spur(to, side)).0);
+        }
+        from = to;
+    }
+    for (y, side, long) in CLEFT_THORNS {
+        let (sin, cos) = 48f32.to_radians().sin_cos();
+        let (d, t) = segment(
+            q,
+            Vec2::new(0.0, y),
+            Vec2::new(side * sin * long, y + cos * long),
+        );
+        inside = inside.max(0.0045 * (1.0 - t) - d);
+    }
+    inside
+}
+
+/// The end of the spur that leaves a hawthorn's shoot at `node` to `side`: a knob a
+/// centimetre long, at 45 degrees to the shoot.
+fn cleft_spur(node: Vec2, side: f32) -> Vec2 {
+    node + Vec2::new(side, 1.0) * 0.035 * std::f32::consts::FRAC_1_SQRT_2
+}
+
+/// [`spray_leaves`] for a hawthorn's card of `count` leaves. A spur's tuft fans out
+/// from its end, from straight out to over the shoot: the outer leaves are the oldest,
+/// small and with one pair of lobes, the inner ones larger with two. This year's single leaves are the largest, with three
+/// pairs, except the youngest at the tip. Every leaf hangs on a stalk a third as long
+/// as its blade or a little more. On the grown plant's card of 28 cm the blades are
+/// 3.2 to 5.6 cm long.
+fn cleft_spray(count: u32, p: Vec2) -> (f32, f32, f32, Vec2) {
+    let q = Vec2::new(p.x * CLEFT_CARD * 0.5, p.y);
+    let (spurs, tufted, singles) = cleft_shares(count);
+    let wood = cleft_wood(count, q);
+    let mut best = wood;
+    let mut vein = f32::MAX;
+    let mut up = 0.0;
+    let mut within = Vec2::ZERO;
+    let half = LeafShape::Cleft.aspect() * 0.5;
+    let mut leaf =
+        |base: Vec2, side: f32, degrees: f32, len: f32, stalk: f32, pairs: usize, age: f32| {
+            let (sin, cos) = degrees.to_radians().sin_cos();
+            let dir = Vec2::new(side * sin, cos);
+            let blade = base + dir * stalk * len;
+            let d = 0.0028 - segment(q, base, blade).0;
+            if d > best {
+                best = d;
+                vein = f32::MAX;
+                within = Vec2::ZERO;
+                up = age;
+            }
+            let rel = q - blade;
+            let local = Vec2::new(
+                side * (rel.x * dir.y - rel.y * dir.x) / len / half,
+                rel.dot(dir) / len,
+            );
+            if !(0.0..=1.0).contains(&local.y) || local.x.abs() > 1.0 {
+                return;
+            }
+            let (d, v) = cleft(local, pairs, CLEFT_DEPTH);
+            if d * len > best {
+                best = d * len;
+                vein = v * len;
+                within = local;
+                up = age;
+            }
+        };
+    for j in 0..spurs {
+        let (node, side) = cleft_node(count, j);
+        let end = cleft_spur(node, side);
+        let n = tufted / spurs + u32::from(j < tufted % spurs);
+        for k in 0..n {
+            let f = (k as f32 + 0.5) / n as f32;
+            let own = |s: u32| noise(Vec2::new(j as f32, k as f32), (64, 64), 977 + s);
+            // A tuft is a rosette: its leaves spread from straight out, or a little
+            // back, to over the shoot, each at its own angle and size.
+            leaf(
+                end,
+                side,
+                110.0 - 135.0 * f + 20.0 * (own(0) - 0.5),
+                (0.13 + 0.055 * f) * (0.9 + 0.2 * own(1)),
+                0.4,
+                if f < 0.3 { 1 } else { 2 },
+                0.1 + 0.3 * f,
+            );
+        }
+    }
+    for j in 0..singles {
+        let (node, side) = cleft_node(count, spurs + j);
+        let k = j as f32 / singles.saturating_sub(1).max(1) as f32;
+        let last = j + 1 == singles;
+        let own = |s: u32| noise(Vec2::new(j as f32, 40.0), (64, 64), 977 + s);
+        leaf(
+            node,
+            side,
+            52.0 - 12.0 * k + 16.0 * (own(0) - 0.5),
+            (0.2 - 0.012 * j as f32) * (0.92 + 0.08 * own(1)),
+            0.35,
+            if last { 2 } else { 3 },
+            0.5 + 0.4 * j as f32 / singles as f32,
+        );
+    }
+    let (tip, side) = cleft_node(count, spurs + singles);
+    // The youngest leaf, at the tip: small, on a short stalk, inside the card.
+    leaf(tip, side, 6.0, 0.1, 0.15, 2, 1.0);
+    // A leaf is a seventh of the card, so a vein drawn as wide as a single leaf's
+    // would fill half of each lobe and stand up from it as a ridge. Its veins are fine
+    // lines a texel or two wide.
+    (
+        best,
+        (vein * CLEFT_FINE).min((-wood).max(0.0) + 0.004),
+        up,
+        within,
+    )
+}
+
 /// Several leaves on a twig: pairs up the stalk and one at the tip. Toothed leaves
 /// stand apart on two sides of a longer, zigzag shoot.
 fn spray_outline(shape: LeafShape, count: u32, p: Vec2) -> (f32, f32) {
@@ -3638,6 +3988,9 @@ fn spray_outline(shape: LeafShape, count: u32, p: Vec2) -> (f32, f32) {
 /// oldest, 1 the one at the tip, which opened last), and where `p` lies in that leaf:
 /// across it from -1 to 1 and along it from 0 to 1.
 fn spray_leaves(shape: LeafShape, count: u32, p: Vec2) -> (f32, f32, f32, Vec2) {
+    if shape == LeafShape::Cleft {
+        return cleft_spray(count, p);
+    }
     let q = Vec2::new(p.x * SPRAY_ASPECT * 0.5, p.y);
     let apart = shape.zigzag();
     let on = stalked(shape);
@@ -3833,14 +4186,27 @@ fn leaf(
         let fresh = smoothstep(0.2, 0.9, up);
         c = mix3(scale3(c, 0.86), mix3(c, accent, 0.75), fresh);
         // The shoot itself is a brown twig.
-        let q = Vec2::new(p.x * SPRAY_ASPECT * 0.5, p.y);
-        let wood = 1.0
-            - smoothstep(
-                0.004,
-                0.008,
-                toothed_twig(shape, spray_count(shape, spray), q),
-            );
-        let bark = stalked(shape).map_or(SHOOT_BROWN, |on| on.bark);
+        let q = Vec2::new(p.x * spray_aspect(shape) * 0.5, p.y);
+        let (wood, bark) = if shape == LeafShape::Cleft {
+            // A hawthorn's shoot is grey on last year's wood, red-brown on this year's.
+            (
+                smoothstep(-0.0005, 0.0015, cleft_wood(spray_count(shape, spray), q)),
+                mix3(
+                    CLEFT_OLD_WOOD,
+                    CLEFT_NEW_WOOD,
+                    smoothstep(CLEFT_OLD - 0.02, CLEFT_OLD + 0.03, q.y),
+                ),
+            )
+        } else {
+            (
+                1.0 - smoothstep(
+                    0.004,
+                    0.008,
+                    toothed_twig(shape, spray_count(shape, spray), q),
+                ),
+                stalked(shape).map_or(SHOOT_BROWN, |on| on.bark),
+            )
+        };
         c = mix3(c, bark, wood);
     }
     // Pixels outside the outline keep the leaf colour so that filtering does not darken
@@ -3848,10 +4214,17 @@ fn leaf(
     if alpha < 0.02 {
         c = color;
     }
+    // A hawthorn's fine veins lie nearly flush with its glossy blade: at full height
+    // a line a texel wide stands up as a sharp ridge.
+    let relief = if shape == LeafShape::Cleft && spray > 1 {
+        0.25
+    } else {
+        1.0
+    };
     Texel {
         color: c,
         alpha,
-        height: vein_line * 0.6 + mottle * 0.25 + (1.0 - edge) * 0.3 + fold * 0.2,
+        height: vein_line * 0.6 * relief + mottle * 0.25 + (1.0 - edge) * 0.3 + fold * 0.2,
     }
 }
 
@@ -4206,6 +4579,7 @@ fn glow_at(spec: &TextureSpec, cells: f32, pattern: GlowPattern, uv: Vec2, texel
                     BarkStyle::Flaked => (0.1, 0.4),
                     BarkStyle::Corky => (0.1, 0.4),
                     BarkStyle::Stringy => (0.1, 0.4),
+                    BarkStyle::Sinewy => (0.1, 0.4),
                 };
                 1.0 - smoothstep(low, high, bark(style, color, seed, 0.0, uv).height)
             }

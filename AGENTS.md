@@ -913,6 +913,75 @@ berries of two years (`ConiferHabit::Ascending`, `stems`; `LeafShape::Whorls`,
 - Its stem is 0.04 m at 4 m and stands 4.9 times below buckling. The panel has a
   slider for `stems` (0 to 6), sprig density goes to 48 and cone size down to 5 mm.
 
+The hawthorn (a bush preset) brought the cleft leaf, sinewy bark and thorns that old
+wood sheds (`LeafShape::Cleft`, `BarkStyle::Sinewy`, `Thorns::shed_at`):
+
+- `LeafShape::Cleft` (last in the list and in `BROAD`) is a hawthorn leaf: a wedge
+  from its stalk, cut into one to three pairs of lobes (`CLEFT_LOBES`) and an end
+  lobe (`CLEFT_END`). The sinuses reach `CLEFT_DEPTH` (0.75) of the way in to the
+  midrib. A lobe's sides are entire and its blunt end carries a few coarse teeth.
+- The card (`cleft_spray`) is a shoot of two years, `CLEFT_CARD` (0.6) as wide as it
+  is long. Last year's grey-brown wood (`CLEFT_OLD_WOOD`, the lower `CLEFT_OLD` of the
+  card) bears spurs, knobs a centimetre long, each with a tuft of about three leaves:
+  the outer ones small with one pair of lobes, the inner ones larger with two. This
+  year's red-brown growth (`CLEFT_NEW_WOOD`) bears single leaves with three pairs
+  and one at the tip, a third of the card's leaves (`cleft_shares`). Two thorns
+  stand on the shoot (`CLEFT_THORNS`). The preset draws 22 leaves: 16 drew a
+  sparser card for the same triangles. The card is a leafy shoot with no side
+  twigs, so it stands along a twig as the elm's and the poplar's do.
+- On the grown plant's card of 28 cm the blades are 3.2 to 5.6 cm long on stalks of
+  1.1 to 2.1 cm, within the sources' 1 to 6.2 cm blades and 0.5 to 3 cm stalks. With
+  blades of 2.5 to 4.5 cm the crown seen from a few metres was narrow fronds of
+  small leaves with sky between them.
+- A leaf is a seventh of the card, so its veins are drawn three times finer than a
+  single leaf's (`CLEFT_FINE`) and at a quarter of the relief. At a single leaf's
+  width a vein filled half of each lobe and stood up from it as a ridge, and every
+  leaf in the crown showed dark stripes.
+- `BarkStyle::Sinewy` (last in `ALL`) is five broad sinews round the stem
+  (`SINEWS`) that turn half a time round it per tile, under a skin of small scales:
+  the cells of a 42 by 18 net (`facets`), taller than wide, each with its own shade
+  and thickness and lifting at its lower rim. One cell in seven has fallen and shows
+  orange-brown bark (`HAW_ORANGE`), as the cracks do. Its young skin (`SKIN_HAW`) is
+  yellowish grey with narrow lenticels. `young_bark` is 0.015: a stem up to 3 cm
+  through wears the young skin whole and one of 9 cm none of it, for the sources'
+  smooth young stems and scaly bark after 12 to 15 years. `Checked`, `Plated` and
+  `Scaly` came first, and none of them looked like the bark photos side by side.
+- `Thorns::shed_at` (0 by default, "shed above radius (cm)" in the editor) is a
+  radius: thicker wood carries no thorns. The hawthorn sheds them at 2 cm. The test
+  comes after every draw (see Organs), so the thorns that stay stand where they did.
+  Without it seed 1 carried thorns on the foot of its trunk, which an old hawthorn
+  has lost.
+- The preset's `height` (2.6 m) is the trunk's. Its limbs, 3.4 times as long as the
+  default (`limbs`), rise over it and spread, so the grown plant stands 5.5 m tall
+  and 1.2 to 1.4 times as wide as it is tall, about what the sources give at fifty
+  years.
+- The age arm (`bush()` in `age.rs`) gives 0.73 m at age 0, 1.78 m at 0.1, 2.68 m at
+  0.2, 3.54 m at 0.3, 4.53 m at 0.5, 5.48 m at 0.7, 6.22 m at 0.85 and 6.78 m at 1
+  (seed 1). A sapling branches from near the ground (`branch_start` 0.02) on steeper
+  limbs, so a young plant is a shrub about as wide as it is tall, as young
+  plantation hawthorns are.
+- The bush defaults raise `shed` 1.5 times and `dead` to 0.25 with age. On the
+  hawthorn that left old trees with a bare lower trunk and white dead limbs across
+  the crown, so the arm holds `shed` at the preset's and `dead` at 0.06.
+- The old tree keeps the grown tree's `branches` and `ramify`. Child counts round to
+  whole numbers, so any change to either steps: with one limb fewer and `ramify`
+  rising to 1.12 times, seed 1 drew 79k triangles at 0.7, 95k at 0.78 and 57k at
+  0.85. With every limb kept, a `ramify` 1.04 times the grown tree's added about 20k
+  triangles; with one limb fewer it changed nothing. The old tree's limbs are 1.25 times as long instead,
+  with `leaf_density` at 0.65 of the preset's and `organs.thorns.density` at 0.8;
+  its cards carry 26 leaves, the most a zigzag shoot draws. It costs at most a tenth more than the grown tree
+  (0.98, 1.08 and 1.04 times on seeds 1, 7 and 23 at age 1). `leaf_density` bites
+  little: a twig carries at least two leaf places (`leaf_nodes`).
+- Its stem is 31 cm at 5.5 m and stands 7.6 times below buckling; it breaks in a
+  wind of 59 m/s.
+- `flexibility` is 0.7, about 13 GPa. No source gives a hawthorn's stiffness; its
+  wood is hard and heavy (0.8 to 0.9 g/cm³ for the genus), and stiffness rises with
+  density. At 1.0, once the card's leaves were their full size, seed 1's voxels
+  stretched by 0.46 in a wind of 2.5 (`voxels_are_the_same_plant_with_less` allows
+  0.4); at 0.8 by 0.42. At 0.7 the most on seeds 1 to 30 is 0.39 (seed 1), the most
+  of any bush: the others stay under 0.24. A change that moves the hawthorn's limbs
+  or cards may push seed 1 over.
+
 Palms (`frond.rs`) plan the crown before the trunk, because the trunk bends under it:
 fronds and coconuts are drawn into `Frond` and `Nut` lists first, in the order the
 random numbers were always drawn, then the trunk is bent and everything is built. Dead
@@ -1262,6 +1331,8 @@ and the two ways of drawing wood other than as one tube, flesh and strands.
   wind 2.5 at 1.7 s, found by the wide check and by none of seeds 1, 7 and 23.
   Bristles and thorns are skipped where they would come out lower than 0.4 of the
   drawn radius.
+- **Not on wood that has shed them** (`Thorns::shed_at`). A thorn on wood thicker
+  than that is skipped after its numbers are drawn, so the rest stay where they were.
 - **Not ending inside thicker wood.** A bristle is as long as the drawn radius at its
   socket plus its own length. On a stout trunk one leaning down into the flared foot
   could end inside the wood there and stick out of nothing: Finger tree with its
