@@ -103,10 +103,14 @@ pub enum LeafShape {
     /// leaves on long stalks and ends in the youngest one. A thorn stands on the wood
     /// of each year. See `cleft_spray`.
     Cleft,
+    /// A dog rose's leaf: three pairs of toothed leaflets and one at the end on a stalk
+    /// with two pointed stipules along its foot. Its card is a flowering shoot of the
+    /// year, green, with such a leaf at every turn and hooked prickles. See `rose_card`.
+    Pinnate,
 }
 
 impl LeafShape {
-    pub const BROAD: [LeafShape; 12] = [
+    pub const BROAD: [LeafShape; 13] = [
         LeafShape::Ovate,
         LeafShape::Lanceolate,
         LeafShape::Round,
@@ -119,6 +123,7 @@ impl LeafShape {
         LeafShape::Rhombic,
         LeafShape::Oblique,
         LeafShape::Cleft,
+        LeafShape::Pinnate,
     ];
 
     /// Whether a spray of these leaves is a zigzag shoot with the leaves set apart on
@@ -133,6 +138,7 @@ impl LeafShape {
                 | LeafShape::Rhombic
                 | LeafShape::Oblique
                 | LeafShape::Cleft
+                | LeafShape::Pinnate
         )
     }
 
@@ -160,6 +166,7 @@ impl LeafShape {
             LeafShape::Brush => "Soft shoot (Douglas fir)",
             LeafShape::Whorls => "Prickly shoot (juniper)",
             LeafShape::Cleft => "Cleft (hawthorn)",
+            LeafShape::Pinnate => "Pinnate (dog rose)",
         }
     }
 
@@ -188,6 +195,7 @@ impl LeafShape {
             LeafShape::Brush => 0.66,
             LeafShape::Whorls => 0.62,
             LeafShape::Cleft => 0.94,
+            LeafShape::Pinnate => 0.74,
         }
     }
 
@@ -237,6 +245,7 @@ impl LeafShape {
             LeafShape::Brush => 0.2,
             // A hawthorn's leaf is grey-green beneath, with a bloom of wax.
             LeafShape::Cleft => 0.15,
+            LeafShape::Pinnate => 0.15,
             _ => 0.0,
         }
     }
@@ -401,6 +410,10 @@ pub enum TextureSpec {
         /// Blossoms in the picture: 1, or a whole head of them seen from above, with a
         /// few buds and the stalks under them (a corymb, as a hawthorn's).
         florets: u32,
+        /// How deep the end of each petal is notched, 0 to 1. Above 0 a single blossom
+        /// is an open one, drawn petal by petal with a ring of stamens, as a wild
+        /// rose's.
+        notch: f32,
     },
     Fruit {
         color: Rgb,
@@ -810,7 +823,15 @@ fn shade_plain(spec: &TextureSpec, cells: f32, uv: Vec2, texel: f32) -> Texel {
             centre,
             petals,
             florets,
+            ..
         } if florets > 1 => corymb(color, centre, petals, florets, uv, texel),
+        TextureSpec::Blossom {
+            color,
+            centre,
+            petals,
+            notch,
+            ..
+        } if notch > 0.0 => open_rose(color, centre, petals, notch, uv, texel),
         TextureSpec::Blossom {
             color,
             centre,
@@ -1836,6 +1857,7 @@ fn leaf_outline(shape: LeafShape, p: Vec2) -> (f32, f32) {
         LeafShape::Brush => brush(q),
         LeafShape::Whorls => whorls(q),
         LeafShape::Cleft => cleft(p),
+        LeafShape::Pinnate => rose_single(p),
         LeafShape::Tuft => tuft(q, aspect),
         // The whole strip, rounded at the base and drawn to a point over the last fifth.
         LeafShape::Needle => {
@@ -3548,10 +3570,10 @@ const CLEFT_CARD: f32 = 0.6;
 
 /// Width of a spray's card divided by its length.
 fn spray_aspect(shape: LeafShape) -> f32 {
-    if shape == LeafShape::Cleft {
-        CLEFT_CARD
-    } else {
-        SPRAY_ASPECT
+    match shape {
+        LeafShape::Cleft => CLEFT_CARD,
+        LeafShape::Pinnate => ROSE_CARD,
+        _ => SPRAY_ASPECT,
     }
 }
 
@@ -3934,7 +3956,7 @@ fn cleft_node(count: u32, j: u32) -> (Vec2, f32) {
 
 /// What a hawthorn's card shows at a point.
 #[derive(Clone, Copy)]
-struct CleftAt {
+struct LaidAt {
     /// How far inside the whole picture it is, negative outside.
     d: f32,
     /// How far inside the leaf that lies on top there.
@@ -4065,8 +4087,8 @@ fn cleft_leaves(count: u32) -> CleftLeaves {
     }
 }
 
-impl CleftAt {
-    /// Lays something over what is there: `d` inside it, see [`CleftAt::rim`]. Tells
+impl LaidAt {
+    /// Lays something over what is there: `d` inside it, see [`LaidAt::rim`]. Tells
     /// whether it covers the point.
     fn cover(&mut self, d: f32) -> bool {
         self.d = self.d.max(d);
@@ -4125,17 +4147,9 @@ impl CleftAt {
 /// The leaves lie over one another and over the wood, back to front. On the grown
 /// plant's card of 28 cm the blades are 3 to 6 cm long and the shoot is 3 mm thick
 /// at its foot and 1 mm at its tip.
-fn cleft_card(count: u32, q: Vec2) -> CleftAt {
+fn cleft_card(count: u32, q: Vec2) -> LaidAt {
     let (spurs, _, _) = cleft_shares(count);
-    let mut at = CleftAt {
-        d: f32::MIN,
-        rim: 0.0,
-        vein: f32::MAX,
-        up: 0.0,
-        within: Vec2::ZERO,
-        shade: 0.0,
-        wood: None,
-    };
+    let mut at = LaidAt::NOTHING;
     // A card is drawn texel by texel, so its leaves are set out once for each count.
     const MOST: usize = 64;
     static LEAVES: [OnceLock<CleftLeaves>; MOST] = [const { OnceLock::new() }; MOST];
@@ -4195,8 +4209,296 @@ fn cleft_card(count: u32, q: Vec2) -> CleftAt {
 }
 
 /// [`cleft_card`] at `p` of the picture, across it from -1 to 1.
-fn cleft_spray(count: u32, p: Vec2) -> CleftAt {
+fn cleft_spray(count: u32, p: Vec2) -> LaidAt {
     cleft_card(count, Vec2::new(p.x * CLEFT_CARD * 0.5, p.y))
+}
+
+/// Width of a dog rose's card divided by its length.
+const ROSE_CARD: f32 = 0.7;
+/// Where the shoot on it ends and the youngest leaf starts.
+const ROSE_TIP: f32 = 0.7;
+/// The teeth on one side of a dog rose's leaflet, and its side veins.
+const ROSE_TEETH: f32 = 15.0;
+const ROSE_VEINS: f32 = 8.0;
+/// A dog rose's flowering shoot is green, reddish on the side the sun reaches.
+const ROSE_FOOT: Rgb = [0.36, 0.34, 0.15];
+const ROSE_SHOOT: Rgb = [0.34, 0.46, 0.16];
+const ROSE_SUN: Rgb = [0.42, 0.2, 0.13];
+const ROSE_PRICKLE: Rgb = [0.5, 0.24, 0.16];
+
+/// One thing drawn on a dog rose's card, or on its single leaf.
+enum RosePiece {
+    /// A leaflet: where its blade starts, which way it points, its length, half its width
+    /// against that.
+    Leaflet(Vec2, Vec2, f32, f32),
+    /// A stretch of a leaf's stalk or of a stipule: its two ends and half its width at
+    /// each.
+    Stalk(Vec2, Vec2, f32, f32),
+    /// The same of a prickle.
+    Prickle(Vec2, Vec2, f32, f32),
+}
+
+struct RosePart {
+    piece: RosePiece,
+    up: f32,
+    /// All of it and of its shade lies within `reach` of `middle`.
+    middle: Vec2,
+    reach: f32,
+}
+
+impl RosePart {
+    fn new(piece: RosePiece, up: f32) -> Self {
+        let (middle, reach) = match piece {
+            RosePiece::Leaflet(foot, dir, len, wide) => {
+                (foot + dir * len * 0.5, len * (0.5f32.hypot(wide) + 0.02))
+            }
+            RosePiece::Stalk(a, b, from, to) | RosePiece::Prickle(a, b, from, to) => {
+                ((a + b) * 0.5, a.distance(b) * 0.5 + from.max(to))
+            }
+        };
+        Self {
+            piece,
+            up,
+            middle,
+            reach: reach + 0.012,
+        }
+    }
+}
+
+/// A dog rose's leaflet at `x` across from its midrib and `y` along it, in its own
+/// lengths, `wide` at its widest to one side: how far inside its outline that is, and how
+/// far from a vein. Widest below the middle, round at the foot, pointed, with sharp teeth
+/// that point at the tip.
+fn rose_leaflet(x: f32, y: f32, wide: f32) -> (f32, f32) {
+    let t = y.clamp(0.0, 1.0);
+    let x = x.abs();
+    let half = wide
+        * (std::f32::consts::PI * t.powf(0.82))
+            .sin()
+            .max(0.0)
+            .powf(0.72)
+        * (1.0 - 0.28 * t * t * t);
+    let tooth = (t - 0.3 * x) * ROSE_TEETH;
+    let depth = 0.03 * smoothstep(0.02, 0.18, t) * (1.0 - 0.4 * smoothstep(0.85, 1.0, t));
+    let d = (half + depth * (tooth - tooth.floor() - 0.6) - x) * 0.9;
+    let d = d.min(y + 0.005).min(1.0 - y);
+    let k = (t - 0.62 * x) * ROSE_VEINS;
+    let side = (k - k.round()).abs() / ROSE_VEINS * 1.5 + 0.004;
+    (d, side.min(x))
+}
+
+/// Sets out one leaf of a dog rose: its stalk with two pointed stipules grown along its
+/// foot, `pairs` of leaflets, each pair larger than the one below it, and the largest
+/// leaflet at the end. It leaves `base` at `degrees` to the shoot, on one `side` of it, is
+/// `len` long and bends by `bend` radians along its stalk.
+fn rose_leaf(
+    parts: &mut Vec<RosePart>,
+    (base, side): (Vec2, f32),
+    degrees: f32,
+    (len, pairs): (f32, u32),
+    bend: f32,
+    up: f32,
+    own: impl Fn(u32) -> f32,
+) {
+    const JOINTS: usize = 5;
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    let mut dir = Vec2::new(side * sin, cos);
+    let turn = Vec2::from_angle(-side * bend / JOINTS as f32);
+    let mut stalk = vec![(base, dir)];
+    for _ in 0..JOINTS {
+        dir = turn.rotate(dir);
+        let from = stalk[stalk.len() - 1].0;
+        stalk.push((from + dir * len * 0.7 / JOINTS as f32, dir));
+    }
+    let at = |t: f32| {
+        let f = (t * JOINTS as f32).min(JOINTS as f32 - 1e-4);
+        let i = f as usize;
+        (
+            stalk[i].0.lerp(stalk[i + 1].0, f - i as f32),
+            stalk[i + 1].1,
+        )
+    };
+    let mut put = |piece: RosePiece, up: f32| parts.push(RosePart::new(piece, up));
+    for s in [1.0f32, -1.0] {
+        let ((a, d), (b, _)) = (at(0.0), at(0.22));
+        let out = d.perp() * s;
+        let (a, b) = (a + out * 0.0015, b + out * 0.004);
+        put(RosePiece::Stalk(a, b, 0.0032, 0.004), up + 0.25);
+        let point = b + d * 0.016 + out * 0.008;
+        put(RosePiece::Stalk(b, point, 0.0032, 0.0003), up + 0.25);
+    }
+    for pair in stalk.windows(2) {
+        put(RosePiece::Stalk(pair[0].0, pair[1].0, 0.0019, 0.0017), up);
+    }
+    let last = len * 0.33;
+    let along = |k: u32| k as f32 / pairs.saturating_sub(1).max(1) as f32;
+    for k in 0..pairs {
+        let (pos, d) = at(0.31 + 0.55 * along(k));
+        let size = last * (0.7 + 0.24 * along(k));
+        for (j, s) in [1.0f32, -1.0].into_iter().enumerate() {
+            let own = |i: u32| own(8 * k + 4 * j as u32 + i);
+            let angle = (66.0 + 14.0 * (own(0) - 0.5)).to_radians();
+            let out = Vec2::from_angle(s * angle).rotate(d);
+            let size = size * (0.94 + 0.12 * own(1));
+            let wide = 0.255 * (0.94 + 0.12 * own(2));
+            put(RosePiece::Leaflet(pos + out * 0.003, out, size, wide), up);
+        }
+    }
+    let (end, d) = at(1.0);
+    put(
+        RosePiece::Stalk(end, end + d * len * 0.03, 0.0016, 0.0014),
+        up,
+    );
+    let d = Vec2::from_angle(0.2 * (own(60) - 0.5)).rotate(d);
+    let foot = end + d * len * 0.02;
+    put(RosePiece::Leaflet(foot, d, last * 1.1, 0.27), up);
+}
+
+/// Where the middle of a dog rose's shoot is at `y`.
+fn rose_shoot(y: f32) -> Vec2 {
+    Vec2::new(0.012 * (y * 4.6).sin() * smoothstep(0.0, 0.15, y), y)
+}
+
+/// Sets out a dog rose's card, see [`rose_card`].
+fn rose_parts(count: u32) -> Vec<RosePart> {
+    let mut parts = Vec::new();
+    let side = count.saturating_sub(1);
+    let of = |j: u32| if j.is_multiple_of(2) { 1.0 } else { -1.0 };
+    let own = |j: u32, k: u32| noise(Vec2::new(j as f32, k as f32), (64, 64), 1409);
+    let node = |j: u32| 0.055 + 0.565 * j as f32 / side.saturating_sub(1).max(1) as f32;
+    for j in 0..side {
+        let t = (node(j) - 0.055) / 0.565;
+        // The lowest leaves are smaller, the longest stand half way up, and those near
+        // the tip have not grown out.
+        let len = 0.26 + 0.2 * t - 0.23 * t * t;
+        rose_leaf(
+            &mut parts,
+            (rose_shoot(node(j)), of(j)),
+            60.0 - 20.0 * t * t + 8.0 * (own(j, 62) - 0.5),
+            (len * (0.95 + 0.1 * own(j, 61)), 3),
+            -0.2 + 0.1 * t,
+            0.1 + 0.6 * t,
+            |k| own(j, k),
+        );
+    }
+    let tip = (rose_shoot(ROSE_TIP), 1.0);
+    rose_leaf(&mut parts, tip, 4.0, (0.27, 3), 0.1, 0.9, |k| own(side, k));
+    // Between the leaves the prickles: a broad foot, and a point that hooks back.
+    for j in 0..side.saturating_sub(1).min(4) {
+        let y = (node(j) + node(j + 1)) * 0.5;
+        let out = Vec2::new(-of(j), 0.0);
+        let hook = |t: f32| {
+            rose_shoot(y) + out * (0.003 + 0.017 * t) + Vec2::new(0.0, 0.004 - 0.017 * t * t)
+        };
+        let wide = |t: f32| 0.0048 * (1.0 - t).powf(1.3) + 0.0003;
+        for i in 0..4 {
+            let (a, b) = (i as f32 / 4.0, (i + 1) as f32 / 4.0);
+            let piece = RosePiece::Prickle(hook(a), hook(b), wide(a), wide(b));
+            parts.push(RosePart::new(piece, 0.0));
+        }
+    }
+    parts
+}
+
+impl LaidAt {
+    const NOTHING: Self = Self {
+        d: f32::MIN,
+        rim: 0.0,
+        vein: f32::MAX,
+        up: 0.0,
+        within: Vec2::ZERO,
+        shade: 0.0,
+        wood: None,
+    };
+
+    /// Lays a piece of a dog rose's card over what is there.
+    fn rose(&mut self, q: Vec2, part: &RosePart) {
+        if q.distance_squared(part.middle) > part.reach * part.reach {
+            return;
+        }
+        let up = part.up.clamp(0.0, 1.0);
+        match part.piece {
+            RosePiece::Leaflet(foot, dir, len, wide) => {
+                let rel = (q - foot) / len;
+                let (x, y) = (rel.perp_dot(dir), rel.dot(dir));
+                let (d, vein) = rose_leaflet(x, y, wide);
+                let d = d * len;
+                if self.cover(d) {
+                    self.vein = vein * len * CLEFT_FINE;
+                    self.within = Vec2::new(x / wide * dir.y.signum(), y);
+                    self.up = up;
+                } else {
+                    self.shade = self.shade.max(1.0 - smoothstep(0.0, 0.01, -d));
+                }
+            }
+            RosePiece::Stalk(a, b, from, to) => {
+                let (d, t) = segment(q, a, b);
+                if self.cover(mix(from, to, t) - d) {
+                    self.vein = 0.004;
+                    self.up = up;
+                }
+            }
+            RosePiece::Prickle(a, b, from, to) => {
+                let (d, t) = segment(q, a, b);
+                if self.cover(mix(from, to, t) - d) {
+                    self.wood = Some(ROSE_PRICKLE);
+                }
+            }
+        }
+    }
+}
+
+/// A dog rose's card of `count` leaves at `q`, in card lengths from its foot: a green
+/// flowering shoot of one year, reddish where the sun reaches it, with a leaf of seven
+/// leaflets at every turn, to one side and the other, and a hooked prickle between two
+/// leaves. The leaves near its tip are younger, smaller and paler.
+fn rose_card(count: u32, q: Vec2) -> LaidAt {
+    // A card is drawn texel by texel, so it is set out once for each count.
+    const MOST: usize = 27;
+    static PARTS: [OnceLock<Vec<RosePart>>; MOST] = [const { OnceLock::new() }; MOST];
+    let count = count.min(MOST as u32 - 1);
+    let mut at = LaidAt::NOTHING;
+    let y = q.y.clamp(0.0, ROSE_TIP);
+    let half = 0.0062 - 0.003 * smoothstep(0.0, ROSE_TIP, y);
+    let off = q - rose_shoot(y);
+    if at.cover(half - off.length()) {
+        let young = smoothstep(0.05, 0.6, y);
+        let sun = smoothstep(-1.0, 1.0, off.x / half) * 0.45 * (1.0 - 0.7 * young);
+        let bark = mix3(mix3(ROSE_FOOT, ROSE_SHOOT, young), ROSE_SUN, sun);
+        at.wood = Some(scale3(bark, 1.1 - 0.22 * off.x / half));
+    }
+    for part in PARTS[count as usize].get_or_init(|| rose_parts(count)) {
+        at.rose(q, part);
+    }
+    at
+}
+
+/// A single leaf of a dog rose, see [`leaf_outline`].
+fn rose_single(p: Vec2) -> (f32, f32) {
+    static PARTS: OnceLock<Vec<RosePart>> = OnceLock::new();
+    let parts = PARTS.get_or_init(|| {
+        let mut parts = Vec::new();
+        let foot = (Vec2::new(0.0, 0.0), 1.0);
+        let own = |k: u32| noise(Vec2::new(3.0, k as f32), (64, 64), 1409);
+        rose_leaf(&mut parts, foot, 0.0, (0.92, 3), 0.0, 0.3, own);
+        parts
+    });
+    let mut at = LaidAt::NOTHING;
+    let q = Vec2::new(p.x * LeafShape::Pinnate.aspect() * 0.5, p.y);
+    for part in parts {
+        at.rose(q, part);
+    }
+    (at.d, at.vein)
+}
+
+/// The card of a shape whose leaves are laid over one another, see [`LaidAt`], at `p` of
+/// the picture, across it from -1 to 1. `None` for every other shape.
+fn laid_spray(shape: LeafShape, count: u32, p: Vec2) -> Option<LaidAt> {
+    match shape {
+        LeafShape::Cleft => Some(cleft_spray(count, p)),
+        LeafShape::Pinnate => Some(rose_card(count, Vec2::new(p.x * ROSE_CARD * 0.5, p.y))),
+        _ => None,
+    }
 }
 
 /// Several leaves on a twig: pairs up the stalk and one at the tip. Toothed leaves
@@ -4210,8 +4512,7 @@ fn spray_outline(shape: LeafShape, count: u32, p: Vec2) -> (f32, f32) {
 /// oldest, 1 the one at the tip, which opened last), and where `p` lies in that leaf:
 /// across it from -1 to 1 and along it from 0 to 1.
 fn spray_leaves(shape: LeafShape, count: u32, p: Vec2) -> (f32, f32, f32, Vec2) {
-    if shape == LeafShape::Cleft {
-        let at = cleft_spray(count, p);
+    if let Some(at) = laid_spray(shape, count, p) {
         return (at.d, at.vein, at.up, at.within);
     }
     let q = Vec2::new(p.x * SPRAY_ASPECT * 0.5, p.y);
@@ -4348,17 +4649,25 @@ fn leaf_lines(shape: LeafShape, spray: u32, cells: f32, uv: Vec2) -> (f32, f32, 
     // A wall is a finer line than a vein.
     (d, vein.min(wall * 2.2 + 0.001), Some(own))
 }
-/// A hawthorn's card, see [`cleft_card`]. Its leaves lie over one another and its veins
+/// A hawthorn's or a dog rose's card, see [`laid_spray`]. Its leaves lie over one another and its veins
 /// are a texel wide, so a texel near a rim or a vein is the mean of four samples. The
 /// blades are glossy
 /// and flat: with any height, a step from leaf to leaf shows as a row of beads.
-fn cleft_texel(color: Rgb, accent: Rgb, count: u32, uv: Vec2, texel: f32) -> Texel {
+fn laid_texel(
+    shape: LeafShape,
+    color: Rgb,
+    accent: Rgb,
+    count: u32,
+    uv: Vec2,
+    texel: f32,
+) -> Texel {
     let mottle = fbm(uv, (9, 9), 3, 17);
     let mut sum = [0.0; 3];
     let (mut seen, mut alpha) = (0.0, 0.0);
     let sample = |x: f32, y: f32| {
         let at = uv + Vec2::new(x, y) * texel;
-        cleft_spray(count, Vec2::new(at.x * 2.0 - 1.0, 1.0 - at.y))
+        let p = Vec2::new(at.x * 2.0 - 1.0, 1.0 - at.y);
+        laid_spray(shape, count, p).unwrap_or(LaidAt::NOTHING)
     };
     let middle = sample(0.0, 0.0);
     if middle.d < -2.0 * texel {
@@ -4430,8 +4739,8 @@ fn leaf(
     uv: Vec2,
     texel: f32,
 ) -> Texel {
-    if shape == LeafShape::Cleft && spray > 1 {
-        return cleft_texel(color, accent, spray_count(shape, spray), uv, texel);
+    if matches!(shape, LeafShape::Cleft | LeafShape::Pinnate) && spray > 1 {
+        return laid_texel(shape, color, accent, spray_count(shape, spray), uv, texel);
     }
     let (d, vein, cell) = leaf_lines(shape, spray, cells, uv);
     let alpha = smoothstep(-texel, texel, d);
@@ -4643,6 +4952,114 @@ fn blossom(color: Rgb, centre_color: Rgb, petals: u32, uv: Vec2, texel: f32) -> 
         alpha,
         height: heart * 0.6 + lobe * 0.4,
     }
+}
+
+/// The threads of a wild rose's stamens, and the styles in its middle.
+const ROSE_THREAD: Rgb = [0.93, 0.8, 0.3];
+const ROSE_STYLES: Rgb = [0.62, 0.62, 0.2];
+
+/// An open blossom of a wild rose, seen from above: broad petals, narrow at the foot and
+/// notched at the end, each lying over the next. They are white near the heart and
+/// `color` towards the rim, with fine darker veins. In the middle stand the styles and
+/// round them some seventy-five stamens, yellow threads with anthers of `centre_color`.
+fn open_rose(
+    color: Rgb,
+    centre_color: Rgb,
+    petals: u32,
+    notch: f32,
+    uv: Vec2,
+    texel: f32,
+) -> Texel {
+    let q = uv - Vec2::splat(0.5);
+    let n = petals.clamp(3, 12);
+    let own = |k: u32, s: u32| noise(Vec2::new(k as f32, s as f32), (64, 64), 733);
+    let pale = mix3(color, [0.99, 0.98, 0.95], 0.88);
+    let mut at = Texel {
+        color,
+        alpha: 0.0,
+        height: 0.0,
+    };
+    let around = std::f32::consts::TAU / n as f32;
+    for k in 0..n {
+        let angle = (k as f32 + 0.16 * (own(k, 0) - 0.5)) * around;
+        let (along, across) = (Vec2::from_angle(angle), Vec2::from_angle(angle).perp());
+        let (u, v) = (q.dot(along), q.dot(across));
+        if u < -0.02 || v.abs() > 0.3 {
+            continue;
+        }
+        let full = 0.94 + 0.12 * own(k, 1);
+        let wide = 0.235 * (5.0 / n as f32) * full;
+        let half = 0.012 + wide * (1.0 - (-(u.max(0.0) / 0.19).powf(1.25)).exp());
+        // The notch lies a little to one side, and the rim waves.
+        let off = (v - 0.05 * (own(k, 2) - 0.5)) / 0.055;
+        let rim = 0.485 * (0.93 + 0.07 * own(k, 3))
+            - 0.2 * (v / 0.235).abs().powf(2.8)
+            - notch * 0.11 * (-off * off).exp()
+            - 0.006 * (v * 70.0 + 9.0 * own(k, 4)).sin();
+        // Its corners are round.
+        let (flank, end) = (half - v.abs(), (rim - u) * 0.8);
+        let near = (0.06 - (flank - end).abs()).max(0.0) / 0.06;
+        let d = flank.min(end) - 0.015 * near * near;
+        let alpha = smoothstep(-texel, texel, d);
+        // It throws a soft shade on the petal it lies over.
+        if at.alpha > 0.0 && d < 0.0 {
+            at.color = scale3(at.color, 1.0 - 0.16 * smoothstep(0.03, 0.0, -d));
+        }
+        if alpha <= 0.0 {
+            continue;
+        }
+        let deep = smoothstep(0.12, 0.44, u + 0.1 * (own(k, 5) - 0.5) + 0.3 * v.abs());
+        let mut c = mix3(pale, color, deep);
+        let fan = (v / (u + 0.16) * 85.0 + 2.0 * noise(uv * 9.0, (9, 9), 91)).sin();
+        let vein = smoothstep(0.5, 1.0, fan) * smoothstep(0.1, 0.25, u) * deep;
+        c = scale3(c, 1.0 - 0.045 * vein);
+        // The two halves of the petal rise to its sides.
+        c = scale3(
+            c,
+            1.0 - 0.07 * smoothstep(0.05, 0.0, (v - 0.01).abs()) * deep,
+        );
+        at.color = if at.alpha <= 0.0 {
+            c
+        } else {
+            mix3(at.color, c, alpha)
+        };
+        at.alpha = at.alpha.max(alpha);
+        at.height = 0.25 * deep;
+    }
+    let r = q.length();
+    if r > 0.2 {
+        return at;
+    }
+    // The heart is yellow under the stamens, and whole: the petals meet under it.
+    at.alpha = at.alpha.max(smoothstep(texel, -texel, r - 0.06));
+    at.color = mix3(at.color, ROSE_THREAD, 0.5 * smoothstep(0.11, 0.03, r));
+    const STAMENS: u32 = 76;
+    for k in 0..STAMENS {
+        let angle = k as f32 * 2.399_963;
+        let out = Vec2::from_angle(angle + 0.25 * (own(k, 11) - 0.5));
+        let long = 0.085 + 0.085 * own(k, 12);
+        let tip = out * long;
+        let thread = 0.0022 - segment(q, out * 0.03, tip).0;
+        let shown = smoothstep(-texel, texel, thread);
+        at.color = mix3(
+            at.color,
+            scale3(ROSE_THREAD, 0.85 + 0.2 * own(k, 13)),
+            shown,
+        );
+        let far = q - tip;
+        let anther = 0.0105 - far.dot(out).hypot(far.perp_dot(out) * 0.7);
+        let shown = smoothstep(-texel, texel, anther);
+        at.color = mix3(
+            at.color,
+            scale3(centre_color, 0.75 + 0.5 * own(k, 14)),
+            shown,
+        );
+        at.height = at.height.max(0.8 * shown);
+    }
+    let styles = smoothstep(texel, -texel, r - 0.028);
+    at.color = mix3(at.color, scale3(ROSE_STYLES, 1.15 - 10.0 * r), styles);
+    at.height = at.height.max(styles);
+    at
 }
 
 /// The anthers of a hawthorn's blossom, pink until they open, and the stalks of its head.
@@ -5022,7 +5439,19 @@ fn glow_at(spec: &TextureSpec, cells: f32, pattern: GlowPattern, uv: Vec2, texel
             color,
             centre,
             petals,
+            notch,
+            florets: 0..=1,
+        } if notch > 0.0 => {
+            // Its ring of stamens stands out of the petals.
+            let at = open_rose(color, centre, petals, notch, uv, texel);
+            at.alpha * at.height
+        }
+        TextureSpec::Blossom {
+            color,
+            centre,
+            petals,
             florets,
+            ..
         } if florets > 1 => {
             // The blossoms' own relief: their hearts stand out of them.
             let at = corymb(color, centre, petals, florets, uv, texel);

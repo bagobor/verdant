@@ -973,6 +973,29 @@ fn bush(p: &WoodyParams, name: &str) -> Vec<AgeRange> {
             set(&mut ranges, r);
         }
     }
+    // A young dog rose is a few upright canes. It is as tall as it gets within ten years;
+    // after that new canes rise from the stool every year, longer ones that arch over the
+    // old, and the bush spreads into a mound wider than it is tall.
+    if name == "Dog rose" {
+        for r in [
+            through(range("height", 0.6, p.height * 1.12), p.height * 0.8),
+            curved("trunk_radius", 0.004, p.trunk_radius * 1.05, 1.2),
+            range("stems", 3.0, p.stems as f32 * 1.2),
+            range("stem_spread", p.stem_spread * 0.55, p.stem_spread * 1.1),
+            range("arch", p.arch * 0.25, p.arch),
+            range("levels", p.levels as f32, p.levels as f32),
+            range("branches", 7.0, p.branches as f32),
+            range("leaf_size", p.leaf_size * 0.6, p.leaf_size),
+            // The older the bush, the more canes shade each other.
+            range("leaf_density", p.leaf_density, p.leaf_density * 0.8),
+            // It flowers from its third to fifth year, and fruits as freely.
+            curved("flower_density", 0.0, p.flower_density, 1.5),
+            curved("fruit_density", 0.0, p.fruit_density, 1.5),
+            late(range("withered", 0.0, p.withered.max(0.06)), 2.5),
+        ] {
+            set(&mut ranges, r);
+        }
+    }
     ranges
 }
 

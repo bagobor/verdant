@@ -5611,6 +5611,251 @@ fn a_hawthorn_grows_at_every_age_and_an_old_one_costs_no_more() {
     }
 }
 
+/// The dog rose among the bush presets.
+const DOG_ROSE: usize = 11;
+
+/// A dog rose as its preset stands, changed by `change`.
+fn dog_rose(seed: u32, change: impl Fn(&mut verdant::plant::WoodyParams)) -> Plant {
+    let mut spec = PlantSpec::preset(PlantKind::Bush, DOG_ROSE, seed);
+    let PlantParams::Bush(p) = &mut spec.params else {
+        panic!("a bush")
+    };
+    change(p);
+    generate(&spec)
+}
+
+/// A dog rose is a mound of canes that rise and then bend over: 2 to 3 m tall, wider
+/// than it is tall, leafy to the ground (the empty corner of a card may dip into it).
+/// Canes that do not arch stand much higher.
+#[test]
+fn a_dog_rose_is_a_mound_of_arching_canes() {
+    for seed in [1, 7, 23] {
+        let plant = dog_rose(seed, |_| ());
+        let straight = dog_rose(seed, |p| p.arch = 0.0);
+        let tall = plant.height;
+        let leaves = &part(&plant, "leaves").positions;
+        let mut reach: Vec<f32> = leaves.iter().map(|p| p[0].hypot(p[2])).collect();
+        reach.sort_by(f32::total_cmp);
+        let ratio = 2.0 * reach[reach.len() * 99 / 100] / tall;
+        let lowest = leaves.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
+        assert!((2.0..3.2).contains(&tall), "seed {seed}: {tall:.2} m tall");
+        assert!(
+            (1.4..2.6).contains(&ratio),
+            "seed {seed}: the mound is {ratio:.2} as wide as it is tall"
+        );
+        assert!(
+            (-0.1..0.35).contains(&lowest),
+            "seed {seed}: the lowest leaves are {lowest:.2} m up"
+        );
+        assert!(
+            straight.height > 1.1 * tall,
+            "seed {seed}: {:.2} m with straight canes, {tall:.2} m with arching ones",
+            straight.height
+        );
+    }
+}
+
+/// A dog rose's card is a leafy shoot: pinnate leaves with leaflets that stand clear of
+/// one another, so that a row crosses leaf and light many times. Nothing runs off its
+/// top and sides, and red prickles stand on the shoot.
+#[test]
+fn a_dog_rose_card_is_a_shoot_of_pinnate_leaves() {
+    use verdant::texture::{LeafShape, Paint, TextureSpec, render_with};
+    let card = TextureSpec::Leaf {
+        shape: LeafShape::Pinnate,
+        color: [0.13, 0.31, 0.08],
+        accent: [0.32, 0.48, 0.14],
+        spray: 7,
+    };
+    let card = render_with(&card, &Paint::default(), 512);
+    let size = card.size as usize;
+    let opaque: Vec<bool> = card.rgba.chunks(4).map(|p| p[3] > 127).collect();
+    let share = opaque.iter().filter(|&&o| o).count() as f32 / opaque.len() as f32;
+    let most = opaque
+        .chunks(size)
+        .map(|row| row.windows(2).filter(|w| !w[0] && w[1]).count())
+        .max()
+        .unwrap_or(0);
+    let red = card
+        .rgba
+        .chunks(4)
+        .filter(|p| p[3] > 127 && p[0] as f32 > 1.5 * p[1] as f32)
+        .count();
+    let cut = (0..size)
+        .filter(|&i| opaque[i] || opaque[i * size] || opaque[i * size + size - 1])
+        .count();
+    assert!(
+        (0.12..0.35).contains(&share),
+        "{share:.2} of the card is leaf"
+    );
+    assert!(most >= 5, "a row crosses {most} leaflets at most");
+    assert!(red > 20, "{red} texels of prickle");
+    assert_eq!(cut, 0, "texels of the card's edge that a leaf runs over");
+}
+
+/// A dog rose's blossoms are single cups on four triangles, 3.5 to 6 cm across, and
+/// stay on their shoots in a storm, near and far. Their picture is five petals, notched
+/// at the end, round a yellow heart.
+#[test]
+fn a_dog_rose_blossoms_with_five_notched_petals() {
+    use verdant::texture::{Paint, TextureSpec, render_with};
+    for seed in seeds() {
+        let plant = dog_rose(seed, |_| ());
+        let flowers = part(&plant, "flowers");
+        let blossoms = flowers.triangle_count() / 4;
+        assert_eq!(flowers.positions.len(), blossoms * 5);
+        assert!(
+            (300..3_000).contains(&blossoms),
+            "seed {seed}: {blossoms} blossoms"
+        );
+        for cup in flowers.positions.chunks(5) {
+            let across = (0..25)
+                .map(|k| sub(cup[k / 5], cup[k % 5]))
+                .map(|d| dot(d, d).sqrt())
+                .fold(0.0, f32::max);
+            let wide = across / 2f32.sqrt();
+            assert!((0.03..0.06).contains(&wide), "a blossom {wide:.3} m across");
+        }
+        for (level, lod) in Lod::levels(lod_count()).iter().enumerate() {
+            let plant = plant.at_lod(lod);
+            for (strength, time) in [(0.0, 0.0), (2.5, 1.7), (2.5, 4.3)] {
+                let floating = floating_parts(&plant, strength, time);
+                assert!(
+                    floating.is_empty(),
+                    "seed {seed}, level {level}, wind {strength} at {time} s: {floating:?}"
+                );
+            }
+        }
+    }
+    let picture = |notch: f32| {
+        let blossom = TextureSpec::Blossom {
+            color: [0.95, 0.66, 0.76],
+            centre: [0.85, 0.52, 0.08],
+            petals: 5,
+            florets: 1,
+            notch,
+        };
+        render_with(&blossom, &Paint::default(), 512)
+    };
+    // How far out the petals reach, all round.
+    let rim = |notch: f32| -> Vec<f32> {
+        let card = picture(notch);
+        let size = card.size as f32;
+        (0..360)
+            .map(|k| {
+                let (sin, cos) = (k as f32).to_radians().sin_cos();
+                (0..250)
+                    .map(|r| r as f32 / 500.0)
+                    .filter(|r| {
+                        let at = |v: f32| ((0.5 + v * r) * size) as usize;
+                        card.rgba[4 * (at(sin) * card.size as usize + at(cos)) + 3] > 127
+                    })
+                    .fold(0.0, f32::max)
+            })
+            .collect()
+    };
+    let (whole, notched) = (rim(0.01), rim(1.0));
+    let deeper = |k: usize| whole[k] - notched[k] > 0.05;
+    let notches = (0..360)
+        .filter(|&k| deeper(k) && !deeper((k + 359) % 360))
+        .count();
+    assert_eq!(notches, 5, "notches round the blossom");
+    let card = picture(0.6);
+    let size = card.size as usize;
+    let texel = |x: f32, y: f32| {
+        let i = 4 * ((y * size as f32) as usize * size + (x * size as f32) as usize);
+        [card.rgba[i], card.rgba[i + 1], card.rgba[i + 2]].map(f32::from)
+    };
+    let mean = |r: f32| {
+        (0..90).fold([0.0; 3], |sum: [f32; 3], k| {
+            let (sin, cos) = (k as f32 * 4.0).to_radians().sin_cos();
+            let c = texel(0.5 + r * cos, 0.5 + r * sin);
+            [0, 1, 2].map(|i| sum[i] + c[i] / 90.0)
+        })
+    };
+    let (heart, petal) = (mean(0.07), mean(0.33));
+    assert!(heart[2] < 0.8 * heart[1], "a yellow heart: {heart:?}");
+    assert!(petal[1] < petal[2], "pink petals: {petal:?}");
+}
+
+/// With its fruits on, a dog rose bears hips longer than they are wide. Its prickles
+/// hook back towards the foot of the cane, so they hang lower than straight ones, and
+/// their feet are no wider on thick canes than on thin.
+#[test]
+fn a_dog_rose_has_long_hips_and_hooked_prickles() {
+    for seed in [1, 7, 23] {
+        let fruiting = |length: f32| {
+            dog_rose(seed, |p| {
+                (p.flowers, p.fruits, p.fruit_length) = (false, true, length);
+            })
+        };
+        let (hips, round) = (fruiting(1.6), fruiting(0.8));
+        assert_eq!(hips.mass.flowers, 0.0);
+        for lod in Lod::levels(lod_count()) {
+            let plant = hips.at_lod(&lod);
+            for (strength, time) in [(0.0, 0.0), (2.5, 1.7)] {
+                let floating = floating_parts(&plant, strength, time);
+                assert!(floating.is_empty(), "seed {seed}: {floating:?}");
+            }
+        }
+        let ratio = hips.mass.fruits / round.mass.fruits;
+        assert!((1.9..2.1).contains(&ratio), "seed {seed}: {ratio:.2}");
+        let plant = dog_rose(seed, |_| ());
+        let straight = dog_rose(seed, |p| p.organs.thorns.hook = 0.01);
+        // The lowest point of the prickles on the lower canes, which stand upright.
+        let low = |plant: &Plant| {
+            let heights = part(plant, "thorns").positions.iter().map(|p| p[1]);
+            let (sum, n) = heights
+                .filter(|&y| y < 0.8)
+                .fold((0.0, 0), |(sum, n), y| (sum + y, n + 1));
+            assert!(n > 0, "seed {seed}: no prickles low on the canes");
+            sum / n as f32
+        };
+        assert!(low(&plant) < low(&straight), "seed {seed}");
+        // Each prickle is one connected run of triangles, 15 mm across at most.
+        let thorns = part(&plant, "thorns");
+        for t in thorns.indices.chunks(3) {
+            let at = |k: usize| thorns.positions[t[k] as usize];
+            for (a, b) in [(0, 1), (1, 2), (2, 0)] {
+                let d = sub(at(a), at(b));
+                let long = dot(d, d).sqrt();
+                assert!(long < 0.015, "seed {seed}: a prickle's edge of {long:.3} m");
+            }
+        }
+    }
+}
+
+/// A dog rose grows at every step: a sapling is knee high, at 0.3 it is nearly as tall
+/// as it gets, and from then on it mostly spreads. It flowers from its first years on.
+#[test]
+fn a_dog_rose_shoots_up_and_then_spreads() {
+    for seed in [1, 7, 23] {
+        let grown: Vec<Plant> = [0.0, 0.1, 0.2, 0.3, 0.5, 0.7, 1.0]
+            .map(|age| generate(&aged(PlantKind::Bush, DOG_ROSE, seed, age)))
+            .into();
+        let heights: Vec<f32> = grown.iter().map(|p| p.height).collect();
+        let widths: Vec<f32> = grown.iter().map(|p| p.radius).collect();
+        assert!(
+            (0.4..1.0).contains(&heights[0]) && heights[3] > 0.7 * heights[5],
+            "seed {seed}: heights {heights:.2?}"
+        );
+        assert!(
+            widths.windows(2).all(|w| w[1] > 0.97 * w[0]) && widths[6] > 1.3 * widths[3],
+            "seed {seed}: widths {widths:.2?}"
+        );
+        assert_eq!(
+            grown[0].mass.flowers, 0.0,
+            "seed {seed}: a sapling in flower"
+        );
+        assert!(grown[3].mass.flowers > 0.0, "seed {seed}: no flower at 0.3");
+        let (mature, old) = (grown[5].triangle_count(), grown[6].triangle_count());
+        assert!(
+            old * 10 < mature * 13,
+            "seed {seed}: {old} triangles when old, {mature} when grown"
+        );
+    }
+}
+
 /// A tree never stops growing: past maturity it is taller at every step, more
 /// branched, and thicker in the trunk.
 #[test]

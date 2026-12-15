@@ -1162,6 +1162,11 @@ pub struct WoodyParams {
     pub stems: u32,
     /// How far the stems of a bush lean apart, degrees.
     pub stem_spread: f32,
+    /// How far the stems of a bush arch over: each grows up from the ground and then
+    /// bends outwards, the more the nearer its tip. 0 they grow up, 1 the tips turn half
+    /// way round and hang. What grows from an arch leaves it on its upper side.
+    #[serde(default)]
+    pub arch: f32,
     /// Levels of branching above the trunk.
     pub levels: u32,
     /// Branches leaving the trunk; each further level has fewer.
@@ -1248,6 +1253,11 @@ pub struct WoodyParams {
     /// counts them on a shoot in the open (a corymb, as on hawthorn).
     #[serde(default)]
     pub flower_corymb: bool,
+    /// How deep the petals are notched at the end, 0 to 1. Above 0 a single blossom is
+    /// drawn as a wild rose's: five broad petals and a ring of yellow stamens. With
+    /// `flower_corymb` and one blossom to a head it is a shallow cup.
+    #[serde(default)]
+    pub flower_notch: f32,
     pub flower_color: Rgb,
     pub flower_centre: Rgb,
 
@@ -1255,6 +1265,10 @@ pub struct WoodyParams {
     /// Chance of a fruit (or a cluster of berries) at each leaf.
     pub fruit_density: f32,
     pub fruit_size: f32,
+    /// The length of a fruit against its width: under 1 a berry, over 1 an egg, as a
+    /// rose's hip.
+    #[serde(default = "berry")]
+    pub fruit_length: f32,
     /// Fruits per cluster.
     pub fruit_cluster: u32,
     /// How far fruits hang below the twig, metres.
@@ -1280,6 +1294,13 @@ pub struct WoodyParams {
     pub growth: Growth,
 }
 
+/// How long a berry is against its width.
+const BERRY: f32 = 0.94;
+
+fn berry() -> f32 {
+    BERRY
+}
+
 impl Default for WoodyParams {
     fn default() -> Self {
         Self {
@@ -1293,6 +1314,7 @@ impl Default for WoodyParams {
             trunk_radius: 0.24,
             stems: 1,
             stem_spread: 0.0,
+            arch: 0.0,
             levels: 3,
             branches: 8,
             ramify: 1.0,
@@ -1328,11 +1350,13 @@ impl Default for WoodyParams {
             flower_petals: 5,
             flower_head: 1,
             flower_corymb: false,
+            flower_notch: 0.0,
             flower_color: [0.98, 0.9, 0.92],
             flower_centre: [0.95, 0.8, 0.2],
             fruits: false,
             fruit_density: 0.12,
             fruit_size: 0.04,
+            fruit_length: BERRY,
             fruit_cluster: 1,
             fruit_hang: 0.06,
             fruit_color: [0.8, 0.1, 0.08],
@@ -1750,6 +1774,7 @@ impl WoodyParams {
                         width: 0.034,
                         levels: 2,
                         color: [0.62, 0.22, 0.14],
+                        hook: 0.0,
                         shed_at: 0.0,
                     },
                     beard: Beard {
@@ -2295,6 +2320,7 @@ impl WoodyParams {
                         width: 0.003,
                         levels: 3,
                         color: [0.36, 0.3, 0.26],
+                        hook: 0.0,
                         shed_at: 0.02,
                     },
                     ..Organs::default()
@@ -2329,50 +2355,76 @@ impl WoodyParams {
                         width: 0.004,
                         levels: 2,
                         color: [0.2, 0.17, 0.16],
+                        hook: 0.0,
                         shed_at: 0.0,
                     },
                     ..Organs::default()
                 },
                 ..base
             },
-            // Dog rose: long arching canes with prickles, pale pink blossoms and hips.
+            // Dog rose (Rosa canina): a loose mound of arching canes, wider than tall, about
+            // 2.5 m high. Each cane rises from the ground, then bends over under its own
+            // length, and flowers on short leafy shoots along its upper side. A leaf card
+            // is such a shoot, with seven toothed leaflets to a leaf (see
+            // `LeafShape::Pinnate`). The preset stands in June, in blossom; its hips wait
+            // for `fruits`.
             11 => Self {
-                height: 2.5,
-                trunk_radius: 0.026,
-                stems: 8,
-                stem_spread: 45.0,
-                branch_length: 0.75,
-                upward: -0.5,
-                bark_color: [0.3, 0.34, 0.18],
-                leaf_size: 0.24,
-                leaf_density: 14.0,
-                leaf_color: [0.14, 0.34, 0.1],
+                wood: Wood {
+                    density: 900.0,
+                    flexibility: 0.6,
+                    strength: 60.0,
+                    ..base.wood
+                },
+                height: 3.0,
+                trunk_radius: 0.022,
+                stems: 20,
+                stem_spread: 40.0,
+                arch: 1.0,
+                levels: 2,
+                branches: 12,
+                // Two or three flowering shoots to a side branch.
+                ramify: 0.35,
+                branch_start: 0.06,
+                branch_length: 0.34,
+                crown_taper: 0.5,
+                gnarl: 0.8,
+                upward: -0.3,
+                light: 0.3,
+                bark_color: [0.36, 0.35, 0.21],
+                leaf_shape: LeafShape::Pinnate,
+                leaf_spray: 7,
+                leaf_size: 0.27,
+                leaf_density: 45.0,
+                leaf_color: [0.13, 0.31, 0.08],
+                leaf_accent: [0.32, 0.48, 0.14],
                 flowers: true,
-                flower_density: 0.4,
-                flower_size: 0.08,
+                flower_density: 0.8,
+                flower_size: 0.048,
                 flower_petals: 5,
-                flower_color: [0.97, 0.62, 0.72],
-                flower_centre: [0.98, 0.82, 0.2],
-                fruits: true,
-                fruit_density: 0.1,
-                fruit_size: 0.016,
-                fruit_cluster: 1,
-                fruit_color: [0.85, 0.15, 0.05],
-                fruit_blush: [0.9, 0.4, 0.1],
+                flower_corymb: true,
+                flower_notch: 0.6,
+                flower_color: [0.95, 0.66, 0.76],
+                flower_centre: [0.85, 0.52, 0.08],
+                fruits: false,
+                fruit_density: 0.14,
+                fruit_size: 0.013,
+                fruit_length: 1.6,
+                fruit_cluster: 3,
+                fruit_color: [0.8, 0.11, 0.04],
+                fruit_blush: [0.88, 0.34, 0.07],
                 organs: Organs {
+                    // Prickles of one size, 6 to 12 mm long, hooked back on a broad foot.
+                    // The card draws those of the leafy shoots.
                     thorns: Thorns {
-                        density: 10.0,
-                        length: 0.012,
-                        width: 0.006,
-                        levels: 2,
-                        color: [0.55, 0.3, 0.2],
+                        density: 14.0,
+                        length: 0.0105,
+                        width: 0.0085,
+                        levels: 0,
+                        color: [0.47, 0.35, 0.25],
+                        hook: 1.0,
                         shed_at: 0.0,
                     },
                     ..Organs::default()
-                },
-                wood: Wood {
-                    flexibility: 1.0,
-                    ..base.wood
                 },
                 ..base
             },
@@ -2532,6 +2584,7 @@ impl WoodyParams {
                         width: 0.004,
                         levels: 2,
                         color: [0.5, 0.25, 0.25],
+                        hook: 0.0,
                         shed_at: 0.0,
                     },
                     ..Organs::default()

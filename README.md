@@ -306,13 +306,16 @@ to build.
 
 Any tree or bush can flower: switch on **Flowers** in the viewer, or pass `--flowers
 <share>`, the share of the preset's own blossom. Above 0 it takes the fruits off, and 0
-takes the blossom off. The hawthorn stands in late summer with its haws; `--flowers 1`
-shows it in May, under heads of white blossom on the sunlit part of its crown. With
+takes the blossom off. `--fruits <share>` does the same for fruits. The hawthorn stands
+in late summer with its haws; `--flowers 1` shows it in May, under heads of white blossom
+on the sunlit part of its crown. The dog rose stands in June, in pink blossom; `--fruits 1`
+shows it in autumn with its hips. With
 **heads on domed cards** a whole flower head is one picture on four triangles. A bush or
 tree in bloom can double in triangles.
 
 ```sh
 cargo run --release -- --kind bush --preset hawthorn --flowers 1
+cargo run --release -- --kind bush --preset "dog rose" --fruits 1
 ```
 
 ### Seed heads and flowers of grass
@@ -1322,7 +1325,8 @@ each, its trunk from close by.
   branch order you choose.
 - **Thorns.** Cones along the wood, out to a branch order you choose. Thin wood
   carries shorter thorns, and wood thicker than a radius you choose carries none, as
-  a hawthorn's trunk and old limbs have shed theirs.
+  a hawthorn's trunk and old limbs have shed theirs. **Hooked back** turns them towards
+  the foot of their branch on a broad foot, as a rose's prickles are.
 - **Flesh.** The wood is drawn thicker than it is: a swollen foot, a belly at a chosen
   height, twigs with club ends. The wood inside carries the plant as before; the flesh
   around it has a density of its own (lighter than wood by default) and weighs on it.

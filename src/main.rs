@@ -103,6 +103,7 @@ OPTIONS
                          conifer's sprigs rusty; a palm's extra yellowing fronds)
   --flowers <f>          trees and bushes in blossom: 0 takes it off, 1 gives all the
                          preset's blossom and takes its fruits off
+  --fruits <f>           the same with fruits, which take its blossom off
 
   trees, bushes, conifers and palms
   --age <f>              0 a sapling, 1 a very old plant; the preset is 0.7.
@@ -205,6 +206,7 @@ struct Args {
     seed_heads: Option<f32>,
     grass_flower: Option<GrassFlower>,
     flowers: Option<f32>,
+    fruits: Option<f32>,
     params: Option<PathBuf>,
     /// The plant of `params`.
     loaded: Option<PlantSpec>,
@@ -258,8 +260,13 @@ impl Args {
             // A plant in blossom has no ripe fruit yet.
             if let Some(share) = self.flowers {
                 p.flowers = share > 0.0;
-                p.fruits &= !p.flowers;
+                p.fruits &= !p.flowers || self.fruits.is_some();
                 p.flower_density *= share.max(0.0);
+            }
+            if let Some(share) = self.fruits {
+                p.fruits = share > 0.0;
+                p.flowers &= !p.fruits || self.flowers.is_some();
+                p.fruit_density *= share.max(0.0);
             }
             p.light = self.light.unwrap_or(p.light).max(0.0);
             p.shed = self.shed.unwrap_or(p.shed).clamp(0.0, 1.0);
@@ -339,6 +346,7 @@ fn parse_args() -> Result<Args, String> {
         seed_heads: None,
         grass_flower: None,
         flowers: None,
+        fruits: None,
         command: "view".into(),
         kind: None,
         preset: 0,
@@ -424,6 +432,7 @@ fn parse_args() -> Result<Args, String> {
                     Some(GrassFlower::from_slug(&v).ok_or(format!("unknown flower '{v}'"))?);
             }
             "--flowers" => args.flowers = Some(number(&arg, value(&arg)?)?),
+            "--fruits" => args.fruits = Some(number(&arg, value(&arg)?)?),
             "--remains" => {
                 let v = value(&arg)?;
                 args.remains = Some(Remains::from_slug(&v).ok_or(format!(
@@ -2184,8 +2193,9 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
             0.3..=if bush { 4.0 } else { 20.0 },
         );
         e.f("trunk radius (m)", &mut p.trunk_radius, 0.005..=0.8);
-        e.u("stems", &mut p.stems, 1..=14);
+        e.u("stems", &mut p.stems, 1..=30);
         e.f("stem spread (°)", &mut p.stem_spread, 0.0..=70.0);
+        e.f("arching stems", &mut p.arch, 0.0..=1.0);
         e.u("branching levels", &mut p.levels, 1..=4);
         e.u("branches", &mut p.branches, 2..=40);
         e.f("bare trunk", &mut p.branch_start, 0.02..=0.8);
@@ -2225,7 +2235,7 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
         let most = if p.leaf_shape.zigzag() { 26 } else { 9 };
         e.u("leaves per card", &mut p.leaf_spray, 1..=most);
         e.f("card size (m)", &mut p.leaf_size, 0.04..=1.2);
-        e.f("density (per m)", &mut p.leaf_density, 1.0..=24.0);
+        e.f("density (per m)", &mut p.leaf_density, 1.0..=60.0);
         e.f("droop", &mut p.leaf_droop, 0.0..=2.0);
         e.color("leaf", &mut p.leaf_color);
         e.color("leaf edge", &mut p.leaf_accent);
@@ -2238,6 +2248,7 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
         e.u("petals", &mut p.flower_petals, 3..=12);
         e.u("blossoms per head", &mut p.flower_head, 1..=40);
         e.check("heads on domed cards", &mut p.flower_corymb);
+        e.f("petal notch", &mut p.flower_notch, 0.0..=1.0);
         e.color("petal", &mut p.flower_color);
         e.color("centre", &mut p.flower_centre);
     });
@@ -2245,6 +2256,7 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
         e.check(if bush { "berries" } else { "fruits" }, &mut p.fruits);
         e.f("density", &mut p.fruit_density, 0.0..=1.0);
         e.f("size (m)", &mut p.fruit_size, 0.004..=0.25);
+        e.f("length / width", &mut p.fruit_length, 0.5..=2.5);
         e.u("per cluster", &mut p.fruit_cluster, 1..=12);
         e.f("hang (m)", &mut p.fruit_hang, 0.0..=0.4);
         e.color("colour", &mut p.fruit_color);
@@ -2311,9 +2323,10 @@ fn organ_controls(e: &mut Editor, o: &mut Organs) {
                 return;
             }
             e.under(|e| {
-                e.cm("length (cm)", &mut thorns.length, 1.0..=40.0);
-                e.cm("width (cm)", &mut thorns.width, 0.3..=8.0);
+                e.cm("length (cm)", &mut thorns.length, 0.3..=40.0);
+                e.cm("width (cm)", &mut thorns.width, 0.1..=8.0);
                 e.u("out to branch level", &mut thorns.levels, 0..=4);
+                e.f("hooked back (rad)", &mut thorns.hook, 0.0..=1.5);
                 e.cm("shed above radius (cm)", &mut thorns.shed_at, 0.0..=20.0);
                 e.color("thorn", &mut thorns.color);
             });
@@ -2477,8 +2490,9 @@ fn axis_controls(e: &mut Editor, rule: &mut AxisRule, rules: usize) {
         e.f("thorns (per m)", &mut thorns.density, 0.0..=40.0);
         if thorns.density > 0.0 {
             e.under(|e| {
-                e.cm("length (cm)", &mut thorns.length, 1.0..=40.0);
-                e.cm("width (cm)", &mut thorns.width, 0.3..=8.0);
+                e.cm("length (cm)", &mut thorns.length, 0.3..=40.0);
+                e.cm("width (cm)", &mut thorns.width, 0.1..=8.0);
+                e.f("hooked back (rad)", &mut thorns.hook, 0.0..=1.5);
                 e.cm("shed above radius (cm)", &mut thorns.shed_at, 0.0..=20.0);
                 e.color("thorn", &mut thorns.color);
             });

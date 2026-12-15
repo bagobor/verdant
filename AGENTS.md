@@ -930,13 +930,13 @@ wood sheds (`LeafShape::Cleft`, `BarkStyle::Sinewy`, `Thorns::shed_at`):
   draws 22 leaves: 16 drew a sparser card for the same triangles. The card has no
   side twigs, so it stands along a twig as the elm's and the poplar's do.
 - The leaves are set out once for each count (`cleft_leaves`) and lie over one
-  another, back to front, with a soft shade on what is beneath (`CleftAt`). `d` is how
+  another, back to front, with a soft shade on what is beneath (`LaidAt`). `d` is how
   deep a point lies in the whole picture and gives the alpha; `rim` is how deep it
   lies in the leaf on top and gives the shading. With one number for both, leaves that
   overlap ran together into one blob.
 - On the grown plant's card of 28 cm the blades are 3 to 6 cm long on stalks of up to
   2.4 cm, within the sources' 1 to 6.2 cm blades and 0.5 to 3 cm stalks.
-- The card's height map is flat (`cleft_texel`), and texels near a rim or a vein are
+- The card's height map is flat (`laid_texel`), and texels near a rim or a vein are
   the mean of four samples. A step in height from leaf to leaf, or a vein a texel
   wide, showed up close as a row of beads. `CLEFT_CARD` at 0.66 put seed 1's voxels
   out of shape by 0.41, over the limit of 0.4.
@@ -997,6 +997,42 @@ wood sheds (`LeafShape::Cleft`, `BarkStyle::Sinewy`, `Thorns::shed_at`):
   0.4); at 0.8 by 0.42. At 0.7 the most on seeds 1 to 30 is 0.39 (seed 1), the most
   of any bush: the others stay under 0.24. A change that moves the hawthorn's limbs
   or cards may push seed 1 over.
+
+The dog rose (a bush preset) brought canes that arch, pinnate leaves, open blossoms on
+stalks, long fruits and hooked prickles (`WoodyParams::arch`, `LeafShape::Pinnate`,
+`flower_notch`, `fruit_length`, `Thorns::hook`). Each is 0, or what a berry was, by
+default, and draws random numbers only when it is on:
+
+- `arch` turns each stem over from its foot to its tip, up to `ARCH_TURN` (2.6 rad),
+  each by a share of its own. The turn grows with the square of the way along: the
+  sources say a strong cane rises for 1.5 to 2 m and then spreads, and an even turn
+  drew a fountain. Arching stems are 0.4 to 1 of `height` long, so short canes fill
+  the mound under the long ones, and they stay off the ground as hanging branches do.
+  Their side branches leave from the upper side where a cane lies over.
+- `LeafShape::Pinnate` (last in the list and in `BROAD`) is a shoot 27 cm long with
+  seven leaves (`rose_parts`), each of seven toothed leaflets with two stipules at its
+  foot. The leaflets stand clear of one another. Wider, closer ones looked right up
+  close, but from a few metres each leaf ran together into one lobed blob, and the bush
+  looked like a maple.
+- `flower_notch` above 0 draws a single blossom petal by petal (`open_rose`). With
+  `flower_corymb` and `flower_head` 1 it is a cup of four triangles on a stalk of its
+  own. The cup must stand clear of the card, or leaves show through its heart.
+- Only the full level has the stalk. A far leaf is one straight piece and swings
+  differently in its middle than at its ends, so there the blossom sits on the card
+  like a head, close to its tip. Shoots with a stalked blossom do not flutter, and a
+  withered shoot bears none. Each of these came from blossoms loose in
+  `floating_parts`.
+- A hooked prickle starts just under the bark, so its foot is as wide on thick wood as
+  on thin. The straight thorn's cone from the middle of the wood, with the hook's
+  profile, put plates 2 cm wide on old canes. Wood drawn with fewer sides has its faces
+  nearer the middle, so below full detail the hook starts deeper.
+- The preset needs two orders of branches: cards at far levels (`cluster_level`) stand
+  for what grows from a side branch, and with `levels` 1 there is nothing to draw.
+  `ramify` 0.35 keeps that to two or three twigs. Leaves grow on the last order alone,
+  hence `leaf_density` 45.
+- `flexibility` 0.6 and `trunk_radius` 0.022: at 1.0 and 0.018 the canes stood 2.3 times
+  below buckling (the test asks for 3) and were drawn out by 22% in the wind.
+- The preset stands in June. `--fruits 1` takes the blossom off and gives it hips.
 
 Palms (`frond.rs`) plan the crown before the trunk, because the trunk bends under it:
 fronds and coconuts are drawn into `Frond` and `Nut` lists first, in the order the

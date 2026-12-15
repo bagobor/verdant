@@ -91,6 +91,8 @@ const YELLOWING_OWN: f32 = 0.75;
 /// The share of withered leaves still yellow at the foot of the crown, and at its top:
 /// higher up they have gone further.
 const STILL_YELLOW: (f32, f32) = (0.6, 0.3);
+/// How far a cane turns from its foot to its tip where `WoodyParams::arch` is 1.
+const ARCH_TURN: f32 = 2.6;
 /// The shortest a young shoot is drawn, as a share of its full length: shorter ones
 /// would be leaves on a point.
 const SHORTEST_SHOOT: f32 = 0.1;
@@ -246,6 +248,9 @@ struct Branch {
     top: f32,
     /// How far a young twig has grown, 0 to 1 (see `WoodyParams::shoots`).
     shoot: f32,
+    /// The axis a stem arches over about, as long as the turn it makes from its foot to
+    /// its tip, radians (see `WoodyParams::arch`). Zero for all but an arching bush's.
+    arch: Vec3,
 }
 
 pub(crate) fn build(
@@ -371,16 +376,26 @@ fn pass(
             (
                 outward * p.trunk_radius * 2.0 * (s.min(1) as f32),
                 dir,
-                p.height * r.range(0.7, 1.0),
+                // An arching bush is canes of every age, short ones under long ones.
+                p.height * r.range(if p.arch > 0.0 { 0.4 } else { 0.7 }, 1.0),
             )
         } else {
             let lean = r.unit_vec3() * 0.04 * p.gnarl * (1.0 - p.leader.clamp(0.0, 1.0));
             (Vec3::ZERO, (Vec3::Y + lean).normalize(), p.height * 0.92)
         };
+        // A cane arches over the way it leans, some further than others.
+        let arch = if bushy && p.arch > 0.0 {
+            let a = s as f32 * GOLDEN_ANGLE;
+            let over = Vec3::new(dir.x, 0.0, dir.z).normalize_or(Vec3::new(a.cos(), 0.0, a.sin()));
+            Vec3::Y.cross(over) * p.arch * ARCH_TURN * r.range(0.6, 1.1)
+        } else {
+            Vec3::ZERO
+        };
         let branch = Branch {
             start,
             dir,
             length,
+            arch,
             radius: p.trunk_radius * if bushy { r.range(0.7, 1.0) } else { 1.0 },
             max_radius: f32::INFINITY,
             level: 0,
@@ -454,7 +469,12 @@ impl Grower<'_> {
             }
         });
         let last_level = b.level >= p.levels;
-        let mut segments = detailed((8.0 - 1.5 * b.level as f32).max(3.0), self.detail, 2);
+        let arched = b.arch != Vec3::ZERO;
+        let mut segments = if arched {
+            detailed(12.0, self.detail, 6)
+        } else {
+            detailed((8.0 - 1.5 * b.level as f32).max(3.0), self.detail, 2)
+        };
         if last_level {
             // Leaves, blossoms and fruits sit in pairs at the joints of their twig: wind
             // bends a twig joint by joint, and anything fixed between two joints would
@@ -505,7 +525,9 @@ impl Grower<'_> {
                 } else {
                     0.3
                 };
-            let tropism = if b.level == 0 {
+            let tropism = if arched {
+                Vec3::ZERO
+            } else if b.level == 0 {
                 Vec3::Y * 0.12
             } else {
                 // Weeping trees hold their limbs up and let the twigs hang.
@@ -522,6 +544,12 @@ impl Grower<'_> {
                 _ => Vec3::ZERO,
             };
             dir = (dir + wander + tropism + light).normalize_or(dir);
+            if arched {
+                // Stiff at its foot, a cane stands nearly straight and then bends more and
+                // more towards its thin tip.
+                let turn = b.arch * (3.0 * t * t / segments as f32);
+                dir = Quat::from_scaled_axis(turn) * dir;
+            }
             // Sag: the weight further out bends the branch down. The curvature of a
             // beam is M / (E I), with I = π r⁴ / 4 for a round one; a branch that
             // already hangs straight down is not bent any further.
@@ -531,7 +559,7 @@ impl Grower<'_> {
                 dir = p.wood.sag(dir, moment, radius, step);
             }
             // Hanging branches trail above the ground instead of diving into it.
-            if b.level > 0 && dir.y < 0.0 && pos.y + dir.y * step < floor {
+            if (b.level > 0 || arched) && dir.y < 0.0 && pos.y + dir.y * step < floor {
                 dir.y = ((floor - pos.y) / step).clamp(dir.y, 0.0);
                 dir = dir.normalize_or(Vec3::X);
             }
@@ -847,7 +875,15 @@ impl Grower<'_> {
                 // Branches near the top point more steeply upwards.
                 * (1.0 - 0.45 * tn * tn);
             let hinge = Quat::from_axis_angle(parent_dir, azimuth) * base;
-            let dir = Quat::from_axis_angle(hinge, angle) * parent_dir;
+            let mut dir = Quat::from_axis_angle(hinge, angle) * parent_dir;
+            if arched {
+                // The buds on the upper side of an arch grow out.
+                let up = Vec3::Y - parent_dir * parent_dir.y;
+                let under = dir.dot(up.normalize_or_zero()).min(0.0);
+                if up.length() > 0.35 {
+                    dir -= 2.0 * under * up.normalize();
+                }
+            }
             // Crown outline: round (longest in the middle) or conical (longest at the bottom).
             let round = 0.5 + 0.5 * (std::f32::consts::PI * tn.powf(0.8)).sin();
             let cone = 1.0 - 0.72 * tn;
@@ -971,6 +1007,7 @@ impl Grower<'_> {
                 dead: b.dead || dies,
                 top,
                 shoot,
+                arch: Vec3::ZERO,
             };
             // A lower level of detail leaves out some twigs with all they carry.
             let bare = !p.leaves && !p.flowers && !p.organs.dress_twigs();
@@ -1139,13 +1176,15 @@ impl Grower<'_> {
                     ^ u64::from(i).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
                     ^ CORYMB_SEED,
             );
-            let heads = if p.flowers && p.flower_corymb {
+            let mut heads = if p.flowers && p.flower_corymb {
                 self.heads(p, &shoot, outward, &mut own)
             } else {
                 0
             };
             if heads > 0 {
-                shoot.wind.flutter *= LADEN_FLUTTER;
+                // Wood does not flutter, so a shoot with a stalk on it keeps still too.
+                let single = p.flower_head <= 1;
+                shoot.wind.flutter *= if single { 0.0 } else { LADEN_FLUTTER };
             }
 
             if p.leaves {
@@ -1188,6 +1227,10 @@ impl Grower<'_> {
                     (false, false)
                 };
                 let dry = withered && !yellow;
+                // No blossom opens on a shoot that has withered.
+                if withered && p.flower_head <= 1 {
+                    heads = 0;
+                }
                 let (part, color, accent) = match (withered, yellow) {
                     (true, true) => (
                         "yellowing leaves",
@@ -1260,6 +1303,7 @@ impl Grower<'_> {
                         centre: p.flower_centre,
                         petals: p.flower_petals,
                         florets: 1,
+                        notch: p.flower_notch,
                     },
                     roughness: 0.6,
                     thin: true,
@@ -1289,7 +1333,8 @@ impl Grower<'_> {
 
             if p.fruits && r.chance(p.fruit_density) {
                 let cluster = p.fruit_cluster.max(1);
-                let hang = pos - Vec3::Y * (p.fruit_hang + p.fruit_size * 0.5);
+                let hang =
+                    pos - Vec3::Y * (p.fruit_hang + p.fruit_size * 0.5 * p.fruit_length.max(1.0));
                 for c in 0..cluster {
                     let size = p.fruit_size * r.range(0.8, 1.1);
                     let jitter = if cluster == 1 {
@@ -1305,7 +1350,7 @@ impl Grower<'_> {
                             * std::f32::consts::PI
                             * size.powi(3)
                             * 0.5
-                            * 0.47
+                            * (0.5 * p.fruit_length)
                             * 0.5
                             * FRUIT_KG_PER_M3,
                         hang + jitter,
@@ -1350,7 +1395,7 @@ impl Grower<'_> {
                         })
                         .ellipsoid(
                             hang + jitter,
-                            Vec3::new(size * 0.5, size * 0.47, size * 0.5),
+                            Vec3::new(size * 0.5, size * 0.5 * p.fruit_length, size * 0.5),
                             Vec3::Y,
                             // Berries are too small to need a round outline.
                             detailed(if p.fruit_size < 0.03 { 2.0 } else { 4.0 }, self.detail, 2),
@@ -1395,16 +1440,36 @@ impl Grower<'_> {
             .normalize_or(perpendicular(shoot.dir));
         let across = shoot.dir.cross(normal).normalize();
         let mut side = if r.chance(0.5) { 1.0 } else { -1.0 };
+        let single = p.flower_head <= 1;
         for k in 0..count {
             let size = p.flower_size * r.range(0.75, 1.15);
-            let t = 0.08 + 0.72 * (k as f32 + r.f32()) / count as f32;
+            // A single blossom opens near the end of its shoot, heads all along it.
+            let (first, along) = if single { (0.55, 0.4) } else { (0.08, 0.72) };
+            let t = first + along * (k as f32 + r.f32()) / count as f32;
+            // A far leaf is one straight piece, whose middle swings unlike its ends: there
+            // a blossom keeps close to the tip, so that a storm does not part them.
+            let stalked = single && self.out.is_full();
+            let t = if single && !stalked {
+                1.0 - 0.25 * (1.0 - t)
+            } else {
+                t
+            };
             let (pos, up, limb) = shoot.at(t, across, normal);
             let axis =
                 (up + across * side * 0.15 + outward * 0.2 + r.unit_vec3() * 0.15).normalize_or(up);
             // Beside the shoot, where its spurs end. The card passes through the dome, however the head is tilted: so it never hangs loose over the leaves,
             // even when they flutter.
+            let shoot_at = pos;
             let pos = pos + across * side * size * r.range(0.2, 0.5);
-            let centre = pos - axis * size * 0.04;
+            // A head is a dome, a single blossom a cup on a stalk of its own, clear of
+            // the leaves. Lower levels of detail leave the stalk out and draw the
+            // blossom as they draw a head.
+            let (centre, rise) = if stalked {
+                (pos + axis * size * 0.42, -size * 0.2)
+            } else {
+                let sunk = if single { 0.12 } else { 0.04 };
+                (pos - axis * size * sunk, size * 0.35)
+            };
             weight.add(size * size * FLOWER_KG_PER_M2, centre);
             drag.add(size * size * LEAF_COVER * LEAF_DRAG, centre);
             let wind = Wind::new(
@@ -1417,6 +1482,23 @@ impl Grower<'_> {
             if shoot.length <= 0.0 {
                 continue;
             }
+            if stalked {
+                // From just behind the card, so that it stays on it in the wind.
+                let foot = shoot_at - up * size * 0.12;
+                let stalk = [(foot, 0.0009), (centre + axis * rise, 0.0012)];
+                self.out.part("bark", || trunk_bark(p, self.seed)).tube(
+                    &stalk.map(|(pos, radius)| TubePoint {
+                        pos,
+                        radius,
+                        sway: wind.sway,
+                        limb,
+                    }),
+                    3,
+                    Vec2::new(1.0, self.bark_v),
+                    shoot.wind.phase,
+                    0.0,
+                );
+            }
             self.out
                 .part("flowers", || MaterialSpec {
                     texture: TextureSpec::Blossom {
@@ -1424,13 +1506,14 @@ impl Grower<'_> {
                         centre: p.flower_centre,
                         petals: p.flower_petals,
                         florets: p.flower_head,
+                        notch: p.flower_notch,
                     },
                     roughness: 0.6,
                     thin: true,
                     glow: Glow::default(),
                     look: Look::default(),
                 })
-                .domed_card(pos, centre, axis, size, size * 0.35, r.f32() * TAU, wind);
+                .domed_card(pos, centre, axis, size, rise, r.f32() * TAU, wind);
         }
     }
 
