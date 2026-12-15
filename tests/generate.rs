@@ -844,7 +844,7 @@ fn weights_are_plausible() {
             let kg = match part.name {
                 "bark" => mass.wood,
                 "leaves" => mass.leaves,
-                "fruits" | "cones" => mass.fruits,
+                "fruits" | "cones" | "unripe cones" => mass.fruits,
                 _ => continue,
             };
             assert!(kg > 0.0, "{name}: {} weigh nothing", part.name);
@@ -4969,6 +4969,335 @@ fn a_douglas_fir_grows_at_every_age_and_an_old_one_costs_no_more() {
         let most = *triangles.iter().max().expect("ages");
         assert!(
             most * 5 < mature * 6 && old * 20 < mature * 21,
+            "seed {seed}: triangles {triangles:?}"
+        );
+    }
+}
+
+/// A common juniper: a column of foliage from the ground to a pointed top, about a
+/// third as wide as it is tall. Its sprigs stand upright, so most of its needle
+/// cards are on edge. The stem ends as thin as a shoot, and the leader's sprig
+/// stands on it higher than any other. It bears berries of two years, green beside
+/// blue-black, each 5 to 10 mm across. Stems of its own (`stems`) add wood beside
+/// the main stem.
+#[test]
+fn a_juniper_is_a_column_of_upright_sprigs_with_berries_of_two_years() {
+    const JUNIPER: usize = 9;
+    use bevy::math::Vec3;
+    for seed in [1, 7, 23] {
+        let spec = PlantSpec::preset(PlantKind::Conifer, JUNIPER, seed);
+        let plant = generate(&spec);
+        let needles = part(&plant, "needles");
+        let tall = plant.height;
+        // How far the needles of a slice stand from the middle of the plant.
+        let reach = |from: f32, to: f32| {
+            let mut out: Vec<f32> = needles
+                .positions
+                .iter()
+                .filter(|p| p[1] >= from && p[1] < to)
+                .map(|p| p[0].hypot(p[2]))
+                .collect();
+            out.sort_by(f32::total_cmp);
+            out.get(out.len() * 95 / 100).copied().unwrap_or(0.0)
+        };
+        let tenths: Vec<f32> = (0..10)
+            .map(|k| reach(tall * k as f32 / 10.0, tall * (k + 1) as f32 / 10.0))
+            .collect();
+        let widest = tenths.iter().copied().fold(0.0, f32::max);
+        let ratio = 2.0 * widest / tall;
+        assert!(
+            (0.22..0.45).contains(&ratio),
+            "seed {seed}: the column is {ratio:.2} as wide as it is tall"
+        );
+        // Widest below the middle, and half as wide a tenth below the top.
+        let at = tenths.iter().position(|&w| w == widest).expect("a tenth");
+        assert!(
+            at < 5 && tenths[9] < 0.55 * widest && tenths[9] > 0.2 * widest,
+            "seed {seed}: reach by tenth {tenths:.2?}"
+        );
+        let lowest = needles
+            .positions
+            .iter()
+            .map(|p| p[1])
+            .fold(f32::MAX, f32::min);
+        assert!(
+            lowest < 0.08 * tall,
+            "seed {seed}: the lowest needles are {lowest:.2} m up"
+        );
+        // The cards stand: their faces are nearer upright than level.
+        let (mut on_edge, mut all) = (0.0f32, 0.0f32);
+        for t in needles.indices.chunks(3) {
+            let [a, b, c] = [0, 1, 2].map(|k| Vec3::from_array(needles.positions[t[k] as usize]));
+            let n = (b - a).cross(c - a);
+            all += n.length();
+            if n.y.abs() < 0.5 * n.length() {
+                on_edge += n.length();
+            }
+        }
+        let share = on_edge / all;
+        assert!(share > 0.5, "seed {seed}: {share:.2} of the cards stand");
+
+        // Berries: two-pointed balls of eight triangles, 5 to 10 mm from point to
+        // point, a quarter to two thirds of them unripe.
+        let (ripe, unripe) = (part(&plant, "cones"), part(&plant, "unripe cones"));
+        for berries in [ripe, unripe] {
+            assert!(berries.indices.len() % 24 == 0 && berries.positions.len() % 6 == 0);
+            for berry in berries.positions.chunks(6) {
+                // Its six corners in whatever order: the widest pair are two ends.
+                let across = berry
+                    .iter()
+                    .flat_map(|a| berry.iter().map(move |b| (a, b)))
+                    .map(|(a, b)| Vec3::from_array(*a).distance(Vec3::from_array(*b)))
+                    .fold(0.0, f32::max);
+                assert!(
+                    (0.005..0.010).contains(&across),
+                    "seed {seed}: a berry {:.1} mm across",
+                    across * 1000.0
+                );
+            }
+        }
+        let green =
+            unripe.positions.len() as f32 / (ripe.positions.len() + unripe.positions.len()) as f32;
+        assert!(
+            (0.25..0.67).contains(&green),
+            "seed {seed}: {green:.2} of the berries are unripe"
+        );
+        assert!(plant.mass.fruits > 0.0 && plant.mass.fruits < 0.1);
+        assert!(plant.parts.iter().any(|p| p.name == "young bark"));
+
+        // Stems of its own are wood beside the main stem.
+        let wood = |stems: u32| {
+            let mut spec = spec.clone();
+            let PlantParams::Conifer(p) = &mut spec.params else {
+                panic!("a conifer")
+            };
+            p.stems = stems;
+            generate(&spec).mass.wood
+        };
+        let (single, several) = (wood(0), wood(3));
+        assert!(
+            several > single * 1.08,
+            "seed {seed}: {several:.1} kg of wood with three stems of its own, {single:.1} with none"
+        );
+
+        // The top, young and grown: the stem ends a few millimetres thick, and the
+        // highest needles are the leader's, on the stem's own line.
+        for age in [0.1, 0.3, 0.7] {
+            let plant = generate(&aged(PlantKind::Conifer, JUNIPER, seed, age));
+            let stem = part(&plant, "bark");
+            let tip = stem
+                .positions
+                .iter()
+                .copied()
+                .max_by(|a, b| a[1].total_cmp(&b[1]))
+                .expect("a stem");
+            let off = |p: &[f32; 3]| (p[0] - tip[0]).hypot(p[2] - tip[2]);
+            let thick = stem
+                .positions
+                .iter()
+                .filter(|p| p[1] > tip[1] - 0.01)
+                .map(off)
+                .fold(0.0, f32::max);
+            assert!(
+                thick < 0.005,
+                "seed {seed}, age {age}: the stem's tip is {:.1} mm across",
+                thick * 2000.0
+            );
+            let needles = part(&plant, "needles");
+            let top = needles
+                .positions
+                .iter()
+                .copied()
+                .max_by(|a, b| a[1].total_cmp(&b[1]))
+                .expect("needles");
+            assert!(
+                top[1] > tip[1] + 0.03 && off(&top) < 0.1,
+                "seed {seed}, age {age}: the highest needles are {:.2} m from the stem's line, {:.2} m over its tip",
+                off(&top),
+                top[1] - tip[1]
+            );
+            assert!(
+                (plant.height - top[1]).abs() < 0.02,
+                "seed {seed}, age {age}: {:.2} m tall, needles to {:.2} m",
+                plant.height,
+                top[1]
+            );
+        }
+    }
+}
+
+/// A juniper's card, 20 cm long as on the grown plant: a leading shoot with side
+/// shoots, needles in whorls of three round each. Its needles are drawn one by one
+/// with light between; brown twig shows between the whorls; a pale band of wax
+/// runs along the needles that show their upper side; and the card ends in the
+/// leading shoot alone, where a small plant's sprigs are cut from it.
+#[test]
+fn a_juniper_card_is_whorls_of_needles_on_a_shoot_that_leads() {
+    use verdant::texture::{LeafShape, Paint, TextureSpec, render_with};
+    const ASKED: u32 = 512;
+    let card = TextureSpec::Leaf {
+        shape: LeafShape::Whorls,
+        color: [0.27, 0.36, 0.14],
+        accent: [0.53, 0.6, 0.36],
+        spray: 1,
+    };
+    let texture = render_with(&card, &Paint::default(), ASKED);
+    let size = texture.size as usize;
+    let opaque: Vec<bool> = texture.rgba.chunks(4).map(|p| p[3] > 127).collect();
+    let share = opaque.iter().filter(|&&o| o).count() as f32 / opaque.len() as f32;
+    assert!(
+        (0.2..0.34).contains(&share),
+        "{share:.2} of the card is needle"
+    );
+    let runs: usize = opaque
+        .chunks(size)
+        .map(|row| row.windows(2).filter(|w| !w[0] && w[1]).count())
+        .sum();
+    let runs = runs as f32 / size as f32;
+    assert!((8.0..60.0).contains(&runs), "{runs:.0} needles to a row");
+    let twig = texture
+        .rgba
+        .chunks(4)
+        .filter(|p| p[3] > 127 && p[0] > p[1])
+        .count();
+    assert!(twig > opaque.len() / 400, "{twig} texels of twig");
+    // The wax band: needle texels bluer than any green of a needle's back.
+    let pale = texture
+        .rgba
+        .chunks(4)
+        .filter(|p| p[3] > 127 && p[1] >= p[0] && p[2] as f32 > 0.7 * p[1] as f32)
+        .count() as f32
+        / opaque.iter().filter(|&&o| o).count() as f32;
+    assert!(
+        (0.03..0.3).contains(&pale),
+        "{pale:.2} of the needles show wax"
+    );
+    // The card's last tenth holds the leading shoot's tip alone, in its middle.
+    let (mut first, mut last, mut sum, mut count) = (size, 0, 0, 0);
+    for y in 0..size / 10 {
+        for x in 0..size {
+            if opaque[y * size + x] {
+                first = first.min(x);
+                last = last.max(x);
+                sum += x;
+                count += 1;
+            }
+        }
+    }
+    let at = |x: usize| x as f32 / size as f32;
+    let middle = sum as f32 / count.max(1) as f32 / size as f32;
+    assert!(
+        count > size * size / 1000
+            && at(first) > 0.3
+            && at(last) < 0.7
+            && (0.44..0.56).contains(&middle),
+        "the leading shoot: {count} texels from {:.3} to {:.3}, about {middle:.3}",
+        at(first),
+        at(last)
+    );
+    assert!(LeafShape::Whorls.fine());
+    assert!(LeafShape::Whorls.weight() < 0.5);
+}
+
+/// A juniper's bark: thin strips that run up the stem, grey-brown outside, with
+/// red-brown wood where a strip has lifted or come away. Its young skin is smooth
+/// and shows no fresh wood.
+#[test]
+fn stringy_bark_is_strips_over_red_wood_and_a_smooth_young_skin() {
+    use verdant::texture::{BarkStyle, Paint, TextureSpec, render_with};
+    let render = |youth: f32| {
+        let spec = TextureSpec::Bark {
+            style: BarkStyle::Stringy,
+            color: [0.34, 0.25, 0.2],
+            seed: 5,
+            youth,
+        };
+        render_with(&spec, &Paint::default(), 256)
+    };
+    let luma = |p: &[u8]| p[0] as f32 * 0.3 + p[1] as f32 * 0.59 + p[2] as f32 * 0.11;
+    let spread = |rgba: &[u8]| {
+        let lumas: Vec<f32> = rgba.chunks(4).map(luma).collect();
+        let mean = lumas.iter().sum::<f32>() / lumas.len() as f32;
+        (lumas.iter().map(|l| (l - mean).powi(2)).sum::<f32>() / lumas.len() as f32).sqrt() / mean
+    };
+    // How much a texel differs from the next one round the stem, against the next
+    // one up it: strips run up the stem, so the bark changes faster round it.
+    let grain = |rgba: &[u8], size: usize| {
+        let at = |x: usize, y: usize| luma(&rgba[4 * (y * size + x)..]);
+        let (mut round, mut up) = (0.0f32, 0.0f32);
+        for y in 0..size - 1 {
+            for x in 0..size - 1 {
+                round += (at(x + 1, y) - at(x, y)).abs();
+                up += (at(x, y + 1) - at(x, y)).abs();
+            }
+        }
+        round / up
+    };
+    let red = |rgba: &[u8]| {
+        rgba.chunks(4)
+            .filter(|p| p[0] as f32 > 1.45 * p[2] as f32 && p[0] > 50)
+            .count() as f32
+            / (rgba.len() / 4) as f32
+    };
+    let old = render(0.0);
+    let size = old.size as usize;
+    let lines = grain(&old.rgba, size);
+    assert!(
+        lines > 1.5,
+        "the bark changes {lines:.2} times faster round the stem than up it"
+    );
+    let fresh = red(&old.rgba);
+    assert!(
+        (0.05..0.6).contains(&fresh),
+        "{fresh:.3} of the bark is red wood"
+    );
+    let young = render(1.0);
+    assert!(
+        spread(&young.rgba) < 0.6 * spread(&old.rgba),
+        "young skin varies {:.3}, old bark {:.3}",
+        spread(&young.rgba),
+        spread(&old.rgba)
+    );
+}
+
+/// A juniper grows at every step from seedling to old plant: taller and wider. A
+/// seedling is a hand high, a plant a fifth of the way to old stands to the chest,
+/// and the grown column is a little under four metres. It gains needles up to its
+/// full size. An old one is drawn with no more triangles than a grown one.
+#[test]
+fn a_juniper_grows_at_every_age_and_an_old_one_costs_no_more() {
+    const JUNIPER: usize = 9;
+    for seed in [1, 7, 23] {
+        let mut last = (0.0f32, 0.0f32);
+        let mut heights = Vec::new();
+        let mut needles = Vec::new();
+        let mut triangles = Vec::new();
+        for age in [0.0, 0.1, 0.2, 0.3, 0.5, 0.7, 0.85, 1.0] {
+            let plant = generate(&aged(PlantKind::Conifer, JUNIPER, seed, age));
+            let now = (plant.height, plant.radius);
+            assert!(
+                now.0 > last.0 && now.1 > last.1,
+                "seed {seed} at {age}: {now:?} after {last:?}"
+            );
+            last = now;
+            heights.push(plant.height);
+            needles.push(plant.mass.leaves);
+            triangles.push(plant.triangle_count());
+        }
+        assert!(
+            heights[0] < 0.25
+                && (1.0..1.7).contains(&heights[2])
+                && (3.5..4.5).contains(&heights[5]),
+            "seed {seed}: heights {heights:.2?}"
+        );
+        assert!(
+            needles[..6].windows(2).all(|w| w[1] > w[0]),
+            "seed {seed}: needles {needles:?}"
+        );
+        let (mature, old) = (triangles[5], triangles[7]);
+        let most = *triangles.iter().max().expect("ages");
+        assert!(
+            most * 20 < mature * 21 && old < mature,
             "seed {seed}: triangles {triangles:?}"
         );
     }

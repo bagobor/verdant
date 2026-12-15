@@ -175,8 +175,9 @@ alpha-tested needles drawn up close. `NANITE_PLAN.md` says how to close the gap.
 
 ### Pines and ragged spruces
 
-A conifer's **crown** is either rings of branches (every preset before the Scots pine)
-or pine limbs and tufts. The Scots pine uses the second: a long, slightly crooked bare
+A conifer's **crown** is rings of branches (every preset before the Scots pine), pine
+limbs and tufts, or a juniper's ascending limbs (described further down). The Scots
+pine uses the second: a long, slightly crooked bare
 trunk, grey-brown low down and orange higher up (a gradient along the wood), and a few
 limbs in loose rings that rise and then spread, fork into shoots and end in tufts of
 needles, with sky between the clumps.
@@ -191,11 +192,11 @@ Three options make any conifer look like one grown in a crowded forest:
 - **Stubs on the trunk** (`stubs`): short dead branch stubs on the bare trunk below
   the crown.
 
-The **needle picture** is one of six textures: the old fan of needles, a fine shoot
+The **needle picture** is one of seven textures: the old fan of needles, a fine shoot
 (a bottlebrush of side twigs, used by the Norway spruce), a flat shoot (a fir's spray
 seen from above), a rosette twig (a larch's hanging branchlets), a soft shoot (a
-Douglas fir's spray, needled all round) or a needle tuft (a pine's bundle of long
-needles). All of these are off in the old presets, which grow
+Douglas fir's spray, needled all round), a prickly shoot (a juniper's whorls of three)
+or a needle tuft (a pine's bundle of long needles). All of these are off in the old presets, which grow
 what they always did.
 
 The flat shoot is drawn needle by needle: 55 cm of forking shoot with blunt needles
@@ -261,6 +262,29 @@ Flat sprays and hanging together make a Douglas fir, as its preset uses them:
 - The **corky** bark is a Douglas fir's: ridges of cork that run up the stem and
   weave into each other, about two dozen round a trunk, with deep furrows between
   them whose walls are orange-brown. Its young skin is smooth and ash grey.
+
+Ascending limbs make a common juniper's column, as its preset uses them:
+
+- **Ascending limbs** (the crown's habit): one stem, branched from the ground. Its
+  limbs leave it singly all the way up, rise steeply and turn upright beside it.
+  Every limb bears sprigs on the sides that face out of the column and ends in one.
+  A sprig is the end of a branch with its own twigs, set on the wood as one. The
+  lowest limbs spread nearer level and are shorter: the column's skirt. Near the top
+  the limbs and sprigs stand steeper, so the crown ends in a point under the leader.
+  Short sprigs line the stem between the limbs.
+- **Stems of its own** (`stems`, 0 to 6): that many of the lowest limbs are stems,
+  upright before long and half to five sixths as tall as the plant.
+- The **prickly shoot** picture is 20 cm of a juniper's leading shoot with its side
+  shoots: needles of 13 mm in whorls of three, 6 mm apart, spread at nearly right
+  angles, with a pale band of wax down the face they turn to the shoot's tip. A
+  plant too small for a sprig that long carries the picture's tip, so a seedling's
+  needles keep three quarters of a grown plant's length.
+- The **stringy** bark is thin strips that run up the stem, grey-brown outside, with
+  loose ends and red-brown wood where a strip has lifted or come away. Its young
+  skin is smooth and red-brown.
+- **Berries** take two or three years to ripen, so green ones (the part
+  `unripe cones`) sit beside the blue-black ones on the same twig. Each is 8 mm
+  across and eight triangles.
 
 **Single needles up close** (`real_needles`, pines only, on for the Scots pine) draws
 the full level of detail the way virtual geometry does it: every needle is a blade of

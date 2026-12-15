@@ -852,6 +852,67 @@ together with `fan`; `LeafShape::Brush`, `BarkStyle::Corky`):
 - Its trunk is 0.62 m at 34 m: at 0.6 it stood 2.96 times below buckling. The
   conifer's height slider goes to 45 m for it.
 
+The common juniper brought ascending limbs, the prickly shoot, stringy bark and
+berries of two years (`ConiferHabit::Ascending`, `stems`; `LeafShape::Whorls`,
+`BarkStyle::Stringy`, the part `unripe cones`):
+
+- `ascending()` in `conifer.rs` builds the whole plant (`ASCEND_*`). `build()` and
+  `pine()` run none of it, so the other conifers draw the random numbers they drew:
+  the snapshot differs in the juniper's three lines alone. The new entries are the
+  last of `ConiferHabit::ALL`, `LeafShape` and `BarkStyle::ALL`.
+- Limbs leave the stem singly, each round it from the last by the golden angle,
+  `whorls` times `branches_per_whorl` of them. A limb leaves at `droop` above level
+  and ends `ASCEND_END` (12) degrees off upright. The lowest leave nearer level and
+  are half as long (`ASCEND_SKIRT`), so the column is widest a quarter of the way up.
+- The card (`whorl_card` in `texture.rs`) is the end of a branch with its own twigs.
+  It stands as the end of a limb or of a twig, its foot on the wood. Several along a
+  stick, as a fir's sprigs lie, read as leaves on a stalk. Nine sprigs in ten have no
+  twig of their own and stand on the limb (`ASCEND_SESSILE`); the rest end a twig of
+  0.3 to 0.7 sprig lengths, and the berries hang on those twigs.
+- `shown` crops a sprig that is longer than `ASCEND_SMALL` of the plant, or than
+  `ASCEND_UNDER.1` of the room between its foot and the top, to the card's tip at the
+  card's own scale (`v_range`). A seedling's needles keep three quarters of a grown
+  plant's length, and no card stands over the leader.
+- The top: within `ASCEND_APEX.0` of the height the limbs and twigs steepen to 74
+  degrees, limb wood stops at `ASCEND_UNDER.0` of the way from its foot to the top,
+  and the stem thins to `ASCEND_TIP` over its last two sprig lengths. Before that
+  the stem ended 11.8 mm thick; it ends 6 mm thick now.
+- Short sprigs line the stem between the limbs (`ASCEND_LINING`, 40 to the metre).
+  Without them the stem showed through the column from top to foot.
+- The first `stems` limbs are stems of their own (`ASCEND_STEM`): upright after 0.3
+  of their length, 0.5 to 0.84 of the plant's height, with sprigs from the foot.
+- A berry is `MeshData::diamond`: six vertices, eight triangles. `MeshData::optimize`
+  reorders vertices by first use, so a test that reads a berry's size takes the
+  widest pair of its six corners. `ASCEND_UNRIPE` of the berries go to the part
+  `unripe cones`, which counts as fruit in the mass and in the glow groups.
+- An old plant loses limbs, and has dead and brown ones, a limb at a time anywhere
+  in the column, the skirt least (`spared`). Dieback from the foot up
+  (`conifer_dieback`) took the skirt, and the plant was narrower at age 1 than at
+  0.85. Dieback from the top down (`dieback`) browned half the top's sprigs at age 1.
+- A limb's end sprig draws its size and its turn before the limb's twigs draw
+  theirs. Drawn after them, the fall of `sprig_density` with age re-rolled every end
+  sprig, and seed 14 was narrower at age 1 than at 0.85.
+- The age arm: 0.16 m at age 0, 0.73 m at 0.1, 1.29 m at 0.2, 1.86 m at 0.3, 2.99 m
+  at 0.5, 3.97 m at 0.7 and 4.96 m at 1, for the published 15 cm at five years and
+  150 cm at twenty. `trunk_radius` is a straight range from a ninetieth of the
+  seedling's height: on a curve the young stems came out 1.3 to 1.6 times thicker
+  than asked. Old limbs are 1.25 times as long and lean out (`droop` times 0.75),
+  `gaps` rise by 0.15 and `sprig_density` falls to 0.6 of the preset's. With `gaps`
+  plus 0.25 the old plant lost reach. With `sprig_density` at 0.7, three seeds in
+  sixteen cost more triangles old than mature.
+- The card is 20 cm, so its needles are their true 13 mm on the grown plant
+  (`WHORL_MM`). Whorls of three stand `WHORL_PITCH` (5.75 mm) apart: old wood has
+  lost needles, and a test that divides the twigs' length by the whorls wants 5 to
+  10 mm. `CombCard::point` (0.3) narrows a needle to a spine from near its foot. The
+  needles that turn their upper face to the eye show a pale band of wax
+  (`WHORL_WAX`).
+- `BarkStyle::Stringy` (last in `ALL`) draws `STRIPS` (40) strips round the stem,
+  each a cell of a row, with a loose end and red-brown wood (`SKIN_RED`) where a
+  strip has gone. `young_bark` is 0.012: a stem up to 2.4 cm through wears the smooth
+  red-brown skin whole and one of 7.2 cm none of it.
+- Its stem is 0.04 m at 4 m and stands 4.9 times below buckling. The panel has a
+  slider for `stems` (0 to 6), sprig density goes to 48 and cone size down to 5 mm.
+
 Palms (`frond.rs`) plan the crown before the trunk, because the trunk bends under it:
 fronds and coconuts are drawn into `Frond` and `Nut` lists first, in the order the
 random numbers were always drawn, then the trunk is bent and everything is built. Dead

@@ -84,6 +84,15 @@ pub enum LeafShape {
     /// and those over it point at the eye and show short. Every tip ends in a
     /// pointed red-brown bud. See `brush_card`.
     Brush,
+    /// The end of a juniper's branch: a slender shoot of five years with side shoots
+    /// along it, to one side and the other by turns, each grown on and forked since.
+    /// Stiff needles stand in whorls of three, a whorl every 6 mm, at a wide angle to
+    /// their twig: of a whorl one or two spread to the sides, and the rest point at
+    /// the eye or away from it and show short. A needle is widest near its foot and
+    /// drawn out to a spine, with a pale band of wax down the face it turns to the
+    /// tip of the shoot. The oldest wood has lost most of its needles, and the ones
+    /// left on it are brown. See `whorl_card`.
+    Whorls,
 }
 
 impl LeafShape {
@@ -137,6 +146,7 @@ impl LeafShape {
             LeafShape::Comb => "Flat shoot (fir)",
             LeafShape::Rosettes => "Rosette twig (larch)",
             LeafShape::Brush => "Soft shoot (Douglas fir)",
+            LeafShape::Whorls => "Prickly shoot (juniper)",
         }
     }
 
@@ -163,6 +173,7 @@ impl LeafShape {
             LeafShape::Comb => 0.72,
             LeafShape::Rosettes => 0.9,
             LeafShape::Brush => 0.66,
+            LeafShape::Whorls => 0.62,
         }
     }
 
@@ -176,6 +187,7 @@ impl LeafShape {
             LeafShape::Comb => 0.3,
             LeafShape::Rosettes => ROSETTE_WEIGHT,
             LeafShape::Brush => BRUSH_WEIGHT,
+            LeafShape::Whorls => WHORL_WEIGHT,
             _ => 1.0,
         }
     }
@@ -188,7 +200,7 @@ impl LeafShape {
     pub fn fine(self) -> bool {
         matches!(
             self,
-            LeafShape::Comb | LeafShape::Rosettes | LeafShape::Brush
+            LeafShape::Comb | LeafShape::Rosettes | LeafShape::Brush | LeafShape::Whorls
         )
     }
 
@@ -264,10 +276,15 @@ pub enum BarkStyle {
     /// and the walls of a furrow show the orange-brown of the cork. Its young skin is
     /// ash grey, with resin blisters (Douglas fir).
     Corky,
+    /// Thin strips of fibre up the stem, side by side, each a few hands long. A
+    /// strip's ends have come loose and stand off the stem, and where one has peeled
+    /// away the bark under it shows smooth and red-brown, as the seams between the
+    /// strips do. Its young skin is red-brown and smooth (juniper).
+    Stringy,
 }
 
 impl BarkStyle {
-    pub const ALL: [BarkStyle; 17] = [
+    pub const ALL: [BarkStyle; 18] = [
         BarkStyle::Furrowed,
         BarkStyle::Smooth,
         BarkStyle::Birch,
@@ -285,6 +302,7 @@ impl BarkStyle {
         BarkStyle::Checked,
         BarkStyle::Flaked,
         BarkStyle::Corky,
+        BarkStyle::Stringy,
     ];
 
     pub fn label(self) -> &'static str {
@@ -306,6 +324,7 @@ impl BarkStyle {
             BarkStyle::Checked => "Checked",
             BarkStyle::Flaked => "Flaked",
             BarkStyle::Corky => "Corky",
+            BarkStyle::Stringy => "Stringy",
         }
     }
 
@@ -744,6 +763,14 @@ fn shade_plain(spec: &TextureSpec, cells: f32, uv: Vec2, texel: f32) -> Texel {
             color,
             accent,
             spray,
+        } if shape == LeafShape::Whorls && spray <= 1 => {
+            whorl_texel(color, accent, cells, uv, texel)
+        }
+        TextureSpec::Leaf {
+            shape,
+            color,
+            accent,
+            spray,
         } => leaf(shape, color, accent, spray, cells, uv, texel),
         TextureSpec::Blade { base, tip, dry } => blade(base, tip, dry, uv),
         TextureSpec::Petal {
@@ -924,6 +951,11 @@ const FLAKE_FRESH: Rgb = [0.56, 0.36, 0.28];
 /// its old bark's furrows.
 const SKIN_ASH: Rgb = [0.4, 0.4, 0.36];
 const CORK: Rgb = [0.5, 0.31, 0.16];
+/// A juniper's strips where they have weathered, the bark under a strip that has
+/// peeled away, and its young skin.
+const STRING_GREY: Rgb = [0.5, 0.47, 0.43];
+const STRING_RED: Rgb = [0.44, 0.27, 0.19];
+const SKIN_RED: Rgb = [0.31, 0.22, 0.17];
 /// The pale cork of a lenticel.
 const LENTICEL: Rgb = [0.78, 0.66, 0.46];
 /// Lenticels across a tile and along it: two in five cells of this net have none.
@@ -1287,6 +1319,47 @@ fn bark(style: BarkStyle, color: Rgb, seed: u32, youth: f32, uv: Vec2) -> Texel 
                     * (0.86 + 0.28 * pits),
             )
         }
+        BarkStyle::Stringy => {
+            // Thin strips of fibre run up the stem side by side and wander together.
+            // A strip is one cell of a row along the stem, each row at its own
+            // heights: many times as long as it is wide, fibrous along its length,
+            // a little its own shade, and lifted off the stem towards the end where
+            // it has come loose, with the shadow of that end on the strip after it.
+            // Some have peeled away: the bark under them lies lower.
+            const STRIPS: f32 = 40.0;
+            const LENGTHS: f32 = 2.0;
+            let wander = fbm(uv, (2, 2), 3, seed + 131) - 0.5;
+            let weave = fbm(uv, (9, 3), 2, seed + 132) - 0.5;
+            let ragged = fbm(uv, (90, 8), 2, seed + 133) - 0.5;
+            let across = uv.x * STRIPS + 3.0 * wander + 1.2 * weave + 0.5 * ragged;
+            let index = across.floor().rem_euclid(STRIPS);
+            let middle = 1.0 - (2.0 * (across - across.floor()) - 1.0).abs();
+            let along = uv.y * LENGTHS
+                + (index * 0.618).fract()
+                + 0.35 * fbm(uv, (20, 2), 2, seed + 134)
+                + 0.05 * ragged;
+            let strip = Vec2::new(index, along.floor().rem_euclid(LENGTHS));
+            let own = |k: u32| noise(strip, (STRIPS as i32, LENGTHS as i32), seed + 135 + k);
+            let run = along - along.floor();
+            let seam = smoothstep(0.0, 0.3, middle);
+            let lift = smoothstep(0.5, 1.0, run) * own(1);
+            let gap = 1.0 - smoothstep(0.0, 0.03 + 0.05 * own(4), run);
+            let gone = if own(2) > 0.88 { 1.0 } else { 0.0 };
+            // The fibres: fine lines along the stem, each a thread with a dark line
+            // beside it.
+            let fibre = fbm(uv, (150, 3), 3, seed + 17);
+            let hair = fbm(uv, (340, 8), 2, seed + 19);
+            let thread = (2.0 * fbm(uv, (220, 5), 2, seed + 23) - 1.0).abs();
+            let threads = 0.5 * fibre + 0.3 * hair + 0.2 * smoothstep(0.0, 0.25, thread);
+            let top = 0.36 + 0.12 * own(0) + 0.4 * lift + 0.36 * threads;
+            let under = 0.1 + 0.2 * threads;
+            let h = mix(top * (0.3 + 0.7 * seam) * (1.0 - 0.8 * gap), under, gone).clamp(0.0, 1.0);
+            fresh = (0.75 * gone + (1.0 - gone) * (0.5 * (1.0 - seam)).max(0.6 * gap)).min(1.0);
+            (
+                h,
+                (0.4 + 0.9 * h) * (0.9 + 0.2 * own(5)) * (0.6 + 0.8 * threads),
+            )
+        }
         BarkStyle::Fluted => {
             // A few broad ridges that wander and turn slowly round the stem, rounded
             // like sinews under a thin, smooth skin. One turn of the twist per tile
@@ -1324,6 +1397,11 @@ fn bark(style: BarkStyle, color: Rgb, seed: u32, youth: f32, uv: Vec2) -> Texel 
         // The tops of a Douglas fir's ridges weather grey; the walls of its
         // furrows are cork, orange-brown.
         mix3(c, scale3(CORK, 0.45 + 0.75 * shade), 0.6 * cork)
+    } else if style == BarkStyle::Stringy {
+        // A juniper's strips weather grey; the bark a strip left behind and the
+        // seams between two strips are red-brown.
+        let grey = mix3(c, scale3(STRING_GREY, shade), 0.55);
+        mix3(grey, scale3(STRING_RED, 0.5 + 0.7 * shade), 0.7 * fresh)
     } else {
         c
     };
@@ -1345,6 +1423,7 @@ fn bark(style: BarkStyle, color: Rgb, seed: u32, youth: f32, uv: Vec2) -> Texel 
         BarkStyle::Flaked => (SKIN_BROWN, LENTICEL),
         BarkStyle::Checked => (SKIN_SILVER, scale3(SKIN_SILVER, 0.72)),
         BarkStyle::Corky => (SKIN_ASH, scale3(SKIN_ASH, 0.7)),
+        BarkStyle::Stringy => (SKIN_RED, scale3(SKIN_RED, 0.82)),
         _ => (SKIN_OLIVE, LENTICEL),
     };
     let skin = mix3(mix3(color, young, 0.8), bump, lenticel * 0.85);
@@ -1673,6 +1752,7 @@ fn leaf_outline(shape: LeafShape, p: Vec2) -> (f32, f32) {
         LeafShape::Comb => comb(q),
         LeafShape::Rosettes => rosettes(q),
         LeafShape::Brush => brush(q),
+        LeafShape::Whorls => whorls(q),
         LeafShape::Tuft => tuft(q, aspect),
         // The whole strip, rounded at the base and drawn to a point over the last fifth.
         LeafShape::Needle => {
@@ -1821,6 +1901,9 @@ struct CombCard {
     band: f32,
     /// How much of its width a needle loses towards its tip.
     tip: f32,
+    /// Where along a needle that begins: a fir's keeps its width to a blunt end, a
+    /// juniper's narrows from near its foot to a spine.
+    point: f32,
     /// How much of its width a bud loses towards its tip: 0 an egg, 1 a point.
     bud: f32,
 }
@@ -1873,6 +1956,7 @@ fn comb_card() -> &'static CombCard {
             needle: COMB_HALF,
             band: COMB_BAND,
             tip: 0.2,
+            point: 0.6,
             bud: 0.0,
         }
     })
@@ -2074,7 +2158,7 @@ fn card_hit(card: &'static CombCard, q: Vec2, texel: f32) -> CombHit {
             CombPart::Lower | CombPart::Upper => {
                 s.half
                     * (0.55 + 0.45 * smoothstep(0.0, 0.18, t))
-                    * (1.0 - card.tip * smoothstep(0.6, 1.0, t))
+                    * (1.0 - card.tip * smoothstep(card.point, 1.0, t))
             }
             CombPart::Twig => {
                 hit.twig = hit.twig.min(dist);
@@ -2320,6 +2404,7 @@ fn rosette_card() -> &'static CombCard {
             needle: ROSETTE_HALF,
             band: ROSETTE_BAND,
             tip: 0.6,
+            point: 0.6,
             bud: 0.0,
         }
     })
@@ -2666,6 +2751,7 @@ fn brush_card() -> &'static CombCard {
             needle: BRUSH_HALF,
             band: BRUSH_BAND,
             tip: 0.55,
+            point: 0.6,
             bud: 0.9,
         }
     })
@@ -2908,6 +2994,336 @@ fn brush_texel(color: Rgb, accent: Rgb, cells: f32, uv: Vec2, texel: f32) -> Tex
                 * (0.76 + 0.42 * stroke.shade)
                 * (0.8 + 0.24 * smoothstep(0.0, 0.5, t))
                 * (0.84 + 0.16 * round);
+            (scale3(c, lit), if over { 0.5 } else { 0.3 } + 0.35 * round)
+        }
+    };
+    Texel {
+        color: c,
+        alpha,
+        height,
+    }
+}
+
+/// A juniper's shoot, see [`LeafShape::Whorls`]: the distance into the nearest
+/// needle or twig of [`whorl_card`] and the distance to the nearest twig.
+fn whorls(q: Vec2) -> (f32, f32) {
+    let hit = card_hit(whorl_card(), q, 0.0);
+    (hit.d, hit.twig)
+}
+
+/// A millimetre on a juniper's card, for the card of the grown plant, 20 cm long.
+const WHORL_MM: f32 = 1.0 / 200.0;
+/// The longest needles of the leading shoot, and half a needle's width near its
+/// foot. A common juniper's needles are 8 to 20 mm long and 1 to 1.5 mm wide; on
+/// shoots photographed by a ruler they are 11 to 15 mm.
+const WHORL_NEEDLE: f32 = 13.0 * WHORL_MM;
+const WHORL_HALF: f32 = 0.65 * WHORL_MM;
+/// How far apart the whorls of three stand along a shoot, and how much shorter
+/// than the longest a needle may be. The accounts give 5 to 10 mm between whorls;
+/// on the photographed shoots it is 5 to 7.
+const WHORL_PITCH: f32 = 5.75 * WHORL_MM;
+const WHORL_SHORT: f32 = 0.7;
+/// The angle between a needle and its twig, towards the tip, give or take the
+/// second: "spreading at nearly right angles".
+const WHORL_ANGLE: (f32, f32) = (78.0, 10.0);
+/// A juniper's shoot has no bud with scales. The needles at the tip of this year's
+/// growth have not spread yet and stand round it in a tuft, at this angle, and are
+/// this much of their full length.
+const WHORL_TIP: (f32, f32) = (24.0, 0.55);
+/// Half the width of a twig of the year.
+const WHORL_TWIG: f32 = 0.6 * WHORL_MM;
+/// How far of its needles' reach a shoot's band goes where needles are too small
+/// to draw. The needles stand apart, so far off a shoot is more gap than needle
+/// past half their reach.
+const WHORL_BAND: f32 = 0.55;
+/// The angle a side shoot leaves its parent at. Each then turns `WHORL_RISE` of
+/// the way back towards the leading shoot's heading every year: the side shoots of
+/// a juniper ascend.
+const WHORL_FORK: (f32, f32) = (24.0, 42.0);
+const WHORL_RISE: f32 = 0.45;
+/// How far apart the side shoots of a year's growth stand along it, to one side
+/// and the other by turns, and a side shoot's first year against that year's
+/// growth of its parent.
+const WHORL_STEP: (f32, f32) = (6.0 * WHORL_MM, 11.0 * WHORL_MM);
+const WHORL_SIDE: (f32, f32) = (0.6, 0.9);
+/// What a side shoot grows in a year against the year before.
+const WHORL_SLOWS: (f32, f32) = (0.85, 1.0);
+/// Needles on a side shoot, and on a side shoot of one, against the leading shoot's.
+const WHORL_VIGOUR: [f32; 3] = [1.0, 0.9, 0.8];
+/// A needle lives three or four years ("persisting 3 to 4 years"): the share of its
+/// needles a year's growth still has, by its age, and the age from which those left
+/// are brown.
+const WHORL_KEPT: [f32; 5] = [1.0, 1.0, 0.92, 0.6, 0.22];
+const WHORL_DEAD: u32 = 4;
+/// What a square metre of the card weighs against a card of needles all round
+/// their twig, see [`LeafShape::weight`]. The card's needles are 0.30 of its area,
+/// drawn as they show: a needle that points at the eye shows short, so they are
+/// 0.41 of it laid flat. A juniper's needle is 91 cm2 to the gram dry and holds
+/// 1.1 times its dry weight in water, 0.23 kg fresh to the square metre of
+/// needle: 0.095 kg to the square metre of card.
+const WHORL_WEIGHT: f32 = 0.19;
+
+/// The card: a leading shoot of five years. Every year's growth but this year's
+/// bears side shoots, which have grown, and forked, every year since. Lengths,
+/// angles and needles vary from a fixed seed: every card is the same picture, and
+/// the plant turns them.
+fn whorl_card() -> &'static CombCard {
+    static CARD: std::sync::OnceLock<CombCard> = std::sync::OnceLock::new();
+    CARD.get_or_init(|| {
+        let half = LeafShape::Whorls.aspect() * 0.5;
+        let mut strokes = Vec::new();
+        let mut r = Rng::new(47);
+        let joints = [0.0, 0.15, 0.35, 0.55, 0.75, 0.95];
+        let mut dir = Vec2::Y;
+        let mut at = Vec2::ZERO;
+        for (n, pair) in joints.windows(2).enumerate() {
+            let year = (joints.len() - 2 - n) as u32;
+            let to = Vec2::new(at.x + dir.x * (pair[1] - pair[0]), pair[1]);
+            whorl_shoot(&mut strokes, &mut r.fork(), at, to, year, 0);
+            if year > 0 {
+                whorl_sides(&mut strokes, &mut r, at, to, year, 0, half);
+                dir = Vec2::from_angle(r.signed() * 0.05).rotate(Vec2::Y);
+            }
+            at = to;
+        }
+        // Nothing shows past the card's edge: a needle that would is left out.
+        strokes.retain(|s| {
+            [s.a, s.b]
+                .iter()
+                .all(|p| p.x.abs() <= half && (0.0..=1.0).contains(&p.y))
+        });
+        let cells = card_cells(&strokes, half);
+        CombCard {
+            strokes,
+            cells,
+            half,
+            needle: WHORL_HALF,
+            band: WHORL_BAND,
+            tip: 1.0,
+            point: 0.3,
+            bud: 0.9,
+        }
+    })
+}
+
+/// The side shoots of a year's growth from `a` to `b`, `year` years old: one every
+/// `WHORL_STEP` along it, to one side and the other by turns. A side shoot bears
+/// fewer, and a side shoot of one none.
+fn whorl_sides(
+    out: &mut Vec<CombStroke>,
+    r: &mut Rng,
+    a: Vec2,
+    b: Vec2,
+    year: u32,
+    order: u32,
+    half: f32,
+) {
+    if order >= 2 {
+        return;
+    }
+    let len = (b - a).length().max(1e-6);
+    let dir = (b - a) / len;
+    let spread = if order == 0 { 1.0 } else { 1.25 };
+    let mut side = if r.chance(0.5) { 1.0 } else { -1.0 };
+    let mut along = r.range(0.3, 0.8) * WHORL_STEP.0 * spread;
+    while along < len - 0.2 * WHORL_STEP.0 {
+        let fork = r.range(WHORL_FORK.0, WHORL_FORK.1).to_radians() * side;
+        let first = len * r.range(WHORL_SIDE.0, WHORL_SIDE.1);
+        let turned = Vec2::from_angle(-fork).rotate(dir);
+        whorl_grow(
+            out,
+            &mut r.fork(),
+            a + dir * along,
+            turned,
+            year,
+            first,
+            order + 1,
+            half,
+        );
+        side = -side;
+        along += r.range(WHORL_STEP.0, WHORL_STEP.1) * spread;
+    }
+}
+
+/// A side shoot of `years` years from `from`: each year it grows on, a little less
+/// than the year before, turns towards the heading of the leading shoot, and what
+/// it grew bears side shoots of its own.
+#[allow(clippy::too_many_arguments)]
+fn whorl_grow(
+    out: &mut Vec<CombStroke>,
+    r: &mut Rng,
+    from: Vec2,
+    dir: Vec2,
+    years: u32,
+    first: f32,
+    order: u32,
+    half: f32,
+) {
+    let (mut at, mut dir, mut len) = (from, dir, first);
+    for n in 0..years {
+        let year = years - 1 - n;
+        // Nothing grows off the card: a shoot that would is shorter.
+        let room = half - WHORL_NEEDLE * WHORL_VIGOUR[order.min(2) as usize] - 0.004;
+        let mut to = at + dir * len;
+        if to.x.abs() > room && dir.x.abs() > 1e-3 {
+            let fits = ((room - at.x.abs()) / (to.x.abs() - at.x.abs())).clamp(0.0, 1.0);
+            to = at + dir * len * fits;
+        }
+        to.y = to.y.clamp(0.012, 0.95);
+        if (to - at).length() < 4.0 * WHORL_MM {
+            return;
+        }
+        whorl_shoot(out, &mut r.fork(), at, to, year, order);
+        if year > 0 {
+            whorl_sides(out, r, at, to, year, order, half);
+            let up = dir.angle_to(Vec2::Y);
+            dir = Vec2::from_angle(up * WHORL_RISE + r.signed() * 0.08).rotate(dir);
+            len *= r.range(WHORL_SLOWS.0, WHORL_SLOWS.1);
+        }
+        at = to;
+    }
+}
+
+/// One year's growth of a shoot from `a` to `b`: its twig and its whorls of three
+/// needles. Each whorl is turned about the twig from the one before, so that its
+/// needles stand over the gaps of that one. A needle shows as long as it lies
+/// across the line of sight: one that points at the eye is a stub over the twig,
+/// and one that points away a stub behind it. The needles at the tip of this
+/// year's growth stand round it in a tuft.
+fn whorl_shoot(out: &mut Vec<CombStroke>, r: &mut Rng, a: Vec2, b: Vec2, year: u32, order: u32) {
+    let len = (b - a).length().max(1e-6);
+    let along = (b - a) / len;
+    let across = along.perp();
+    let reach = WHORL_NEEDLE * WHORL_VIGOUR[order.min(2) as usize];
+    let twig = WHORL_TWIG * (1.0 + 0.35 * year as f32) * if order == 0 { 1.0 } else { 0.85 };
+    out.push(CombStroke {
+        a,
+        b,
+        half: twig,
+        part: CombPart::Twig,
+        year,
+        shade: r.f32(),
+        band: reach * WHORL_ANGLE.0.to_radians().sin(),
+    });
+    let kept = WHORL_KEPT[(year as usize).min(WHORL_KEPT.len() - 1)];
+    let tuft = |s: f32| {
+        if year == 0 {
+            smoothstep(0.7, 1.0, s)
+        } else {
+            0.0
+        }
+    };
+    let count = (len / WHORL_PITCH).round().max(1.0) as u32;
+    let mut turn = r.f32() * std::f32::consts::TAU;
+    // One more whorl closes this year's growth: the tuft at its very tip.
+    let whorls = if year == 0 { count + 1 } else { count };
+    for k in 0..whorls {
+        let s = ((k as f32 + 0.5 + r.signed() * 0.2) / count as f32).min(1.0);
+        turn += std::f32::consts::FRAC_PI_3 + r.signed() * 0.4;
+        for n in 0..3 {
+            let azimuth = turn + n as f32 * std::f32::consts::TAU / 3.0 + r.signed() * 0.2;
+            let long = 1.0 - (1.0 - WHORL_SHORT) * r.f32().powi(2);
+            let wide = WHORL_ANGLE.0 + r.signed() * WHORL_ANGLE.1;
+            let half = WHORL_HALF * r.range(0.85, 1.15);
+            let shade = r.f32();
+            if !r.chance(kept) {
+                continue;
+            }
+            let closed = tuft(s);
+            let angle = mix(wide, WHORL_TIP.0 * (0.5 + 0.5 * long), closed).to_radians();
+            let grown = mix(1.0, WHORL_TIP.1, closed) * (0.8 + 0.2 * smoothstep(0.0, 0.12, s));
+            let (sideways, towards) = (azimuth.sin(), azimuth.cos());
+            let foot = a + along * (s * len) + across * (sideways * twig * 0.8);
+            let dir = along * angle.cos() + across * (sideways * angle.sin());
+            out.push(CombStroke {
+                a: foot,
+                b: foot + dir * (reach * long * grown),
+                half,
+                part: if towards >= 0.0 {
+                    CombPart::Upper
+                } else {
+                    CombPart::Lower
+                },
+                year,
+                shade,
+                // A needle's band of wax is on the face it turns to the tip of its
+                // shoot: one that points away from the eye shows it, one that points
+                // at the eye shows its green keel.
+                band: (0.7 - 0.3 * towards).clamp(0.0, 1.0),
+            });
+        }
+    }
+}
+
+/// A juniper's twig of the year, yellow-green with three ridges, and one of two
+/// years or more, red-brown. The wax of a needle's band, and a dead needle.
+const WHORL_TWIG_YOUNG: Rgb = [0.58, 0.52, 0.28];
+const WHORL_TWIG_OLD: Rgb = [0.48, 0.32, 0.18];
+const WHORL_WAX: Rgb = [0.8, 0.86, 0.78];
+const WHORL_DRY: Rgb = [0.5, 0.33, 0.17];
+
+/// A juniper's shoot in colour: every needle its own grey-green with a pale band
+/// of wax down its middle where it shows that face, this year's lighter than those
+/// of the years before, and the few left on the oldest wood brown; the twigs
+/// yellow-green, red-brown with age. A card that is not green (a withered one)
+/// keeps its own colours and brown twigs.
+fn whorl_texel(color: Rgb, accent: Rgb, cells: f32, uv: Vec2, texel: f32) -> Texel {
+    if cells > 0.0 {
+        return leaf(LeafShape::Whorls, color, accent, 1, cells, uv, texel);
+    }
+    let card = whorl_card();
+    let p = Vec2::new(uv.x * 2.0 - 1.0, 1.0 - uv.y);
+    let q = Vec2::new(p.x * card.half, p.y);
+    let hit = card_hit(card, q, texel);
+    let alpha = smoothstep(-texel, texel, hit.d);
+    // Texels outside every stroke keep a needle's colour so that filtering does not
+    // rim the needles in another one.
+    let plain = mix3(color, accent, 0.3);
+    let Some((stroke, t, off)) = hit.on.filter(|_| alpha >= 0.02) else {
+        return Texel {
+            color: plain,
+            alpha,
+            height: 0.0,
+        };
+    };
+    let green = ((color[1] - color[0].max(color[2])) * 8.0).clamp(0.0, 1.0);
+    let round = 1.0 - off * off;
+    let (c, height) = match stroke.part {
+        CombPart::Twig | CombPart::Bud => {
+            let live = mix3(
+                WHORL_TWIG_YOUNG,
+                WHORL_TWIG_OLD,
+                (stroke.year as f32 / 2.0).min(1.0),
+            );
+            let c = mix3(scale3(SHOOT_BROWN, 0.9), live, green);
+            (
+                scale3(c, (0.9 + 0.2 * stroke.shade) * (0.75 + 0.25 * round)),
+                0.5 + 0.3 * round,
+            )
+        }
+        CombPart::Lower | CombPart::Upper => {
+            let over = stroke.part == CombPart::Upper;
+            let years = stroke.year.min(3) as usize;
+            let fresh = [0.36, 0.2, 0.12, 0.08][years];
+            let c = mix3(color, accent, fresh);
+            // The band lies down the middle of the needle, between green margins,
+            // from its foot to short of its spine.
+            let band = stroke.band
+                * (1.0 - smoothstep(0.45, 0.8, off))
+                * smoothstep(0.03, 0.15, t)
+                * (1.0 - smoothstep(0.82, 0.98, t));
+            let c = mix3(c, mix3(accent, WHORL_WAX, 0.75), 0.8 * band * green);
+            let c = if stroke.year >= WHORL_DEAD {
+                mix3(c, WHORL_DRY, 0.9 * green)
+            } else {
+                c
+            };
+            // The needles behind the twig lie in the shade of those before it.
+            let depth = if over { 1.06 } else { 0.9 };
+            let lit = depth
+                * (0.78 + 0.4 * stroke.shade)
+                * (0.84 + 0.2 * smoothstep(0.0, 0.5, t))
+                * (0.86 + 0.14 * round);
             (scale3(c, lit), if over { 0.5 } else { 0.3 } + 0.35 * round)
         }
     };
@@ -3789,6 +4205,7 @@ fn glow_at(spec: &TextureSpec, cells: f32, pattern: GlowPattern, uv: Vec2, texel
                     BarkStyle::Checked => (0.1, 0.4),
                     BarkStyle::Flaked => (0.1, 0.4),
                     BarkStyle::Corky => (0.1, 0.4),
+                    BarkStyle::Stringy => (0.1, 0.4),
                 };
                 1.0 - smoothstep(low, high, bark(style, color, seed, 0.0, uv).height)
             }
@@ -4269,6 +4686,102 @@ mod tests {
         }
         let (young, old) = (young.0 / young.1 as f32, old.0 / old.1 as f32);
         assert!(young > old * 1.1, "{young} against {old}");
+    }
+
+    /// The juniper's card at point `q` of it.
+    fn on_whorls(q: Vec2, color: Rgb, accent: Rgb) -> Texel {
+        let half = LeafShape::Whorls.aspect() * 0.5;
+        let uv = Vec2::new((q.x / half + 1.0) * 0.5, 1.0 - q.y);
+        whorl_texel(color, accent, 0.0, uv, 0.0005)
+    }
+
+    #[test]
+    fn a_junipers_card_is_whorls_of_three_needles_that_narrow_to_a_spine() {
+        let card = whorl_card();
+        let half = LeafShape::Whorls.aspect() * 0.5;
+        let (mut twigs, mut needles) = (0, 0);
+        // The twigs' length laid end to end and the longest needle, in millimetres.
+        let (mut wood, mut longest) = (0.0f32, 0.0f32);
+        for s in &card.strokes {
+            for p in [s.a, s.b] {
+                assert!(
+                    p.x.abs() <= half && (0.0..=1.0).contains(&p.y),
+                    "a stroke leaves the card at {p}"
+                );
+            }
+            let mm = (s.b - s.a).length() / WHORL_MM;
+            match s.part {
+                CombPart::Twig => {
+                    twigs += 1;
+                    wood += mm;
+                }
+                CombPart::Bud => panic!("a juniper's shoot ends in needles, not a bud"),
+                CombPart::Lower | CombPart::Upper => {
+                    needles += 1;
+                    longest = longest.max(mm);
+                }
+            }
+        }
+        // Published: needles of 8 to 20 mm, in whorls of three 5 to 10 mm apart. Old
+        // wood has lost some, so the twig to a whorl of three is a little over the
+        // 5 mm they are set at.
+        assert!(
+            (11.0..20.0).contains(&longest),
+            "the longest needle: {longest} mm"
+        );
+        let pitch = wood / (needles as f32 / 3.0);
+        assert!(
+            (5.0..10.0).contains(&pitch),
+            "{pitch} mm of twig to a whorl"
+        );
+        // Five years of a leading shoot whose side shoots fork again.
+        assert!(
+            twigs > 40 && needles > 1500,
+            "{twigs} twigs, {needles} needles"
+        );
+        // A needle narrows from near its foot to a spine; a fir's keeps its width.
+        assert!(card.tip == 1.0 && card.point < comb_card().point);
+    }
+
+    #[test]
+    fn a_junipers_needles_show_a_band_of_wax_and_a_withered_card_stays_brown() {
+        let (green, accent) = ([0.27, 0.36, 0.14], [0.53, 0.6, 0.36]);
+        let (rust, edge) = ([0.48, 0.3, 0.14], [0.56, 0.4, 0.18]);
+        // How blue against green a needle is down its middle and near its margin,
+        // of the needles that show the face with the band.
+        let (mut middle, mut margin) = ((0.0, 0), (0.0, 0));
+        for s in &whorl_card().strokes {
+            if s.part == CombPart::Twig || s.year >= WHORL_DEAD {
+                continue;
+            }
+            let q = s.a.lerp(s.b, 0.5);
+            let withered = on_whorls(q, rust, edge);
+            if withered.alpha > 0.5 {
+                assert!(
+                    withered.color[0] > withered.color[1],
+                    "green at {q} of a withered card: {:?}",
+                    withered.color
+                );
+            }
+            if s.band < 0.6 {
+                continue;
+            }
+            let across = (s.b - s.a).normalize_or_zero().perp();
+            for (sum, at) in [(&mut middle, q), (&mut margin, q + across * s.half * 0.6)] {
+                let live = on_whorls(at, green, accent);
+                if live.alpha > 0.9 {
+                    *sum = (sum.0 + live.color[2] / live.color[1], sum.1 + 1);
+                }
+            }
+        }
+        assert!(
+            middle.1 > 300 && margin.1 > 300,
+            "{} and {} needles",
+            middle.1,
+            margin.1
+        );
+        let (middle, margin) = (middle.0 / middle.1 as f32, margin.0 / margin.1 as f32);
+        assert!(middle > margin * 1.1, "{middle} against {margin}");
     }
 
     #[test]

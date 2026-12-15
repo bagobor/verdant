@@ -343,6 +343,9 @@ pub(crate) fn build(
     if p.habit == ConiferHabit::Pine {
         return pine(p, detail, seed, rng, out);
     }
+    if p.habit == ConiferHabit::Ascending {
+        return ascending(p, detail, seed, rng, out);
+    }
     // The trunk's bark is as young as the trunk is thin, and a branch much thinner
     // than the trunk still wears its skin where the trunk has bark.
     let youth = skin_youth(p, p.trunk_radius);
@@ -2379,6 +2382,621 @@ fn pine(
 
     // Dead stubs are a pixel or two where the branches are cards or voxels.
     out.mute(clustered(out));
+    stubs(p, detail, &mut ragged, &trunk_at, out, bark);
+    out.mute(false);
+    wind(p)
+}
+
+/// A juniper's limb (`ConiferHabit::Ascending`) turns up along its length: it ends
+/// this many degrees off upright, whatever angle it left the stem at.
+const ASCEND_END: f32 = 12.0;
+/// No limb's wood reaches higher than this share of the way from its foot to the top
+/// of the plant, and no sprig than this share of the way from its own foot: the
+/// crown narrows to its leader, which stands clear of the shoots beside it.
+const ASCEND_UNDER: (f32, f32) = (0.5, 0.6);
+/// The stem is this thick where the leader's sprig stands on it, in metres across:
+/// the wood of a shoot three or four years old.
+const ASCEND_TIP: f32 = 0.004;
+/// The lowest limbs leave the stem at this share of the angle above level that the
+/// others leave at, and are this share of their length; from this far up the crown
+/// all are alike.
+const ASCEND_SKIRT: (f32, f32, f32) = (0.15, 0.5, 0.2);
+/// A stem of its own: the angle above level it leaves the main stem at, the share of
+/// its length after which it is upright, and the share of the plant's height it
+/// reaches, the shortest and the tallest.
+const ASCEND_STEM: (f32, f32, (f32, f32)) = (58.0, 0.3, (0.5, 0.84));
+/// The first sprig of a limb stands this share of the way along it, less on a limb
+/// shorter than this many sprig lengths: nearer the stem a limb is bare, in the
+/// shade of the column.
+const ASCEND_BARE: (f32, f32) = (0.35, 3.0);
+/// A twig leaves its limb within this many degrees of the side that faces out of the
+/// column, and this many degrees off the limb's heading, the least and the most.
+const ASCEND_OUT: f32 = 110.0;
+const ASCEND_FORK: (f32, f32) = (22.0, 42.0);
+/// A twig's wood in sprig lengths, the shortest and the longest; this share of the
+/// sprigs have none and stand on the limb itself, short side branches that fill
+/// the column behind the others. No twig heads lower than this many degrees above
+/// level, and the sprig that ends it tilts up to this many radians about its own
+/// length from facing out of the column.
+const ASCEND_TWIG: (f32, f32) = (0.3, 0.7);
+const ASCEND_SESSILE: f32 = 0.9;
+const ASCEND_UPTURN: f32 = 35.0;
+const ASCEND_ROLL: f32 = 0.9;
+/// No sprig is longer than this share of the plant's height.
+const ASCEND_SMALL: f32 = 0.5;
+/// Within this share of the plant's height of its top the limbs and the twigs stand
+/// steeper, up to this many degrees above level at the top itself: the shoots round
+/// the leader stand beside it, and the crown ends in a point.
+const ASCEND_APEX: (f32, f32) = (0.25, 74.0);
+/// How far a sprig's shading follows the round of the column, 0 to 1: the sprigs of
+/// a juniper are one mass, lit as a column and not card by card.
+const ASCEND_PUFF: f32 = 0.8;
+/// A twig is this thick at its foot at most, in metres. Its wood runs this share of
+/// the sprig's length into the sprig, whose leading shoot carries on from it.
+const ASCEND_WOOD: (f32, f32) = (0.005, 0.2);
+/// Short side branches line the stem between the limbs, each a sprig that stands on
+/// the stem itself: this many to the metre of stem, this many degrees above level,
+/// and this size against a limb's sprigs, the smallest and the largest. They hide
+/// the stem, as the twigs and dead needles inside a juniper do.
+const ASCEND_LINING: (f32, f32, (f32, f32)) = (40.0, 62.0, (0.65, 0.95));
+/// Berries on a twig that bears any, the fewest and the most. A juniper's berry
+/// takes two or three years to ripen, so a twig has green ones beside the blue:
+/// this share of them.
+const ASCEND_BERRIES: (u32, u32) = (2, 4);
+const ASCEND_UNRIPE: f32 = 0.45;
+/// An unripe juniper berry.
+const BERRY_GREEN: [f32; 3] = [0.42, 0.56, 0.36];
+
+/// A common juniper: a column of foliage on one stem or a few, branched from the
+/// ground. Its limbs leave the stem singly all the way up, rise steeply and turn
+/// upright, so they stand beside the stem and beside each other. A limb bears
+/// sprigs along its length on the sides that face out of the column, and ends in
+/// one. A sprig is the end of a branch with its own twigs, set on the wood as one:
+/// most stand on the limb itself, a few on a twig, and those bear the berries.
+/// Short sprigs line the stem between the limbs. The lowest limbs spread, the
+/// column's skirt; near the top limbs and sprigs stand steeper and are shorter, so
+/// the crown ends in a point under the leader. The lowest limbs may be stems of
+/// their own (`ConiferParams::stems`): they reach most of the way up and end in a
+/// spire beside the leader's.
+fn ascending(
+    p: &ConiferParams,
+    detail: f32,
+    seed: u32,
+    rng: &mut Rng,
+    out: &mut Builder,
+) -> WindResponse {
+    let youth = skin_youth(p, p.trunk_radius);
+    let bark = || skin_material(p.bark, p.bark_color, seed, youth);
+    let skin = || skin_material(p.bark, p.bark_color, seed, 1.0);
+    let needles = || leaf_material(p.needle_shape, p.needle_color, p.needle_accent, 1);
+    let (grey, dry) = old_age(p, seed);
+    let aspect = p.needle_shape.aspect();
+    let card_kg = aspect * NEEDLE_KG_PER_M2 * p.needle_shape.weight();
+    let bark_v = 1.0 / (TAU * p.trunk_radius).max(0.05);
+    let mut ragged = Rng::new(u64::from(seed) ^ RAGGED_SEED);
+    let sprig = p.sprig_size;
+    // A sprig is the end of a branch, the card whole. A plant too small to carry one
+    // that long carries the card's tip: the last years of the shoot at the size they
+    // are, and not the whole of it drawn small. How long a sprig of a size is, and
+    // how much of the card it shows.
+    // The same near the top of the plant: the shoots beside the leader are short.
+    let cap = p.height * ASCEND_SMALL;
+    let shown = |size: f32, foot: f32| {
+        let room = (p.height - foot) * ASCEND_UNDER.1;
+        let long = size.min(cap).min(room.max(1e-3));
+        (long, (long / size.max(1e-4), 0.0))
+    };
+    // The stem ends where the leader's sprig begins: the plant is as tall as asked.
+    let (leader, leader_shown) = {
+        let long = sprig.min(cap);
+        (long, (long / sprig.max(1e-4), 0.0))
+    };
+    let tall = p.height - leader * (1.0 - ASCEND_WOOD.1);
+
+    // Where the limbs leave the stem and how far each reaches. A ring is a stretch
+    // of the stem: its limbs leave one by one along it.
+    let whorls = p.whorls.max(1);
+    let per_whorl = p.branches_per_whorl.max(1);
+    let span = (1.0 - p.crown_start) * 0.95 / whorls as f32;
+    let rings: Vec<(f32, f32)> = (0..whorls)
+        .map(|w| {
+            let tn = w as f32 / whorls as f32;
+            (
+                p.crown_start + span * (w as f32 + 0.5),
+                p.height * p.branch_length * (1.0 - tn).powf(p.crown_shape.max(0.05)).max(0.08),
+            )
+        })
+        .collect();
+    let taper = Taper::forked(&rings, LEADER_SHARE).unwrap_or(Taper::even(0.0, LEADER_SHARE));
+    let twig = Taper::even(0.0, TWIG_TIP_SHARE);
+
+    // The stem wanders a little.
+    let segments = detailed(12.0, detail, 6);
+    let lean = rng.unit_vec3() * 0.015;
+    let wander: Vec<(f32, f32, f32)> = (0..2)
+        .map(|_| (rng.range(1.5, 4.0), rng.f32() * TAU, rng.range(0.004, 0.01)))
+        .collect();
+    let mut trunk: Vec<TubePoint> = (0..=segments)
+        .map(|i| {
+            let t = i as f32 / segments as f32;
+            let bend = Vec3::new(
+                wander[0].2 * (t * wander[0].0 + wander[0].1).sin(),
+                0.0,
+                wander[1].2 * (t * wander[1].0 + wander[1].1).sin(),
+            ) * t;
+            // The last stretch of the stem is the leader's own shoot, a few years old.
+            let radius = p.trunk_radius * (taper.radius(t) + 0.5 * (-t * 16.0).exp());
+            let young = (tall * (1.0 - t) / (2.0 * sprig).max(1e-3)).min(1.0);
+            TubePoint {
+                pos: Vec3::Y * tall * t + (lean * t * t + bend) * tall,
+                radius: radius.min(0.5 * ASCEND_TIP + (radius - 0.5 * ASCEND_TIP).max(0.0) * young),
+                sway: 0.0,
+                limb: Limb::ZERO,
+            }
+        })
+        .collect();
+    let rough = add_bark(&p.wood, &mut trunk, p.height);
+    let (drawn, drawn_rough) = shown_trunk(out, &trunk, &rough, tall);
+    out.part("bark", bark).tube_sunk(
+        &drawn,
+        &drawn_rough,
+        detailed(8.0, detail, 5),
+        Vec2::new(2.0, bark_v),
+        0.0,
+        0.0,
+        p.wood.sink,
+    );
+    let ring_joint = |t: f32| -> TubePoint {
+        let f = t.clamp(0.0, 1.0) * segments as f32;
+        let i = (f as usize).min(segments as usize - 1);
+        let k = f - i as f32;
+        TubePoint {
+            pos: trunk[i].pos.lerp(trunk[i + 1].pos, k),
+            radius: trunk[i].radius + (trunk[i + 1].radius - trunk[i].radius) * k,
+            sway: trunk[i].sway + (trunk[i + 1].sway - trunk[i].sway) * k,
+            limb: trunk[i].limb,
+        }
+    };
+    let trunk_at = |t: f32| -> (Vec3, f32) {
+        let joint = ring_joint(t);
+        (joint.pos, joint.radius)
+    };
+    // The stem's axis at a height: what the sprigs face away from. The way out of the
+    // column from a point, level.
+    let axis_at = |y: f32| trunk_at(y / tall.max(1e-3)).0;
+    let out_of = |at: Vec3, or: Vec3| {
+        let away = at - axis_at(at.y);
+        Vec3::new(away.x, 0.0, away.z).normalize_or(or)
+    };
+
+    let rise = (-p.droop).to_radians().clamp(0.0, 1.45);
+    // An angle above level, steeper near the top of the plant.
+    let steepened = |angle: f32, y: f32| {
+        let apex = (1.0 - (p.height - y) / (ASCEND_APEX.0 * p.height).max(1e-3)).clamp(0.0, 1.0);
+        angle + (ASCEND_APEX.1.to_radians() - angle).max(0.0) * apex
+    };
+    let crown = crown_centre(p);
+    let own_stems = p.stems.min(whorls * per_whorl);
+    let berry = |ripe: bool| {
+        let color = if ripe { p.cone_color } else { BERRY_GREEN };
+        MaterialSpec {
+            texture: TextureSpec::Fruit {
+                color,
+                // A ripe berry's waxy bloom, pale blue over its dark skin.
+                blush: mix3(color, BERRY_BLOOM, if ripe { 0.55 } else { 0.25 }),
+            },
+            roughness: 0.55,
+            thin: false,
+            glow: Glow::default(),
+            look: Look::default(),
+        }
+    };
+    let mut spin = rng.f32() * TAU;
+    for w in 0..whorls {
+        let tn = w as f32 / whorls as f32;
+        let (t_ring, reach) = rings[w as usize];
+        let pipe = p.trunk_radius * taper.child(w as usize) / (per_whorl as f32).sqrt();
+        // Further away the limbs of a ring are one cluster, as a spruce's ring is.
+        let ring = ringed(out);
+        out.mute(false);
+        let ring_carded = ring && out.begin_cluster(&[ring_joint(t_ring)], ring_phase(w), crown);
+        for b in 0..per_whorl {
+            let mut r = rng.fork();
+            // Thinned out at a lower level of detail, unless voxels draw it.
+            let kept = out.keeps_twig(false);
+            let muted = ring_carded || (!kept && !voxelled(out));
+            let own = w * per_whorl + b < own_stems;
+            // Lost limbs: grown unseen to keep the numbers. A juniper stands in the
+            // open, its lowest limbs in the light: an old one loses a limb here and
+            // there all the way up its column, and its skirt the least. It browns
+            // the same way, a limb at a time.
+            let spared = 0.3 + 0.7 * (tn / ASCEND_SKIRT.2).min(1.0);
+            let lost = !own && r.chance(p.gaps * spared);
+            let dies = p.dead > 0.0
+                && !lost
+                && !own
+                && fate(seed, DEAD_SEED, w, b) < p.dead.min(1.0) * spared;
+            let withers =
+                p.withered > 0.0 && fate(seed, WITHERED_SEED, w, b) < p.withered.min(1.0) * spared;
+            out.mute(muted || lost);
+            // They leave singly, each round the stem from the last by the golden angle.
+            spin += 2.4 + r.signed() * 0.45;
+            let t = t_ring + span * ((b as f32 + r.range(0.2, 0.8)) / per_whorl as f32 - 0.5);
+            let (origin, trunk_r) = trunk_at(t);
+            let outward = Vec3::new(spin.cos(), 0.0, spin.sin());
+            let phase = r.f32();
+            // A limb leaves at the angle asked for and turns upright along its
+            // length; a stem of its own is upright before long, and far taller.
+            let skirt = if own {
+                1.0
+            } else {
+                (tn / ASCEND_SKIRT.2).min(1.0)
+            };
+            let (length, start, upright, last) = if own {
+                let share = r.range(ASCEND_STEM.2.0, ASCEND_STEM.2.1);
+                (
+                    (p.height * share - origin.y).max(reach),
+                    ASCEND_STEM.0.to_radians().max(rise),
+                    ASCEND_STEM.1,
+                    (90.0 - 0.3 * ASCEND_END).to_radians(),
+                )
+            } else {
+                let room = (p.height - origin.y) * ASCEND_UNDER.0;
+                (
+                    // The lowest limbs leave nearer level, the column's skirt, and are
+                    // shorter by as much as that takes them out of it.
+                    (reach
+                        * (ASCEND_SKIRT.1 + (1.0 - ASCEND_SKIRT.1) * skirt)
+                        * r.range(0.8, 1.15))
+                    .max(sprig * 0.25)
+                    .min(room),
+                    steepened(
+                        rise * (ASCEND_SKIRT.0 + (1.0 - ASCEND_SKIRT.0) * skirt)
+                            * r.range(0.85, 1.15),
+                        origin.y,
+                    ),
+                    1.0,
+                    (90.0 - ASCEND_END).to_radians(),
+                )
+            };
+            let last = last.max(start);
+            // A joint to every sprig length and a half of a limb: the short ones up
+            // the plant are a stick or two.
+            let steps = if own {
+                detailed(10.0, detail, 6)
+            } else {
+                detailed(
+                    (length / (1.5 * sprig).max(1e-3)).clamp(2.0, 4.0),
+                    detail,
+                    2,
+                )
+            };
+            let step = length / steps as f32;
+            let swing = 0.55 * (length / (p.height * FULL_SWAY_LENGTH).max(1e-3)).min(1.0);
+            // The skirt is in the light, and so is a stem of its own: they bear sprigs
+            // from near the foot.
+            let lit = if own { 0.0 } else { skirt };
+            let shaded = ASCEND_BARE.0
+                * (length / (ASCEND_BARE.1 * sprig).max(1e-3)).min(1.0)
+                * (0.3 + 0.7 * lit);
+            let twigs = ((length * (1.0 - shaded) * p.sprig_density * detail.clamp(0.5, 1.5))
+                .round() as u32)
+                .max(1);
+            let foliage = (twigs + 1) as f32 * sprig * sprig * card_kg;
+            let (thinnest, thickest) = if own {
+                (trunk_r * 0.45, trunk_r * 0.8)
+            } else {
+                let thinnest = pipe.max(0.004);
+                (thinnest, (trunk_r * 0.6).max(thinnest))
+            };
+            let (radius, mass) = strong(p, length, foliage, 0.5, thinnest, thickest);
+
+            let mut pos = origin + outward * trunk_r * 0.5;
+            let mut path = Vec::with_capacity(steps as usize + 1);
+            for i in 0..=steps {
+                let s = i as f32 / steps as f32;
+                path.push(TubePoint {
+                    pos,
+                    radius: radius * twig.radius(s * 0.8),
+                    sway: swing * s,
+                    limb: Limb::ZERO,
+                });
+                // It turns up early, to stand beside the stem. A limb of the skirt
+                // runs out over the ground first and turns up late.
+                let k = ((s + 0.5 / steps as f32) / upright).min(1.0);
+                let turned = k * (2.0 - k) * skirt + k * k * (1.0 - skirt);
+                let angle = start + (last - start) * turned;
+                let dir = (outward * angle.cos() + Vec3::Y * angle.sin() + r.unit_vec3() * 0.07)
+                    .normalize();
+                let moment = GRAVITY
+                    * mass
+                    * 0.5
+                    * length
+                    * Vec2::new(dir.x, dir.z).length()
+                    * (1.0 - s).powi(3);
+                pos += p.wood.sag(dir, moment, radius * twig.radius(s), step) * step;
+            }
+            // Each limb is a cluster, as a spruce's branch is.
+            let cluster = clustered(out) && !ring;
+            let carded = cluster && out.begin_cluster(&path, phase, crown);
+            let (wood, sides) = if carded {
+                (coarse(&path, &out.cluster_anchors()), 3)
+            } else {
+                (
+                    path.clone(),
+                    detailed(if own { 5.0 } else { 3.0 }, detail, 3),
+                )
+            };
+            // A limb thin enough still wears its young skin, and so does every twig.
+            let young = p.young_bark > 0.0;
+            let (wood_part, wood_material): (_, &dyn Fn() -> MaterialSpec) = if dies {
+                ("dead wood", &grey)
+            } else if young && radius < 2.0 * p.young_bark {
+                ("young bark", &skin)
+            } else {
+                ("bark", &bark)
+            };
+            let (twig_part, twig_material): (_, &dyn Fn() -> MaterialSpec) = if dies {
+                ("dead wood", &grey)
+            } else if young {
+                ("young bark", &skin)
+            } else {
+                ("bark", &bark)
+            };
+            out.part(wood_part, wood_material).tube(
+                &wood,
+                sides,
+                Vec2::new(1.0, bark_v),
+                phase,
+                r.f32(),
+            );
+            // Unseen: thinned out, lost, or drawn by cards or voxels. Bare: that, or
+            // dead.
+            let unseen = muted || lost || carded;
+            let bare = unseen || dies;
+            // The sprigs are smaller up the plant.
+            let high = 0.8 + 0.2 * (1.0 - tn);
+            // The limb's end sprig is the same however many sprigs stand along it.
+            let (end_size, end_flip) = (r.range(1.0, 1.25), r.chance(0.5));
+            let mut turn = r.f32();
+            for k in 0..twigs {
+                let s = shaded + (1.0 - shaded) * (k as f32 + r.range(0.15, 0.85)) / twigs as f32;
+                let f = (s * steps as f32).min(steps as f32 - 1e-3);
+                let i = f as usize;
+                let u = f - i as f32;
+                let (a, c) = (path[i], path[i + 1]);
+                let at = a.pos.lerp(c.pos, u);
+                let at_sway = a.sway + (c.sway - a.sway) * u;
+                let at_radius = a.radius + (c.radius - a.radius) * u;
+                let along = (c.pos - a.pos).normalize_or(Vec3::Y);
+                // The sides of the limb that face out of the column bear its twigs, and
+                // on a limb of the skirt the side that faces up.
+                let away = out_of(at, outward);
+                let lit = away + Vec3::Y * (1.0 - skirt);
+                let facing = (lit - along * lit.dot(along)).normalize_or(outward);
+                turn = (turn + 0.618_034).fract();
+                let around = ((turn * 2.0 - 1.0) * ASCEND_OUT).to_radians();
+                let side = facing * around.cos() + along.cross(facing) * around.sin();
+                let fork = r.range(ASCEND_FORK.0, ASCEND_FORK.1).to_radians();
+                let size = sprig * high * r.range(0.85, 1.15);
+                let (long, v_range) = shown(size, at.y);
+                let wood_len = long * r.range(ASCEND_TWIG.0, ASCEND_TWIG.1);
+                let sessile = r.chance(ASCEND_SESSILE);
+                let wood_len = if sessile { 0.0 } else { wood_len };
+                let mut heading =
+                    (along * fork.cos() + side * fork.sin() + r.unit_vec3() * 0.08).normalize();
+                // The twigs of a juniper ascend; those of the skirt spread, down to
+                // the ground.
+                let least = steepened(ASCEND_UPTURN.to_radians() * skirt, at.y).sin();
+                if heading.y < least {
+                    let level = Vec3::new(heading.x, 0.0, heading.z).normalize_or(away);
+                    heading = level * (1.0 - least * least).sqrt() + Vec3::Y * least;
+                }
+                // One that would reach into the ground lies along it.
+                let run = wood_len + long;
+                let floor = 0.03;
+                if heading.y < 0.0 && at.y + heading.y * run < floor {
+                    heading.y = ((floor - at.y) / run).clamp(heading.y, 0.0);
+                    heading = heading.normalize_or(away);
+                }
+                let tip = at + heading * wood_len;
+                let sway = at_sway + swing * 0.3 * wood_len / length.max(1e-3);
+                let facing = out_of(tip, away);
+                let facing = (facing - heading * facing.dot(heading)).normalize_or(side);
+                let roll = r.signed() * ASCEND_ROLL;
+                let normal =
+                    (facing * roll.cos() + heading.cross(facing) * roll.sin()).normalize_or(facing);
+                let flip = r.chance(0.5);
+                let (part, material): (_, &dyn Fn() -> MaterialSpec) = if withers {
+                    ("dead needles", &dry)
+                } else {
+                    ("needles", &needles)
+                };
+                out.mute(unseen || sessile);
+                let reach = wood_len + long * ASCEND_WOOD.1;
+                let thick = (at_radius * 0.6).clamp(0.002, ASCEND_WOOD.0);
+                let [foot, end] =
+                    [(0.0, thick, at_sway), (reach, 0.0, sway)].map(|(along, radius, sway)| {
+                        TubePoint {
+                            pos: at + heading * along,
+                            radius,
+                            sway,
+                            limb: Limb::ZERO,
+                        }
+                    });
+                out.part(twig_part, twig_material).spike(
+                    foot,
+                    end,
+                    3,
+                    Vec2::new(1.0, bark_v),
+                    phase,
+                );
+                out.mute(bare);
+                out.part(part, material).leaf(&Leaf {
+                    base: tip,
+                    dir: heading,
+                    normal,
+                    length: long,
+                    width: size * aspect,
+                    bend: 0.0,
+                    fold: 0.0,
+                    segments: 1,
+                    wind: Wind::new(sway, 0.5, phase),
+                    sway_gain: 0.1,
+                    u_range: if flip { (1.0, 0.0) } else { (0.0, 1.0) },
+                    v_range,
+                    puff: Some((axis_at(tip.y), ASCEND_PUFF)),
+                    ..Leaf::default()
+                });
+                // Berries sit along the twig, among the needles of its last years.
+                if p.cones && !sessile && r.chance(p.cone_density) {
+                    let count = ASCEND_BERRIES.0 + r.below(ASCEND_BERRIES.1 - ASCEND_BERRIES.0 + 1);
+                    for _ in 0..count {
+                        let along = reach * r.range(0.3, 0.9);
+                        let size = p.cone_size * r.range(0.8, 1.1);
+                        let ripe = !r.chance(ASCEND_UNRIPE);
+                        let off = r.unit_vec3();
+                        let off = (off - heading * off.dot(heading)).normalize_or(facing);
+                        let whole = out.keeps_whole();
+                        if !whole {
+                            continue;
+                        }
+                        let name = if ripe { "cones" } else { "unripe cones" };
+                        // A berry reaches over the twig it sits on. It is 8 mm across:
+                        // a diamond is ball enough.
+                        out.part(name, || berry(ripe)).diamond(
+                            at + heading * along + off * size * 0.3,
+                            size * if ripe { 0.5 } else { 0.42 },
+                            heading,
+                            Wind::new(at_sway + (sway - at_sway) * along / reach, 0.0, phase),
+                        );
+                    }
+                }
+            }
+            // The limb's own end is a sprig, the largest it carries: its leading
+            // shoot.
+            let end = path[steps as usize];
+            let heading = (end.pos - path[steps as usize - 1].pos).normalize_or(Vec3::Y);
+            let size = sprig * high * end_size;
+            let (long, v_range) = shown(size, end.pos.y);
+            let facing = out_of(end.pos, outward);
+            let facing = (facing - heading * facing.dot(heading)).normalize_or(outward);
+            let (part, material): (_, &dyn Fn() -> MaterialSpec) = if withers {
+                ("dead needles", &dry)
+            } else {
+                ("needles", &needles)
+            };
+            let flip = end_flip;
+            out.mute(bare);
+            for normal in [facing, heading.cross(facing)] {
+                out.part(part, material).leaf(&Leaf {
+                    base: end.pos - heading * (long * ASCEND_WOOD.1).min(0.8 * step),
+                    dir: heading,
+                    normal,
+                    length: long,
+                    width: size * aspect,
+                    bend: 0.0,
+                    fold: 0.0,
+                    segments: 1,
+                    wind: Wind::new(end.sway, 0.5, phase),
+                    sway_gain: 0.1,
+                    u_range: if flip { (1.0, 0.0) } else { (0.0, 1.0) },
+                    v_range,
+                    puff: Some((axis_at(end.pos.y), ASCEND_PUFF)),
+                    ..Leaf::default()
+                });
+            }
+            if cluster {
+                out.end_cluster();
+            }
+        }
+        if ring {
+            out.end_cluster();
+        }
+    }
+    out.mute(false);
+
+    // The leader ends in a sprig that stands on the top of the stem, and a second
+    // across it: a spire from every side. A cluster of its own, as a spruce's is.
+    let top = trunk[segments as usize];
+    let up = (top.pos - trunk[segments as usize - 1].pos).normalize_or(Vec3::Y);
+    let phase = rng.f32();
+    let turn = rng.f32() * TAU;
+    let cluster = clustered(out);
+    let carded = cluster && out.begin_cluster(&trunk[segments as usize - 1..], 0.0, crown);
+    out.mute(carded);
+    for k in 0..2 {
+        let a = turn + k as f32 * PI * 0.5;
+        let level = Vec3::new(a.cos(), 0.0, a.sin());
+        out.part("needles", needles).leaf(&Leaf {
+            base: top.pos - up * leader * ASCEND_WOOD.1,
+            dir: up,
+            normal: (level - up * level.dot(up)).normalize_or(Vec3::X),
+            length: leader,
+            width: sprig * aspect,
+            bend: 0.0,
+            fold: 0.0,
+            segments: 1,
+            wind: Wind::new(top.sway, 0.5, phase),
+            sway_gain: 0.1,
+            v_range: leader_shown,
+            ..Leaf::default()
+        });
+    }
+    out.mute(false);
+    if cluster {
+        out.end_cluster();
+    }
+
+    // The stem's own sprigs, and dead stubs, are a pixel or two where the branches are
+    // cards or voxels.
+    out.mute(clustered(out));
+    let lining =
+        (tall * (1.0 - p.crown_start) * ASCEND_LINING.0 * detail.clamp(0.5, 1.5)).round() as u32;
+    let mut spin = rng.f32() * TAU;
+    for k in 0..lining {
+        // More of them low down, where no limb from below stands in front of the stem.
+        let along = ((k as f32 + rng.range(0.2, 0.8)) / lining as f32).powf(1.5);
+        let t = p.crown_start + (1.0 - p.crown_start) * 0.95 * along;
+        let (at, trunk_r) = trunk_at(t);
+        // Half of those at the foot spread, as the skirt's limbs do; the others
+        // stand against the stem.
+        let low = if k % 2 == 0 {
+            1.0
+        } else {
+            ((t - p.crown_start) / 0.15).clamp(0.0, 1.0)
+        };
+        let steep = (ASCEND_LINING.1 * (0.1 + 0.9 * low)).to_radians();
+        spin += 2.4 + rng.signed() * 0.45;
+        let outward = Vec3::new(spin.cos(), 0.0, spin.sin());
+        let heading =
+            (outward * steep.cos() + Vec3::Y * steep.sin() + rng.unit_vec3() * 0.1).normalize();
+        let size =
+            sprig * (0.7 + 0.3 * (1.0 - t)) * rng.range(ASCEND_LINING.2.0, ASCEND_LINING.2.1);
+        let (long, v_range) = shown(size, at.y);
+        let facing = (outward - heading * outward.dot(heading)).normalize_or(outward);
+        let roll = rng.signed() * ASCEND_ROLL;
+        let normal =
+            (facing * roll.cos() + heading.cross(facing) * roll.sin()).normalize_or(facing);
+        let phase = rng.f32();
+        let flip = rng.chance(0.5);
+        out.part("needles", needles).leaf(&Leaf {
+            base: at + outward * trunk_r * 0.5,
+            dir: heading,
+            normal,
+            length: long,
+            width: size * aspect,
+            bend: 0.0,
+            fold: 0.0,
+            segments: 1,
+            wind: Wind::new(0.0, 0.5, phase),
+            sway_gain: 0.1,
+            u_range: if flip { (1.0, 0.0) } else { (0.0, 1.0) },
+            v_range,
+            puff: Some((at, ASCEND_PUFF)),
+            ..Leaf::default()
+        });
+    }
     stubs(p, detail, &mut ragged, &trunk_at, out, bark);
     out.mute(false);
     wind(p)

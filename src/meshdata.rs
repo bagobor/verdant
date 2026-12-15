@@ -1337,6 +1337,36 @@ impl MeshData {
         }
     }
 
+    /// A ball too small to show its roundness, as eight triangles: a point at either
+    /// end of `axis` and four round its middle. A berry a few millimetres across is
+    /// one. It is not simplified.
+    pub fn diamond(&mut self, centre: Vec3, radius: f32, axis: Vec3, wind: Wind) {
+        self.volume += 4.0 / 3.0 * std::f32::consts::PI * radius.powi(3);
+        let up = axis.normalize_or(Vec3::Y);
+        let side = perpendicular(up);
+        let other = up.cross(side);
+        let first = self.positions.len() as u32;
+        self.anchors.push(Anchor {
+            pos: centre,
+            thick: true,
+        });
+        self.fixed.extend(first..first + 6);
+        let corners = [up, side, other, -side, -other, -up];
+        for (n, unit) in corners.into_iter().enumerate() {
+            let uv = match n {
+                0 => Vec2::new(0.5, 0.0),
+                5 => Vec2::new(0.5, 1.0),
+                _ => Vec2::new((n - 1) as f32 / 4.0, 0.5),
+            };
+            self.vertex(centre + unit * radius, unit, uv, wind);
+        }
+        for k in 0..4 {
+            let (a, b) = (first + 1 + k, first + 1 + (k + 1) % 4);
+            self.triangle(first, a, b);
+            self.triangle(first + 5, b, a);
+        }
+    }
+
     /// A shape turned on a lathe, see [`Lathe`]. It is fixed at its base and is not
     /// simplified.
     pub fn lathe(&mut self, lathe: &Lathe) {
@@ -1654,6 +1684,32 @@ mod tests {
                         "bend {bend}, ribs {ribs}: a face turned in"
                     );
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn a_diamond_is_eight_faces_that_look_outwards() {
+        let mut mesh = MeshData::default();
+        let (centre, radius) = (Vec3::new(0.3, 1.0, -0.2), 0.004);
+        mesh.diamond(centre, radius, Vec3::new(0.2, 1.0, 0.1), Wind::default());
+        assert_eq!((mesh.positions.len(), mesh.triangle_count()), (6, 8));
+        let ball = 4.0 / 3.0 * std::f32::consts::PI * radius.powi(3);
+        assert!((mesh.volume - ball).abs() < ball * 1e-3);
+        for t in mesh.indices.chunks(3) {
+            let [a, b, c] =
+                [t[0], t[1], t[2]].map(|i| Vec3::from_array(mesh.positions[i as usize]));
+            let face = (b - a).cross(c - a);
+            assert!(face.length() > 1e-12, "a triangle without area");
+            assert!(
+                face.dot((a + b + c) / 3.0 - centre) > 0.0,
+                "a face turned in"
+            );
+            for i in t {
+                let at = Vec3::from_array(mesh.positions[*i as usize]);
+                assert!((at.distance(centre) - radius).abs() < 1e-6);
+                let normal = Vec3::from_array(mesh.normals[*i as usize]);
+                assert!(normal.dot(at - centre) > 0.0);
             }
         }
     }

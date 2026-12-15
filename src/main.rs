@@ -2602,6 +2602,7 @@ fn conifer_controls(e: &mut Editor, p: &mut ConiferParams) {
         e.f("crown shape", &mut p.crown_shape, 0.2..=2.0);
         e.f("upper branches rise (°)", &mut p.lift, 0.0..=60.0);
         e.f("flat top", &mut p.nest, 0.0..=1.0);
+        e.u("stems of its own (juniper)", &mut p.stems, 0..=6);
         e.f("lost and dead branches", &mut p.gaps, 0.0..=1.0);
         e.u("stubs on the trunk", &mut p.stubs, 0..=30);
         e.f("dead branches", &mut p.dead, 0.0..=0.6);
@@ -2613,7 +2614,7 @@ fn conifer_controls(e: &mut Editor, p: &mut ConiferParams) {
     wood_controls(e, &mut p.wood);
     e.section("Needles", |e| {
         e.f("sprig size (m)", &mut p.sprig_size, 0.1..=1.5);
-        e.f("density (per m)", &mut p.sprig_density, 0.5..=8.0);
+        e.f("density (per m)", &mut p.sprig_density, 0.5..=48.0);
         e.f("hanging", &mut p.hang, 0.0..=1.0);
         e.f("flat sprays", &mut p.fan, 0.0..=1.0);
         e.f("limp branchlets", &mut p.weep, 0.0..=1.0);
@@ -2626,6 +2627,7 @@ fn conifer_controls(e: &mut Editor, p: &mut ConiferParams) {
                 LeafShape::Comb,
                 LeafShape::Rosettes,
                 LeafShape::Brush,
+                LeafShape::Whorls,
                 LeafShape::Tuft,
             ],
             LeafShape::label,
@@ -2637,7 +2639,7 @@ fn conifer_controls(e: &mut Editor, p: &mut ConiferParams) {
     e.section("Cones", |e| {
         e.check("cones", &mut p.cones);
         e.f("density", &mut p.cone_density, 0.0..=1.0);
-        e.f("size (m)", &mut p.cone_size, 0.02..=0.3);
+        e.f("size (m)", &mut p.cone_size, 0.005..=0.3);
         e.pick(
             "shape",
             &mut p.cone_shape,

@@ -2655,6 +2655,11 @@ pub struct ConiferParams {
     /// shoot set with rosettes. The branches of the top rings are whips with side
     /// whips, under a leader as thin as a shoot. A larch.
     pub weep: f32,
+    /// Ascending limbs only: how many of the lowest limbs are stems of their own,
+    /// which rise beside the main stem to over half its height and end in a spire.
+    /// 0 by default: one stem.
+    #[serde(default)]
+    pub stems: u32,
     /// How the plant changes with age, from a sapling to a very old plant.
     pub growth: Growth,
 }
@@ -2702,15 +2707,24 @@ pub enum ConiferHabit {
     /// An old pine: a long bare trunk with a few crooked limbs that rise and spread,
     /// forking into shoots that end in tufts of long needles.
     Pine,
+    /// A juniper: limbs that leave the stem singly from the ground up, rise steeply
+    /// and turn upright beside it, with twigs on the sides that face out, each ending
+    /// in a sprig. A column of foliage with a spire for every stem.
+    Ascending,
 }
 
 impl ConiferHabit {
-    pub const ALL: [ConiferHabit; 2] = [ConiferHabit::Whorled, ConiferHabit::Pine];
+    pub const ALL: [ConiferHabit; 3] = [
+        ConiferHabit::Whorled,
+        ConiferHabit::Pine,
+        ConiferHabit::Ascending,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             ConiferHabit::Whorled => "Rings of branches",
             ConiferHabit::Pine => "Pine limbs and tufts",
+            ConiferHabit::Ascending => "Ascending limbs (juniper)",
         }
     }
 }
@@ -2762,6 +2776,7 @@ impl Default for ConiferParams {
             nest: 0.0,
             young_bark: 0.0,
             weep: 0.0,
+            stems: 0,
             growth: Growth::default(),
         }
     }
@@ -3012,29 +3027,33 @@ impl ConiferParams {
                 cone_color: [0.5, 0.34, 0.2],
                 ..Self::default()
             },
-            // Common juniper: a narrow column of upswept branches to the ground,
-            // prickly grey-green needles, blue-black berries and shredding reddish bark.
+            // Common juniper: a dense column of steep limbs from the ground up, on
+            // one stem and two lesser ones, with prickly grey-green needles in threes,
+            // blue-black berries beside green ones and bark that peels in strips.
             9 => Self {
                 height: 4.0,
-                trunk_radius: 0.07,
+                trunk_radius: 0.04,
                 crown_start: 0.0,
                 whorls: 20,
-                branches_per_whorl: 7,
-                branch_length: 0.09,
-                droop: -55.0,
-                crown_shape: 0.55,
-                bark: BarkStyle::Scaly,
-                bark_color: [0.38, 0.26, 0.2],
-                sprig_size: 0.35,
-                sprig_density: 7.0,
-                needle_color: [0.2, 0.3, 0.24],
-                needle_accent: [0.46, 0.55, 0.48],
+                branches_per_whorl: 6,
+                branch_length: 0.29,
+                droop: -42.0,
+                crown_shape: 0.45,
+                bark: BarkStyle::Stringy,
+                bark_color: [0.34, 0.25, 0.2],
+                young_bark: 0.012,
+                sprig_size: 0.2,
+                sprig_density: 46.0,
+                needle_color: [0.27, 0.36, 0.14],
+                needle_accent: [0.53, 0.6, 0.36],
                 cones: true,
-                cone_density: 0.8,
-                cone_size: 0.04,
-                cone_color: [0.2, 0.25, 0.4],
+                cone_density: 0.1,
+                cone_size: 0.008,
+                cone_color: [0.1, 0.12, 0.22],
                 cone_shape: ConeShape::Berry,
-                needle_shape: LeafShape::Shoot,
+                needle_shape: LeafShape::Whorls,
+                habit: ConiferHabit::Ascending,
+                stems: 2,
                 ..Self::default()
             },
             _ => Self::default(),
@@ -3969,7 +3988,9 @@ impl GlowGroup {
             "leaves" | "yellowing leaves" | "dead leaves" | "blades" | "fronds" | "needles"
             | "dead needles" | "hairs" | "moss" => Some(GlowGroup::Leaves),
             "flowers" | "umbels" | "petals" | "centres" => Some(GlowGroup::Flowers),
-            "fruits" | "seeds" | "cones" | "awns" | "pods" | "beads" => Some(GlowGroup::Fruits),
+            "fruits" | "seeds" | "cones" | "unripe cones" | "awns" | "pods" | "beads" => {
+                Some(GlowGroup::Fruits)
+            }
             _ => None,
         }
     }
@@ -5038,7 +5059,9 @@ fn grow_with(
             0.0
         };
         match part.material.texture {
-            _ if part.name == "cones" => mass.fruits += volume * CONE_KG_PER_M3,
+            _ if part.name == "cones" || part.name == "unripe cones" => {
+                mass.fruits += volume * CONE_KG_PER_M3
+            }
             _ if part.name == "seeds" => mass.fruits += volume * SEED_HEAD_KG_PER_M3,
             // Bristles and plumes are part of the seed heads.
             _ if part.name == "awns" => mass.fruits += area * LEAF_KG_PER_M2 * 0.5,

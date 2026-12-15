@@ -1188,8 +1188,53 @@ fn conifer(p: &ConiferParams, name: &str) -> Vec<AgeRange> {
                 ),
             );
         }
-        // A cypress or a juniper keeps its branches to the ground all its life.
-        "Cypress" | "Common juniper" => set(&mut ranges, range("crown_start", 0.0, p.crown_start)),
+        // A cypress keeps its branches to the ground all its life.
+        "Cypress" => set(&mut ranges, range("crown_start", 0.0, p.crown_start)),
+        // So does a juniper. It grows a few centimetres a year: a seedling of five
+        // years is a shoot the height of a hand, a plant of twenty stands to the
+        // chest, and the column is full grown after half a century. Its stem
+        // thickens for as long as it lives. An old plant is a little taller and
+        // wider, and more open, with dead limbs and a gap here and there.
+        "Common juniper" => {
+            set(&mut ranges, range("crown_start", 0.0, p.crown_start));
+            set(
+                &mut ranges,
+                late(range("height", h * 0.04, h * 1.25), SLOWING),
+            );
+            set(
+                &mut ranges,
+                range("trunk_radius", h * 0.04 / 90.0, p.trunk_radius * 1.9),
+            );
+            // A seedling is one shoot with a few side shoots.
+            set(&mut ranges, range("whorls", 2.0, p.whorls as f32 * 1.1));
+            set(
+                &mut ranges,
+                range("branches_per_whorl", 3.0, p.branches_per_whorl as f32),
+            );
+            set(
+                &mut ranges,
+                range(
+                    "branch_length",
+                    p.branch_length * 1.3,
+                    p.branch_length * 1.25,
+                ),
+            );
+            // An old column opens: its limbs lean out under their own weight.
+            set(&mut ranges, range("droop", p.droop * 0.9, p.droop * 0.75));
+            // Its needles are full size from the first year.
+            set(
+                &mut ranges,
+                range("sprig_size", p.sprig_size * 0.75, p.sprig_size),
+            );
+            set(
+                &mut ranges,
+                late(
+                    range("sprig_density", p.sprig_density, p.sprig_density * 0.6),
+                    SLOWING,
+                ),
+            );
+            set(&mut ranges, range("gaps", 0.0, (p.gaps + 0.15).min(0.8)));
+        }
         _ => {}
     }
     ranges
