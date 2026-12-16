@@ -112,10 +112,17 @@ pub enum LeafShape {
     /// in pairs, all twisted into one plane, and side shoots in pairs from the wood of
     /// the years before. See `box_card`.
     Paired,
+    /// A holly's leaf: thick, egg-shaped and glossy, with a pale midrib and a hard
+    /// yellowish rim drawn out into spines. The rim waves, so that the spines point up
+    /// and down by turns. Its card is the end of a branch of two years with side shoots,
+    /// the leaves set all round every shoot. A young plant's card has few leaves, every
+    /// one of them spiny; on a card with more, many have a spine or two near the tip or
+    /// none, as high in an old crown. See `holly_card`.
+    Spined,
 }
 
 impl LeafShape {
-    pub const BROAD: [LeafShape; 14] = [
+    pub const BROAD: [LeafShape; 15] = [
         LeafShape::Ovate,
         LeafShape::Lanceolate,
         LeafShape::Round,
@@ -130,6 +137,7 @@ impl LeafShape {
         LeafShape::Cleft,
         LeafShape::Pinnate,
         LeafShape::Paired,
+        LeafShape::Spined,
     ];
 
     /// Whether a spray of these leaves is a zigzag shoot with the leaves set apart on
@@ -146,6 +154,7 @@ impl LeafShape {
                 | LeafShape::Cleft
                 | LeafShape::Pinnate
                 | LeafShape::Paired
+                | LeafShape::Spined
         )
     }
 
@@ -175,6 +184,7 @@ impl LeafShape {
             LeafShape::Cleft => "Cleft (hawthorn)",
             LeafShape::Pinnate => "Pinnate (dog rose)",
             LeafShape::Paired => "Paired (box)",
+            LeafShape::Spined => "Spined (holly)",
         }
     }
 
@@ -205,6 +215,7 @@ impl LeafShape {
             LeafShape::Cleft => 0.94,
             LeafShape::Pinnate => 0.74,
             LeafShape::Paired => 0.5,
+            LeafShape::Spined => 0.68,
         }
     }
 
@@ -257,6 +268,8 @@ impl LeafShape {
             LeafShape::Pinnate => 0.15,
             // A box's leaf is yellowish green beneath.
             LeafShape::Paired => 0.12,
+            // A holly's is light green and matt beneath.
+            LeafShape::Spined => 0.14,
             _ => 0.0,
         }
     }
@@ -327,10 +340,14 @@ pub enum BarkStyle {
     /// wide, with narrow grooves between them that part and join. Their tops are pale
     /// and even, and nothing redder shows under them (box).
     Cobbled,
+    /// Smooth pale grey skin with fine creases across the stem, studded with small brown
+    /// warts: lens-shaped pores that stand proud of it, a little wider than tall and
+    /// gathered in loose flocks (holly).
+    Warted,
 }
 
 impl BarkStyle {
-    pub const ALL: [BarkStyle; 20] = [
+    pub const ALL: [BarkStyle; 21] = [
         BarkStyle::Furrowed,
         BarkStyle::Smooth,
         BarkStyle::Birch,
@@ -351,6 +368,7 @@ impl BarkStyle {
         BarkStyle::Stringy,
         BarkStyle::Sinewy,
         BarkStyle::Cobbled,
+        BarkStyle::Warted,
     ];
 
     pub fn label(self) -> &'static str {
@@ -375,6 +393,7 @@ impl BarkStyle {
             BarkStyle::Stringy => "Stringy",
             BarkStyle::Sinewy => "Sinewy (hawthorn)",
             BarkStyle::Cobbled => "Cobbled (box)",
+            BarkStyle::Warted => "Warted (holly)",
         }
     }
 
@@ -420,6 +439,12 @@ pub enum TextureSpec {
         inner: Rgb,
         pointed: f32,
     },
+    /// A cluster of `count` ripe berries round a twig, seen from one side.
+    Berries {
+        color: Rgb,
+        blush: Rgb,
+        count: u32,
+    },
     Blossom {
         color: Rgb,
         centre: Rgb,
@@ -429,7 +454,9 @@ pub enum TextureSpec {
         florets: u32,
         /// How deep the end of each petal is notched, 0 to 1. Above 0 a single blossom
         /// is an open one, drawn petal by petal with a ring of stamens, as a wild
-        /// rose's.
+        /// rose's. In a head it is how deep the gaps between the petals are: the
+        /// blossoms are then stars with a stamen in each gap and blushing buds among
+        /// them, as a holly's.
         notch: f32,
     },
     Fruit {
@@ -486,6 +513,7 @@ impl TextureSpec {
             TextureSpec::Leaf { .. }
                 | TextureSpec::Petal { .. }
                 | TextureSpec::Blossom { .. }
+                | TextureSpec::Berries { .. }
                 | TextureSpec::Cards(_)
         )
     }
@@ -497,6 +525,7 @@ impl TextureSpec {
             | TextureSpec::Leaf { color, .. }
             | TextureSpec::Petal { color, .. }
             | TextureSpec::Blossom { color, .. }
+            | TextureSpec::Berries { color, .. }
             | TextureSpec::Fruit { color, .. }
             | TextureSpec::Centre { color } => color,
             TextureSpec::EndGrain { wood, .. } => wood,
@@ -523,6 +552,7 @@ impl TextureSpec {
             TextureSpec::Petal { .. } => "petal",
             TextureSpec::Blossom { .. } => "blossom",
             TextureSpec::Fruit { .. } => "fruit",
+            TextureSpec::Berries { .. } => "berries",
             TextureSpec::Centre { .. } => "centre",
             TextureSpec::EndGrain { .. } => "end-grain",
             TextureSpec::Deadwood { .. } => "deadwood",
@@ -755,7 +785,9 @@ fn far_end(spec: &TextureSpec, uv: Vec2) -> Option<(f32, Rgb)> {
             Some((t, mix3(base, tip, smoothstep(0.0, 1.0, t))))
         }
         TextureSpec::Petal { color, .. } => Some((1.0 - uv.y, color)),
-        TextureSpec::Blossom { color, .. } => Some((rim(0.47), color)),
+        TextureSpec::Blossom { color, .. } | TextureSpec::Berries { color, .. } => {
+            Some((rim(0.47), color))
+        }
         TextureSpec::Fruit { color, .. } => Some((uv.y, color)),
         TextureSpec::Centre { color } => Some((rim(0.5), color)),
     }
@@ -840,8 +872,8 @@ fn shade_plain(spec: &TextureSpec, cells: f32, uv: Vec2, texel: f32) -> Texel {
             centre,
             petals,
             florets,
-            ..
-        } if florets > 1 => corymb(color, centre, petals, florets, uv, texel),
+            notch,
+        } if florets > 1 => corymb(color, centre, petals, florets, notch, uv, texel),
         TextureSpec::Blossom {
             color,
             centre,
@@ -856,6 +888,11 @@ fn shade_plain(spec: &TextureSpec, cells: f32, uv: Vec2, texel: f32) -> Texel {
             ..
         } => blossom(color, centre, petals, uv, texel),
         TextureSpec::Fruit { color, blush } => fruit(color, blush, uv),
+        TextureSpec::Berries {
+            color,
+            blush,
+            count,
+        } => berries(color, blush, count, uv, texel),
         TextureSpec::Centre { color } => centre(color, uv),
         // Drawn by `CardAtlas::render`; this is only its colour.
         TextureSpec::Cards(ref atlas) => Texel {
@@ -1327,6 +1364,37 @@ fn bark(style: BarkStyle, color: Rgb, seed: u32, youth: f32, uv: Vec2) -> Texel 
             (
                 h,
                 (0.56 + 0.5 * h) * (0.86 + 0.26 * own(2)) * (0.86 + 0.28 * grain),
+            )
+        }
+        BarkStyle::Warted => {
+            // Fine creases run round the stem and bend about its bumps.
+            let drift = 0.09 * (fbm(uv, (3, 3), 3, seed + 161) - 0.5);
+            let across = Vec2::new(uv.x, uv.y + drift);
+            let lines = fbm(across, (4, 64), 3, seed + 162);
+            let crease = 1.0 - smoothstep(0.0, 0.2, (2.0 * lines - 1.0).abs());
+            let creased = crease * smoothstep(0.35, 0.65, fbm(uv, (4, 4), 2, seed + 163));
+            // A wart to some of the cells of a net, each with its own size.
+            const NET: (i32, i32) = (22, 30);
+            let (edge, cell, within) = facets(uv, NET, seed + 164);
+            let own = |k: u32| noise(cell, NET, seed + 165 + k);
+            let flock = fbm(uv, (5, 5), 2, seed + 168);
+            let there = smoothstep(0.6, 0.66, 0.45 * own(0) + 0.55 * flock + 0.1);
+            let size = 0.1 + 0.28 * own(1) * own(1);
+            let off = Vec2::new(within.x * (0.55 + 0.4 * own(2)), within.y * 1.3).length();
+            let wart =
+                there * (1.0 - smoothstep(0.55 * size, size, off)) * smoothstep(0.0, 0.1, edge);
+            let pit = wart * (1.0 - smoothstep(0.0, 0.4 * size, within.y.abs() * 1.6));
+            let mottle = fbm(uv, (5, 4), 3, seed + 3);
+            let grain = fbm(uv, (48, 60), 2, seed + 17);
+            let h = (0.5 - 0.16 * creased + 0.36 * wart - 0.1 * pit + 0.05 * fine + 0.04 * grain)
+                .clamp(0.0, 1.0);
+            (
+                h,
+                (0.84 + 0.34 * mottle)
+                    * (1.0 - 0.2 * creased)
+                    * (1.0 - 0.28 * wart)
+                    * (1.0 - 0.25 * pit)
+                    * (0.94 + 0.12 * grain),
             )
         }
         BarkStyle::Flaked => {
@@ -1905,6 +1973,10 @@ fn leaf_outline(shape: LeafShape, p: Vec2) -> (f32, f32) {
             let (d, vein) = box_blade(q.x, p.y, 0.235);
             // Fine side veins, close together, nearly square to the midrib.
             (d, vein.min(side_veins(22.0, 0.2) * 1.5 + 0.007))
+        }
+        LeafShape::Spined => {
+            let at = holly_blade(Vec2::new(q.x, p.y), HOLLY_WIDE, 6);
+            (at.d, at.vein)
         }
         LeafShape::Tuft => tuft(q, aspect),
         // The whole strip, rounded at the base and drawn to a point over the last fifth.
@@ -3622,6 +3694,7 @@ fn spray_aspect(shape: LeafShape) -> f32 {
         LeafShape::Cleft => CLEFT_CARD,
         LeafShape::Pinnate => ROSE_CARD,
         LeafShape::Paired => BOX_CARD,
+        LeafShape::Spined => HOLLY_CARD,
         _ => SPRAY_ASPECT,
     }
 }
@@ -3711,6 +3784,7 @@ fn stalked(shape: LeafShape) -> Option<Stalked> {
 fn spray_count(shape: LeafShape, spray: u32) -> u32 {
     spray.min(match shape {
         LeafShape::Paired => BOX_MOST,
+        LeafShape::Spined => HOLLY_MOST,
         _ if shape.zigzag() => 26,
         _ => 9,
     })
@@ -4026,8 +4100,11 @@ struct LaidAt {
     wood: Option<Rgb>,
     /// How much of the sky a glossy blade mirrors there, 0 to 1.
     gloss: f32,
-    /// How far outside the nearest thing that lies higher. Only a box's card tells it.
+    /// How far outside the nearest thing that lies higher. Only a box's and a holly's
+    /// card tell it.
     beside: f32,
+    /// How brightly its place in the leaf is lit: 1 for a flat blade.
+    lit: f32,
 }
 
 /// A leaf on a hawthorn's card.
@@ -4157,6 +4234,7 @@ impl LaidAt {
             self.wood = None;
             self.gloss = 0.0;
             self.beside = f32::MAX;
+            self.lit = 1.0;
         }
         d > 0.0
     }
@@ -4470,6 +4548,7 @@ impl LaidAt {
         wood: None,
         gloss: 0.0,
         beside: f32::MAX,
+        lit: 1.0,
     };
 
     /// Lays a piece of a dog rose's card over what is there.
@@ -4869,6 +4948,395 @@ impl LaidAt {
     }
 }
 
+/// Width of a holly's card divided by its length.
+const HOLLY_CARD: f32 = 0.86;
+/// The most leaves on it.
+pub const HOLLY_MOST: u32 = 90;
+/// From one leaf to the next along a shoot, the length of a blade and of its stalk, all
+/// in millimetres on the branch, and half the width of a blade against its length,
+/// spines left out.
+const HOLLY_STEP: f32 = 13.0;
+const HOLLY_LEAF: f32 = 60.0;
+const HOLLY_STALK: f32 = 8.0;
+const HOLLY_WIDE: f32 = 0.25;
+/// How far a spine stands out from the blade, in leaf lengths.
+const HOLLY_SPINE: f32 = 0.1;
+/// The leaves a shoot makes in a year. This year's growth has no side shoots.
+const HOLLY_YEAR: u32 = 9;
+/// A holly's twig is green for its first years, then grey-brown.
+const HOLLY_SHOOT: Rgb = [0.24, 0.33, 0.1];
+const HOLLY_WOOD: Rgb = [0.36, 0.33, 0.24];
+/// Its midrib, and the hard rim of the blade.
+const HOLLY_RIM: Rgb = [0.5, 0.58, 0.22];
+/// How many bands its card is searched in.
+const HOLLY_BANDS: usize = 12;
+
+/// One thing on a holly's card.
+#[derive(Clone, Copy)]
+enum HollyPiece {
+    /// A leaf: where its stalk leaves the wood, which way it points, the length of its
+    /// blade, half its width against that, and how many spines it has on a side.
+    Leaf(Vec2, Vec2, f32, f32, u32),
+    /// A stretch of a shoot: its two ends, half its width, and how old its wood is.
+    Wood(Vec2, Vec2, f32, f32),
+}
+
+#[derive(Clone, Copy)]
+struct HollyPart {
+    piece: HollyPiece,
+    up: f32,
+    /// How much this leaf shines, from 0 to 1.
+    gloss: f32,
+    /// All of it and of its shade lies within `reach` of `middle`.
+    middle: Vec2,
+    reach: f32,
+}
+
+/// What a holly's blade shows at a point.
+struct HollyAt {
+    /// How far inside the outline, and how far from the midrib, in leaf lengths.
+    d: f32,
+    vein: f32,
+    /// How high the waving rim has lifted it: -1 down to 1 up.
+    wave: f32,
+    /// The side veins between the midrib and the rim: 0 on one to 1 half way to the next.
+    quilt: f32,
+}
+
+/// A holly's leaf at `q`, across from its midrib and along it, in its own lengths, `wide`
+/// at its widest to one side, with `spines` on either side. The rim is hollowed between
+/// two spines, as though the blade hung from them. With one or two spines they stand near
+/// the tip, with none the blade is a plain egg drawn out to a point.
+fn holly_blade(q: Vec2, wide: f32, spines: u32) -> HollyAt {
+    let x = q.x.abs();
+    // Spines lean towards the tip of the leaf.
+    let y = q.y - 0.4 * (x - 0.75 * wide).max(0.0);
+    let t = y.clamp(0.0, 1.0);
+    let blunt = mix(0.72, 1.15, smoothstep(0.45, 1.0, t));
+    let egg = wide
+        * (std::f32::consts::PI * t.powf(0.86))
+            .sin()
+            .max(0.0)
+            .powf(blunt);
+    let (mut half, mut wave) = (egg, 0.0);
+    if spines > 0 {
+        let first = if spines > 3 { 0.15 } else { 0.62 };
+        let gap = if spines > 1 {
+            (0.86 - first) / (spines - 1) as f32
+        } else {
+            0.24
+        };
+        // The spines of one side stand a little further along than those of the other,
+        // and no two are quite as long.
+        let first = first + 0.18 * gap * q.x.signum();
+        let k = ((t - first) / gap).round().clamp(0.0, (spines - 1) as f32);
+        let own = (wide * 613.0 + k * 0.37 + 0.21 * q.x.signum()).rem_euclid(1.0);
+        let off = (t - first - k * gap).abs() / (0.5 * gap);
+        let near = (1.0 - off).max(0.0);
+        // The lowest spines are the shortest.
+        let long = HOLLY_SPINE * (0.7 + 0.5 * own) * if k < 1.0 && spines > 3 { 0.6 } else { 1.0 };
+        half = egg * (0.88 + 0.12 * near) + long * near.powi(4);
+        let turn = (std::f32::consts::PI * (t - first) / gap).cos();
+        wave = turn * q.x.signum() * smoothstep(0.3, 0.95, x / wide.max(0.01));
+        wave *= smoothstep(first - gap, first, t) * (1.0 - smoothstep(0.88, 1.0, t));
+    }
+    // The tip is a spine too.
+    half = half.max(0.022 * ((1.05 - q.y) / 0.14).clamp(0.0, 1.0));
+    let d = ((half - x) * 0.62).min(q.y).min(1.05 - q.y);
+    let side = (t - 0.45 * x) * 7.5;
+    let quilt = (2.0 * (side - side.floor()) - 1.0).abs();
+    HollyAt {
+        d,
+        vein: x,
+        wave,
+        quilt: 1.0 - quilt,
+    }
+}
+
+/// Sets out a holly's branch end.
+struct HollyBranch {
+    parts: Vec<HollyPart>,
+    leaves: u32,
+    /// Millimetres on the branch to card lengths.
+    scale: f32,
+    /// Counts the random numbers drawn.
+    drawn: u32,
+    /// Whether every leaf has its spines, as on a young plant.
+    armed: bool,
+}
+
+impl HollyBranch {
+    fn own(&mut self) -> f32 {
+        self.drawn += 1;
+        let k = self.drawn;
+        noise(Vec2::new((k % 61) as f32, (k / 61) as f32), (64, 64), 3307)
+    }
+
+    fn put(&mut self, piece: HollyPiece, up: f32) {
+        let (middle, reach) = match piece {
+            HollyPiece::Leaf(base, dir, len, wide, _) => {
+                let long = len * (1.05 + HOLLY_STALK / HOLLY_LEAF);
+                let half = len * (wide + HOLLY_SPINE);
+                (base + dir * long * 0.5, (long * 0.5).hypot(half))
+            }
+            HollyPiece::Wood(a, b, half, _) => ((a + b) * 0.5, a.distance(b) * 0.5 + half),
+        };
+        let gloss = self.own();
+        self.parts.push(HollyPart {
+            piece,
+            up,
+            gloss,
+            middle,
+            reach: reach + 0.02,
+        });
+    }
+
+    /// One shoot of `count` leaves from `base` towards `dir`, which it bends from by
+    /// `bend` radians; its first `bare` joints have lost their leaves. The leaves go round
+    /// the shoot by the golden angle: those behind it are laid first, then its wood, then
+    /// those before it, every one over the ones below it. Gives back where its joints
+    /// are, and which way it points there.
+    fn shoot(
+        &mut self,
+        base: Vec2,
+        dir: Vec2,
+        (count, bare): (u32, u32),
+        bend: f32,
+    ) -> Vec<(Vec2, Vec2)> {
+        let mm = self.scale;
+        let turn = Vec2::from_angle(bend / count.max(1) as f32);
+        let (mut at, mut d) = (base, dir);
+        let mut joints = vec![];
+        let mut wood = vec![];
+        for k in 0..count {
+            let young = count - 1 - k;
+            // A year's growth ends in a few short joints.
+            let short = match young % HOLLY_YEAR {
+                0 => 0.4,
+                1 => 0.6,
+                _ => 1.1,
+            };
+            let next = at + d * HOLLY_STEP * short * mm * (0.85 + 0.3 * self.own());
+            let half = (1.1 + 0.05 * young as f32).min(2.2) * mm;
+            let age = smoothstep(
+                HOLLY_YEAR as f32 * 0.8,
+                HOLLY_YEAR as f32 * 2.2,
+                young as f32,
+            );
+            wood.push(HollyPiece::Wood(at, next, half, age));
+            joints.push((next, d));
+            (at, d) = (next, turn.rotate(d));
+        }
+        let spin = self.own() * std::f32::consts::TAU;
+        let mut before = vec![];
+        for (k, &(at, d)) in joints.iter().enumerate() {
+            let k = k as u32;
+            let young = count - 1 - k;
+            let (a, b, c, e) = (self.own(), self.own(), self.own(), self.own());
+            if k < bare && e < 0.8 {
+                continue;
+            }
+            let size = match (k, young) {
+                (0, _) => 0.66,
+                (_, 0) => 0.78,
+                (1, _) => 0.85,
+                _ => 1.0,
+            } * (0.86 + 0.28 * a);
+            // How wide of the shoot it stands, less for the last ones.
+            let lean = match young {
+                0 => 24.0,
+                1 => 38.0,
+                2 => 50.0,
+                _ => 62.0,
+            } + 14.0 * (b - 0.5);
+            let (sin, cos) = lean.to_radians().sin_cos();
+            let round = spin + k as f32 * 2.399_963 + 0.5 * (c - 0.5);
+            // Seen from above: what stands towards the eye or away from it looks short.
+            let flat = d * cos + d.perp() * sin * round.sin();
+            let seen = flat.length().clamp(0.55, 1.0);
+            let out = flat.normalize_or(d);
+            let len = HOLLY_LEAF * mm * size * seen;
+            // Half of a grown tree's leaves are spiny, and a quarter have none.
+            let spines = match (e * 7.0 + a * 13.0).fract() {
+                f if self.armed || f < 0.5 => 4 + u32::from(c < 0.5),
+                f if f < 0.75 => 1 + u32::from(c < 0.5),
+                _ => 0,
+            };
+            let wide =
+                HOLLY_WIDE * (0.88 + 0.24 * c) / seen.sqrt() * if spines == 0 { 0.88 } else { 1.0 };
+            let fresh = match young {
+                0 => 0.5,
+                1 => 0.35,
+                _ => 0.3 * c,
+            };
+            let leaf = HollyPiece::Leaf(at, out, len, wide, spines);
+            self.leaves += 1;
+            if round.cos() < 0.0 {
+                self.put(leaf, fresh);
+            } else {
+                before.push((leaf, fresh));
+            }
+        }
+        for piece in wood {
+            self.put(piece, 0.0);
+        }
+        for (leaf, fresh) in before {
+            self.put(leaf, fresh);
+        }
+        joints
+    }
+}
+
+/// Sets out a branch end whose main shoot has `count` leaves, see [`holly_card`].
+fn holly_branch(count: u32, armed: bool) -> HollyBranch {
+    // Set out once to see how far it reaches, then again to fill the card.
+    let draft = 0.5 / (count as f32 * HOLLY_STEP + HOLLY_LEAF);
+    let reach = holly_laid(count, armed, draft)
+        .parts
+        .iter()
+        .flat_map(|part| match part.piece {
+            HollyPiece::Leaf(base, dir, len, wide, _) => {
+                let tip = base + dir * len * (1.06 + HOLLY_STALK / HOLLY_LEAF);
+                let out = dir.perp() * len * (wide + HOLLY_SPINE);
+                let (low, high) = (base + dir * len * 0.35, base + dir * len * 0.8);
+                [tip, low + out, low - out, high + out, high - out]
+            }
+            HollyPiece::Wood(_, b, ..) => [b; 5],
+        })
+        .fold(0.0f32, |most, p| {
+            most.max(p.y).max(p.x.abs() * 2.0 / HOLLY_CARD)
+        });
+    holly_laid(count, armed, draft * 0.965 / reach)
+}
+
+/// [`holly_branch`] at `scale`.
+fn holly_laid(count: u32, armed: bool, scale: f32) -> HollyBranch {
+    let empty = || HollyBranch {
+        parts: Vec::new(),
+        leaves: 0,
+        scale,
+        drawn: 0,
+        armed,
+    };
+    let mut branch = empty();
+    let foot = Vec2::new(0.0, 0.003);
+    let bare = count.saturating_sub(2 * HOLLY_YEAR);
+    // Where the main shoot's joints will be, without drawing it yet.
+    let joints = empty().shoot(foot, Vec2::Y, (count, bare), 0.06);
+    // Side shoots from the wood of the years before, the lowest behind the rest, by turns
+    // to one side and the other. They are longest from the end of a year's growth.
+    let older = count.saturating_sub(HOLLY_YEAR) as usize;
+    branch.drawn = 700;
+    let mut side = 1.0f32;
+    for (k, &(at, d)) in joints.iter().take(older).enumerate() {
+        let (a, b, c) = (branch.own(), branch.own(), branch.own());
+        if k % 2 == 1 && a < 0.8 || k == 0 {
+            continue;
+        }
+        let grown = (older - k) as f32 * 0.5;
+        let n = (4.5 + grown + 3.0 * (b - 0.5)).round().clamp(3.0, 11.0) as u32;
+        let angle = (50.0 + 14.0 * (c - 0.5)).to_radians();
+        let dir = Vec2::from_angle(-side * angle).rotate(d);
+        branch.shoot(at, dir, (n, 0), side * 0.4);
+        side = -side;
+    }
+    // The main shoot over them.
+    branch.drawn = 0;
+    branch.shoot(foot, Vec2::Y, (count, bare), 0.06);
+    branch
+}
+
+/// A holly's card of about `count` leaves at `q`, in card lengths from its foot: the end of
+/// a branch. Its main shoot makes nine leaves a year, 13 mm apart; side shoots grow from
+/// the wood of the years before. A leaf is 6 cm long whatever the count, so a card of 6
+/// leaves is one shoot of 12 cm and one of 40 a branch of 25 cm.
+fn holly_card(count: u32, q: Vec2) -> LaidAt {
+    const MOST: usize = HOLLY_MOST as usize + 1;
+    static BANDS: [OnceLock<Vec<Vec<HollyPart>>>; MOST] = [const { OnceLock::new() }; MOST];
+    let count = count.min(HOLLY_MOST);
+    // A point is tested only against what reaches into its band of the card.
+    let bands = BANDS[count as usize].get_or_init(|| {
+        let armed = count <= HOLLY_ARMED;
+        let mut long = 2;
+        while long < 30 && holly_branch(long, armed).leaves < count {
+            long += 1;
+        }
+        let parts = holly_branch(long, armed).parts;
+        (0..HOLLY_BANDS)
+            .map(|band| {
+                let middle = (band as f32 + 0.5) / HOLLY_BANDS as f32;
+                let near = |p: &&HollyPart| {
+                    (p.middle.y - middle).abs() <= p.reach + 0.5 / HOLLY_BANDS as f32
+                };
+                parts.iter().filter(near).copied().collect()
+            })
+            .collect()
+    });
+    let mut at = LaidAt::NOTHING;
+    let band = (q.y.clamp(0.0, 1.0) * HOLLY_BANDS as f32) as usize;
+    for part in &bands[band.min(HOLLY_BANDS - 1)] {
+        at.holly(q, part);
+    }
+    at
+}
+
+/// Up to this many leaves to a card all of them are spiny.
+const HOLLY_ARMED: u32 = 18;
+
+impl LaidAt {
+    /// Lays a piece of a holly's card over what is there.
+    fn holly(&mut self, q: Vec2, part: &HollyPart) {
+        if q.distance_squared(part.middle) > part.reach * part.reach {
+            return;
+        }
+        match part.piece {
+            HollyPiece::Leaf(base, dir, len, wide, spines) => {
+                let foot = base + dir * len * (HOLLY_STALK / HOLLY_LEAF);
+                if self.cover(0.011 * len - segment(q, base, foot).0) {
+                    // A stalk is as pale as the midrib.
+                    self.vein = 0.0;
+                    self.up = part.up;
+                }
+                let rel = (q - foot) / len;
+                let local = Vec2::new(rel.perp_dot(dir), rel.dot(dir));
+                let at = holly_blade(local, wide, spines);
+                let d = at.d * len;
+                if self.cover(d) {
+                    self.vein = at.vein * len * 2.6;
+                    self.within = Vec2::new(local.x / wide, local.y);
+                    self.up = part.up;
+                    // The sky lies to the upper left of the card. The half of the blade
+                    // that rises towards it mirrors it, and so does a lifted stretch of
+                    // the rim, between the side veins.
+                    let sky = dir.perp().dot(Vec2::new(-0.6, 0.8));
+                    let across = -local.x / wide * sky;
+                    let lift = at.wave * sky.signum() * -local.x.signum();
+                    self.lit =
+                        1.0 + 0.28 * at.wave + 0.12 * across - 0.1 * (1.0 - at.quilt).powi(3);
+                    let sheen =
+                        smoothstep(0.12, 0.4, across) * (1.0 - smoothstep(0.5, 0.95, across));
+                    let along =
+                        smoothstep(0.08, 0.3, local.y) * (1.0 - smoothstep(0.6, 0.92, local.y));
+                    let spot = smoothstep(0.35, 0.85, lift) * smoothstep(0.2, 0.6, at.quilt);
+                    self.gloss = (0.55 * sheen * along * (0.35 + 0.65 * at.quilt) + 0.5 * spot)
+                        .min(0.65)
+                        * (0.3 + 0.7 * part.gloss);
+                } else {
+                    self.shade = self.shade.max(1.0 - smoothstep(0.0, 0.016, -d));
+                    self.beside = self.beside.min(-d);
+                }
+            }
+            HollyPiece::Wood(a, b, half, age) => {
+                let (d, _) = segment(q, a, b);
+                if self.cover(half - d) {
+                    let lit = 1.1 - 0.25 * (q - a).perp_dot((b - a).normalize_or(Vec2::Y)) / half;
+                    self.wood = Some(scale3(mix3(HOLLY_SHOOT, HOLLY_WOOD, age), lit));
+                }
+            }
+        }
+    }
+}
+
 /// The card of a shape whose leaves are laid over one another, see [`LaidAt`], at `p` of
 /// the picture, across it from -1 to 1. `None` for every other shape.
 fn laid_spray(shape: LeafShape, count: u32, p: Vec2) -> Option<LaidAt> {
@@ -4876,6 +5344,7 @@ fn laid_spray(shape: LeafShape, count: u32, p: Vec2) -> Option<LaidAt> {
         LeafShape::Cleft => Some(cleft_spray(count, p)),
         LeafShape::Pinnate => Some(rose_card(count, Vec2::new(p.x * ROSE_CARD * 0.5, p.y))),
         LeafShape::Paired => Some(box_card(count, Vec2::new(p.x * BOX_CARD * 0.5, p.y))),
+        LeafShape::Spined => Some(holly_card(count, Vec2::new(p.x * HOLLY_CARD * 0.5, p.y))),
         _ => None,
     }
 }
@@ -5028,7 +5497,7 @@ fn leaf_lines(shape: LeafShape, spray: u32, cells: f32, uv: Vec2) -> (f32, f32, 
     // A wall is a finer line than a vein.
     (d, vein.min(wall * 2.2 + 0.001), Some(own))
 }
-/// A hawthorn's, a dog rose's or a box's card, see [`laid_spray`]. Its leaves lie over one another and its veins
+/// A hawthorn's, a dog rose's, a box's or a holly's card, see [`laid_spray`]. Its leaves lie over one another and its veins
 /// are a texel wide, so a texel near a rim or a vein is the mean of four samples. The
 /// blades are glossy
 /// and flat: with any height, a step from leaf to leaf shows as a row of beads.
@@ -5079,7 +5548,12 @@ fn laid_texel(
         // Veins are paler than the blade.
         let vein = 1.0 - smoothstep(0.002, 0.016, at.vein);
         let pale = [c[0] * 1.5 + 0.06, c[1] * 1.4 + 0.08, c[2] * 1.3 + 0.03];
-        c = mix3(c, pale, vein * 0.4);
+        c = if shape == LeafShape::Spined {
+            let rim = 1.0 - smoothstep(0.0008, 0.003, at.rim);
+            mix3(c, HOLLY_RIM, (vein * 0.75).max(rim * 0.8))
+        } else {
+            mix3(c, pale, vein * 0.4)
+        };
         // The oldest leaves have darkened, the last few are still pale and yellower.
         let fresh = smoothstep(0.2, 0.9, at.up);
         c = mix3(scale3(c, 0.86), mix3(c, accent, 0.75), fresh);
@@ -5090,7 +5564,7 @@ fn laid_texel(
             c,
             1.0 + 0.08 * half.signum() * smoothstep(0.0, 0.05, half.abs()),
         );
-        c = mix3(c, SKY_ON_LEAF, at.gloss);
+        c = mix3(scale3(c, at.lit), SKY_ON_LEAF, at.gloss);
         c = scale3(at.wood.unwrap_or(c), 1.0 - 0.4 * at.shade);
         seen += share;
         for (sum, c) in sum.iter_mut().zip(c) {
@@ -5121,7 +5595,7 @@ fn leaf(
 ) -> Texel {
     if matches!(
         shape,
-        LeafShape::Cleft | LeafShape::Pinnate | LeafShape::Paired
+        LeafShape::Cleft | LeafShape::Pinnate | LeafShape::Paired | LeafShape::Spined
     ) && spray > 1
     {
         return laid_texel(shape, color, accent, spray_count(shape, spray), uv, texel);
@@ -5449,12 +5923,25 @@ fn open_rose(
 /// The anthers of a hawthorn's blossom, pink until they open, and the stalks of its head.
 const ANTHER: Rgb = [0.42, 0.15, 0.19];
 const CORYMB_STALK: Rgb = [0.34, 0.45, 0.15];
+/// The pink of a holly's buds, and the anthers of its open flowers.
+const BUD_BLUSH: Rgb = [0.8, 0.5, 0.45];
+const STAR_ANTHER: Rgb = [0.82, 0.74, 0.42];
 
 /// A flower head of `florets` blossoms and some buds, seen from above: the outer ones
 /// lie lowest, lean outwards and show their stalks between them. Each has round petals
 /// that just touch, a heart of `centre_color` and a ring of dark anthers on pale
 /// threads.
-fn corymb(color: Rgb, centre_color: Rgb, petals: u32, florets: u32, uv: Vec2, texel: f32) -> Texel {
+fn corymb(
+    color: Rgb,
+    centre_color: Rgb,
+    petals: u32,
+    florets: u32,
+    notch: f32,
+    uv: Vec2,
+    texel: f32,
+) -> Texel {
+    let notch = notch.clamp(0.0, 1.0);
+    let starry = notch > 0.0;
     let q = uv - Vec2::splat(0.5);
     let n = florets.clamp(2, 40);
     let round = petals.clamp(3, 12) as f32;
@@ -5509,10 +5996,15 @@ fn corymb(color: Rgb, centre_color: Rgb, petals: u32, florets: u32, uv: Vec2, te
         }
         let soft = texel / size;
         // Every sixth: a golden angle six times over is a third of a turn, nearly.
-        if k % 6 == 0 {
+        if k % 6 == 0 || (starry && k % 6 == 2) {
             // A bud: a white ball in a green cup.
             let d = 0.42 + 0.08 * own(0) - far;
-            let lit = scale3(color, 0.8 + 0.2 * (1.0 - far * far * 4.0).max(0.0));
+            let white = if starry {
+                mix3(color, BUD_BLUSH, 0.25 + 0.5 * own(2))
+            } else {
+                color
+            };
+            let lit = scale3(white, 0.8 + 0.2 * (1.0 - far * far * 4.0).max(0.0));
             let cup = mix3(lit, CORYMB_STALK, smoothstep(0.3, 0.44, far) * 0.7);
             lay(&mut at, cup, smoothstep(-soft, soft, d), 0.7 - far * 0.6);
             continue;
@@ -5524,6 +6016,29 @@ fn corymb(color: Rgb, centre_color: Rgb, petals: u32, florets: u32, uv: Vec2, te
         let theta = r.y.atan2(r.x) + own(1) * 6.0;
         let step = std::f32::consts::TAU / round;
         let turn = (theta / step - (theta / step).round()) * step;
+        if starry {
+            // Narrow petals that part nearly to the heart, and a stamen in each gap.
+            let middle = (turn * round * 0.5).cos().max(0.0);
+            let reach = 1.0 - 0.75 * notch * (1.0 - middle.powf(0.8));
+            let gap = (step * 0.5 - turn.abs()) * far;
+            let thread = (0.045 - gap).min(0.68 - far);
+            let anther = 0.1 - gap.hypot(far - 0.68);
+            let mut c = scale3(color, 0.8 + 0.2 * smoothstep(0.15, 0.75, far));
+            c = scale3(c, 0.9 + 0.1 * smoothstep(0.0, 0.12, turn.abs() * far));
+            c = mix3(centre_color, c, smoothstep(0.17, 0.25, far));
+            let petal = reach - far;
+            if petal < thread.max(anther) {
+                c = if anther > 0.0 { STAR_ANTHER } else { color };
+            }
+            let d = petal.max(thread).max(anther);
+            lay(
+                &mut at,
+                c,
+                smoothstep(-soft, soft, d),
+                0.55 + 0.25 * (1.0 - t),
+            );
+            continue;
+        }
         // Each petal is round: between two of them the light shows a quarter of the way
         // in from the rim.
         let reach = 0.76 + 0.24 * (turn * round * 0.5).cos().max(0.0).powf(0.6);
@@ -5570,6 +6085,75 @@ fn fruit(color: Rgb, blush: Rgb, uv: Vec2) -> Texel {
         height: mottle * 0.3 + speck * 0.2,
     }
 }
+
+/// The width of a cluster of `count` berries, in berries: they lie in two layers, close
+/// together.
+pub(crate) fn berry_cluster(count: u32) -> f32 {
+    1.25 + 1.02 * (count.clamp(1, BERRIES_MOST) as f32).sqrt()
+}
+
+/// The most berries in a picture of them.
+const BERRIES_MOST: u32 = 40;
+
+/// Berries packed round a twig: balls that lie over one another, those in the middle on
+/// top, each with a light spot where it mirrors the sky, and most with the small dark
+/// star that is left of the flower at its end.
+fn berries(color: Rgb, blush: Rgb, count: u32, uv: Vec2, texel: f32) -> Texel {
+    let q = (uv - Vec2::splat(0.5)) * Vec2::new(1.0, -1.0);
+    let n = count.clamp(1, BERRIES_MOST);
+    let ball = 0.5 / berry_cluster(n);
+    let mut at = Texel {
+        color,
+        alpha: 0.0,
+        height: 0.0,
+    };
+    for k in 0..n {
+        // From the rim inwards, so that the inner ones lie on top.
+        let t = ((n - 1 - k) as f32 + 0.5) / n as f32;
+        let own = |s: u32| noise(Vec2::new(k as f32, 5.0), (64, 64), 911 + s);
+        let a = k as f32 * 2.399_963 + 0.6 * own(0);
+        let size = ball * (0.84 + 0.2 * own(1));
+        let pos = Vec2::from_angle(a) * t.sqrt() * (0.49 - ball * 1.04);
+        let r = (q - pos) / size;
+        let far = r.length();
+        if far > 1.5 {
+            continue;
+        }
+        // It throws a soft shade on those below it.
+        if at.alpha > 0.0 {
+            at.color = scale3(at.color, 1.0 - 0.45 * smoothstep(1.45, 0.95, far));
+        }
+        let soft = texel / size;
+        let cover = smoothstep(-soft, soft, 1.0 - far);
+        if cover <= 0.0 {
+            continue;
+        }
+        let bulge = (1.0 - far * far).max(0.0).sqrt();
+        let lit = r.dot(Vec2::new(-0.45, 0.6)) + 0.66 * bulge;
+        let mut c = mix3(
+            blush,
+            color,
+            smoothstep(0.0, 0.6, lit + 0.4 * (own(2) - 0.5)),
+        );
+        c = scale3(c, 0.5 + 0.62 * smoothstep(-0.3, 0.95, lit));
+        let eye = Vec2::new(own(3) - 0.5, own(4) - 0.6) * 1.3;
+        let star = (r - eye).length() / (0.4 + 0.6 * bulge);
+        c = mix3(c, BERRY_STAR, 0.75 * smoothstep(0.17, 0.1, star));
+        let spot = (r - Vec2::new(-0.34, 0.42)).length();
+        c = mix3(c, [1.0, 0.94, 0.9], 0.75 * smoothstep(0.24, 0.08, spot));
+        at.color = if at.alpha <= 0.0 {
+            c
+        } else {
+            mix3(at.color, c, cover)
+        };
+        at.height = mix(at.height, 0.25 + 0.65 * bulge - 0.15 * t, cover);
+        at.alpha = at.alpha.max(cover);
+    }
+    at
+}
+
+/// What is left of the flower at a berry's end.
+const BERRY_STAR: Rgb = [0.16, 0.08, 0.05];
 
 fn centre(color: Rgb, uv: Vec2) -> Texel {
     let p = uv - Vec2::splat(0.5);
@@ -5770,6 +6354,7 @@ fn glow_at(spec: &TextureSpec, cells: f32, pattern: GlowPattern, uv: Vec2, texel
                     BarkStyle::Stringy => (0.1, 0.4),
                     BarkStyle::Sinewy => (0.1, 0.4),
                     BarkStyle::Cobbled => (0.1, 0.45),
+                    BarkStyle::Warted => (0.4, 0.56),
                 };
                 1.0 - smoothstep(low, high, bark(style, color, seed, 0.0, uv).height)
             }
@@ -5836,10 +6421,10 @@ fn glow_at(spec: &TextureSpec, cells: f32, pattern: GlowPattern, uv: Vec2, texel
             centre,
             petals,
             florets,
-            ..
+            notch,
         } if florets > 1 => {
             // The blossoms' own relief: their hearts stand out of them.
-            let at = corymb(color, centre, petals, florets, uv, texel);
+            let at = corymb(color, centre, petals, florets, notch, uv, texel);
             at.alpha * at.height
         }
         TextureSpec::Blossom { petals, .. } => {
@@ -5864,6 +6449,15 @@ fn glow_at(spec: &TextureSpec, cells: f32, pattern: GlowPattern, uv: Vec2, texel
                     Spots => dots(uv, 8, 103),
                     _ => smoothstep(0.1, 0.42, r),
                 }
+        }
+        // The berries' own relief: they glow where they bulge.
+        TextureSpec::Berries {
+            color,
+            blush,
+            count,
+        } => {
+            let at = berries(color, blush, count, uv, texel);
+            at.alpha * at.height
         }
         TextureSpec::Fruit { .. } => match pattern {
             Spots | Veins | Cracks => dots(uv, 6, 109),

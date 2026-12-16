@@ -2190,14 +2190,14 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
         e.f(
             "height (m)",
             &mut p.height,
-            0.3..=if bush { 4.0 } else { 20.0 },
+            0.3..=if bush { 10.0 } else { 20.0 },
         );
         e.f("trunk radius (m)", &mut p.trunk_radius, 0.005..=0.8);
         e.u("stems", &mut p.stems, 1..=30);
         e.f("stem spread (°)", &mut p.stem_spread, 0.0..=70.0);
         e.f("arching stems", &mut p.arch, 0.0..=1.0);
         e.u("branching levels", &mut p.levels, 1..=4);
-        e.u("branches", &mut p.branches, 2..=40);
+        e.u("branches", &mut p.branches, 2..=60);
         e.f("bare trunk", &mut p.branch_start, 0.02..=0.8);
         e.f("branch angle (°)", &mut p.branch_angle, 10.0..=90.0);
         e.pick(
@@ -2214,7 +2214,7 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
         e.f("side branches", &mut p.ramify, 0.3..=4.0);
         e.f("broken limbs", &mut p.broken, 0.0..=0.6);
         e.f("dead limbs", &mut p.dead, 0.0..=0.6);
-        e.f("crown taper", &mut p.crown_taper, 0.0..=1.0);
+        e.f("crown taper", &mut p.crown_taper, 0.0..=2.0);
         e.pick("bark", &mut p.bark, &BarkStyle::ALL, BarkStyle::label);
         e.color("bark colour", &mut p.bark_color);
         e.f("young twigs", &mut p.young_wood, 0.0..=1.0);
@@ -2234,6 +2234,7 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
         // A zigzag shoot holds more leaves than the other sprays, see `spray_count`.
         let most = match p.leaf_shape {
             LeafShape::Paired => verdant::texture::BOX_MOST,
+            LeafShape::Spined => verdant::texture::HOLLY_MOST,
             shape if shape.zigzag() => 26,
             _ => 9,
         };
@@ -2259,11 +2260,18 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
     });
     e.section(if bush { "Berries" } else { "Fruits" }, |e| {
         e.check(if bush { "berries" } else { "fruits" }, &mut p.fruits);
-        e.f("density", &mut p.fruit_density, 0.0..=1.0);
+        // Single fruits to a joint, or clusters to a leafy shoot.
+        let (most, cluster) = if p.fruit_seat > 0.0 {
+            (12.0, 40)
+        } else {
+            (1.0, 12)
+        };
+        e.f("density", &mut p.fruit_density, 0.0..=most);
         e.f("size (m)", &mut p.fruit_size, 0.004..=0.25);
         e.f("length / width", &mut p.fruit_length, 0.5..=2.5);
-        e.u("per cluster", &mut p.fruit_cluster, 1..=12);
+        e.u("per cluster", &mut p.fruit_cluster, 1..=cluster);
         e.f("hang (m)", &mut p.fruit_hang, 0.0..=0.4);
+        e.f("along the shoot", &mut p.fruit_seat, 0.0..=1.0);
         e.color("colour", &mut p.fruit_color);
         e.color("blush", &mut p.fruit_blush);
     });

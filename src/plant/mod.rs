@@ -1209,7 +1209,8 @@ pub struct WoodyParams {
     /// Share of the leaves that are dying on the twig: yellowing, then curled and
     /// brown. 0 keeps every leaf green.
     pub withered: f32,
-    /// 0: a round crown; 1: a conical one, widest at the bottom.
+    /// 0: a round crown; 1: a conical one, widest at the bottom; 2: a cone that runs out
+    /// to a point.
     pub crown_taper: f32,
     pub bark: BarkStyle,
     pub bark_color: Rgb,
@@ -1278,6 +1279,13 @@ pub struct WoodyParams {
     pub fruit_cluster: u32,
     /// How far fruits hang below the twig, metres.
     pub fruit_hang: f32,
+    /// The share of a leafy shoot that its berries sit along, from its foot: they are
+    /// packed round its wood among the leaves, on the shoots that get light, as a
+    /// holly's are. Each cluster is drawn on one small domed card, and `fruit_density`
+    /// counts the clusters on a shoot in the open. 0 they hang one by one from the twig
+    /// the shoot grows from.
+    #[serde(default)]
+    pub fruit_seat: f32,
     pub fruit_color: Rgb,
     pub fruit_blush: Rgb,
 
@@ -1365,6 +1373,7 @@ impl Default for WoodyParams {
             fruit_length: BERRY,
             fruit_cluster: 1,
             fruit_hang: 0.06,
+            fruit_seat: 0.0,
             fruit_color: [0.8, 0.1, 0.08],
             fruit_blush: [0.75, 0.75, 0.2],
         }
@@ -2544,35 +2553,66 @@ impl WoodyParams {
                 fruit_blush: [0.5, 0.42, 0.22],
                 ..base
             },
-            // Holly: a small evergreen tree on one stem, a dense dark pyramid of lobed
-            // leaves (the nearest shape to its spines) with red berries.
+            // Holly (Ilex aquifolium), grown in the open: a dense evergreen cone on one
+            // straight stem, in leaf to the ground, about 5 m high at some 30 years. Its
+            // branches leave the stem nearly level and turn up at their ends. A leaf card
+            // is the end of a branch of two years with spiny leaves of 6 cm all round its
+            // shoots (see `LeafShape::Spined`).
             15 => Self {
-                height: 3.5,
-                trunk_radius: 0.08,
+                wood: Wood {
+                    density: 950.0,
+                    flexibility: 1.1,
+                    strength: 60.0,
+                    ..base.wood
+                },
+                height: 4.8,
+                trunk_radius: 0.078,
                 stems: 1,
                 stem_spread: 14.0,
-                branches: 14,
-                upward: 0.15,
-                bark_color: [0.42, 0.42, 0.38],
-                leaf_size: 0.2,
-                leaf_density: 24.0,
-                leaf_color: [0.07, 0.24, 0.08],
-                leaf_accent: [0.14, 0.32, 0.12],
-                fruits: true,
-                fruit_density: 0.2,
-                fruit_size: 0.01,
-                fruit_cluster: 4,
-                fruit_hang: 0.01,
-                fruit_color: [0.8, 0.05, 0.05],
-                fruit_blush: [0.6, 0.04, 0.04],
-                leaf_shape: LeafShape::Oak,
-                levels: 3,
-                ramify: 1.3,
-                crown_taper: 1.0,
-                branch_angle: 62.0,
-                branch_length: 0.5,
+                leader: 0.85,
+                levels: 2,
+                branches: 44,
+                ramify: 1.0,
+                branch_start: 0.03,
+                branch_angle: 82.0,
+                branch_length: 0.36,
+                crown_taper: 1.6,
+                gnarl: 0.45,
+                upward: 0.2,
+                light: 0.1,
                 shed: 0.03,
-                branch_start: 0.06,
+                bark: BarkStyle::Warted,
+                bark_color: [0.49, 0.46, 0.4],
+                leaf_shape: LeafShape::Spined,
+                leaf_spray: 40,
+                leaf_size: 0.27,
+                leaf_density: 11.0,
+                leaf_droop: 0.1,
+                leaf_rise: 0.65,
+                leaf_color: [0.13, 0.26, 0.03],
+                leaf_accent: [0.28, 0.42, 0.11],
+                // Flowers are off: the preset stands in December. In May small clusters of
+                // white flowers, four petals and 7 mm across, sit in the same axils.
+                flowers: false,
+                flower_density: 9.0,
+                flower_size: 0.025,
+                flower_petals: 4,
+                flower_head: 13,
+                flower_notch: 0.85,
+                flower_corymb: true,
+                flower_color: [0.95, 0.94, 0.88],
+                flower_centre: [0.62, 0.7, 0.32],
+                // A female tree in December. Its berries are 7 to 10 mm across and sit in
+                // clusters round last year's wood, five to ten to a shoot.
+                fruits: true,
+                fruit_density: 5.0,
+                fruit_size: 0.0095,
+                fruit_length: 1.0,
+                fruit_cluster: 12,
+                fruit_hang: 0.0,
+                fruit_seat: 0.7,
+                fruit_color: [0.88, 0.05, 0.02],
+                fruit_blush: [0.7, 0.025, 0.015],
                 ..base
             },
             // Redcurrant: a low shrub of lobed leaves with strings of red berries hanging
@@ -4758,7 +4798,13 @@ pub(crate) fn leaf_material(shape: LeafShape, color: Rgb, accent: Rgb, spray: u3
             accent,
             spray,
         },
-        roughness: 0.62,
+        // A holly's card has what its leaves mirror drawn on it. A card turned from the eye
+        // would mirror the sky all over, and a crown of them look grey.
+        roughness: if shape == LeafShape::Spined {
+            0.95
+        } else {
+            0.62
+        },
         thin: true,
         glow: Glow::default(),
         look: Look::default(),
@@ -5223,7 +5269,9 @@ fn grow_with(
             | TextureSpec::Centre { .. } => {
                 mass.flowers += area * FLOWER_KG_PER_M2 + volume * GREEN_KG_PER_M3 * 0.5
             }
-            TextureSpec::Fruit { .. } => mass.fruits += volume * FRUIT_KG_PER_M3,
+            TextureSpec::Fruit { .. } | TextureSpec::Berries { .. } => {
+                mass.fruits += volume * FRUIT_KG_PER_M3
+            }
             // What cards show is weighed with the full plant, see `Plant::at_lod`.
             TextureSpec::Cards(_) | TextureSpec::Voxels(_) => {}
             // A cut face is the end of wood that is weighed already.

@@ -1065,6 +1065,35 @@ first is 0 by default and then changes no number drawn:
 - The stems come out at 4.5 to 4.8 cm, and a wild box of that height has 3.5 to 4 cm. Its
   leaves ask for that much wood: at `trunk_radius` 0.018 the generator thickened it.
 
+The holly (a bush preset) brought a cone with a point, berries drawn in clusters, starry
+flowers and warty bark (`crown_taper` over 1, `WoodyParams::fruit_seat`,
+`TextureSpec::Berries`, `LeafShape::Spined`, `BarkStyle::Warted`). Every other preset
+keeps `crown_taper` at 1 or less and `fruit_seat` at 0, and draws the numbers it drew:
+
+- `crown_taper` from 1 to 2 shortens the branches near the top by the cube of the height
+  and stands them and their shoots closer to the leader. A linear factor gave the tree a
+  thin neck. Short branches alone still ended in a ball of leaves as wide as a card is
+  long; the steeper angles made the leader.
+- `fruit_seat` above 0 seats berry clusters along the leafy shoot, where a holly has
+  them, and draws a cluster as one domed card of four triangles. Berries modelled as
+  balls took 26 000 to 100 000 triangles and nobody could see them from where the tree
+  fits the picture. A shoot that withers drops them: its curled card left them in the air.
+- `LeafShape::Spined` (last in the list and in `BROAD`) grows its shoot from
+  `holly_laid`: leaves in a spiral, some behind the wood and some before it. Cards of up
+  to `HOLLY_ARMED` (18) leaves are all spiny, as a young holly is; on larger ones a
+  quarter of the leaves have no spine and a quarter one or two near the tip.
+- The gloss is drawn on the card and the material is rough (0.95). At the usual 0.62 the
+  cards that faced away from the eye mirrored the sky and turned half the crown blue
+  grey. The berries had the same fault, in pink.
+- A flower head with `flower_notch` above 0 has starry blossoms: narrow petals, one
+  stamen in each gap and pink buds. The hawthorn's round petals and dark anthers looked
+  wrong on a holly.
+- `age.rs` starts the holly with longer branches for its height (0.6) and less taper.
+  With the grown plant's values every branch near a sapling's tip was under 2 cm and was
+  left out, so its leader was a bare wire.
+- The stem comes out at 18 cm for 4.8 m. Park trees of 7 to 9 m have 15 to 35 cm, so it
+  is thick for its height: the generator asks for that much wood to carry the leaves.
+
 Palms (`frond.rs`) plan the crown before the trunk, because the trunk bends under it:
 fronds and coconuts are drawn into `Frond` and `Nut` lists first, in the order the
 random numbers were always drawn, then the trunk is bent and everything is built. Dead

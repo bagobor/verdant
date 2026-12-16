@@ -6013,6 +6013,168 @@ fn a_box_grows_slowly_for_fifty_years() {
     }
 }
 
+/// The holly among the bush presets.
+const HOLLY: usize = 15;
+
+/// A holly as its preset stands, changed by `change`.
+fn holly(seed: u32, change: impl Fn(&mut verdant::plant::WoodyParams)) -> Plant {
+    let mut spec = PlantSpec::preset(PlantKind::Bush, HOLLY, seed);
+    let PlantParams::Bush(p) = &mut spec.params else {
+        panic!("a bush")
+    };
+    change(p);
+    generate(&spec)
+}
+
+/// A holly in the open is a cone in leaf to the ground that runs out to a narrow leader:
+/// its top tenth is less than a third as wide as its lower half. `crown_taper` over 1
+/// makes the point.
+#[test]
+fn a_holly_is_a_cone_with_a_narrow_top() {
+    for seed in [1, 7, 23] {
+        // The leaves between two shares of the height: how far the widest of them reach.
+        let reach = |plant: &Plant, from: f32, to: f32| {
+            let leaves = &part(plant, "leaves").positions;
+            let mut reach: Vec<f32> = leaves
+                .iter()
+                .filter(|p| (from..to).contains(&(p[1] / plant.height)))
+                .map(|p| p[0].hypot(p[2]))
+                .collect();
+            assert!(
+                reach.len() > 40,
+                "seed {seed}: {} leaf corners from {from} to {to}",
+                reach.len()
+            );
+            reach.sort_by(f32::total_cmp);
+            reach[reach.len() * 9 / 10]
+        };
+        let plant = holly(seed, |_| ());
+        assert!(
+            (4.2..5.2).contains(&plant.height),
+            "seed {seed}: {:.2} m tall",
+            plant.height
+        );
+        let widths = [(0.0, 0.1), (0.1, 0.5), (0.5, 0.8), (0.92, 1.01)]
+            .map(|(from, to)| reach(&plant, from, to));
+        assert!(
+            widths[0] > 0.6 * widths[1]
+                && widths[2] < 0.85 * widths[1]
+                && widths[3] < 0.33 * widths[1],
+            "seed {seed}: {widths:.2?}"
+        );
+        let blunt = reach(&holly(seed, |p| p.crown_taper = 1.0), 0.92, 1.01);
+        assert!(
+            widths[3] < 0.85 * blunt,
+            "seed {seed}: {:.2} and {blunt:.2}",
+            widths[3]
+        );
+    }
+}
+
+/// A holly's card is a leafy branch that fills its card without a leaf cut off at the
+/// edge, from a young shoot of two leaves to a branch of ninety.
+#[test]
+fn a_holly_card_is_a_branch_of_spiny_leaves() {
+    use verdant::texture::{LeafShape, Paint, TextureSpec, render_with};
+    for spray in [2, 6, 18, 40, 90] {
+        let card = TextureSpec::Leaf {
+            shape: LeafShape::Spined,
+            color: [0.13, 0.26, 0.03],
+            accent: [0.28, 0.42, 0.11],
+            spray,
+        };
+        let card = render_with(&card, &Paint::default(), 512);
+        let size = card.size as usize;
+        let opaque: Vec<bool> = card.rgba.chunks(4).map(|p| p[3] > 127).collect();
+        let cut = (0..size)
+            .filter(|&i| opaque[i] || opaque[i * size] || opaque[i * size + size - 1])
+            .count();
+        assert_eq!(
+            cut, 0,
+            "{spray}: texels of the card's edge that a leaf runs over"
+        );
+        let share = opaque.iter().filter(|&&o| o).count() as f32 / opaque.len() as f32;
+        assert!((0.12..0.75).contains(&share), "{spray}: {share:.2} is leaf");
+    }
+}
+
+/// A holly stands in December with red berries in clusters of 2 to 5 cm along its shoots,
+/// each cluster one card. Its white flowers come when they are switched on. Both stay on,
+/// near and far, in a storm.
+#[test]
+fn a_holly_bears_berries_or_flowers() {
+    for seed in seeds() {
+        let berry = holly(seed, |_| ());
+        assert!(berry.mass.fruits > 0.0 && berry.mass.flowers == 0.0);
+        let bloom = holly(seed, |p| (p.flowers, p.fruits) = (true, false));
+        assert!(bloom.mass.flowers > 0.0 && bloom.mass.fruits == 0.0);
+        let bare = holly(seed, |p| p.fruits = false);
+        assert_eq!(
+            part(&berry, "leaves").positions.len(),
+            part(&bare, "leaves").positions.len(),
+            "seed {seed}: berries changed the leaves"
+        );
+        for (plant, name, longest) in [(&berry, "fruits", 0.07), (&bloom, "flowers", 0.04)] {
+            let mesh = part(plant, name);
+            for t in mesh.indices.chunks(3) {
+                let at = |k: usize| mesh.positions[t[k] as usize];
+                for (a, b) in [(0, 1), (1, 2), (2, 0)] {
+                    let d = sub(at(a), at(b));
+                    let long = dot(d, d).sqrt();
+                    assert!(
+                        long < longest,
+                        "seed {seed}: an edge of {long:.3} m among the {name}"
+                    );
+                }
+            }
+        }
+        for (level, lod) in Lod::levels(lod_count()).iter().enumerate() {
+            for plant in [berry.at_lod(lod), bloom.at_lod(lod)] {
+                for (strength, time) in [(0.0, 0.0), (2.5, 1.7)] {
+                    let floating = floating_parts(&plant, strength, time);
+                    assert!(
+                        floating.is_empty(),
+                        "seed {seed}, level {level}, wind {strength}: {floating:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// A holly is knee high as a young plant, some 5 m at 30 years (0.7) and 7 to 10 m when
+/// old (1.0). Its first berries come after years without any, and an old one has at most
+/// half as many triangles again as a grown one.
+#[test]
+fn a_holly_grows_from_a_seedling_to_a_tree() {
+    for seed in [1, 7, 23] {
+        let grown: Vec<Plant> = [0.0, 0.2, 0.45, 0.7, 0.85, 1.0]
+            .map(|age| generate(&aged(PlantKind::Bush, HOLLY, seed, age)))
+            .into();
+        let heights: Vec<f32> = grown.iter().map(|p| p.height).collect();
+        assert!(
+            heights.windows(2).all(|w| w[1] > 1.1 * w[0]),
+            "seed {seed}: heights {heights:.2?}"
+        );
+        assert!(
+            (0.3..0.7).contains(&heights[0])
+                && (1.4..2.4).contains(&heights[1])
+                && (7.0..10.0).contains(&heights[5]),
+            "seed {seed}: heights {heights:.2?}"
+        );
+        assert_eq!(
+            grown[0].mass.fruits, 0.0,
+            "seed {seed}: a seedling's berries"
+        );
+        assert!(grown[3].mass.fruits > 10.0 * grown[1].mass.fruits);
+        let (mature, old) = (grown[3].triangle_count(), grown[5].triangle_count());
+        assert!(
+            old * 10 < mature * 15,
+            "seed {seed}: {old} triangles when old, {mature} when grown"
+        );
+    }
+}
+
 /// A tree never stops growing: past maturity it is taller at every step, more
 /// branched, and thicker in the trunk.
 #[test]

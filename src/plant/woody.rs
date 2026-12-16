@@ -187,6 +187,19 @@ fn trunk_bark(p: &WoodyParams, seed: u32) -> MaterialSpec {
     skin_material(p.bark, p.bark_color, seed, skin_youth(p, p.trunk_radius))
 }
 
+fn fruit_material(p: &WoodyParams) -> MaterialSpec {
+    MaterialSpec {
+        texture: TextureSpec::Fruit {
+            color: p.fruit_color,
+            blush: p.fruit_blush,
+        },
+        roughness: 0.35,
+        thin: false,
+        glow: Glow::default(),
+        look: Look::default(),
+    }
+}
+
 struct Grower<'a> {
     p: &'a WoodyParams,
     detail: f32,
@@ -873,7 +886,9 @@ impl Grower<'_> {
             let azimuth = spin + turn + cr.signed() * 0.35;
             let angle = (p.branch_angle * cr.range(0.75, 1.2)).to_radians()
                 // Branches near the top point more steeply upwards.
-                * (1.0 - 0.45 * tn * tn);
+                * (1.0 - 0.45 * tn * tn)
+                // Where the cone runs out to a point they stand about the leader.
+                * (1.0 - 0.6 * (p.crown_taper - 1.0).clamp(0.0, 1.0) * tn.powi(4));
             let hinge = Quat::from_axis_angle(parent_dir, azimuth) * base;
             let mut dir = Quat::from_axis_angle(hinge, angle) * parent_dir;
             if arched {
@@ -887,7 +902,9 @@ impl Grower<'_> {
             // Crown outline: round (longest in the middle) or conical (longest at the bottom).
             let round = 0.5 + 0.5 * (std::f32::consts::PI * tn.powf(0.8)).sin();
             let cone = 1.0 - 0.72 * tn;
-            let profile = round + (cone - round) * p.crown_taper.clamp(0.0, 1.0);
+            // Past 1 the cone runs out to a point.
+            let point = 1.0 - (p.crown_taper - 1.0).clamp(0.0, 1.0) * tn * tn * tn;
+            let profile = (round + (cone - round) * p.crown_taper.clamp(0.0, 1.0)) * point;
             let grown = p.branch_length * profile * cr.range(0.8, 1.15);
             // The limbs of a trunk that parts into them are longer than it is.
             let grown = if b.level == 0 {
@@ -1153,6 +1170,9 @@ impl Grower<'_> {
             } else {
                 r.range(0.7, 1.2)
             };
+            // Where the crown runs out to a point its shoots stand close about the leader.
+            let spread =
+                spread * (1.0 - 0.6 * (p.crown_taper - 1.0).clamp(0.0, 1.0) * b.top.powi(4));
             let mut dir = Quat::from_axis_angle(hinge, spread) * twig;
             // Hanging foliage follows gravity rather than the twig.
             dir = (dir - Vec3::Y * p.leaf_droop * 0.6).normalize_or(dir);
@@ -1175,14 +1195,12 @@ impl Grower<'_> {
             };
             // Heads have a generator of their own, so that a plant in blossom has the
             // twigs and the leaves it has without.
-            let mut own = Rng::new(
-                (u64::from(self.seed) << 32)
-                    ^ (index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
-                    ^ u64::from(i).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
-                    ^ CORYMB_SEED,
-            );
+            let shoot_seed = (u64::from(self.seed) << 32)
+                ^ (index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                ^ u64::from(i).wrapping_mul(0xC2B2_AE3D_27D4_EB4F);
+            let mut own = Rng::new(shoot_seed ^ CORYMB_SEED);
             let mut heads = if p.flowers && p.flower_corymb {
-                self.heads(p, &shoot, outward, &mut own)
+                self.lit_share(p.flower_density, &shoot, outward, &mut own)
             } else {
                 0
             };
@@ -1190,6 +1208,17 @@ impl Grower<'_> {
                 // Wood does not flutter, so a shoot with a stalk on it keeps still too.
                 let single = p.flower_head <= 1;
                 shoot.wind.flutter *= if single { 0.0 } else { LADEN_FLUTTER };
+            }
+
+            // So does a shoot with berries on it, which are counted here for that.
+            let mut own_berries = Rng::new(shoot_seed ^ BERRY_SEED);
+            let mut berries = if p.fruits && p.fruit_seat > 0.0 {
+                self.lit_share(p.fruit_density, &shoot, outward, &mut own_berries)
+            } else {
+                0
+            };
+            if berries > 0 && heads == 0 {
+                shoot.wind.flutter *= LADEN_FLUTTER;
             }
 
             if p.leaves {
@@ -1239,7 +1268,11 @@ impl Grower<'_> {
                     (false, false)
                 };
                 let dry = withered && !yellow;
-                // No blossom opens on a shoot that has withered.
+                // Berries have dropped from a shoot that is dying, and no blossom opens on
+                // one that has withered.
+                if withered {
+                    berries = 0;
+                }
                 if withered && p.flower_head <= 1 {
                     heads = 0;
                 }
@@ -1343,7 +1376,10 @@ impl Grower<'_> {
                 }
             }
 
-            if p.fruits && r.chance(p.fruit_density) {
+            if p.fruits && p.fruit_seat > 0.0 {
+                let load = (&mut weight, &mut drag);
+                self.berries(p, &shoot, berries, &mut own_berries, load);
+            } else if p.fruits && r.chance(p.fruit_density) {
                 let cluster = p.fruit_cluster.max(1);
                 let hang =
                     pos - Vec3::Y * (p.fruit_hang + p.fruit_size * 0.5 * p.fruit_length.max(1.0));
@@ -1394,36 +1430,25 @@ impl Grower<'_> {
                         phase,
                         0.0,
                     );
-                    self.out
-                        .part("fruits", || MaterialSpec {
-                            texture: TextureSpec::Fruit {
-                                color: p.fruit_color,
-                                blush: p.fruit_blush,
-                            },
-                            roughness: 0.35,
-                            thin: false,
-                            glow: Glow::default(),
-                            look: Look::default(),
-                        })
-                        .ellipsoid(
-                            hang + jitter,
-                            Vec3::new(size * 0.5, size * 0.5 * p.fruit_length, size * 0.5),
-                            Vec3::Y,
-                            // Berries are too small to need a round outline.
-                            detailed(if p.fruit_size < 0.03 { 2.0 } else { 4.0 }, self.detail, 2),
-                            detailed(if p.fruit_size < 0.03 { 5.0 } else { 7.0 }, self.detail, 4),
-                            Wind::new(sway, 0.0, phase).with_limb(limb),
-                        );
+                    self.out.part("fruits", || fruit_material(p)).ellipsoid(
+                        hang + jitter,
+                        Vec3::new(size * 0.5, size * 0.5 * p.fruit_length, size * 0.5),
+                        Vec3::Y,
+                        // Berries are too small to need a round outline.
+                        detailed(if p.fruit_size < 0.03 { 2.0 } else { 4.0 }, self.detail, 2),
+                        detailed(if p.fruit_size < 0.03 { 5.0 } else { 7.0 }, self.detail, 4),
+                        Wind::new(sway, 0.0, phase).with_limb(limb),
+                    );
                 }
             }
         }
         (weight, drag)
     }
 
-    /// How many flower heads a leafy shoot bears: `p.flower_density` of them on average
-    /// where the crown faces the open sky, and hardly any in its shade and on its
-    /// underside.
-    fn heads(&self, p: &WoodyParams, shoot: &Shoot, outward: Vec3, r: &mut Rng) -> u32 {
+    /// How many flower heads or clusters of berries a leafy shoot bears: `density` of
+    /// them on average where the crown faces the open sky, and hardly any in its shade
+    /// and on its underside.
+    fn lit_share(&self, density: f32, shoot: &Shoot, outward: Vec3, r: &mut Rng) -> u32 {
         // Without a picture of the crown's shade, which way the shoot faces stands in.
         let light = match self.known.canopy {
             Some(canopy) => canopy.light_at(shoot.foot + shoot.dir * shoot.length * 0.5),
@@ -1431,7 +1456,7 @@ impl Grower<'_> {
         };
         let sun = ((light - BLOOM_LIGHT.0) / (BLOOM_LIGHT.1 - BLOOM_LIGHT.0)).clamp(0.0, 1.0);
         let sun = sun * (0.15 + 0.85 * (outward.y + 0.9).clamp(0.0, 1.0));
-        let heads = p.flower_density.max(0.0) * (0.02 + 0.98 * sun);
+        let heads = density.max(0.0) * (0.02 + 0.98 * sun);
         heads.floor() as u32 + u32::from(r.chance(heads.fract()))
     }
 
@@ -1533,6 +1558,73 @@ impl Grower<'_> {
         }
     }
 
+    /// The `count` clusters of berries of a leafy shoot, see [`WoodyParams::fruit_seat`]:
+    /// each `p.fruit_cluster` berries drawn on one domed card, which the card of the
+    /// shoot passes through.
+    fn berries(
+        &mut self,
+        p: &WoodyParams,
+        shoot: &Shoot,
+        count: u32,
+        r: &mut Rng,
+        (weight, drag): (&mut Weight, &mut Weight),
+    ) {
+        let normal = (shoot.normal - shoot.dir * shoot.normal.dot(shoot.dir))
+            .normalize_or(perpendicular(shoot.dir));
+        let across = shoot.dir.cross(normal).normalize();
+        let berries = p.fruit_cluster.max(1);
+        let width = crate::texture::berry_cluster(berries) * p.fruit_size;
+        let mut side = if r.chance(0.5) { 1.0 } else { -1.0 };
+        for k in 0..count {
+            let size = width * r.range(0.8, 1.15);
+            let t = p.fruit_seat.min(1.0) * (0.12 + 0.88 * (k as f32 + r.f32()) / count as f32);
+            // A far shoot is one straight piece whose middle swings unlike its foot.
+            let t = if self.out.is_full() { t } else { 0.1 * t };
+            let (pos, up, limb) = shoot.at(t, across, normal);
+            let axis = (up + across * side * 0.3 + r.unit_vec3() * 0.25).normalize_or(up);
+            // The card of the shoot passes through the dome.
+            let pos = pos + across * side * size * r.range(0.0, 0.2);
+            side = -side;
+            let volume = std::f32::consts::FRAC_PI_6
+                * p.fruit_size.powi(3)
+                * p.fruit_length
+                * berries as f32;
+            weight.add(volume * FRUIT_KG_PER_M3, pos);
+            drag.add(size * size * FRUIT_DRAG * 0.5, pos);
+            if shoot.length <= 0.0 {
+                continue;
+            }
+            let wind = Wind::new(
+                shoot.wind.sway + shoot.sway_gain * t,
+                shoot.wind.flutter * t,
+                shoot.wind.phase,
+            )
+            .with_limb(limb);
+            let mesh = self.out.part("fruits", || MaterialSpec {
+                texture: TextureSpec::Berries {
+                    color: p.fruit_color,
+                    blush: p.fruit_blush,
+                    count: berries,
+                },
+                // The berries have their light spots drawn on.
+                roughness: 0.95,
+                thin: true,
+                glow: Glow::default(),
+                look: Look::default(),
+            });
+            mesh.domed_card(
+                pos,
+                pos - axis * size * 0.05,
+                axis,
+                size,
+                size * 0.4,
+                r.f32() * TAU,
+                wind,
+            );
+            mesh.volume += volume;
+        }
+    }
+
     /// A flat-topped head of `p.flower_head` florets, `width` across, on a stalk from
     /// the twig at `pos` (an umbel): rays fan out from the top of the stalk to the
     /// florets, set by the golden angle, so the head draws no random numbers. All of it
@@ -1616,6 +1708,8 @@ const SMALL_HEAD: f32 = 0.1;
 
 /// What the generator of a shoot's flower heads is told apart by.
 const CORYMB_SEED: u64 = 0x5BD1_E995_0C0B_1A5E;
+/// And that of its berries.
+const BERRY_SEED: u64 = 0x3C6E_F372_FE94_F82B;
 
 /// The share of the open sky's light below which a shoot hardly flowers, and the share
 /// from which it flowers in full.

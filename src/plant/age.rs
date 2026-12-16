@@ -999,6 +999,40 @@ fn bush(p: &WoodyParams, name: &str) -> Vec<AgeRange> {
     // A wild box grows 9 cm a year for thirty years, then slower: 0.9 m at ten years, 2.2 m
     // at 25, 3.7 m at fifty. Its stems are 6 mm thick at ten years and 37 mm at fifty. It
     // keeps its leaves down to the ground, and loses little wood.
+    // A holly starts as a narrow spire of a few spiny shoots, a hand or two high. Grown in
+    // the open it is a dense cone, in leaf to the ground, some 5 m high at 30 years. Past
+    // that it thickens more than it climbs: 7 to 9 m high between 40 and 80 years, with
+    // a rounder top, on a stem 15 to 35 cm thick.
+    if name == "Holly" {
+        for r in [
+            through(range("height", 0.3, p.height * 1.75), p.height * 0.5),
+            curved("trunk_radius", 0.005, p.trunk_radius * 1.9, 1.2),
+            range("stems", 1.0, 1.0),
+            range("levels", 1.35, p.levels as f32),
+            range("branches", 11.0, p.branches as f32),
+            through(
+                range("branch_length", 0.6, p.branch_length * 0.9),
+                p.branch_length,
+            ),
+            range("ramify", p.ramify, p.ramify),
+            through(range("crown_taper", 0.6, 1.0), p.crown_taper),
+            late(
+                range("branch_start", 0.02, p.branch_start * 1.5),
+                CROWN_SLOWING,
+            ),
+            range("gnarl", p.gnarl * 0.6, p.gnarl * 1.5),
+            // A leaf is 6 cm long at any age: a young plant's card is one shoot of the year.
+            range("leaf_size", 0.11, p.leaf_size * 1.35),
+            range("leaf_spray", 7.0, p.leaf_spray as f32 + 30.0),
+            range("leaf_density", p.leaf_density * 1.8, p.leaf_density * 0.75),
+            curved("flower_density", 0.0, p.flower_density, JUVENILE),
+            range("shed", 0.0, p.shed),
+            late(range("dead", 0.0, p.dead.max(0.05)), 2.0),
+            late(range("withered", 0.0, p.withered.max(0.02)), 2.5),
+        ] {
+            set(&mut ranges, r);
+        }
+    }
     if name == "Box" {
         for r in [
             through(range("height", 0.2, p.height * 1.7), p.height * 0.5),
