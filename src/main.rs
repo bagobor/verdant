@@ -657,7 +657,7 @@ fn export(args: &Args) -> std::io::Result<()> {
                     serde_json::json!({
                         "triangles": level.triangle_count(),
                         "vertices": level.vertex_count(),
-                        "leaves_kept": plain(&lod.keep),
+                        "leaves_kept": plain(&if plant.spec.params.single_leaves() { 1.0 } else { lod.keep }),
                         "screen_height": plain(&lod.screen_height),
                     })
                 })
@@ -698,7 +698,11 @@ fn export(args: &Args) -> std::io::Result<()> {
                 "  LOD{i}  {:>6} triangles  {:>6} vertices  {:>3.0}% of the leaves  shown down to {:.0}% of the screen height",
                 level.triangle_count(),
                 level.vertex_count(),
-                lod.keep * 100.0,
+                if plant.spec.params.single_leaves() {
+                    100.0
+                } else {
+                    lod.keep * 100.0
+                },
                 lod.screen_height * 100.0
             );
         }

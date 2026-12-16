@@ -261,6 +261,12 @@ impl PlantParams {
         }
     }
 
+    /// Whether each leaf has a card and a place of its own ([`WoodyParams::leaf_stalk`]):
+    /// the lower levels of detail then keep all of them.
+    pub fn single_leaves(&self) -> bool {
+        matches!(self, Self::Tree(p) | Self::Bush(p) if p.leaf_stalk > 0.0)
+    }
+
     /// The wood the plant is built from; `None` for plants without any.
     /// The radius of the trunk or of the thickest stem at the ground, for the kinds
     /// that take one.
@@ -2664,14 +2670,14 @@ impl WoodyParams {
                 leaf_spray: 1,
                 leaf_size: 0.088,
                 leaf_stalk: 0.045,
-                leaf_density: 52.0,
+                leaf_density: 60.0,
                 leaf_droop: 0.3,
                 leaf_color: [0.22, 0.4, 0.1],
                 leaf_accent: [0.36, 0.5, 0.14],
                 // Flowers are off: the preset stands in July. In April the same spurs carry
                 // strings of small flat yellow-green flowers.
                 flowers: false,
-                flower_density: 2.2,
+                flower_density: 4.0,
                 flower_size: 0.007,
                 flower_petals: 5,
                 flower_head: 12,
@@ -2679,7 +2685,7 @@ impl WoodyParams {
                 flower_color: [0.72, 0.76, 0.38],
                 flower_centre: [0.5, 0.5, 0.2],
                 fruits: true,
-                fruit_density: 2.0,
+                fruit_density: 3.6,
                 fruit_size: 0.009,
                 fruit_length: 1.0,
                 fruit_cluster: 11,
@@ -4703,6 +4709,8 @@ pub(crate) struct Builder {
     /// The longest a leaf may be grown to at a lower level of detail, if there is a
     /// limit, see [`LONGEST_LEAF`].
     longest_leaf: Option<f32>,
+    /// Whether every leaf has a card and a place of its own, see [`Lod::sparing`].
+    single_leaves: bool,
     /// The cards that stand in for whole small branches at this level, see
     /// [`cards`].
     cards: Option<std::sync::Arc<cards::Plan>>,
@@ -4756,7 +4764,11 @@ impl Builder {
     }
 
     fn new_part(&mut self, name: &'static str, material: MaterialSpec) -> usize {
-        let mut thinning = self.lod.thinning(name, self.twigs > 0);
+        let mut thinning = if self.single_leaves {
+            self.lod.sparing(name)
+        } else {
+            self.lod.thinning(name, self.twigs > 0)
+        };
         if let Some(longest) = self.longest_leaf {
             thinning.longest = longest;
         }
@@ -4770,6 +4782,11 @@ impl Builder {
             material,
         });
         self.parts.len() - 1
+    }
+
+    /// How far this level may move a surface, as a share of the plant's height.
+    pub fn coarseness(&self) -> f32 {
+        self.lod.simplify
     }
 
     /// Whether the next fruit or stalk of grass is built at this level of detail.
@@ -4788,6 +4805,9 @@ impl Builder {
     pub fn keeps_twig(&mut self, bare: bool) -> bool {
         let i = self.twigs;
         self.twigs += 1;
+        if self.single_leaves {
+            return true;
+        }
         let share = if bare {
             self.lod.keep
         } else {
@@ -4991,6 +5011,13 @@ impl Lod {
         self.keep.clamp(0.0, 1.0).powf(0.4)
     }
 
+    /// [`Lod::thinning`] for a plant whose leaves each have a place of their own: grown to
+    /// cover for missing ones they would cut through each other. Such a leaf is down to
+    /// three triangles after the first level, so all of them stay.
+    fn sparing(&self, name: &str) -> Thinning {
+        Self { keep: 1.0, ..*self }.thinning(name, false)
+    }
+
     /// How the part called `name` is thinned out at this level. Where whole twigs are
     /// left out as well (`twigs`), more of the leaves stay on the others.
     fn thinning(&self, name: &str, twigs: bool) -> Thinning {
@@ -5164,6 +5191,7 @@ fn grow_with(
             }
             _ => None,
         },
+        single_leaves: spec.params.single_leaves(),
         cards: (spec.kind().has_cards() && lod.cards > 0 && !lod.voxels)
             .then(|| cards::plan(spec, lod.cards, lod.rings))
             .flatten(),

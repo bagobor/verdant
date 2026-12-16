@@ -1120,18 +1120,24 @@ impl MeshData {
     }
 
     /// A [`MeshData::leaf`] on a stalk of its own, which runs from `from` on the twig to
-    /// the leaf's base and has `sides` faces, or is a flat strip with fewer than 3. It
+    /// the leaf's base and has `sides` faces, or is one triangle with fewer than 3. It
     /// takes its colour from the foot of the leaf's picture, which shows the stalk over
-    /// the share `drawn` of its length.
-    pub fn stalked_leaf(&mut self, leaf: &Leaf, from: Vec3, drawn: f32, sides: u32) {
+    /// the share `drawn` of its length. The foot moves with the twig, in the wind `held`.
+    pub fn stalked_leaf(
+        &mut self,
+        leaf: &Leaf,
+        (from, held): (Vec3, Wind),
+        drawn: f32,
+        sides: u32,
+    ) {
         let first = self.positions.len() as u32;
         if self.leaf(leaf).is_none() {
             return;
         }
         // It stays on its twig: only the blade flutters.
-        let wind = Wind {
+        let still = |wind: Wind| Wind {
             flutter: 0.0,
-            ..leaf.wind
+            ..wind
         };
         self.anchors.push(Anchor {
             pos: from,
@@ -1143,9 +1149,15 @@ impl MeshData {
         let radius = leaf.length * STALK_RADIUS;
         let ring = if sides < 3 { 2 } else { sides };
         let start = self.positions.len() as u32;
-        for (pos, v) in [(from, 1.0), (leaf.base, 1.0 - drawn * 0.5)] {
+        for (pos, v, wind) in [
+            (from, 1.0, still(held)),
+            (leaf.base, 1.0 - drawn * 0.5, still(leaf.wind)),
+        ] {
+            let ring = if sides < 3 && v < 1.0 { 1 } else { ring };
             for k in 0..ring {
-                let (normal, side) = if sides < 3 {
+                let (normal, side) = if ring == 1 {
+                    (y, Vec3::ZERO)
+                } else if sides < 3 {
                     (y, x * (k as f32 * 2.0 - 1.0))
                 } else {
                     let a = (k as f32 / ring as f32 + 0.25) * std::f32::consts::TAU;
@@ -1155,8 +1167,11 @@ impl MeshData {
                 self.vertex(pos + side * radius, normal, Vec2::new(0.5, v), wind);
             }
         }
-        let faces = if sides < 3 { 1 } else { ring };
-        for k in 0..faces {
+        let end = self.positions.len() as u32;
+        if sides < 3 {
+            self.indices.extend([start, start + 1, start + 2]);
+        }
+        for k in 0..if sides < 3 { 0 } else { ring } {
             let next = (k + 1) % ring;
             self.quad(
                 start + k,
@@ -1169,7 +1184,7 @@ impl MeshData {
         // foot, and so does the end of its stalk.
         if self.pinned.last().is_some_and(|&(v, _)| v >= first) {
             self.pinned
-                .extend((start + ring..start + 2 * ring).map(|v| (v, leaf.base.y)));
+                .extend((start + ring..end).map(|v| (v, leaf.base.y)));
         }
     }
 

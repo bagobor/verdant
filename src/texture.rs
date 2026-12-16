@@ -196,6 +196,26 @@ impl LeafShape {
         }
     }
 
+    /// Half the width of a single leaf on its card, as a share of half the card's, at
+    /// heights from 0, the card's foot, to 1. The blade lies within it.
+    pub fn outline(self) -> &'static [(f32, f32)] {
+        match self {
+            LeafShape::Palmate => &[
+                (0.0, 0.34),
+                (0.1, 0.61),
+                (0.25, 0.68),
+                (0.35, 0.88),
+                (0.45, 0.94),
+                (0.66, 0.94),
+                (0.71, 0.46),
+                (0.8, 0.35),
+                (0.87, 0.2),
+                (0.96, 0.02),
+            ],
+            _ => &[(0.0, 1.0), (1.0, 1.0)],
+        }
+    }
+
     /// The share of a single leaf's card, from its foot, that shows the end of its stalk.
     pub fn drawn_stalk(self) -> f32 {
         match self {
@@ -7144,6 +7164,30 @@ pub fn mip_chain_from(drawn: &[&[u8]], size: u32, masked: bool) -> (Vec<u8>, u32
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_single_currant_leaf_lies_within_its_outline() {
+        let outline = LeafShape::Palmate.outline();
+        let width = |up: f32| {
+            outline
+                .windows(2)
+                .find(|w| (w[0].0..=w[1].0).contains(&up))
+                .map_or(0.0, |w| {
+                    w[0].1 + (w[1].1 - w[0].1) * (up - w[0].0) / (w[1].0 - w[0].0)
+                })
+        };
+        for i in 0..200 {
+            for j in 0..200 {
+                let (u, up) = ((i as f32 + 0.5) / 200.0, (j as f32 + 0.5) / 200.0);
+                let side = (u * 2.0 - 1.0).abs();
+                let at = laid_spray(LeafShape::Palmate, 1, Vec2::new(u * 2.0 - 1.0, up));
+                assert!(
+                    at.is_none_or(|at| at.d < 0.0) || side <= width(up) + 0.03,
+                    "the leaf shows at {side:.2} of the card's half width, {up:.2} up"
+                );
+            }
+        }
+    }
 
     /// The colour of a tuft texel halfway along needle `i`.
     fn on_needle(i: u32, color: Rgb, accent: Rgb) -> Rgb {

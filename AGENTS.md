@@ -1106,19 +1106,33 @@ uses them, and each draws the numbers it drew:
   leaves are 8 cm wide you see through that: cards stood on edge at the top and their
   leaves cut through each other.
 - `Mosaic::lay` places the leaves. It takes the buds from the brightest to the darkest.
-  Each tries nine turns and five lengths of stalk, then a smaller blade, and keeps the
-  place with the least shade over it. A place is refused when the blade would lie on
-  another of its layer (`LAYER`, 7.5 cm along the light). A bud with no place left, or
-  with under 8% of the light, has no leaf: about half of them. Blades face the sky and
-  the open side, 40 degrees at most at the foot, and grow from 0.86 of `leaf_size` in
-  the sun to 1.25 in the shade.
+  Each tries nine turns, three slopes and five lengths of stalk, then a smaller blade,
+  and keeps the place with the least shade over it. A bud with no place left, or with
+  under 8% of the light, has no leaf: about half of them. Blades face the sky and the
+  open side, 40 degrees at most at the foot, and grow from 0.86 of `leaf_size` in the
+  sun to 1.25 in the shade.
+- No leaf cuts through wood, another leaf or a stalk. `Sheet` is the blade as the mesh
+  has it, two folded halves with a bend between them inside `LeafShape::outline`, and
+  `Sheet::free` refuses a place where the leaf would come within 2.5 mm of anything. The
+  version before took a blade for a flat disc and let wood through it at a price: a third
+  of the leaves cut something. Keep `Sheet::of` in step with `MeshData::leaf`. When a
+  contact slipped through, it was beside the notch between two lobes, where the blade is
+  narrow and the lobe next to it is not (`Sheet::covers`). The test
+  `a_redcurrants_leaves_cut_through_nothing` reads the finished mesh and knows nothing
+  of the planner.
 - `woody::build` grows such a plant once more, to know each bud's place before the first
-  leaf is laid. The leaves of a far level are a share of the same ones.
-- Strings of berries hang from the lower half of the spurs. The chance of one falls with
-  height and is 0 above 0.82 of the bush. A spur without leaves bears none. A string
-  tries six ways to hang, and is left out if each meets a blade or the ground. It is two
-  crossed cards, four triangles, and one card on the far levels. A berry seen from very
-  near can show a cut edge where its card crosses the other.
+  leaf is laid. An export of four levels takes 1.8 s, against 0.4 s for the holly.
+- Far levels keep every leaf at its size (`Lod::sparing`), on three triangles: a card and
+  a stalk. Grown threefold to stand in for the missing ones, as elsewhere, they cut
+  through each other. The twigs pay for it: `straightened` drops their joints, and stalks
+  start on the twig as drawn and move with it (`seated`): with the sway of the branch
+  itself one came loose in a storm. A far blade is flat where the near one is folded, so a
+  handful of them touch a stalk there.
+- Strings of berries hang from the lower three quarters of the spurs. The chance of one
+  falls with height and is 0 above 0.82 of the bush. A spur without leaves bears none. A
+  string tries twelve ways to hang, and is left out if each meets a leaf, wood or the
+  ground. It is two crossed cards, four triangles, and one card on the far levels. A
+  berry seen from very near can show a cut edge where its card crosses the other.
 - `LeafShape::Palmate` (last in the list and in `BROAD`) is the union of five egg-shaped
   lobes. Its side veins come from the lobe that wins at a texel: taken from all of them
   they crossed each other. With `leaf_spray` over 1 its card still holds a shoot of the
