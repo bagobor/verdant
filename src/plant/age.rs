@@ -996,6 +996,33 @@ fn bush(p: &WoodyParams, name: &str) -> Vec<AgeRange> {
             set(&mut ranges, r);
         }
     }
+    // A wild box grows 9 cm a year for thirty years, then slower: 0.9 m at ten years, 2.2 m
+    // at 25, 3.7 m at fifty. Its stems are 6 mm thick at ten years and 37 mm at fifty. It
+    // keeps its leaves down to the ground, and loses little wood.
+    if name == "Box" {
+        for r in [
+            through(range("height", 0.2, p.height * 1.7), p.height * 0.5),
+            curved("trunk_radius", 0.002, p.trunk_radius * 1.15, 1.2),
+            range("stems", 3.0, p.stems as f32 + 5.0),
+            range("stem_spread", p.stem_spread * 0.6, p.stem_spread * 0.75),
+            range("levels", 1.35, p.levels as f32),
+            range("branches", 6.0, p.branches as f32),
+            range("branch_length", p.branch_length, p.branch_length * 0.7),
+            range("ramify", p.ramify, p.ramify),
+            range("gnarl", p.gnarl * 0.6, p.gnarl * 1.5),
+            // A leaf is 2 to 3 cm long at any age, so a small plant's card is a shorter piece of
+            // branch, with fewer leaves.
+            range("leaf_size", p.leaf_size * 0.4, p.leaf_size * 1.08),
+            range("leaf_spray", 10.0, p.leaf_spray as f32 + 40.0),
+            range("leaf_density", p.leaf_density * 2.0, p.leaf_density * 0.65),
+            curved("flower_density", 0.0, p.flower_density, JUVENILE),
+            range("shed", 0.0, p.shed),
+            late(range("dead", 0.0, p.dead.max(0.06)), 2.0),
+            late(range("withered", 0.0, p.withered.max(0.04)), 2.5),
+        ] {
+            set(&mut ranges, r);
+        }
+    }
     ranges
 }
 

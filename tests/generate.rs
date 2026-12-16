@@ -5856,6 +5856,163 @@ fn a_dog_rose_shoots_up_and_then_spreads() {
     }
 }
 
+/// The box among the bush presets.
+const BOX: usize = 14;
+
+/// A box as its preset stands, changed by `change`.
+fn box_shrub(seed: u32, change: impl Fn(&mut verdant::plant::WoodyParams)) -> Plant {
+    let mut spec = PlantSpec::preset(PlantKind::Bush, BOX, seed);
+    let PlantParams::Bush(p) = &mut spec.params else {
+        panic!("a bush")
+    };
+    change(p);
+    generate(&spec)
+}
+
+/// A box is a dense dome of about 2 m, wider than it is tall, in leaf from the ground to
+/// the top. Its shoots stand up: with `leaf_rise` the cards reach higher over their feet.
+#[test]
+fn a_box_is_a_dome_in_leaf_to_the_ground() {
+    for seed in [1, 7, 23] {
+        let plant = box_shrub(seed, |_| ());
+        let tall = plant.height;
+        let leaves = &part(&plant, "leaves").positions;
+        let mut reach: Vec<f32> = leaves.iter().map(|p| p[0].hypot(p[2])).collect();
+        reach.sort_by(f32::total_cmp);
+        let ratio = 2.0 * reach[reach.len() * 95 / 100] / tall;
+        assert!((1.8..2.6).contains(&tall), "seed {seed}: {tall:.2} m tall");
+        assert!(
+            (0.9..1.6).contains(&ratio),
+            "seed {seed}: {ratio:.2} as wide as it is tall"
+        );
+        for k in 0..5 {
+            let band = (k as f32 * 0.2 * tall, (k + 1) as f32 * 0.2 * tall);
+            let n = leaves
+                .iter()
+                .filter(|p| (band.0..band.1).contains(&p[1]))
+                .count();
+            assert!(
+                n * 50 > leaves.len(),
+                "seed {seed}: {n} of {} leaf corners in fifth {k} of its height",
+                leaves.len()
+            );
+        }
+        // How far the blades face the sky, 1 for a card that lies flat.
+        let flat = |plant: &Plant| {
+            let normals = &part(plant, "leaves").normals;
+            normals.iter().map(|n| n[1].abs()).sum::<f32>() / normals.len() as f32
+        };
+        let (stands, lies) = (flat(&plant), flat(&box_shrub(seed, |p| p.leaf_rise = 0.0)));
+        assert!(
+            stands < 0.8 * lies,
+            "seed {seed}: {stands:.2} and {lies:.2}"
+        );
+    }
+}
+
+/// A box's card is the end of a branch with leaves in pairs: many small leaves, whole
+/// at the edge of the card, the youngest at the tips paler than the rest. More leaves to
+/// a card make them smaller on it.
+#[test]
+fn a_box_card_is_a_branch_of_paired_leaves() {
+    use verdant::texture::{LeafShape, Paint, TextureSpec, render_with};
+    let shares = [10, 130].map(|spray| {
+        let card = TextureSpec::Leaf {
+            shape: LeafShape::Paired,
+            color: [0.1, 0.22, 0.04],
+            accent: [0.32, 0.46, 0.12],
+            spray,
+        };
+        let card = render_with(&card, &Paint::default(), 512);
+        let size = card.size as usize;
+        let opaque: Vec<bool> = card.rgba.chunks(4).map(|p| p[3] > 127).collect();
+        let cut = (0..size)
+            .filter(|&i| opaque[i] || opaque[i * size] || opaque[i * size + size - 1])
+            .count();
+        assert_eq!(
+            cut, 0,
+            "{spray}: texels of the card's edge that a leaf runs over"
+        );
+        // The mean length of a run of leaf along a row.
+        let (runs, on) = opaque.chunks(size).fold((0, 0), |(runs, on), row| {
+            (
+                runs + row.windows(2).filter(|w| !w[0] && w[1]).count(),
+                on + row.iter().filter(|&&o| o).count(),
+            )
+        });
+        assert!(runs > size, "{spray}: {runs} runs of leaf in {size} rows");
+        on as f32 / opaque.len() as f32
+    });
+    assert!(
+        shares.iter().all(|s| (0.15..0.6).contains(s)),
+        "{shares:.2?} of the cards is leaf"
+    );
+    assert!(shares[1] > shares[0], "{shares:.2?}");
+}
+
+/// A box stands in summer with neither flower nor fruit. Switched on, its flower heads
+/// are 5 to 15 mm across and its capsules stay on, near and far, in a storm.
+#[test]
+fn a_box_flowers_and_fruits_in_its_axils() {
+    for seed in seeds() {
+        let plain = box_shrub(seed, |_| ());
+        assert_eq!((plain.mass.flowers, plain.mass.fruits), (0.0, 0.0));
+        let bloom = box_shrub(seed, |p| p.flowers = true);
+        let berry = box_shrub(seed, |p| p.fruits = true);
+        assert!(bloom.mass.flowers > 0.0 && berry.mass.fruits > 0.0);
+        let heads = part(&bloom, "flowers");
+        for t in heads.indices.chunks(3) {
+            let at = |k: usize| heads.positions[t[k] as usize];
+            for (a, b) in [(0, 1), (1, 2), (2, 0)] {
+                let d = sub(at(a), at(b));
+                let long = dot(d, d).sqrt();
+                assert!(
+                    long < 0.022,
+                    "seed {seed}: a flower head's edge of {long:.3} m"
+                );
+            }
+        }
+        for (level, lod) in Lod::levels(lod_count()).iter().enumerate() {
+            for plant in [bloom.at_lod(lod), berry.at_lod(lod)] {
+                for (strength, time) in [(0.0, 0.0), (2.5, 1.7)] {
+                    let floating = floating_parts(&plant, strength, time);
+                    assert!(
+                        floating.is_empty(),
+                        "seed {seed}, level {level}, wind {strength}: {floating:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// A box grows slowly and never stops: about 0.9 m at 10 years (0.2), 2.2 m at 25 (0.7)
+/// and 3.7 m at 50 (1.0). An old one has few more triangles than a grown one.
+#[test]
+fn a_box_grows_slowly_for_fifty_years() {
+    for seed in [1, 7, 23] {
+        let grown: Vec<Plant> = [0.0, 0.2, 0.45, 0.7, 0.85, 1.0]
+            .map(|age| generate(&aged(PlantKind::Bush, BOX, seed, age)))
+            .into();
+        let heights: Vec<f32> = grown.iter().map(|p| p.height).collect();
+        assert!(
+            heights.windows(2).all(|w| w[1] > 1.1 * w[0]),
+            "seed {seed}: heights {heights:.2?}"
+        );
+        assert!(
+            (0.15..0.4).contains(&heights[0])
+                && (0.6..1.2).contains(&heights[1])
+                && (3.0..4.4).contains(&heights[5]),
+            "seed {seed}: heights {heights:.2?}"
+        );
+        let (mature, old) = (grown[3].triangle_count(), grown[5].triangle_count());
+        assert!(
+            old * 10 < mature * 14,
+            "seed {seed}: {old} triangles when old, {mature} when grown"
+        );
+    }
+}
+
 /// A tree never stops growing: past maturity it is taller at every step, more
 /// branched, and thicker in the trunk.
 #[test]

@@ -1238,6 +1238,11 @@ pub struct WoodyParams {
     pub leaf_accent: Rgb,
     /// How much leaves hang, radians.
     pub leaf_droop: f32,
+    /// How far the leafy shoots turn upright, with the face of their cards to the
+    /// outside of the crown, as they grow on a shrub in the sun: 0 they leave their
+    /// twig as they come and face the sky, 1 they stand.
+    #[serde(default)]
+    pub leaf_rise: f32,
 
     pub flowers: bool,
     /// Chance of a blossom at each leaf.
@@ -1344,6 +1349,7 @@ impl Default for WoodyParams {
             leaf_color: [0.15, 0.36, 0.08],
             leaf_accent: [0.3, 0.46, 0.1],
             leaf_droop: 0.3,
+            leaf_rise: 0.0,
             flowers: false,
             flower_density: 0.3,
             flower_size: 0.12,
@@ -2479,27 +2485,63 @@ impl WoodyParams {
                 fruit_blush: [0.2, 0.2, 0.3],
                 ..base
             },
-            // Box: a low, dense mound of tiny glossy leaves in pairs.
+            // Box (Buxus sempervirens), grown wild: a dense rounded shrub, wider than it is
+            // tall and in leaf down to the ground, about 2.2 m high at 25 years. It stands
+            // on hard stems 4 cm thick, hidden by its leaves. A leaf card is the
+            // end of a branch of three years, with leaves of 2 to 3 cm in pairs (see
+            // `LeafShape::Paired`).
             14 => Self {
+                wood: Wood {
+                    density: 1100.0,
+                    flexibility: 0.9,
+                    strength: 70.0,
+                    ..base.wood
+                },
                 arrangement: Phyllotaxis::Opposite,
-                height: 1.0,
-                trunk_radius: 0.016,
-                stems: 10,
-                stem_spread: 30.0,
-                levels: 3,
-                branches: 8,
-                gnarl: 0.7,
-                upward: 0.3,
+                height: 1.85,
+                trunk_radius: 0.022,
+                stems: 11,
+                stem_spread: 55.0,
+                levels: 2,
+                branches: 11,
+                ramify: 1.0,
+                branch_start: 0.04,
+                branch_angle: 50.0,
+                branch_length: 0.5,
+                crown_taper: 0.55,
+                gnarl: 0.4,
+                upward: 0.12,
                 shed: 0.02,
-                bark_color: [0.5, 0.44, 0.36],
-                leaf_shape: LeafShape::Round,
-                leaf_size: 0.1,
-                leaf_density: 24.0,
-                leaf_color: [0.08, 0.24, 0.07],
-                leaf_accent: [0.2, 0.34, 0.1],
-                ramify: 1.3,
-                leaf_spray: 7,
-                light: 0.4,
+                light: 0.2,
+                bark: BarkStyle::Cobbled,
+                bark_color: [0.55, 0.48, 0.36],
+                leaf_shape: LeafShape::Paired,
+                leaf_spray: 130,
+                leaf_size: 0.19,
+                leaf_density: 21.0,
+                leaf_color: [0.1, 0.22, 0.04],
+                leaf_accent: [0.32, 0.46, 0.12],
+                leaf_droop: 0.0,
+                leaf_rise: 1.0,
+                // Flowers are off: the preset stands in summer. In April tight heads of
+                // pale yellow stamens, about 1 cm across, sit in the axils of the leaves.
+                flowers: false,
+                flower_density: 2.0,
+                flower_size: 0.012,
+                flower_petals: 4,
+                flower_head: 7,
+                flower_corymb: true,
+                flower_color: [0.88, 0.82, 0.46],
+                flower_centre: [0.7, 0.72, 0.26],
+                // So are its capsules, green and 7 mm long.
+                fruits: false,
+                fruit_density: 0.3,
+                fruit_size: 0.007,
+                fruit_length: 1.2,
+                fruit_cluster: 1,
+                fruit_hang: 0.0,
+                fruit_color: [0.34, 0.42, 0.16],
+                fruit_blush: [0.5, 0.42, 0.22],
                 ..base
             },
             // Holly: a small evergreen tree on one stem, a dense dark pyramid of lobed

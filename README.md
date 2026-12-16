@@ -309,7 +309,8 @@ Any tree or bush can flower: switch on **Flowers** in the viewer, or pass `--flo
 takes the blossom off. `--fruits <share>` does the same for fruits. The hawthorn stands
 in late summer with its haws; `--flowers 1` shows it in May, under heads of white blossom
 on the sunlit part of its crown. The dog rose stands in June, in pink blossom; `--fruits 1`
-shows it in autumn with its hips. With
+shows it in autumn with its hips. Box bears small pale yellow heads in April
+(`--flowers 1`) and green capsules after them (`--fruits 1`). With
 **heads on domed cards** a whole flower head is one picture on four triangles. A bush or
 tree in bloom can double in triangles.
 

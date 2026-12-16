@@ -107,10 +107,15 @@ pub enum LeafShape {
     /// with two pointed stipules along its foot. Its card is a flowering shoot of the
     /// year, green, with such a leaf at every turn and hooked prickles. See `rose_card`.
     Pinnate,
+    /// A box's leaf: a small leathery oval, blunt or a little notched at its tip, with a
+    /// pale midrib. Its card is the end of a branch of three years: shoots with leaves
+    /// in pairs, all twisted into one plane, and side shoots in pairs from the wood of
+    /// the years before. See `box_card`.
+    Paired,
 }
 
 impl LeafShape {
-    pub const BROAD: [LeafShape; 13] = [
+    pub const BROAD: [LeafShape; 14] = [
         LeafShape::Ovate,
         LeafShape::Lanceolate,
         LeafShape::Round,
@@ -124,6 +129,7 @@ impl LeafShape {
         LeafShape::Oblique,
         LeafShape::Cleft,
         LeafShape::Pinnate,
+        LeafShape::Paired,
     ];
 
     /// Whether a spray of these leaves is a zigzag shoot with the leaves set apart on
@@ -139,6 +145,7 @@ impl LeafShape {
                 | LeafShape::Oblique
                 | LeafShape::Cleft
                 | LeafShape::Pinnate
+                | LeafShape::Paired
         )
     }
 
@@ -167,6 +174,7 @@ impl LeafShape {
             LeafShape::Whorls => "Prickly shoot (juniper)",
             LeafShape::Cleft => "Cleft (hawthorn)",
             LeafShape::Pinnate => "Pinnate (dog rose)",
+            LeafShape::Paired => "Paired (box)",
         }
     }
 
@@ -196,6 +204,7 @@ impl LeafShape {
             LeafShape::Whorls => 0.62,
             LeafShape::Cleft => 0.94,
             LeafShape::Pinnate => 0.74,
+            LeafShape::Paired => 0.5,
         }
     }
 
@@ -246,6 +255,8 @@ impl LeafShape {
             // A hawthorn's leaf is grey-green beneath, with a bloom of wax.
             LeafShape::Cleft => 0.15,
             LeafShape::Pinnate => 0.15,
+            // A box's leaf is yellowish green beneath.
+            LeafShape::Paired => 0.12,
             _ => 0.0,
         }
     }
@@ -312,10 +323,14 @@ pub enum BarkStyle {
     /// orange-brown, and the cracks show the same colour. Its young skin is smooth,
     /// yellowish grey, with narrow lenticels across the stem (hawthorn).
     Sinewy,
+    /// Small blocks of cork set like cobbles, some square and some a little taller than
+    /// wide, with narrow grooves between them that part and join. Their tops are pale
+    /// and even, and nothing redder shows under them (box).
+    Cobbled,
 }
 
 impl BarkStyle {
-    pub const ALL: [BarkStyle; 19] = [
+    pub const ALL: [BarkStyle; 20] = [
         BarkStyle::Furrowed,
         BarkStyle::Smooth,
         BarkStyle::Birch,
@@ -335,6 +350,7 @@ impl BarkStyle {
         BarkStyle::Corky,
         BarkStyle::Stringy,
         BarkStyle::Sinewy,
+        BarkStyle::Cobbled,
     ];
 
     pub fn label(self) -> &'static str {
@@ -358,6 +374,7 @@ impl BarkStyle {
             BarkStyle::Corky => "Corky",
             BarkStyle::Stringy => "Stringy",
             BarkStyle::Sinewy => "Sinewy (hawthorn)",
+            BarkStyle::Cobbled => "Cobbled (box)",
         }
     }
 
@@ -1286,6 +1303,32 @@ fn bark(style: BarkStyle, color: Rgb, seed: u32, youth: f32, uv: Vec2) -> Texel 
                 (0.66 + 0.46 * h) * (0.8 + 0.4 * own(2)) * (0.84 + 0.32 * pits),
             )
         }
+        BarkStyle::Cobbled => {
+            // The cells of a net, set in ranks up the stem. A groove is wide between
+            // two ranks and often shut between two blocks of one, so that they read as
+            // short ridges broken across.
+            const NET: (i32, i32) = (17, 13);
+            let bend = Vec2::new(
+                fbm(uv, (4, 4), 3, seed + 141) - 0.5,
+                fbm(uv, (4, 5), 3, seed + 142) - 0.5,
+            );
+            let ragged = Vec2::new(
+                fbm(uv, (34, 26), 2, seed + 143) - 0.5,
+                fbm(uv, (26, 34), 2, seed + 144) - 0.5,
+            );
+            let at = uv + bend * 0.07 + ragged * 0.02;
+            let (edge, cell, within) = facets(at, NET, seed + 145);
+            let own = |k: u32| noise(cell, NET, seed + 146 + k);
+            let wide = 0.05 + 0.1 * own(0) * smoothstep(0.1, 0.4, within.x.abs());
+            let groove = smoothstep(0.0, wide, edge);
+            let grain = fbm(uv, (70, 30), 3, seed + 151);
+            let top = 0.6 + 0.2 * own(1) + 0.16 * grain + 0.06 * fine;
+            let h = (top * (0.22 + 0.78 * groove)).clamp(0.0, 1.0);
+            (
+                h,
+                (0.56 + 0.5 * h) * (0.86 + 0.26 * own(2)) * (0.86 + 0.28 * grain),
+            )
+        }
         BarkStyle::Flaked => {
             // Fissures wander up the stem and run into each other. The plate
             // between two of them is flakes: the cells of a net, long ones, and over
@@ -1858,6 +1901,11 @@ fn leaf_outline(shape: LeafShape, p: Vec2) -> (f32, f32) {
         LeafShape::Whorls => whorls(q),
         LeafShape::Cleft => cleft(p),
         LeafShape::Pinnate => rose_single(p),
+        LeafShape::Paired => {
+            let (d, vein) = box_blade(q.x, p.y, 0.235);
+            // Fine side veins, close together, nearly square to the midrib.
+            (d, vein.min(side_veins(22.0, 0.2) * 1.5 + 0.007))
+        }
         LeafShape::Tuft => tuft(q, aspect),
         // The whole strip, rounded at the base and drawn to a point over the last fifth.
         LeafShape::Needle => {
@@ -3573,6 +3621,7 @@ fn spray_aspect(shape: LeafShape) -> f32 {
     match shape {
         LeafShape::Cleft => CLEFT_CARD,
         LeafShape::Pinnate => ROSE_CARD,
+        LeafShape::Paired => BOX_CARD,
         _ => SPRAY_ASPECT,
     }
 }
@@ -3660,7 +3709,11 @@ fn stalked(shape: LeafShape) -> Option<Stalked> {
 /// elm's to twenty-six. The other sprays are full at nine. The editor offers as
 /// many.
 fn spray_count(shape: LeafShape, spray: u32) -> u32 {
-    spray.min(if shape.zigzag() { 26 } else { 9 })
+    spray.min(match shape {
+        LeafShape::Paired => BOX_MOST,
+        _ if shape.zigzag() => 26,
+        _ => 9,
+    })
 }
 
 /// The side veins of a pleated leaf: how many pairs, and how steeply they rise.
@@ -3971,6 +4024,10 @@ struct LaidAt {
     shade: f32,
     /// The colour of the wood, where wood lies on top.
     wood: Option<Rgb>,
+    /// How much of the sky a glossy blade mirrors there, 0 to 1.
+    gloss: f32,
+    /// How far outside the nearest thing that lies higher. Only a box's card tells it.
+    beside: f32,
 }
 
 /// A leaf on a hawthorn's card.
@@ -4098,6 +4155,8 @@ impl LaidAt {
             self.within = Vec2::ZERO;
             self.shade = 0.0;
             self.wood = None;
+            self.gloss = 0.0;
+            self.beside = f32::MAX;
         }
         d > 0.0
     }
@@ -4409,6 +4468,8 @@ impl LaidAt {
         within: Vec2::ZERO,
         shade: 0.0,
         wood: None,
+        gloss: 0.0,
+        beside: f32::MAX,
     };
 
     /// Lays a piece of a dog rose's card over what is there.
@@ -4491,12 +4552,330 @@ fn rose_single(p: Vec2) -> (f32, f32) {
     (at.d, at.vein)
 }
 
+/// What a glossy leaf mirrors of a pale sky.
+const SKY_ON_LEAF: Rgb = [0.62, 0.7, 0.6];
+/// Width of a box's card divided by its length.
+const BOX_CARD: f32 = 0.88;
+/// The most leaves on it.
+pub const BOX_MOST: u32 = 320;
+/// From one pair of leaves to the next, the length of a leaf and half its width against
+/// that, all in millimetres on the branch.
+const BOX_STEP: f32 = 10.5;
+const BOX_LEAF: f32 = 20.0;
+const BOX_WIDE: f32 = 0.25;
+/// The pairs of leaves a shoot makes in a year. This year's growth has no side shoots.
+const BOX_YEAR: u32 = 5;
+/// A box's shoot is green and four-sided in its first year, then buff.
+const BOX_SHOOT: Rgb = [0.36, 0.42, 0.14];
+const BOX_WOOD: Rgb = [0.5, 0.42, 0.27];
+
+/// How many bands its card is searched in.
+const BOX_BANDS: usize = 24;
+
+/// One thing on a box's card.
+#[derive(Clone, Copy)]
+enum BoxPiece {
+    /// A leaf: where it starts, which way it points, its length and half its width
+    /// against that.
+    Leaf(Vec2, Vec2, f32, f32),
+    /// A stretch of a shoot: its two ends, half its width, and how old its wood is.
+    Wood(Vec2, Vec2, f32, f32),
+}
+
+#[derive(Clone, Copy)]
+struct BoxPart {
+    piece: BoxPiece,
+    up: f32,
+    /// How much this leaf shines, from 0 to 1.
+    gloss: f32,
+    /// All of it and of its shade lies within `reach` of `middle`.
+    middle: Vec2,
+    reach: f32,
+}
+
+/// A box's leaf at `x` across from its midrib and `y` along it, in its own lengths,
+/// `wide` at its widest to one side: how far inside its outline that is, and how far
+/// from its midrib. Widest at or below the middle, wedge-shaped at the foot, with a blunt
+/// tip that is nicked at the end of the midrib.
+fn box_blade(x: f32, y: f32, wide: f32) -> (f32, f32) {
+    let t = y.clamp(0.0, 1.0);
+    let x = x.abs();
+    let half = wide
+        * (std::f32::consts::PI * t.powf(0.92))
+            .sin()
+            .max(0.0)
+            .powf(0.62);
+    let nick = 1.0 - 0.018 * (1.0 - smoothstep(0.0, 0.035, x));
+    let d = ((half - x) * 0.9).min(y + 0.004).min(nick - y);
+    (d, x)
+}
+
+/// Sets out a box's branch end.
+struct BoxBranch {
+    parts: Vec<BoxPart>,
+    leaves: u32,
+    /// Millimetres on the branch to card lengths.
+    scale: f32,
+    /// Counts the random numbers drawn.
+    drawn: u32,
+}
+
+impl BoxBranch {
+    fn own(&mut self) -> f32 {
+        self.drawn += 1;
+        let k = self.drawn;
+        noise(Vec2::new((k % 61) as f32, (k / 61) as f32), (64, 64), 2203)
+    }
+
+    fn put(&mut self, piece: BoxPiece, up: f32) {
+        let (middle, reach) = match piece {
+            BoxPiece::Leaf(foot, dir, len, wide) => {
+                (foot + dir * len * 0.5, len * (0.5f32.hypot(wide) + 0.02))
+            }
+            BoxPiece::Wood(a, b, half, _) => ((a + b) * 0.5, a.distance(b) * 0.5 + half),
+        };
+        let gloss = self.own();
+        self.parts.push(BoxPart {
+            piece,
+            up,
+            gloss,
+            middle,
+            reach: reach + 0.012,
+        });
+    }
+
+    /// One shoot of `pairs` pairs of leaves from `base` towards `dir`, which it bends
+    /// from by `bend` radians. `flat` is how long it looks: 1 in the plane of the card,
+    /// less where it points at the eye or away from it. Of its wood the first `bare`
+    /// joints have lost their leaves. Gives back where its joints are, and which way it
+    /// points there.
+    fn shoot(
+        &mut self,
+        base: Vec2,
+        dir: Vec2,
+        (pairs, bare): (u32, u32),
+        bend: f32,
+        flat: f32,
+        up: f32,
+    ) -> Vec<(Vec2, Vec2)> {
+        let mm = self.scale;
+        let turn = Vec2::from_angle(bend / pairs.max(1) as f32);
+        let (mut at, mut d) = (base, dir);
+        let mut joints = vec![];
+        for k in 0..pairs {
+            // The first joint of a year's growth and the last are short.
+            let young = pairs - 1 - k;
+            let short = match (k, young) {
+                (0, _) => 0.6,
+                (_, 0) => 0.55,
+                (_, 1) => 0.85,
+                _ => 1.0,
+            };
+            let step = BOX_STEP * short * flat * mm * (0.9 + 0.2 * self.own());
+            let next = at + d * step;
+            let half = (0.5 + 0.07 * young as f32).min(1.3) * mm;
+            let age = smoothstep(BOX_YEAR as f32 - 1.5, BOX_YEAR as f32 + 1.5, young as f32);
+            self.put(BoxPiece::Wood(at, next, half, age), up);
+            joints.push((next, d));
+            (at, d) = (next, turn.rotate(d));
+        }
+        // From the foot up: a leaf lies over the ones below it.
+        for (k, &(at, d)) in joints.iter().enumerate() {
+            let k = k as u32;
+            let young = pairs - 1 - k;
+            let first = if self.own() < 0.5 { 1.0 } else { -1.0 };
+            for s in [first, -first] {
+                let (a, b, c, e) = (self.own(), self.own(), self.own(), self.own());
+                if k < bare && e < 0.75 {
+                    continue;
+                }
+                // The lowest leaves of a shoot are small, and so is the pair at its tip,
+                // which has just opened and still stands upright.
+                let size = match (k, young) {
+                    (0, 0) => 0.55,
+                    (0, _) => 0.6,
+                    (_, 0) => 0.7,
+                    (1, _) | (_, 1) => 0.9,
+                    _ => 1.0,
+                } * (0.88 + 0.22 * a);
+                // Every other pair is turned a little out of the plane.
+                let turned = if k.is_multiple_of(2) { 1.0 } else { 0.86 };
+                let angle = match young {
+                    0 => 20.0,
+                    1 => 34.0,
+                    _ => 47.0,
+                } + 16.0 * (b - 0.5);
+                let out = Vec2::from_angle(-s * angle.to_radians()).rotate(d);
+                let len = BOX_LEAF * mm * size * turned;
+                let wide = BOX_WIDE * (0.92 + 0.16 * c) / turned.sqrt();
+                let fresh = match young {
+                    0 => 0.75,
+                    1 => 0.5,
+                    _ => 0.1 + 0.2 * c,
+                };
+                self.put(
+                    BoxPiece::Leaf(at + out * 0.8 * mm, out, len, wide),
+                    up * fresh,
+                );
+                self.leaves += 1;
+            }
+        }
+        joints
+    }
+}
+
+/// Sets out a branch end whose main shoot has `pairs` pairs of leaves, see [`box_card`].
+fn box_branch(pairs: u32) -> BoxBranch {
+    // Set out once to see how far it reaches, then again to fill the card.
+    let draft = 0.5 / (pairs as f32 * BOX_STEP + BOX_LEAF);
+    let reach = box_laid(pairs, draft)
+        .parts
+        .iter()
+        .map(|part| match part.piece {
+            BoxPiece::Leaf(foot, dir, len, _) => foot + dir * len,
+            BoxPiece::Wood(_, b, ..) => b,
+        })
+        .fold(0.0f32, |most, p| {
+            most.max(p.y).max(p.x.abs() * 2.0 / BOX_CARD)
+        });
+    box_laid(pairs, draft * 0.96 / reach)
+}
+
+/// [`box_branch`] at `scale`.
+fn box_laid(pairs: u32, scale: f32) -> BoxBranch {
+    let mut branch = box_empty(scale);
+    let foot = Vec2::new(0.0, 0.004);
+    // Where the main shoot's joints will be, without drawing it yet.
+    let mut plan = box_empty(branch.scale);
+    let grown = pairs > BOX_YEAR + 4;
+    let bare = u32::from(grown);
+    let joints = plan.shoot(foot, Vec2::Y, (pairs, bare), 0.05, 1.0, 1.0);
+    // The side shoots, the lowest behind the ones above them. They leave in pairs, and
+    // the further down the branch the longer they have grown. Some buds never grew, and
+    // some shoots outran their neighbours, so that their tips stand free of the rest.
+    let older = pairs.saturating_sub(BOX_YEAR) as usize;
+    for (k, &(at, d)) in joints.iter().take(older).enumerate() {
+        let below = (older - k) as f32;
+        for s in [1.0f32, -1.0] {
+            let (a, b, c) = (branch.own(), branch.own(), branch.own());
+            if a < 0.36 {
+                continue;
+            }
+            let n = (2.6 + 0.72 * below + 3.6 * (b - 0.5))
+                .round()
+                .clamp(2.0, 9.0) as u32;
+            let angle = (44.0 + 14.0 * (c - 0.5)).to_radians();
+            let dir = Vec2::from_angle(-s * angle).rotate(d);
+            branch.shoot(at, dir, (n, 0), s * 0.35, 1.0, 1.0);
+        }
+    }
+    // The main shoot over them.
+    branch.drawn = 0;
+    branch.shoot(foot, Vec2::Y, (pairs, bare), 0.05, 1.0, 1.0);
+    branch.drawn = 1200;
+    // Every other pair of side shoots grows out of the plane: those that point at the
+    // eye show as tufts of leaves on short wood.
+    for (k, &(at, d)) in joints.iter().take(older).enumerate() {
+        if k % 2 == 1 {
+            continue;
+        }
+        let (a, b) = (branch.own(), branch.own());
+        let s = if a < 0.5 { 1.0 } else { -1.0 };
+        let dir = Vec2::from_angle(-s * (0.3 + 0.6 * b)).rotate(d);
+        branch.shoot(at, dir, (4, 0), 0.0, 0.45, 1.0);
+    }
+    branch
+}
+
+fn box_empty(scale: f32) -> BoxBranch {
+    BoxBranch {
+        parts: Vec::new(),
+        leaves: 0,
+        scale,
+        drawn: 0,
+    }
+}
+
+/// A box's card of about `count` leaves at `q`, in card lengths from its foot: the end of
+/// a branch. Its main shoot has leaves in pairs, an internode of about 1 cm apart. A year
+/// adds five pairs; from the joints of the years before grow side shoots, in pairs too,
+/// longer the further down they are. A leaf is 2 cm long whatever the count, so a card of
+/// 10 leaves is one shoot of 6 cm and one of 130 a branch of 14 cm.
+fn box_card(count: u32, q: Vec2) -> LaidAt {
+    const MOST: usize = BOX_MOST as usize + 1;
+    static BANDS: [OnceLock<Vec<Vec<BoxPart>>>; MOST] = [const { OnceLock::new() }; MOST];
+    let count = count.min(BOX_MOST);
+    // A point is tested only against what reaches into its band of the card.
+    let bands = BANDS[count as usize].get_or_init(|| {
+        let mut pairs = 2;
+        while pairs < 24 && box_branch(pairs).leaves < count {
+            pairs += 1;
+        }
+        let parts = box_branch(pairs).parts;
+        (0..BOX_BANDS)
+            .map(|band| {
+                let middle = (band as f32 + 0.5) / BOX_BANDS as f32;
+                let near =
+                    |p: &&BoxPart| (p.middle.y - middle).abs() <= p.reach + 0.5 / BOX_BANDS as f32;
+                parts.iter().filter(near).copied().collect()
+            })
+            .collect()
+    });
+    let mut at = LaidAt::NOTHING;
+    let band = (q.y.clamp(0.0, 1.0) * BOX_BANDS as f32) as usize;
+    for part in &bands[band.min(BOX_BANDS - 1)] {
+        at.twig(q, part);
+    }
+    at
+}
+
+impl LaidAt {
+    /// Lays a piece of a box's card over what is there.
+    fn twig(&mut self, q: Vec2, part: &BoxPart) {
+        if q.distance_squared(part.middle) > part.reach * part.reach {
+            return;
+        }
+        match part.piece {
+            BoxPiece::Leaf(foot, dir, len, wide) => {
+                let rel = (q - foot) / len;
+                let (x, y) = (rel.perp_dot(dir), rel.dot(dir));
+                let (d, vein) = box_blade(x, y, wide);
+                let d = d * len;
+                if self.cover(d) {
+                    // The midrib is under half a millimetre wide.
+                    self.vein = vein * len * 4.0;
+                    self.within = Vec2::new(x / wide * dir.y.signum(), y);
+                    self.up = part.up;
+                    // The blade is a shallow trough: the half of it that rises towards
+                    // the upper left mirrors the sky, along a band in its middle.
+                    let across = x / wide * (dir.perp().dot(Vec2::new(-0.6, 0.8))).signum();
+                    let band =
+                        smoothstep(0.08, 0.35, across) * (1.0 - smoothstep(0.45, 0.85, across));
+                    let along = smoothstep(0.1, 0.4, y) * (1.0 - smoothstep(0.6, 0.95, y));
+                    self.gloss = 0.3 * band * along * part.gloss;
+                } else {
+                    self.shade = self.shade.max(1.0 - smoothstep(0.0, 0.012, -d));
+                    self.beside = self.beside.min(-d);
+                }
+            }
+            BoxPiece::Wood(a, b, half, age) => {
+                let (d, _) = segment(q, a, b);
+                if self.cover(half - d) {
+                    let lit = 1.1 - 0.25 * (q - a).perp_dot((b - a).normalize_or(Vec2::Y)) / half;
+                    self.wood = Some(scale3(mix3(BOX_SHOOT, BOX_WOOD, age), lit));
+                }
+            }
+        }
+    }
+}
+
 /// The card of a shape whose leaves are laid over one another, see [`LaidAt`], at `p` of
 /// the picture, across it from -1 to 1. `None` for every other shape.
 fn laid_spray(shape: LeafShape, count: u32, p: Vec2) -> Option<LaidAt> {
     match shape {
         LeafShape::Cleft => Some(cleft_spray(count, p)),
         LeafShape::Pinnate => Some(rose_card(count, Vec2::new(p.x * ROSE_CARD * 0.5, p.y))),
+        LeafShape::Paired => Some(box_card(count, Vec2::new(p.x * BOX_CARD * 0.5, p.y))),
         _ => None,
     }
 }
@@ -4649,7 +5028,7 @@ fn leaf_lines(shape: LeafShape, spray: u32, cells: f32, uv: Vec2) -> (f32, f32, 
     // A wall is a finer line than a vein.
     (d, vein.min(wall * 2.2 + 0.001), Some(own))
 }
-/// A hawthorn's or a dog rose's card, see [`laid_spray`]. Its leaves lie over one another and its veins
+/// A hawthorn's, a dog rose's or a box's card, see [`laid_spray`]. Its leaves lie over one another and its veins
 /// are a texel wide, so a texel near a rim or a vein is the mean of four samples. The
 /// blades are glossy
 /// and flat: with any height, a step from leaf to leaf shows as a row of beads.
@@ -4677,7 +5056,7 @@ fn laid_texel(
             height: mottle * 0.25,
         };
     }
-    let plain = middle.rim > 2.0 * texel && middle.vein > 0.016 + 8.0 * texel;
+    let plain = middle.rim.min(middle.beside) > 2.0 * texel && middle.vein > 0.016 + 8.0 * texel;
     let quarters = [(-0.25, -0.25), (0.25, -0.25), (-0.25, 0.25), (0.25, 0.25)];
     let samples = if plain {
         [middle; 4]
@@ -4711,6 +5090,7 @@ fn laid_texel(
             c,
             1.0 + 0.08 * half.signum() * smoothstep(0.0, 0.05, half.abs()),
         );
+        c = mix3(c, SKY_ON_LEAF, at.gloss);
         c = scale3(at.wood.unwrap_or(c), 1.0 - 0.4 * at.shade);
         seen += share;
         for (sum, c) in sum.iter_mut().zip(c) {
@@ -4739,7 +5119,11 @@ fn leaf(
     uv: Vec2,
     texel: f32,
 ) -> Texel {
-    if matches!(shape, LeafShape::Cleft | LeafShape::Pinnate) && spray > 1 {
+    if matches!(
+        shape,
+        LeafShape::Cleft | LeafShape::Pinnate | LeafShape::Paired
+    ) && spray > 1
+    {
         return laid_texel(shape, color, accent, spray_count(shape, spray), uv, texel);
     }
     let (d, vein, cell) = leaf_lines(shape, spray, cells, uv);
@@ -5385,6 +5769,7 @@ fn glow_at(spec: &TextureSpec, cells: f32, pattern: GlowPattern, uv: Vec2, texel
                     BarkStyle::Corky => (0.1, 0.4),
                     BarkStyle::Stringy => (0.1, 0.4),
                     BarkStyle::Sinewy => (0.1, 0.4),
+                    BarkStyle::Cobbled => (0.1, 0.45),
                 };
                 1.0 - smoothstep(low, high, bark(style, color, seed, 0.0, uv).height)
             }

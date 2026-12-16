@@ -1157,6 +1157,11 @@ impl Grower<'_> {
             // Hanging foliage follows gravity rather than the twig.
             dir = (dir - Vec3::Y * p.leaf_droop * 0.6).normalize_or(dir);
             let outward = (pos - self.crown_centre).normalize_or(Vec3::Y);
+            let side = Vec3::new(outward.x, 0.0, outward.z);
+            if p.leaf_rise > 0.0 {
+                let stand = (Vec3::Y + side * STANDING_LEAN).normalize();
+                dir = dir.lerp(stand, p.leaf_rise * STANDING).normalize_or(stand);
+            }
             // The leafy shoot that starts here, which flower heads sit on.
             let mut shoot = Shoot {
                 foot: pos,
@@ -1201,7 +1206,14 @@ impl Grower<'_> {
                     self.swing = self.swing.max(swing + LEAF_SWING * length);
                 }
                 let tip = self.sway(swing + LEAF_SWING * length);
-                let facing = (Vec3::Y * 0.8 + outward * 0.6 + r.unit_vec3() * 0.35).normalize();
+                let loose = r.unit_vec3() * 0.35;
+                let sky = Vec3::Y * 0.8 + outward * 0.6;
+                let facing = if p.leaf_rise > 0.0 {
+                    let out = side.normalize_or(outward) + Vec3::Y * 0.35;
+                    (sky.lerp(out, p.leaf_rise) + loose * 1.6).normalize_or(out)
+                } else {
+                    (sky + loose).normalize()
+                };
                 let bend = -p.leaf_droop * r.range(0.4, 1.0);
                 shoot = Shoot {
                     normal: facing,
@@ -1447,9 +1459,13 @@ impl Grower<'_> {
             let (first, along) = if single { (0.55, 0.4) } else { (0.08, 0.72) };
             let t = first + along * (k as f32 + r.f32()) / count as f32;
             // A far leaf is one straight piece, whose middle swings unlike its ends: there
-            // a blossom keeps close to the tip, so that a storm does not part them.
+            // a blossom keeps close to the tip, so that a storm does not part them. A
+            // head too small to bridge the gap keeps close to the foot, which is still.
             let stalked = single && self.out.is_full();
-            let t = if single && !stalked {
+            let small = !self.out.is_full() && size < SMALL_HEAD * shoot.length;
+            let t = if small && !single {
+                0.1 * t
+            } else if single && !stalked {
                 1.0 - 0.25 * (1.0 - t)
             } else {
                 t
@@ -1584,10 +1600,19 @@ impl Grower<'_> {
     }
 }
 
+/// A standing shoot, see [`WoodyParams::leaf_rise`]: how far it leans out of the crown,
+/// and how much of the way it turns from where its twig sends it.
+const STANDING_LEAN: f32 = 0.5;
+const STANDING: f32 = 0.7;
+
 /// How much a leaf trembles in the wind, and the share of that left to a shoot that
 /// flower heads weigh down: they tremble on their own, and would part from it.
 const LEAF_FLUTTER: f32 = 0.8;
 const LADEN_FLUTTER: f32 = 0.06;
+
+/// The width of a flower head, in lengths of its shoot, below which it is small: the
+/// middle of a far shoot swings clear of it in a storm.
+const SMALL_HEAD: f32 = 0.1;
 
 /// What the generator of a shoot's flower heads is told apart by.
 const CORYMB_SEED: u64 = 0x5BD1_E995_0C0B_1A5E;

@@ -1034,6 +1034,37 @@ default, and draws random numbers only when it is on:
   below buckling (the test asks for 3) and were drawn out by 22% in the wind.
 - The preset stands in June. `--fruits 1` takes the blossom off and gives it hips.
 
+The box (a bush preset) brought shoots that stand up, leaves in pairs on a branch, and
+blocky bark (`WoodyParams::leaf_rise`, `LeafShape::Paired`, `BarkStyle::Cobbled`). The
+first is 0 by default and then changes no number drawn:
+
+- `leaf_rise` turns a shoot upright and its card's face outward. Cards that faced the sky
+  lay in shelves and showed their edges from the side, so a dense crown looked thin.
+  Facing straight out, every card in a sector caught the same light; the loose part of
+  the normal is 1.6 times as large for that reason.
+- `LeafShape::Paired` (last in the list and in `BROAD`) is laid leaf by leaf like the
+  hawthorn's card, but from a branch that `box_laid` grows: five pairs of leaves a year,
+  side shoots from the joints of earlier years. `spray` is the least number of leaves on
+  it, up to `BOX_MOST` (320). The branch is drafted once, measured, and scaled to fill
+  the card. `box_card` sorts its pieces into 24 bands, for a card of 300 leaves has 500
+  pieces and a texel need not look at them all.
+- Keep some buds asleep and let some shoots outrun the others. With even side shoots the
+  card filled a smooth oval, and the bush looked like a stand of feathers. 280 leaves to
+  a card looked so too; 130 leave the tips free.
+- A leaf is 2 to 3 cm long, so `leaf_size` and `leaf_spray` go together: a card of 10
+  leaves is 6 cm of branch, 130 are 14 cm, 205 are 16 cm. `age.rs` moves both.
+- `BarkStyle::Cobbled` (last in `ALL`) is a net of 17 by 13 cells with grooves that are
+  wide up the stem and often shut across it. `Sinewy` showed orange under its plates,
+  and box has none.
+- Flower heads of 1 cm came loose from far cards in a storm (a far leaf is one straight
+  piece). Heads narrower than `SMALL_HEAD` shoot lengths sit at the foot of the shoot on
+  lower levels. The tip swings as the card does but trembles along another axis, and a
+  head still parted there on seed 2.
+- Two orders of branches (`levels` 2) with `crown_taper` 0.55 fill the dome. Three orders
+  with short upper branches made each stem a plume of its own, for more triangles.
+- The stems come out at 4.5 to 4.8 cm, and a wild box of that height has 3.5 to 4 cm. Its
+  leaves ask for that much wood: at `trunk_radius` 0.018 the generator thickened it.
+
 Palms (`frond.rs`) plan the crown before the trunk, because the trunk bends under it:
 fronds and coconuts are drawn into `Frond` and `Nut` lists first, in the order the
 random numbers were always drawn, then the trunk is bent and everything is built. Dead
