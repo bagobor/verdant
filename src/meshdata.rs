@@ -238,6 +238,9 @@ impl LeafForm {
     }
 }
 
+/// Half the width of a leaf's stalk, as a share of the length of its card.
+const STALK_RADIUS: f32 = 0.013;
+
 #[derive(Clone, Debug, Default)]
 pub struct MeshData {
     pub positions: Vec<[f32; 3]>,
@@ -1114,6 +1117,60 @@ impl MeshData {
             }
         }
         Some((leaf.length, segments))
+    }
+
+    /// A [`MeshData::leaf`] on a stalk of its own, which runs from `from` on the twig to
+    /// the leaf's base and has `sides` faces, or is a flat strip with fewer than 3. It
+    /// takes its colour from the foot of the leaf's picture, which shows the stalk over
+    /// the share `drawn` of its length.
+    pub fn stalked_leaf(&mut self, leaf: &Leaf, from: Vec3, drawn: f32, sides: u32) {
+        let first = self.positions.len() as u32;
+        if self.leaf(leaf).is_none() {
+            return;
+        }
+        // It stays on its twig: only the blade flutters.
+        let wind = Wind {
+            flutter: 0.0,
+            ..leaf.wind
+        };
+        self.anchors.push(Anchor {
+            pos: from,
+            thick: false,
+        });
+        let along = (leaf.base - from).normalize_or(Vec3::Y);
+        let x = along.cross(Vec3::Y).normalize_or(perpendicular(along));
+        let y = x.cross(along);
+        let radius = leaf.length * STALK_RADIUS;
+        let ring = if sides < 3 { 2 } else { sides };
+        let start = self.positions.len() as u32;
+        for (pos, v) in [(from, 1.0), (leaf.base, 1.0 - drawn * 0.5)] {
+            for k in 0..ring {
+                let (normal, side) = if sides < 3 {
+                    (y, x * (k as f32 * 2.0 - 1.0))
+                } else {
+                    let a = (k as f32 / ring as f32 + 0.25) * std::f32::consts::TAU;
+                    let out = x * a.cos() + y * a.sin();
+                    (out, out)
+                };
+                self.vertex(pos + side * radius, normal, Vec2::new(0.5, v), wind);
+            }
+        }
+        let faces = if sides < 3 { 1 } else { ring };
+        for k in 0..faces {
+            let next = (k + 1) % ring;
+            self.quad(
+                start + k,
+                start + next,
+                start + ring + next,
+                start + ring + k,
+            );
+        }
+        // A leaf that is grown for a lower level of detail bends with the plant at its
+        // foot, and so does the end of its stalk.
+        if self.pinned.last().is_some_and(|&(v, _)| v >= first) {
+            self.pinned
+                .extend((start + ring..start + 2 * ring).map(|v| (v, leaf.base.y)));
+        }
     }
 
     /// A leaf as [`MeshData::leaf`] builds it, shaped by `self.form`: a sheet several

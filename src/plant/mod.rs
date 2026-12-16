@@ -20,6 +20,7 @@ mod flower;
 mod frond;
 mod grass;
 mod light;
+mod mosaic;
 mod organs;
 pub mod recipe;
 mod remains;
@@ -1244,6 +1245,14 @@ pub struct WoodyParams {
     /// twig as they come and face the sky, 1 they stand.
     #[serde(default)]
     pub leaf_rise: f32,
+    /// The length of a leaf's stalk, metres. Above 0 every leaf is a single one on a stalk
+    /// of its own, whatever `leaf_spray` says, and the stalks move the blades to where the
+    /// light is: they lie side by side facing the sky or the open side of the crown, those
+    /// in the shade larger, and a bud that finds no light carries none (a leaf mosaic, as
+    /// a currant's). `leaf_density` then counts buds, on the twigs and on what the stems
+    /// and limbs grew this year. 0 the leaves stand about their twig as they come.
+    #[serde(default)]
+    pub leaf_stalk: f32,
 
     pub flowers: bool,
     /// Chance of a blossom at each leaf.
@@ -1264,9 +1273,9 @@ pub struct WoodyParams {
     /// `flower_corymb` and one blossom to a head it is a shallow cup.
     #[serde(default)]
     pub flower_notch: f32,
-    /// With `flower_corymb`: the length of the string the `flower_head` blossoms of a head
-    /// hang along (a raceme, as a currant's), and `flower_size` the width of one of them.
-    /// 0 the head is a dome.
+    /// On a plant with `leaf_stalk`: the length of the string the `flower_head` blossoms of a
+    /// head hang along (a raceme, as a currant's), and `flower_size` the width of one of
+    /// them. `flower_density` then counts the strings at a bud of the older wood.
     #[serde(default)]
     pub flower_hang: f32,
     pub flower_color: Rgb,
@@ -1287,9 +1296,9 @@ pub struct WoodyParams {
     /// The share of a leafy shoot that its berries sit along, from its foot: they are
     /// packed round its wood among the leaves, on the shoots that get light, as a
     /// holly's are. Each cluster is drawn on one small domed card, and `fruit_density`
-    /// counts the clusters on a shoot in the open. With `fruit_hang` each cluster is a
-    /// string of that length that hangs from the wood, as a currant's. 0 they hang one by
-    /// one from the twig the shoot grows from.
+    /// counts the clusters on a shoot in the open. 0 they hang
+    /// one by one from the twig the shoot grows from. On a plant with `leaf_stalk` they hang
+    /// from the buds of its older wood in strings as long as `fruit_hang`, as a currant's.
     #[serde(default)]
     pub fruit_seat: f32,
     pub fruit_color: Rgb,
@@ -1364,6 +1373,7 @@ impl Default for WoodyParams {
             leaf_accent: [0.3, 0.46, 0.1],
             leaf_droop: 0.3,
             leaf_rise: 0.0,
+            leaf_stalk: 0.0,
             flowers: false,
             flower_density: 0.3,
             flower_size: 0.12,
@@ -2623,10 +2633,10 @@ impl WoodyParams {
                 ..base
             },
             // Redcurrant (Ribes rubrum) in July: a round bush of about 1.3 m, a dozen stems
-            // from the ground that rise and lean out. A leaf card is the end of a branch
-            // with three-lobed leaves of 6 cm in tufts on the spurs of its older wood and
-            // one by one up this year's shoot (see `LeafShape::Palmate`). The berries hang
-            // in strings from the spurs, under the leaves.
+            // from the ground that rise and lean out. Every three-lobed leaf, 7 cm long and 8
+            // wide, stands on a stalk of its own that holds it flat in the light (see
+            // `leaf_stalk`), in tufts on the spurs and one by one up this year's shoots. The
+            // berries hang in strings from the spurs of the older wood, under the leaves.
             16 => Self {
                 wood: Wood {
                     density: 900.0,
@@ -2634,13 +2644,13 @@ impl WoodyParams {
                     strength: 45.0,
                     ..base.wood
                 },
-                height: 1.05,
+                height: 1.2,
                 trunk_radius: 0.008,
                 stems: 14,
                 stem_spread: 50.0,
                 leader: 1.0,
                 levels: 2,
-                branches: 7,
+                branches: 8,
                 ramify: 0.4,
                 branch_start: 0.05,
                 branch_angle: 38.0,
@@ -2651,31 +2661,29 @@ impl WoodyParams {
                 bark: BarkStyle::Papery,
                 bark_color: [0.42, 0.36, 0.29],
                 leaf_shape: LeafShape::Palmate,
-                leaf_spray: 8,
-                leaf_size: 0.21,
-                leaf_density: 8.0,
-                leaf_droop: 0.2,
-                leaf_rise: 0.4,
-                leaf_color: [0.2, 0.36, 0.09],
+                leaf_spray: 1,
+                leaf_size: 0.088,
+                leaf_stalk: 0.045,
+                leaf_density: 52.0,
+                leaf_droop: 0.3,
+                leaf_color: [0.22, 0.4, 0.1],
                 leaf_accent: [0.36, 0.5, 0.14],
                 // Flowers are off: the preset stands in July. In April the same spurs carry
                 // strings of small flat yellow-green flowers.
                 flowers: false,
-                flower_density: 3.0,
+                flower_density: 2.2,
                 flower_size: 0.007,
                 flower_petals: 5,
                 flower_head: 12,
-                flower_corymb: true,
                 flower_hang: 0.06,
                 flower_color: [0.72, 0.76, 0.38],
                 flower_centre: [0.5, 0.5, 0.2],
                 fruits: true,
-                fruit_density: 2.5,
+                fruit_density: 2.0,
                 fruit_size: 0.009,
                 fruit_length: 1.0,
                 fruit_cluster: 11,
                 fruit_hang: 0.075,
-                fruit_seat: 0.3,
                 fruit_color: [0.68, 0.015, 0.02],
                 fruit_blush: [1.0, 0.22, 0.1],
                 ..base

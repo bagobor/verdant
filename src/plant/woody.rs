@@ -9,6 +9,7 @@ use super::{
     Builder, FLOWER_KG_PER_M2, FRUIT_KG_PER_M3, GRAVITY, Glow, LEAF_KG_PER_M2, Look, MaterialSpec,
     Taper, WindResponse, WoodyParams, add_bark, bark_material, detailed, leaf_material,
     light::{Canopy, Foliage},
+    mosaic::{self, Blade, Habit, Mosaic, Site},
     organs, skin_material,
 };
 use crate::{
@@ -54,6 +55,13 @@ const PHOTOTROPISM: f32 = 1.0;
 const VIGOUR: (f32, f32) = (0.6, 1.2);
 /// The largest share of its twigs a plant sheds for want of light.
 const MOST_SHED: f32 = 0.4;
+/// The fewest leaves a spur carries where leaves stand singly.
+const TUFT: u32 = 4;
+/// What a stem or limb grew this year, as a share of the plant's height.
+const NEW_SHOOT: f32 = 0.24;
+/// How high in the bush strings of berries and flowers start to thin out, and above what
+/// height there are none: a currant bears on wood of two and three years.
+const FRUITING: (f32, f32) = (0.55, 0.82);
 /// Broken branches draw from a generator of their own, seeded by this and the seed,
 /// so that a plant without them draws exactly what it did.
 const BROKEN_SEED: u64 = 0x4252_4f4b_454e;
@@ -129,6 +137,8 @@ struct Known<'a> {
     /// The furthest any part of the plant swings in wind of strength 1, metres. The
     /// sway weights of the mesh are shares of it. Infinite while it is being found out.
     swing: f32,
+    /// Where single leaves on stalks go, once that is known.
+    mosaic: Option<&'a Mosaic>,
 }
 
 /// What the light a branch gets makes of it.
@@ -145,6 +155,10 @@ struct Grown {
     loads: Vec<Load>,
     /// The foliage of every twig, shed or not.
     foliage: Vec<Foliage>,
+    /// The buds that can carry a single leaf, and the ends of every stretch of wood: what
+    /// a [`Mosaic`] is laid from.
+    sites: Vec<Site>,
+    wood: Vec<(Vec3, Vec3)>,
     /// For every branch, the branch it grows from; the stems have none.
     parents: Vec<Option<usize>>,
     /// The furthest any part swings in wind of strength 1, metres.
@@ -167,6 +181,23 @@ impl Weight {
     pub(super) fn merge(&mut self, other: Weight) {
         self.0 += other.0;
         self.1 += other.1;
+    }
+}
+
+/// The part a leaf is drawn in and its colours: green, yellowing, or dead and brown.
+fn leaf_look(p: &WoodyParams, withered: bool, yellow: bool) -> (&'static str, Rgb, Rgb) {
+    match (withered, yellow) {
+        (true, true) => (
+            "yellowing leaves",
+            mix3(p.leaf_color, YELLOWING_LEAF, YELLOWING_OWN),
+            mix3(p.leaf_accent, YELLOWING_EDGE, YELLOWING_OWN),
+        ),
+        (true, false) => (
+            "dead leaves",
+            mix3(DEAD_LEAF, p.leaf_color, DEAD_LEAF_OWN),
+            mix3(DEAD_LEAF_EDGE, p.leaf_accent, DEAD_LEAF_OWN),
+        ),
+        _ => ("leaves", p.leaf_color, p.leaf_accent),
     }
 }
 
@@ -213,6 +244,8 @@ struct Grower<'a> {
     /// The loads measured in this pass.
     loads: Vec<Load>,
     foliage: Vec<Foliage>,
+    sites: Vec<Site>,
+    wood: Vec<(Vec3, Vec3)>,
     /// The furthest any part swings, metres.
     swing: f32,
     /// How far the top of each stem is pushed over, metres, and how fast it swings, Hz.
@@ -220,6 +253,8 @@ struct Grower<'a> {
     parents: Vec<Option<usize>>,
     /// How many of the branches being grown right now are left out of the plant.
     muted: u32,
+    /// How many of those it was from the start: a pass that only measures builds nothing.
+    unseen: u32,
     /// How many of them are left out because they grew from a broken branch: their
     /// leaves shade nothing.
     broken: u32,
@@ -290,6 +325,7 @@ pub(crate) fn build(
             canopy: None,
             fates: None,
             swing: f32::INFINITY,
+            mosaic: None,
         });
         let shade = Canopy::new(&first.foliage, |_| false);
         let mut decided = vigour(p, &first, &shade);
@@ -298,6 +334,7 @@ pub(crate) fn build(
             canopy: Some(&shade),
             fates: Some(&decided),
             swing: f32::INFINITY,
+            mosaic: None,
         });
         shed(p, &second, &mut decided);
         canopy = Some(shade);
@@ -308,6 +345,7 @@ pub(crate) fn build(
         canopy: canopy.as_ref(),
         fates: fates.as_deref(),
         swing,
+        mosaic: None,
     };
 
     // Then weight. Grow the plant three more times: once to see how it forks, which
@@ -319,13 +357,29 @@ pub(crate) fn build(
     // Sway weights are shares of the widest swing; a little room is left, since the
     // branches of the last pass hang a little differently.
     let swing = (weighed.swing * 1.25).max(1e-4);
+    // Single leaves look for their light among all the others, so every bud has to be
+    // where it will be first: the last pass is grown once before, for the buds alone.
+    let mosaic = (p.leaf_stalk > 0.0 && p.leaves).then(|| {
+        let grown = throwaway(known(Some(weighed.loads.clone()), swing));
+        let habit = Habit {
+            leaf: p.leaf_size,
+            stalk: p.leaf_stalk,
+            drawn_stalk: p.leaf_shape.drawn_stalk(),
+            area: leaf_card_aspect(p.leaf_shape, 1) * LEAF_COVER,
+            seed,
+        };
+        Mosaic::lay(&habit, &grown.sites, &grown.wood)
+    });
     let grown = pass(
         p,
         detail,
         seed,
         rng,
         out,
-        known(Some(weighed.loads), swing),
+        Known {
+            mosaic: mosaic.as_ref(),
+            ..known(Some(weighed.loads), swing)
+        },
         0,
     );
 
@@ -368,10 +422,13 @@ fn pass(
         known,
         loads: Vec::new(),
         foliage: Vec::new(),
+        sites: Vec::new(),
+        wood: Vec::new(),
         swing: 0.0,
         stems: Vec::new(),
         parents: Vec::new(),
         muted,
+        unseen: muted,
         broken: 0,
     };
     for s in 0..stems {
@@ -431,6 +488,8 @@ fn pass(
     Grown {
         loads: grower.loads,
         foliage: grower.foliage,
+        sites: grower.sites,
+        wood: grower.wood,
         parents: grower.parents,
         swing: grower.swing,
         lean: grower.stems.iter().map(|s| s.0).sum::<f32>() / count,
@@ -486,15 +545,23 @@ impl Grower<'_> {
         let mut segments = if arched {
             detailed(12.0, self.detail, 6)
         } else {
-            detailed((8.0 - 1.5 * b.level as f32).max(3.0), self.detail, 2)
+            let stretch = if p.leaf_stalk > 0.0 { 2.0 } else { 1.5 };
+            detailed((8.0 - stretch * b.level as f32).max(3.0), self.detail, 2)
         };
-        if last_level {
+        if last_level && p.leaf_stalk <= 0.0 {
             // Leaves, blossoms and fruits sit in pairs at the joints of their twig: wind
             // bends a twig joint by joint, and anything fixed between two joints would
             // come off it.
             segments = segments.max(self.leaf_nodes(b).div_ceil(2));
         }
-        let sides = detailed((10.0 - 2.5 * b.level as f32).max(3.0), self.detail, 3);
+        let sides = (10.0 - 2.5 * b.level as f32).max(3.0);
+        // Where every leaf is built the thin wood between them has to cost less.
+        let sides = if p.leaf_stalk > 0.0 && b.level > 0 {
+            5.0 - (b.level as f32).min(2.0)
+        } else {
+            sides
+        };
+        let sides = detailed(sides, self.detail, 3);
         let bushy = p.stems > 1;
 
         // Walk the branch: it wanders, and turns towards (or away from) the sky.
@@ -652,6 +719,10 @@ impl Grower<'_> {
                 (a.pos + c.pos) * 0.5,
             );
         }
+        if p.leaf_stalk > 0.0 && self.muted == self.unseen {
+            self.wood
+                .extend(path.windows(2).map(|w| (w[0].pos, w[1].pos)));
+        }
         // A branch is drawn no thicker at its foot than the wood it leaves. One that
         // leaves the last stretch of its parent, which narrows to the tip, would
         // otherwise be a sleeve around that tip without touching it. Only the mesh:
@@ -802,6 +873,18 @@ impl Grower<'_> {
             }
         }
 
+        if last_level && p.leaf_stalk > 0.0 {
+            if !b.dead {
+                let (leaves, catch) = self.single_leaves(b, index, &at, r);
+                weight.merge(leaves);
+                drag.merge(catch);
+            }
+            self.loads[index] = Load {
+                pipes: b.length,
+                ..load_of(weight, drag, b.start)
+            };
+            return (weight, drag);
+        }
         if last_level {
             // What the twig holds up to the light, whether or not the plant is in leaf.
             let area = self.leaf_nodes(b) as f32
@@ -1060,6 +1143,12 @@ impl Grower<'_> {
                 forks.push((t, self.loads[child_index].pipes));
             }
         }
+        // What a stem or a limb grew this year carries leaves of its own.
+        if p.leaf_stalk > 0.0 && !b.dead && !b.broken {
+            let (leaves, catch) = self.single_leaves(b, index, &at, r);
+            weight.merge(leaves);
+            drag.merge(catch);
+        }
         if carded {
             self.muted -= 1;
             if self.muted == 0 {
@@ -1121,6 +1210,8 @@ impl Grower<'_> {
 
     /// How many places along a twig carry leaves, blossoms and fruits.
     fn leaf_nodes(&self, b: &Branch) -> u32 {
+        // A spur is short and carries its leaves in a tuft.
+        let least = if self.p.leaf_stalk > 0.0 { TUFT } else { 2 };
         // A young shoot has most of its leaves already, crowded on it before it
         // lengthens.
         let length = if b.shoot < 1.0 {
@@ -1128,7 +1219,161 @@ impl Grower<'_> {
         } else {
             b.length
         };
-        ((self.p.leaf_density * length * self.detail.clamp(0.5, 1.5)).round() as u32).max(2)
+        ((self.p.leaf_density * length * self.detail.clamp(0.5, 1.5)).round() as u32).max(least)
+    }
+
+    /// Single leaves on stalks of their own along a branch, where the [`Mosaic`] has
+    /// placed them, and the strings of berries or flowers that hang from its older wood.
+    /// A twig carries leaves all along, a stem or a limb on what it grew this year.
+    fn single_leaves(
+        &mut self,
+        b: &Branch,
+        index: usize,
+        at: &dyn Fn(f32) -> (Vec3, Vec3, f32, f32, Limb),
+        r: &mut Rng,
+    ) -> (Weight, Weight) {
+        let p = self.p;
+        let mut weight = Weight::default();
+        let mut drag = Weight::default();
+        let spur = b.level >= p.levels;
+        let (first, nodes) = if spur {
+            (TWIG_BARE, self.leaf_nodes(b))
+        } else {
+            let grown = (p.height * NEW_SHOOT).min(b.length * 0.6);
+            let nodes = (p.leaf_density * grown * self.detail.clamp(0.5, 1.5)).round() as u32;
+            (1.0 - grown / b.length.max(1e-4), nodes.max(2))
+        };
+        let aspect = leaf_card_aspect(p.leaf_shape, 1);
+        let spin = r.f32() * TAU;
+        for i in 0..nodes {
+            let (slot, turn, level) = p.arrangement.place(i, false);
+            let own = r.f32();
+            let t = if i + 1 == nodes {
+                1.0
+            } else {
+                first + (1.0 - first) * (slot as f32 + own) / nodes as f32
+            };
+            let (pos, along, _, swing, limb) = at(t);
+            let (spin, base) = turn_base(along, spin, level);
+            let out = Quat::from_axis_angle(along, spin + turn + r.signed() * 0.25) * base;
+            let left = nodes - 1 - i;
+            let size = if spur {
+                // The first leaf of a spur stays small.
+                r.range(0.75, 1.0) * if i == 0 { 0.8 } else { 1.0 }
+            } else {
+                // The last ones of a shoot are still unfolding.
+                [0.45, 0.65, 0.85]
+                    .get(left as usize)
+                    .copied()
+                    .unwrap_or(1.0)
+            };
+            let seen = self.muted == self.unseen;
+            if seen && self.known.mosaic.is_none() {
+                self.sites.push(Site {
+                    twig: index,
+                    node: i,
+                    pos,
+                    along,
+                    out,
+                    size,
+                    down: left as f32 / (nodes - 1).max(1) as f32,
+                });
+            }
+            let number = (u64::from(self.seed) << 32)
+                ^ (index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                ^ u64::from(i).wrapping_mul(0xC2B2_AE3D_27D4_EB4F);
+            let sway = self.sway(swing);
+            let wind = Wind::new(sway, LEAF_FLUTTER, b.phase).with_limb(limb);
+            if p.leaves {
+                let full = p.leaf_size * size;
+                if self.broken == 0 {
+                    self.foliage.push(Foliage {
+                        pos,
+                        area: full * full * aspect * LEAF_COVER * mosaic::KEPT,
+                        twig: index,
+                    });
+                    self.swing = self.swing.max(swing + LEAF_SWING * full * 1.3);
+                }
+                // Until the leaves have their places, a share of the buds stands in.
+                let (blade, share) = match self.known.mosaic {
+                    Some(mosaic) => (mosaic.blade(index, i), 1.0),
+                    None => (None, mosaic::KEPT),
+                };
+                if blade.is_some() || self.known.mosaic.is_none() {
+                    let length = blade.map_or(full, |blade| blade.length);
+                    let middle = blade.map_or(pos, |blade| {
+                        pos + blade.foot + blade.dir * blade.length * 0.5
+                    });
+                    let area = length * length * aspect * share;
+                    weight.add(area * LEAF_KG_PER_M2, middle);
+                    drag.add(area * LEAF_COVER * LEAF_DRAG, middle);
+                }
+                if let Some(blade) = blade {
+                    let (withered, yellow) = self.withering(number, b.top);
+                    self.single_leaf(&blade, pos, aspect, (withered, yellow), wind, swing);
+                }
+            }
+            // Berries and flowers hang from wood of the years before: from spurs, not from
+            // this year's shoots, and hardly any at the top of the bush, which is young.
+            // A spur too dark to keep a leaf does not bear.
+            let fed = self.known.mosaic.is_none_or(|mosaic| mosaic.feeds(index));
+            if spur && fed && i < nodes.div_ceil(2) {
+                let mut own = Rng::new(number ^ BERRY_SEED);
+                self.strings(b, pos, wind, &mut own, (&mut weight, &mut drag));
+            }
+        }
+        (weight, drag)
+    }
+
+    /// Builds one leaf of a [`Mosaic`]: its stalk from the bud at `pos`, and its blade.
+    fn single_leaf(
+        &mut self,
+        blade: &Blade,
+        pos: Vec3,
+        aspect: f32,
+        (withered, yellow): (bool, bool),
+        wind: Wind,
+        swing: f32,
+    ) {
+        let p = self.p;
+        let length = blade.length;
+        let dry = withered && !yellow;
+        let (part, color, accent) = leaf_look(p, withered, yellow);
+        let tip = self.sway(swing + LEAF_SWING * length);
+        let segments = detailed(2.0, self.detail, 1);
+        let leaf = Leaf {
+            base: pos + blade.foot,
+            dir: blade.dir,
+            normal: blade.normal,
+            length,
+            width: length * aspect * if dry { 0.8 } else { 1.0 },
+            bend: -p.leaf_droop - if dry { 0.6 } else { 0.0 },
+            fold: if dry { 0.7 } else { 0.14 },
+            segments,
+            wind,
+            sway_gain: tip - wind.sway,
+            puff: Some((self.crown_centre, 0.3)),
+            floor: Some(0.01),
+            ..Leaf::default()
+        };
+        let sides = if self.out.is_full() { 3 } else { 1 };
+        self.out
+            .part(part, || leaf_material(p.leaf_shape, color, accent, 1))
+            .stalked_leaf(&leaf, pos, p.leaf_shape.drawn_stalk(), sides);
+    }
+
+    /// Whether the leaf with the random `number` withers at `top` of the crown, and
+    /// whether it is still yellow. Both come from its own generator, drawn whether it
+    /// withers or not.
+    fn withering(&self, number: u64, top: f32) -> (bool, bool) {
+        let p = self.p;
+        if p.withered <= 0.0 {
+            return (false, false);
+        }
+        let mut dice = Rng::new(number ^ WITHERED_SEED);
+        let withers = dice.f32() < p.withered.min(1.0) * dieback(top);
+        let still = STILL_YELLOW.0 + (STILL_YELLOW.1 - STILL_YELLOW.0) * top.clamp(0.0, 1.0);
+        (withers, dice.f32() < still)
     }
 
     /// Leaves, blossoms and fruits along one twig.
@@ -1253,20 +1498,7 @@ impl Grower<'_> {
                 // A withering leaf yellows on the twig, then hangs on, brown, curled
                 // about its midrib and drooping. Both numbers come from the leaf's own
                 // generator, drawn whether it withers or not.
-                let (withered, yellow) = if p.withered > 0.0 {
-                    let mut dice = Rng::new(
-                        (u64::from(self.seed) << 32)
-                            ^ (index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
-                            ^ u64::from(i).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
-                            ^ WITHERED_SEED,
-                    );
-                    let withers = dice.f32() < p.withered.min(1.0) * dieback(b.top);
-                    let still =
-                        STILL_YELLOW.0 + (STILL_YELLOW.1 - STILL_YELLOW.0) * b.top.clamp(0.0, 1.0);
-                    (withers, dice.f32() < still)
-                } else {
-                    (false, false)
-                };
+                let (withered, yellow) = self.withering(shoot_seed, b.top);
                 let dry = withered && !yellow;
                 // Berries have dropped from a shoot that is dying, and no blossom opens on
                 // one that has withered.
@@ -1276,19 +1508,7 @@ impl Grower<'_> {
                 if withered && p.flower_head <= 1 {
                     heads = 0;
                 }
-                let (part, color, accent) = match (withered, yellow) {
-                    (true, true) => (
-                        "yellowing leaves",
-                        mix3(p.leaf_color, YELLOWING_LEAF, YELLOWING_OWN),
-                        mix3(p.leaf_accent, YELLOWING_EDGE, YELLOWING_OWN),
-                    ),
-                    (true, false) => (
-                        "dead leaves",
-                        mix3(DEAD_LEAF, p.leaf_color, DEAD_LEAF_OWN),
-                        mix3(DEAD_LEAF_EDGE, p.leaf_accent, DEAD_LEAF_OWN),
-                    ),
-                    _ => ("leaves", p.leaf_color, p.leaf_accent),
-                };
+                let (part, color, accent) = leaf_look(p, withered, yellow);
                 let built = self
                     .out
                     .part(part, || {
@@ -1326,26 +1546,7 @@ impl Grower<'_> {
 
             if heads > 0 {
                 let load = (&mut weight, &mut drag);
-                if p.flower_hang > 0.0 {
-                    let (hang, size) = (p.flower_hang, p.flower_size);
-                    let strigs = Strigs {
-                        part: "flowers",
-                        texture: TextureSpec::Strig {
-                            color: p.flower_color,
-                            blush: p.flower_centre,
-                            count: p.flower_head.max(1),
-                            long: hang / size,
-                            petals: p.flower_petals.max(1),
-                        },
-                        hang,
-                        size,
-                        seat: FLOWER_SEAT,
-                        mass: size * size * p.flower_head as f32 * FLOWER_KG_PER_M2,
-                    };
-                    self.strigs(&strigs, &shoot, heads, &mut own, load);
-                } else {
-                    self.corymbs(p, &shoot, heads, outward, &mut own, load);
-                }
+                self.corymbs(p, &shoot, heads, outward, &mut own, load);
             }
 
             // Densities above 1 put several blossoms at a node.
@@ -1397,29 +1598,7 @@ impl Grower<'_> {
 
             if p.fruits && p.fruit_seat > 0.0 {
                 let load = (&mut weight, &mut drag);
-                if p.fruit_hang > 0.0 {
-                    let (seat, size) = (p.fruit_seat, p.fruit_size);
-                    let strigs = Strigs {
-                        part: "fruits",
-                        texture: TextureSpec::Strig {
-                            color: p.fruit_color,
-                            blush: p.fruit_blush,
-                            count: p.fruit_cluster.max(1),
-                            long: p.fruit_hang / size,
-                            petals: 0,
-                        },
-                        hang: p.fruit_hang,
-                        size,
-                        seat,
-                        mass: FRUIT_KG_PER_M3
-                            * std::f32::consts::FRAC_PI_6
-                            * size.powi(3)
-                            * p.fruit_cluster as f32,
-                    };
-                    self.strigs(&strigs, &shoot, berries, &mut own_berries, load);
-                } else {
-                    self.berries(p, &shoot, berries, &mut own_berries, load);
-                }
+                self.berries(p, &shoot, berries, &mut own_berries, load);
             } else if p.fruits && r.chance(p.fruit_density) {
                 let cluster = p.fruit_cluster.max(1);
                 let hang =
@@ -1666,60 +1845,117 @@ impl Grower<'_> {
         }
     }
 
-    /// The `count` strings of berries or flowers of a leafy shoot. They hang straight down
-    /// from the wood at its foot, two or three from every spur.
-    fn strigs(
+    /// The strings of berries or flowers of one bud on a spur of branch `b`, which sits at
+    /// `pos` (see [`WoodyParams::fruit_hang`] and [`WoodyParams::flower_hang`]).
+    fn strings(
         &mut self,
-        s: &Strigs,
-        shoot: &Shoot,
-        count: u32,
+        b: &Branch,
+        pos: Vec3,
+        wind: Wind,
         r: &mut Rng,
         (weight, drag): (&mut Weight, &mut Weight),
     ) {
-        const SPUR: u32 = 3;
-        let normal = (shoot.normal - shoot.dir * shoot.normal.dot(shoot.dir))
-            .normalize_or(perpendicular(shoot.dir));
-        let across = shoot.dir.cross(normal).normalize();
-        let spurs = count.div_ceil(SPUR);
-        let spin = r.f32() * TAU;
-        for k in 0..count {
-            let long = s.hang * r.range(0.75, 1.15);
-            let t = s.seat.min(1.0) * ((k / SPUR) as f32 + 0.3 + 0.4 * r.f32()) / spurs as f32;
-            // A far shoot is one straight piece whose middle swings unlike its foot.
-            let t = if self.out.is_full() { t } else { 0.1 * t };
-            let (pos, _, limb) = shoot.at(t, across, normal);
-            let turn = spin + k as f32 * 2.399_963;
-            let lean = Vec3::new(turn.cos(), 0.0, turn.sin()) * r.range(0.05, 0.3);
-            let down = (lean - Vec3::Y).normalize();
-            // None where it would hang to the ground or close over it. The foot of the
-            // shoot decides, for it is the same at every level of detail.
-            if shoot.foot.y < 2.0 * long {
+        let p = self.p;
+        // The top of the bush is this year's growth. A stem that leans out has its own top.
+        let top = self
+            .known
+            .mosaic
+            .map_or(p.height * 1.15, |mosaic| mosaic.top);
+        let high = (pos.y / top.max(0.01)).max(b.top);
+        let old = 1.0 - ((high - FRUITING.0) / (FRUITING.1 - FRUITING.0)).clamp(0.0, 1.0);
+        let kinds = [
+            (
+                p.fruits,
+                "fruits",
+                p.fruit_density,
+                p.fruit_hang,
+                p.fruit_size,
+            ),
+            (
+                p.flowers,
+                "flowers",
+                p.flower_density,
+                p.flower_hang,
+                p.flower_size,
+            ),
+        ];
+        for (on, part, density, hang, size) in kinds {
+            if !on || hang <= 0.0 {
                 continue;
             }
-            weight.add(s.mass, pos);
-            let width = crate::texture::STRIG_WIDE * s.size * long / s.hang;
-            drag.add(width * long * FRUIT_DRAG * 0.5, pos);
-            if shoot.length <= 0.0 {
-                continue;
-            }
-            let wind = Wind::new(
-                shoot.wind.sway + shoot.sway_gain * t,
-                shoot.wind.flutter * t,
-                shoot.wind.phase,
-            )
-            .with_limb(limb);
-            let sides = if self.out.is_full() { 2 } else { 1 };
-            let mesh = self.out.part(s.part, || MaterialSpec {
-                texture: s.texture.clone(),
-                // The berries have their light spots drawn on.
-                roughness: 0.95,
-                thin: true,
-                glow: Glow::default(),
-                look: Look::default(),
-            });
-            mesh.hung_card(pos, down, (width, long), turn, sides, wind);
-            if s.part == "fruits" {
-                mesh.volume += s.mass / FRUIT_KG_PER_M3;
+            let count = density.max(0.0) * old;
+            let count = count.floor() as u32 + u32::from(r.chance(count.fract()));
+            let spin = r.f32() * TAU;
+            let berries = part == "fruits";
+            let (mass, texture) = if berries {
+                (
+                    FRUIT_KG_PER_M3
+                        * std::f32::consts::FRAC_PI_6
+                        * size.powi(3)
+                        * p.fruit_cluster as f32,
+                    TextureSpec::Strig {
+                        color: p.fruit_color,
+                        blush: p.fruit_blush,
+                        count: p.fruit_cluster.max(1),
+                        long: hang / size,
+                        petals: 0,
+                    },
+                )
+            } else {
+                (
+                    size * size * p.flower_head as f32 * FLOWER_KG_PER_M2,
+                    TextureSpec::Strig {
+                        color: p.flower_color,
+                        blush: p.flower_centre,
+                        count: p.flower_head.max(1),
+                        long: hang / size,
+                        petals: p.flower_petals.max(1),
+                    },
+                )
+            };
+            for k in 0..count {
+                let long = hang * r.range(0.75, 1.15);
+                let turn = spin + k as f32 * GOLDEN_ANGLE;
+                // Of a few ways to hang it takes the one with the fewest leaves in it.
+                let mut best: Option<(usize, Vec3)> = None;
+                for way in 0..6 {
+                    let a = turn + way as f32 * TAU / 6.0;
+                    let lean = Vec3::new(a.cos(), 0.0, a.sin()) * r.range(0.08, 0.35);
+                    let down = (lean - Vec3::Y).normalize();
+                    let hits = self
+                        .known
+                        .mosaic
+                        .map_or(0, |mosaic| mosaic.crossed(pos, pos + down * long));
+                    if best.is_none_or(|(most, _)| hits < most) {
+                        best = Some((hits, down));
+                    }
+                }
+                let Some((_, down)) = best else { continue };
+                // None where it would hang to the ground or close over it.
+                if pos.y < 2.0 * long {
+                    continue;
+                }
+                weight.add(mass, pos);
+                let width = crate::texture::STRIG_WIDE * size * long / hang;
+                drag.add(width * long * FRUIT_DRAG * 0.5, pos);
+                let sides = if self.out.is_full() { 2 } else { 1 };
+                let texture = texture.clone();
+                let mesh = self.out.part(part, || MaterialSpec {
+                    texture,
+                    // The berries have their light spots drawn on.
+                    roughness: 0.95,
+                    thin: true,
+                    glow: Glow::default(),
+                    look: Look::default(),
+                });
+                let wind = Wind {
+                    flutter: 0.0,
+                    ..wind
+                };
+                mesh.hung_card(pos, down, (width, long), turn, sides, wind);
+                if berries {
+                    mesh.volume += mass / FRUIT_KG_PER_M3;
+                }
             }
         }
     }
@@ -1805,9 +2041,6 @@ const LADEN_FLUTTER: f32 = 0.06;
 /// middle of a far shoot swings clear of it in a storm.
 const SMALL_HEAD: f32 = 0.1;
 
-/// The share of a leafy shoot that strings of flowers hang along, from its foot.
-const FLOWER_SEAT: f32 = 0.3;
-
 /// What the generator of a shoot's flower heads is told apart by.
 const CORYMB_SEED: u64 = 0x5BD1_E995_0C0B_1A5E;
 /// And that of its berries.
@@ -1831,19 +2064,6 @@ struct Shoot {
     /// The wind at its tip, and how much more it sways there than at its foot.
     wind: Wind,
     sway_gain: f32,
-}
-
-/// The strings of berries or flowers that hang from a leafy shoot, see `Builder::strigs`.
-struct Strigs {
-    part: &'static str,
-    texture: TextureSpec,
-    /// The length of a string and the width of one of its berries.
-    hang: f32,
-    size: f32,
-    /// The share of the shoot they hang along, from its foot.
-    seat: f32,
-    /// The mass of a string.
-    mass: f32,
 }
 
 impl Shoot {

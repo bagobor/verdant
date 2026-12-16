@@ -2244,6 +2244,7 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
         e.f("density (per m)", &mut p.leaf_density, 1.0..=60.0);
         e.f("droop", &mut p.leaf_droop, 0.0..=2.0);
         e.f("rise", &mut p.leaf_rise, 0.0..=1.0);
+        e.f("stalk (m)", &mut p.leaf_stalk, 0.0..=0.2);
         e.color("leaf", &mut p.leaf_color);
         e.color("leaf edge", &mut p.leaf_accent);
         e.f("withered leaves", &mut p.withered, 0.0..=1.0);
@@ -2263,7 +2264,7 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
     e.section(if bush { "Berries" } else { "Fruits" }, |e| {
         e.check(if bush { "berries" } else { "fruits" }, &mut p.fruits);
         // Single fruits to a joint, or clusters to a leafy shoot.
-        let (most, cluster) = if p.fruit_seat > 0.0 {
+        let (most, cluster) = if p.fruit_seat > 0.0 || p.leaf_stalk > 0.0 {
             (12.0, 40)
         } else {
             (1.0, 12)

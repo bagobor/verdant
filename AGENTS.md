@@ -258,7 +258,7 @@ changes how many are drawn, or in what order, changes every plant.
   its siblings.
 - A part left out of a level of detail is still grown, with the builder muted
   (`Builder::mute`), so the numbers stay in step.
-- `woody.rs` grows a plant up to five times from clones of the same generator. The
+- `woody.rs` grows a plant up to six times from clones of the same generator. The
   passes stay in step only because each draws the same numbers in the same order.
 - Light changes how long a twig grows, and length used to decide how many children a
   branch has. Whether a child exists is therefore decided on `Branch.nominal`, the
@@ -270,7 +270,8 @@ changes how many are drawn, or in what order, changes every plant.
 ## How woody plants are built
 
 `src/plant/woody.rs`. Each pass grows the whole plant; `Known` carries what the earlier
-passes found into the later ones.
+passes found into the later ones. A plant with `leaf_stalk` is grown once more before the
+last pass, with its final thickness and weights, to find its buds (`Grown::sites`).
 
 1. **Light, twice** (skipped when `light` and `shed` are 0). The first pass records
    where the foliage is; `light.rs` turns that into the light on every twig, which
@@ -1094,21 +1095,34 @@ keeps `crown_taper` at 1 or less and `fruit_seat` at 0, and draws the numbers it
 - The stem comes out at 18 cm for 4.8 m. Park trees of 7 to 9 m have 15 to 35 cm, so it
   is thick for its height: the generator asks for that much wood to carry the leaves.
 
-The redcurrant (a bush preset) brought berries and flowers in hanging strings, lobed
-leaves and peeling bark (`TextureSpec::Strig`, `MeshData::hung_card`,
+The redcurrant (a bush preset) brought single leaves that share out the light, berries and
+flowers in hanging strings, and peeling bark (`WoodyParams::leaf_stalk`, `mosaic.rs`,
+`MeshData::stalked_leaf`, `TextureSpec::Strig`, `MeshData::hung_card`,
 `WoodyParams::flower_hang`, `LeafShape::Palmate`, `BarkStyle::Papery`). No other preset
 uses them, and each draws the numbers it drew:
 
-- `fruit_seat` and `fruit_hang` both above 0 hang the berries in strings of that length,
-  in threes from the foot of a leafy shoot, where the spurs are. `flower_hang` does it
-  for the flowers of a corymb. A string is two crossed cards, four triangles, and one
-  card on the far levels. A berry seen from very near can show a cut edge where its card
-  crosses the other.
-- `LeafShape::Palmate` (last in the list and in `BROAD`) grows its branch from
-  `currant_laid`: up to 6 leaves make one shoot of the year, more add older wood below it
-  whose spurs carry tufts of leaves. A blade is the union of five egg-shaped lobes. Its
-  side veins come from the lobe that wins at a texel: taken from all of them they
-  crossed each other.
+- `leaf_stalk` above 0 gives each leaf a card and a stalk of its own. The first version
+  had shoots of eight leaves on a flat card, like most presets here. On a plant whose
+  leaves are 8 cm wide you see through that: cards stood on edge at the top and their
+  leaves cut through each other.
+- `Mosaic::lay` places the leaves. It takes the buds from the brightest to the darkest.
+  Each tries nine turns and five lengths of stalk, then a smaller blade, and keeps the
+  place with the least shade over it. A place is refused when the blade would lie on
+  another of its layer (`LAYER`, 7.5 cm along the light). A bud with no place left, or
+  with under 8% of the light, has no leaf: about half of them. Blades face the sky and
+  the open side, 40 degrees at most at the foot, and grow from 0.86 of `leaf_size` in
+  the sun to 1.25 in the shade.
+- `woody::build` grows such a plant once more, to know each bud's place before the first
+  leaf is laid. The leaves of a far level are a share of the same ones.
+- Strings of berries hang from the lower half of the spurs. The chance of one falls with
+  height and is 0 above 0.82 of the bush. A spur without leaves bears none. A string
+  tries six ways to hang, and is left out if each meets a blade or the ground. It is two
+  crossed cards, four triangles, and one card on the far levels. A berry seen from very
+  near can show a cut edge where its card crosses the other.
+- `LeafShape::Palmate` (last in the list and in `BROAD`) is the union of five egg-shaped
+  lobes. Its side veins come from the lobe that wins at a texel: taken from all of them
+  they crossed each other. With `leaf_spray` over 1 its card still holds a shoot of the
+  year, and older wood with spurs from 7 leaves up. No preset uses that.
 - A bush needs `levels` 2 to get cluster cards on its far levels (`cards::cluster_level`).
   One order of branches looked as good and left the far levels without any, so the
   redcurrant has two, with a `ramify` of 0.4: two short side shoots to a branch.

@@ -196,6 +196,14 @@ impl LeafShape {
         }
     }
 
+    /// The share of a single leaf's card, from its foot, that shows the end of its stalk.
+    pub fn drawn_stalk(self) -> f32 {
+        match self {
+            LeafShape::Palmate => CURRANT_FOOT,
+            _ => 0.05,
+        }
+    }
+
     /// Width of the leaf card divided by its length.
     pub fn aspect(self) -> f32 {
         match self {
@@ -2039,10 +2047,9 @@ fn leaf_outline(shape: LeafShape, p: Vec2) -> (f32, f32) {
             (at.d, at.vein)
         }
         LeafShape::Palmate => {
-            let long = 0.7;
-            let at = currant_blade(Vec2::new(q.x, p.y - 0.25) / long);
-            let stalk = 0.012 - segment(q, Vec2::ZERO, Vec2::new(0.0, 0.25)).0;
-            (at.d.max(stalk / long) * long, at.vein * long)
+            let at = currant_blade(Vec2::new(q.x, p.y - CURRANT_FOOT) / CURRANT_BLADE);
+            let stalk = 0.012 - segment(q, Vec2::ZERO, Vec2::new(0.0, CURRANT_FOOT)).0;
+            ((at.d * CURRANT_BLADE).max(stalk), at.vein * CURRANT_BLADE)
         }
         LeafShape::Tuft => tuft(q, aspect),
         // The whole strip, rounded at the base and drawn to a point over the last fifth.
@@ -5417,7 +5424,10 @@ const CURRANT_STALK: f32 = 42.0;
 /// The lobes of one half of a blade, the middle one first: which way each points from the
 /// end of the stalk in degrees, its length and half its width, in lengths of the blade.
 const CURRANT_LOBES: [(f32, f32, f32); 3] =
-    [(0.0, 1.0, 0.37), (50.0, 0.89, 0.34), (108.0, 0.52, 0.28)];
+    [(0.0, 1.0, 0.34), (52.0, 0.86, 0.3), (110.0, 0.5, 0.25)];
+/// On the card of a single leaf: where the blade starts, and how long it is from there.
+const CURRANT_FOOT: f32 = 0.25;
+const CURRANT_BLADE: f32 = 0.7;
 /// The teeth along one side of a blade length.
 const CURRANT_TEETH: f32 = 9.0;
 /// A currant's shoot of the year, and its older wood.
@@ -5719,6 +5729,32 @@ fn currant_card(count: u32, q: Vec2) -> LaidAt {
     at
 }
 
+/// A single currant's leaf at `q`, in card lengths from its foot: the end of its stalk and
+/// the blade, with the net of fine veins between the side veins that shows up close.
+fn currant_single(q: Vec2) -> LaidAt {
+    let part = CurrantPart {
+        piece: CurrantPiece::Leaf(
+            Vec2::ZERO,
+            Vec2::new(0.0, CURRANT_FOOT),
+            Vec2::Y,
+            CURRANT_BLADE,
+            Vec2::ONE,
+        ),
+        up: 0.3,
+        own: 0.5,
+        middle: Vec2::new(0.0, 0.5),
+        reach: 1.0,
+    };
+    let mut at = LaidAt::NOTHING;
+    at.currant(q, &part);
+    if at.d > 0.0 && at.vein > 0.0 {
+        let (wall, own) = membrane(q, 22.0);
+        at.lit *= 0.96 + 0.08 * own;
+        at.vein = (at.vein * 0.6).min(wall * 1.5 + 0.0105);
+    }
+    at
+}
+
 impl LaidAt {
     /// Lays a piece of a currant's card over what is there.
     fn currant(&mut self, q: Vec2, part: &CurrantPart) {
@@ -5768,6 +5804,10 @@ fn laid_spray(shape: LeafShape, count: u32, p: Vec2) -> Option<LaidAt> {
         LeafShape::Pinnate => Some(rose_card(count, Vec2::new(p.x * ROSE_CARD * 0.5, p.y))),
         LeafShape::Paired => Some(box_card(count, Vec2::new(p.x * BOX_CARD * 0.5, p.y))),
         LeafShape::Spined => Some(holly_card(count, Vec2::new(p.x * HOLLY_CARD * 0.5, p.y))),
+        LeafShape::Palmate if count <= 1 => Some(currant_single(Vec2::new(
+            p.x * LeafShape::Palmate.aspect() * 0.5,
+            p.y,
+        ))),
         LeafShape::Palmate => Some(currant_card(
             count,
             Vec2::new(p.x * CURRANT_CARD * 0.5, p.y),
@@ -6006,7 +6046,12 @@ fn laid_texel(
             color
         },
         alpha: alpha / taken as f32,
-        height: mottle * 0.25,
+        // A leaf alone on its card is wrinkled: the blade bulges between sunken veins.
+        height: if shape == LeafShape::Palmate && count <= 1 {
+            mottle * 0.25 + 0.45 * smoothstep(0.0, 0.05, middle.vein)
+        } else {
+            mottle * 0.25
+        },
     }
 }
 
@@ -6019,15 +6064,11 @@ fn leaf(
     uv: Vec2,
     texel: f32,
 ) -> Texel {
-    if matches!(
+    let laid = matches!(
         shape,
-        LeafShape::Cleft
-            | LeafShape::Pinnate
-            | LeafShape::Paired
-            | LeafShape::Spined
-            | LeafShape::Palmate
-    ) && spray > 1
-    {
+        LeafShape::Cleft | LeafShape::Pinnate | LeafShape::Paired | LeafShape::Spined
+    );
+    if laid && spray > 1 || shape == LeafShape::Palmate && cells <= 0.0 {
         return laid_texel(shape, color, accent, spray_count(shape, spray), uv, texel);
     }
     let (d, vein, cell) = leaf_lines(shape, spray, cells, uv);

@@ -1048,10 +1048,10 @@ fn bush(p: &WoodyParams, name: &str) -> Vec<AgeRange> {
                 p.branch_length * 1.2,
             ),
             range("ramify", p.ramify, p.ramify),
-            // A leaf is 6 cm long at any age: a young plant's card is a shorter shoot.
-            range("leaf_size", p.leaf_size * 0.65, p.leaf_size),
-            range("leaf_spray", 4.0, p.leaf_spray as f32),
-            range("leaf_density", p.leaf_density * 1.2, p.leaf_density * 0.85),
+            // A leaf and its stalk are as long at any age.
+            range("leaf_size", p.leaf_size * 0.9, p.leaf_size),
+            range("leaf_stalk", p.leaf_stalk * 0.9, p.leaf_stalk),
+            range("leaf_density", p.leaf_density, p.leaf_density),
             // It bears a little in its second year and in full from its third or fourth.
             curved("flower_density", 0.0, p.flower_density, 1.5),
             curved("fruit_density", 0.0, p.fruit_density, 1.5),

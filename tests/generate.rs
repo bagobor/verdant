@@ -6642,7 +6642,7 @@ fn a_redcurrant_is_a_round_bush() {
             plant.height
         );
         assert!(
-            low * 100 > leaves.len() * 4,
+            low * 40 > leaves.len(),
             "seed {seed}: {low} of {} leaf corners are in the lowest fifth",
             leaves.len()
         );
@@ -6654,12 +6654,149 @@ fn a_redcurrant_is_a_round_bush() {
     }
 }
 
-/// A redcurrant's card holds all of its lobed leaves, from a shoot of two to a branch
+/// The blades of a plant whose leaves each have a card of their own: where the middle of
+/// each is, which way it faces, its length and its width.
+fn blades(plant: &Plant) -> Vec<(V3, V3, f32, f32)> {
+    use std::collections::HashMap;
+    let mesh = part(plant, "leaves");
+    // The two halves of a blade meet along its midrib.
+    let key = |i: u32| mesh.positions[i as usize].map(|x| (x * 1e5).round() as i64);
+    let mut ids: HashMap<[i64; 3], usize> = HashMap::new();
+    let mut parent: Vec<usize> = Vec::new();
+    fn root(parent: &mut [usize], mut i: usize) -> usize {
+        while parent[i] != i {
+            parent[i] = parent[parent[i]];
+            i = parent[i];
+        }
+        i
+    }
+    // A stalk is one texel of the picture wide; a blade spans half of it.
+    let wide = |t: &[u32]| {
+        let u = |k: usize| mesh.uvs[t[k] as usize][0];
+        (u(0) - u(1)).abs().max((u(1) - u(2)).abs()) > 0.2
+    };
+    let faces: Vec<&[u32]> = mesh.indices.chunks(3).filter(|t| wide(t)).collect();
+    for t in &faces {
+        let own = [0, 1, 2].map(|k| {
+            let next = ids.len();
+            let id = *ids.entry(key(t[k])).or_insert(next);
+            if id == parent.len() {
+                parent.push(id);
+            }
+            id
+        });
+        for k in 1..3 {
+            let (a, b) = (root(&mut parent, own[0]), root(&mut parent, own[k]));
+            parent[a] = b;
+        }
+    }
+    let mut grouped: HashMap<usize, Vec<&[u32]>> = HashMap::new();
+    for t in &faces {
+        let id = root(&mut parent, ids[&key(t[0])]);
+        grouped.entry(id).or_default().push(t);
+    }
+    grouped
+        .values()
+        .map(|faces| {
+            let (mut sum, mut normal, mut area) = ([0.0; 3], [0.0; 3], 0.0);
+            for t in faces {
+                let [a, b, c] = [0, 1, 2].map(|k| mesh.positions[t[k] as usize]);
+                let n = cross(sub(b, a), sub(c, a));
+                let n = if n[1] < 0.0 { mul(n, -1.0) } else { n };
+                let own = dot(n, n).sqrt();
+                sum = add(sum, mul(add(add(a, b), c), own / 3.0));
+                normal = add(normal, n);
+                area += own;
+            }
+            let long = (area * 0.5 / verdant::texture::LeafShape::Palmate.aspect()).sqrt();
+            let normal = mul(normal, 1.0 / dot(normal, normal).sqrt());
+            (mul(sum, 1.0 / area), normal, long, area * 0.5)
+        })
+        .collect()
+}
+
+/// Each leaf of a redcurrant has a card of its own and lies in the light: flat or nearly
+/// so, beside its neighbours and not over them, and larger where it is darker.
+#[test]
+fn a_redcurrant_lays_its_leaves_side_by_side() {
+    for seed in seeds() {
+        let plant = redcurrant(seed, |_| ());
+        let blades = blades(&plant);
+        assert!(
+            (700..1500).contains(&blades.len()),
+            "seed {seed}: {} leaves",
+            blades.len()
+        );
+        let mut tilts: Vec<f32> = blades
+            .iter()
+            .map(|b| b.1[1].clamp(0.0, 1.0).acos().to_degrees())
+            .collect();
+        tilts.sort_by(f32::total_cmp);
+        let (middle, steepest) = (tilts[tilts.len() / 2], tilts[tilts.len() - 1]);
+        assert!(
+            middle < 32.0 && steepest < 60.0,
+            "seed {seed}: half of the blades lean over {middle:.0} degrees, one {steepest:.0}"
+        );
+        // Blades of one layer, seen along the way they face.
+        let mut over = 0;
+        for (i, a) in blades.iter().enumerate() {
+            let covered = blades.iter().enumerate().any(|(j, b)| {
+                let between = sub(b.0, a.0);
+                let up = dot(between, a.1);
+                let aside = (dot(between, between) - up * up).max(0.0).sqrt();
+                i != j && up.abs() < 0.04 && aside < 0.3 * (a.2 + b.2)
+            });
+            over += usize::from(covered);
+        }
+        assert!(
+            over * 50 < blades.len(),
+            "seed {seed}: {over} of {} leaves lie on a neighbour",
+            blades.len()
+        );
+        // The last leaves of a shoot are small; grown ones are compared.
+        let mean = |low: f32, high: f32| {
+            let own: Vec<f32> = blades
+                .iter()
+                .filter(|b| (low..high).contains(&(b.0[1] / plant.height)))
+                .map(|b| b.3)
+                .collect();
+            own.iter().sum::<f32>() / own.len() as f32
+        };
+        let (shade, sun) = (mean(0.2, 0.5), mean(0.8, 1.0));
+        assert!(
+            shade > 1.2 * sun,
+            "seed {seed}: a leaf has {:.1} cm2 in the shade and {:.1} at the top",
+            shade * 1e4,
+            sun * 1e4
+        );
+    }
+}
+
+/// A redcurrant bears on its older wood: the strings hang under the top of the bush.
+#[test]
+fn a_redcurrant_has_no_berries_at_its_top() {
+    for seed in seeds() {
+        let plant = redcurrant(seed, |_| ());
+        let berries = &part(&plant, "fruits").positions;
+        let high = |share: f32| {
+            let above = berries.iter().filter(|p| p[1] > share * plant.height);
+            above.count() as f32 / berries.len() as f32
+        };
+        assert!(
+            high(0.85) == 0.0 && high(0.7) < 0.08,
+            "seed {seed}: {:.2} of the berries hang above 0.7 of the height, {:.2} above 0.85",
+            high(0.7),
+            high(0.85)
+        );
+    }
+}
+
+/// A redcurrant's card holds all of its lobed leaves, from a single one to a branch
 /// of forty: none is cut off at the edge.
 #[test]
 fn a_redcurrant_card_is_a_shoot_of_lobed_leaves() {
     use verdant::texture::{LeafShape, Paint, TextureSpec, render_with};
-    for spray in [2, 4, 8, 14, 25, 40] {
+    for spray in [1, 2, 4, 8, 14, 25, 40] {
         let card = TextureSpec::Leaf {
             shape: LeafShape::Palmate,
             color: [0.2, 0.36, 0.09],
