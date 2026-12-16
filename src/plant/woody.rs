@@ -1326,7 +1326,26 @@ impl Grower<'_> {
 
             if heads > 0 {
                 let load = (&mut weight, &mut drag);
-                self.corymbs(p, &shoot, heads, outward, &mut own, load);
+                if p.flower_hang > 0.0 {
+                    let (hang, size) = (p.flower_hang, p.flower_size);
+                    let strigs = Strigs {
+                        part: "flowers",
+                        texture: TextureSpec::Strig {
+                            color: p.flower_color,
+                            blush: p.flower_centre,
+                            count: p.flower_head.max(1),
+                            long: hang / size,
+                            petals: p.flower_petals.max(1),
+                        },
+                        hang,
+                        size,
+                        seat: FLOWER_SEAT,
+                        mass: size * size * p.flower_head as f32 * FLOWER_KG_PER_M2,
+                    };
+                    self.strigs(&strigs, &shoot, heads, &mut own, load);
+                } else {
+                    self.corymbs(p, &shoot, heads, outward, &mut own, load);
+                }
             }
 
             // Densities above 1 put several blossoms at a node.
@@ -1378,7 +1397,29 @@ impl Grower<'_> {
 
             if p.fruits && p.fruit_seat > 0.0 {
                 let load = (&mut weight, &mut drag);
-                self.berries(p, &shoot, berries, &mut own_berries, load);
+                if p.fruit_hang > 0.0 {
+                    let (seat, size) = (p.fruit_seat, p.fruit_size);
+                    let strigs = Strigs {
+                        part: "fruits",
+                        texture: TextureSpec::Strig {
+                            color: p.fruit_color,
+                            blush: p.fruit_blush,
+                            count: p.fruit_cluster.max(1),
+                            long: p.fruit_hang / size,
+                            petals: 0,
+                        },
+                        hang: p.fruit_hang,
+                        size,
+                        seat,
+                        mass: FRUIT_KG_PER_M3
+                            * std::f32::consts::FRAC_PI_6
+                            * size.powi(3)
+                            * p.fruit_cluster as f32,
+                    };
+                    self.strigs(&strigs, &shoot, berries, &mut own_berries, load);
+                } else {
+                    self.berries(p, &shoot, berries, &mut own_berries, load);
+                }
             } else if p.fruits && r.chance(p.fruit_density) {
                 let cluster = p.fruit_cluster.max(1);
                 let hang =
@@ -1625,6 +1666,64 @@ impl Grower<'_> {
         }
     }
 
+    /// The `count` strings of berries or flowers of a leafy shoot. They hang straight down
+    /// from the wood at its foot, two or three from every spur.
+    fn strigs(
+        &mut self,
+        s: &Strigs,
+        shoot: &Shoot,
+        count: u32,
+        r: &mut Rng,
+        (weight, drag): (&mut Weight, &mut Weight),
+    ) {
+        const SPUR: u32 = 3;
+        let normal = (shoot.normal - shoot.dir * shoot.normal.dot(shoot.dir))
+            .normalize_or(perpendicular(shoot.dir));
+        let across = shoot.dir.cross(normal).normalize();
+        let spurs = count.div_ceil(SPUR);
+        let spin = r.f32() * TAU;
+        for k in 0..count {
+            let long = s.hang * r.range(0.75, 1.15);
+            let t = s.seat.min(1.0) * ((k / SPUR) as f32 + 0.3 + 0.4 * r.f32()) / spurs as f32;
+            // A far shoot is one straight piece whose middle swings unlike its foot.
+            let t = if self.out.is_full() { t } else { 0.1 * t };
+            let (pos, _, limb) = shoot.at(t, across, normal);
+            let turn = spin + k as f32 * 2.399_963;
+            let lean = Vec3::new(turn.cos(), 0.0, turn.sin()) * r.range(0.05, 0.3);
+            let down = (lean - Vec3::Y).normalize();
+            // None where it would hang to the ground or close over it. The foot of the
+            // shoot decides, for it is the same at every level of detail.
+            if shoot.foot.y < 2.0 * long {
+                continue;
+            }
+            weight.add(s.mass, pos);
+            let width = crate::texture::STRIG_WIDE * s.size * long / s.hang;
+            drag.add(width * long * FRUIT_DRAG * 0.5, pos);
+            if shoot.length <= 0.0 {
+                continue;
+            }
+            let wind = Wind::new(
+                shoot.wind.sway + shoot.sway_gain * t,
+                shoot.wind.flutter * t,
+                shoot.wind.phase,
+            )
+            .with_limb(limb);
+            let sides = if self.out.is_full() { 2 } else { 1 };
+            let mesh = self.out.part(s.part, || MaterialSpec {
+                texture: s.texture.clone(),
+                // The berries have their light spots drawn on.
+                roughness: 0.95,
+                thin: true,
+                glow: Glow::default(),
+                look: Look::default(),
+            });
+            mesh.hung_card(pos, down, (width, long), turn, sides, wind);
+            if s.part == "fruits" {
+                mesh.volume += s.mass / FRUIT_KG_PER_M3;
+            }
+        }
+    }
+
     /// A flat-topped head of `p.flower_head` florets, `width` across, on a stalk from
     /// the twig at `pos` (an umbel): rays fan out from the top of the stalk to the
     /// florets, set by the golden angle, so the head draws no random numbers. All of it
@@ -1706,6 +1805,9 @@ const LADEN_FLUTTER: f32 = 0.06;
 /// middle of a far shoot swings clear of it in a storm.
 const SMALL_HEAD: f32 = 0.1;
 
+/// The share of a leafy shoot that strings of flowers hang along, from its foot.
+const FLOWER_SEAT: f32 = 0.3;
+
 /// What the generator of a shoot's flower heads is told apart by.
 const CORYMB_SEED: u64 = 0x5BD1_E995_0C0B_1A5E;
 /// And that of its berries.
@@ -1729,6 +1831,19 @@ struct Shoot {
     /// The wind at its tip, and how much more it sways there than at its foot.
     wind: Wind,
     sway_gain: f32,
+}
+
+/// The strings of berries or flowers that hang from a leafy shoot, see `Builder::strigs`.
+struct Strigs {
+    part: &'static str,
+    texture: TextureSpec,
+    /// The length of a string and the width of one of its berries.
+    hang: f32,
+    size: f32,
+    /// The share of the shoot they hang along, from its foot.
+    seat: f32,
+    /// The mass of a string.
+    mass: f32,
 }
 
 impl Shoot {

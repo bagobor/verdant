@@ -119,10 +119,15 @@ pub enum LeafShape {
     /// one of them spiny; on a card with more, many have a spine or two near the tip or
     /// none, as high in an old crown. See `holly_card`.
     Spined,
+    /// A currant's leaf: three blunt lobes and two small ones at its foot, spread from the
+    /// end of a long stalk like fingers, with a toothed edge and a notch where the stalk
+    /// joins. Its card is a shoot of the year on a piece of older wood, whose spurs carry
+    /// leaves in tufts. See `currant_card`.
+    Palmate,
 }
 
 impl LeafShape {
-    pub const BROAD: [LeafShape; 15] = [
+    pub const BROAD: [LeafShape; 16] = [
         LeafShape::Ovate,
         LeafShape::Lanceolate,
         LeafShape::Round,
@@ -138,6 +143,7 @@ impl LeafShape {
         LeafShape::Pinnate,
         LeafShape::Paired,
         LeafShape::Spined,
+        LeafShape::Palmate,
     ];
 
     /// Whether a spray of these leaves is a zigzag shoot with the leaves set apart on
@@ -155,6 +161,7 @@ impl LeafShape {
                 | LeafShape::Pinnate
                 | LeafShape::Paired
                 | LeafShape::Spined
+                | LeafShape::Palmate
         )
     }
 
@@ -185,6 +192,7 @@ impl LeafShape {
             LeafShape::Pinnate => "Pinnate (dog rose)",
             LeafShape::Paired => "Paired (box)",
             LeafShape::Spined => "Spined (holly)",
+            LeafShape::Palmate => "Palmate (currant)",
         }
     }
 
@@ -216,6 +224,7 @@ impl LeafShape {
             LeafShape::Pinnate => 0.74,
             LeafShape::Paired => 0.5,
             LeafShape::Spined => 0.68,
+            LeafShape::Palmate => 1.04,
         }
     }
 
@@ -270,6 +279,8 @@ impl LeafShape {
             LeafShape::Paired => 0.12,
             // A holly's is light green and matt beneath.
             LeafShape::Spined => 0.14,
+            // A currant's is paler beneath, with fine down on the veins.
+            LeafShape::Palmate => 0.16,
             _ => 0.0,
         }
     }
@@ -344,10 +355,14 @@ pub enum BarkStyle {
     /// warts: lens-shaped pores that stand proud of it, a little wider than tall and
     /// gathered in loose flocks (holly).
     Warted,
+    /// A thin papery skin, grey-brown and streaked along the stem, that splits into long
+    /// slits and peels: between its curled rims the smooth dark brown bark shows
+    /// (currants).
+    Papery,
 }
 
 impl BarkStyle {
-    pub const ALL: [BarkStyle; 21] = [
+    pub const ALL: [BarkStyle; 22] = [
         BarkStyle::Furrowed,
         BarkStyle::Smooth,
         BarkStyle::Birch,
@@ -369,6 +384,7 @@ impl BarkStyle {
         BarkStyle::Sinewy,
         BarkStyle::Cobbled,
         BarkStyle::Warted,
+        BarkStyle::Papery,
     ];
 
     pub fn label(self) -> &'static str {
@@ -394,6 +410,7 @@ impl BarkStyle {
             BarkStyle::Sinewy => "Sinewy (hawthorn)",
             BarkStyle::Cobbled => "Cobbled (box)",
             BarkStyle::Warted => "Warted (holly)",
+            BarkStyle::Papery => "Papery (currant)",
         }
     }
 
@@ -444,6 +461,17 @@ pub enum TextureSpec {
         color: Rgb,
         blush: Rgb,
         count: u32,
+    },
+    /// A currant's hanging string: `count` berries along a thin stalk, the largest at its
+    /// top, or flowers of `petals` petals when that is above 0. `color` is then the petals'
+    /// and `blush` their cup's.
+    Strig {
+        color: Rgb,
+        blush: Rgb,
+        count: u32,
+        /// The length of the string in widths of one berry or flower.
+        long: f32,
+        petals: u32,
     },
     Blossom {
         color: Rgb,
@@ -514,6 +542,7 @@ impl TextureSpec {
                 | TextureSpec::Petal { .. }
                 | TextureSpec::Blossom { .. }
                 | TextureSpec::Berries { .. }
+                | TextureSpec::Strig { .. }
                 | TextureSpec::Cards(_)
         )
     }
@@ -526,6 +555,7 @@ impl TextureSpec {
             | TextureSpec::Petal { color, .. }
             | TextureSpec::Blossom { color, .. }
             | TextureSpec::Berries { color, .. }
+            | TextureSpec::Strig { color, .. }
             | TextureSpec::Fruit { color, .. }
             | TextureSpec::Centre { color } => color,
             TextureSpec::EndGrain { wood, .. } => wood,
@@ -553,6 +583,7 @@ impl TextureSpec {
             TextureSpec::Blossom { .. } => "blossom",
             TextureSpec::Fruit { .. } => "fruit",
             TextureSpec::Berries { .. } => "berries",
+            TextureSpec::Strig { .. } => "strig",
             TextureSpec::Centre { .. } => "centre",
             TextureSpec::EndGrain { .. } => "end-grain",
             TextureSpec::Deadwood { .. } => "deadwood",
@@ -788,7 +819,7 @@ fn far_end(spec: &TextureSpec, uv: Vec2) -> Option<(f32, Rgb)> {
         TextureSpec::Blossom { color, .. } | TextureSpec::Berries { color, .. } => {
             Some((rim(0.47), color))
         }
-        TextureSpec::Fruit { color, .. } => Some((uv.y, color)),
+        TextureSpec::Fruit { color, .. } | TextureSpec::Strig { color, .. } => Some((uv.y, color)),
         TextureSpec::Centre { color } => Some((rim(0.5), color)),
     }
 }
@@ -893,6 +924,13 @@ fn shade_plain(spec: &TextureSpec, cells: f32, uv: Vec2, texel: f32) -> Texel {
             blush,
             count,
         } => berries(color, blush, count, uv, texel),
+        TextureSpec::Strig {
+            color,
+            blush,
+            count,
+            long,
+            petals,
+        } => strig(color, blush, (count, long, petals), uv, texel),
         TextureSpec::Centre { color } => centre(color, uv),
         // Drawn by `CardAtlas::render`; this is only its colour.
         TextureSpec::Cards(ref atlas) => Texel {
@@ -1069,6 +1107,8 @@ const SKIN_RED: Rgb = [0.31, 0.22, 0.17];
 /// that has fallen.
 const SKIN_HAW: Rgb = [0.46, 0.44, 0.34];
 const HAW_ORANGE: Rgb = [0.56, 0.32, 0.18];
+/// The bark of a currant under its papery skin.
+const PAPER_BROWN: Rgb = [0.33, 0.22, 0.15];
 /// The pale cork of a lenticel.
 const LENTICEL: Rgb = [0.78, 0.66, 0.46];
 /// Lenticels across a tile and along it: two in five cells of this net have none.
@@ -1397,6 +1437,24 @@ fn bark(style: BarkStyle, color: Rgb, seed: u32, youth: f32, uv: Vec2) -> Texel 
                     * (0.94 + 0.12 * grain),
             )
         }
+        BarkStyle::Papery => {
+            // The skin is there where a field drawn out along the stem is high. Its rim
+            // has come loose: it stands off the bark and throws a shadow on it.
+            let warp = Vec2::new(0.05 * (fbm(uv, (4, 4), 3, seed + 171) - 0.5), 0.0);
+            let ragged = fbm(uv, (40, 12), 2, seed + 172) - 0.5;
+            let field = fbm(uv + warp, (9, 2), 3, seed + 173) + 0.06 * ragged;
+            let skin = smoothstep(0.385, 0.41, field);
+            let rim = skin * (1.0 - smoothstep(0.41, 0.45, field));
+            let shadow = (1.0 - skin) * smoothstep(0.35, 0.385, field);
+            let streak = fbm(uv, (44, 4), 3, seed + 174);
+            let mottle = fbm(uv, (5, 4), 3, seed + 3);
+            fresh = 1.0 - skin;
+            let h = (0.2 + 0.4 * skin + 0.26 * rim + 0.1 * streak + 0.05 * fine).clamp(0.0, 1.0);
+            (
+                h,
+                (0.72 + 0.34 * mottle + 0.24 * streak) * (1.0 + 0.16 * rim) * (1.0 - 0.3 * shadow),
+            )
+        }
         BarkStyle::Flaked => {
             // Fissures wander up the stem and run into each other. The plate
             // between two of them is flakes: the cells of a net, long ones, and over
@@ -1615,6 +1673,8 @@ fn bark(style: BarkStyle, color: Rgb, seed: u32, youth: f32, uv: Vec2) -> Texel 
         // A hawthorn's scales are grey-brown; the bark a scale left behind and the
         // cracks between two scales are orange-brown.
         mix3(c, scale3(HAW_ORANGE, 0.55 + 0.6 * shade), 0.75 * fresh)
+    } else if style == BarkStyle::Papery {
+        mix3(c, scale3(PAPER_BROWN, shade), 0.9 * fresh)
     } else {
         c
     };
@@ -1977,6 +2037,12 @@ fn leaf_outline(shape: LeafShape, p: Vec2) -> (f32, f32) {
         LeafShape::Spined => {
             let at = holly_blade(Vec2::new(q.x, p.y), HOLLY_WIDE, 6);
             (at.d, at.vein)
+        }
+        LeafShape::Palmate => {
+            let long = 0.7;
+            let at = currant_blade(Vec2::new(q.x, p.y - 0.25) / long);
+            let stalk = 0.012 - segment(q, Vec2::ZERO, Vec2::new(0.0, 0.25)).0;
+            (at.d.max(stalk / long) * long, at.vein * long)
         }
         LeafShape::Tuft => tuft(q, aspect),
         // The whole strip, rounded at the base and drawn to a point over the last fifth.
@@ -3695,6 +3761,7 @@ fn spray_aspect(shape: LeafShape) -> f32 {
         LeafShape::Pinnate => ROSE_CARD,
         LeafShape::Paired => BOX_CARD,
         LeafShape::Spined => HOLLY_CARD,
+        LeafShape::Palmate => CURRANT_CARD,
         _ => SPRAY_ASPECT,
     }
 }
@@ -3785,6 +3852,7 @@ fn spray_count(shape: LeafShape, spray: u32) -> u32 {
     spray.min(match shape {
         LeafShape::Paired => BOX_MOST,
         LeafShape::Spined => HOLLY_MOST,
+        LeafShape::Palmate => CURRANT_MOST,
         _ if shape.zigzag() => 26,
         _ => 9,
     })
@@ -5337,6 +5405,361 @@ impl LaidAt {
     }
 }
 
+/// Width of a currant's card divided by its length.
+const CURRANT_CARD: f32 = 0.92;
+/// The most leaves on it.
+pub const CURRANT_MOST: u32 = 40;
+/// From one leaf to the next along a shoot, the length of a blade from its stalk to its
+/// tip and of the stalk, all in millimetres on the branch.
+const CURRANT_STEP: f32 = 24.0;
+const CURRANT_LEAF: f32 = 56.0;
+const CURRANT_STALK: f32 = 42.0;
+/// The lobes of one half of a blade, the middle one first: which way each points from the
+/// end of the stalk in degrees, its length and half its width, in lengths of the blade.
+const CURRANT_LOBES: [(f32, f32, f32); 3] =
+    [(0.0, 1.0, 0.37), (50.0, 0.89, 0.34), (108.0, 0.52, 0.28)];
+/// The teeth along one side of a blade length.
+const CURRANT_TEETH: f32 = 9.0;
+/// A currant's shoot of the year, and its older wood.
+const CURRANT_SHOOT: Rgb = [0.42, 0.47, 0.2];
+const CURRANT_WOOD: Rgb = [0.44, 0.35, 0.26];
+/// How many bands its card is searched in.
+const CURRANT_BANDS: usize = 12;
+
+/// What a currant's blade shows at a point, see [`currant_blade`].
+struct CurrantAt {
+    /// How far inside the outline, and how far from a vein, in blade lengths.
+    d: f32,
+    vein: f32,
+    /// The blade bulges between its side veins: 0 on one to 1 half way to the next.
+    quilt: f32,
+}
+
+/// A currant's leaf at `q`, across and along from the end of its stalk, in lengths of the
+/// blade from there to its tip. Every lobe is a blunt egg on a main vein of its own, and
+/// where two of them meet the edge turns in.
+fn currant_blade(q: Vec2) -> CurrantAt {
+    let side = Vec2::new(q.x.abs(), q.y);
+    let mut best = CurrantAt {
+        d: f32::MIN,
+        vein: f32::MAX,
+        quilt: 0.0,
+    };
+    let mut mains = f32::MAX;
+    for (k, (angle, long, wide)) in CURRANT_LOBES.into_iter().enumerate() {
+        let (sin, cos) = angle.to_radians().sin_cos();
+        let along = (side.x * sin + side.y * cos) / long;
+        let across = (side.x * cos - side.y * sin) / long;
+        let x = across.abs();
+        let t = along.clamp(0.0, 1.0);
+        let egg = (std::f32::consts::PI * t.powf(0.92)).sin().max(0.0);
+        let half = wide / long * egg.powf(mix(0.62, 0.95, smoothstep(0.5, 1.0, t)));
+        // A tooth leans towards the tip: the edge swells along it and drops behind it.
+        // Every other one is smaller.
+        let saw = t * CURRANT_TEETH * long + 0.35 * across.signum() + 0.3 * k as f32;
+        let tooth = saw - saw.floor();
+        let large = if saw.floor() as i32 % 2 == 0 {
+            1.0
+        } else {
+            0.6
+        };
+        let rise = if tooth < 0.7 {
+            tooth / 0.7
+        } else {
+            (1.0 - tooth) / 0.3
+        };
+        let cut = 0.065 * large * (rise - 0.5);
+        let half = half + cut * smoothstep(0.1, 0.4, t) * smoothstep(1.0, 0.9, t);
+        let d = ((half - x) * 0.75).min(along + 0.02).min(1.0 - along) * long;
+        // Its side veins leave the main one at 45 degrees.
+        let rung = (along - 0.75 * x) * 5.5;
+        let off = (rung - rung.round()).abs();
+        let within = along > 0.12 && x < half;
+        let ribs = if within {
+            off / 5.5 * 1.5 + 0.004
+        } else {
+            f32::MAX
+        };
+        let main = if along > 0.0 { x } else { q.length() };
+        mains = mains.min(main * long);
+        if d > best.d {
+            best.d = d;
+            best.quilt = if within { 2.0 * off } else { 0.0 };
+            best.vein = ribs * long;
+        }
+    }
+    best.vein = best.vein.min(mains);
+    best
+}
+
+/// One thing on a currant's card.
+#[derive(Clone, Copy)]
+enum CurrantPiece {
+    /// A leaf: where its stalk leaves the wood, where its blade starts, which way that
+    /// points, its length, and how much of that and of its width the eye sees.
+    Leaf(Vec2, Vec2, Vec2, f32, Vec2),
+    /// A stretch of wood: its two ends, half its width, and how old it is, 0 to 1.
+    Wood(Vec2, Vec2, f32, f32),
+}
+
+#[derive(Clone, Copy)]
+struct CurrantPart {
+    piece: CurrantPiece,
+    up: f32,
+    /// A number of its own from 0 to 1.
+    own: f32,
+    /// All of it and of its shade lies within `reach` of `middle`.
+    middle: Vec2,
+    reach: f32,
+}
+
+/// Sets out a currant's branch end.
+struct CurrantBranch {
+    parts: Vec<CurrantPart>,
+    /// Millimetres on the branch to card lengths.
+    scale: f32,
+    /// Counts the random numbers drawn.
+    drawn: u32,
+}
+
+impl CurrantBranch {
+    fn own(&mut self) -> f32 {
+        self.drawn += 1;
+        let k = self.drawn;
+        noise(Vec2::new((k % 61) as f32, (k / 61) as f32), (64, 64), 4409)
+    }
+
+    fn put(&mut self, piece: CurrantPiece, up: f32) {
+        let (middle, reach) = match piece {
+            CurrantPiece::Leaf(base, foot, dir, len, _) => {
+                let tip = foot + dir * len;
+                let reach = (base.distance(tip) * 0.5).max(len * 0.9);
+                ((base + tip) * 0.5, reach + len * 0.45)
+            }
+            CurrantPiece::Wood(a, b, half, _) => ((a + b) * 0.5, a.distance(b) * 0.5 + half),
+        };
+        let own = self.own();
+        self.parts.push(CurrantPart {
+            piece,
+            up,
+            own,
+            middle,
+            reach: reach + 0.02,
+        });
+    }
+
+    /// A leaf from `base` whose stalk points `lean` degrees off `up`, to the right when
+    /// `side` is 1. Its blade is `size` of a full one and turns a little further down.
+    fn leaf(&mut self, base: Vec2, up: Vec2, (lean, side): (f32, f32), size: f32, fresh: f32) {
+        let mm = self.scale;
+        let (a, b, c, d) = (self.own(), self.own(), self.own(), self.own());
+        let stalk = Vec2::from_angle(-side * lean.to_radians()).rotate(up);
+        let foot = base + stalk * CURRANT_STALK * mm * size * (0.75 + 0.5 * a);
+        let turn = (14.0 + 34.0 * (b - 0.35)).to_radians();
+        let dir = Vec2::from_angle(-side * turn).rotate(stalk);
+        // No two blades face the eye alike: one looks short, the next one narrow.
+        let seen = Vec2::new(0.8 + 0.2 * c, 0.72 + 0.28 * d);
+        self.put(
+            CurrantPiece::Leaf(base, foot, dir, CURRANT_LEAF * mm * size, seen),
+            fresh,
+        );
+    }
+}
+
+/// Sets out the `count` leaves of a currant's card, see [`currant_card`].
+fn currant_branch(count: u32) -> CurrantBranch {
+    // Set out once to see how far it reaches, then again to fill the card.
+    let draft = 0.5 / (count as f32 * CURRANT_STEP + 100.0);
+    let reach = currant_laid(count, draft)
+        .parts
+        .iter()
+        .flat_map(|part| match part.piece {
+            CurrantPiece::Leaf(_, foot, dir, len, seen) => {
+                let out = dir.perp() * len * seen.x;
+                let tip = foot + dir * len * seen.y;
+                let lobe = foot + dir * len * seen.y * 0.5;
+                [
+                    tip,
+                    lobe + out * 0.8,
+                    lobe - out * 0.8,
+                    foot + out * 0.5,
+                    foot - out * 0.5,
+                ]
+            }
+            CurrantPiece::Wood(_, b, ..) => [b; 5],
+        })
+        .fold(0.0f32, |most, p| {
+            most.max(p.y).max(p.x.abs() * 2.0 / CURRANT_CARD)
+        });
+    currant_laid(count, draft * 0.965 / reach)
+}
+
+/// How many of the `count` leaves of a card stand on the shoot of the year; the rest
+/// are tufts on spurs of the older wood below it.
+fn currant_shoot(count: u32) -> u32 {
+    if count <= 6 { count } else { 4 + count / 4 }
+}
+
+/// [`currant_branch`] at `scale`.
+fn currant_laid(count: u32, scale: f32) -> CurrantBranch {
+    let mut branch = CurrantBranch {
+        parts: Vec::new(),
+        scale,
+        drawn: 0,
+    };
+    let mm = scale;
+    let single = currant_shoot(count);
+    let tufted = count - single;
+    let spurs = tufted.div_ceil(4);
+    // The wood of the years before, with a spur every few centimetres by turns on its
+    // two sides, then the shoot of this year.
+    let foot = Vec2::new(0.0, 0.004);
+    let mut at = foot;
+    let mut dir = Vec2::Y;
+    let mut nodes = vec![];
+    for k in 0..spurs {
+        let next = at + dir * mm * (26.0 + 12.0 * branch.own());
+        nodes.push((at, next, dir, true));
+        at = next;
+        dir = Vec2::from_angle(0.1 * (branch.own() - 0.5) + if k % 2 == 0 { 0.06 } else { -0.06 })
+            .rotate(dir);
+    }
+    for k in 0..single {
+        let young = single - 1 - k;
+        let short = match young {
+            0 => 0.35,
+            1 => 0.6,
+            2 => 0.85,
+            _ => 1.0,
+        };
+        let next = at + dir * mm * CURRANT_STEP * short * (0.85 + 0.3 * branch.own());
+        nodes.push((at, next, dir, false));
+        at = next;
+        dir = Vec2::from_angle(if k % 2 == 0 { -0.09 } else { 0.09 }).rotate(dir);
+    }
+    // The spurs behind the wood, the wood, then the leaves before it, the youngest on top.
+    let mut left = tufted;
+    let mut front = vec![];
+    for (k, &(_, node, dir, _)) in nodes.iter().take(spurs as usize).enumerate() {
+        let side = if k % 2 == 0 { 1.0 } else { -1.0 };
+        let n = left.div_ceil(spurs - k as u32);
+        left -= n;
+        let end = node + (dir.perp() * -side * 5.0 + dir * 4.0) * mm;
+        branch.put(CurrantPiece::Wood(node, end, 1.7 * mm, 1.0), 0.0);
+        for j in 0..n {
+            let f = (j as f32 + 0.5) / n as f32;
+            let lean = 112.0 - 118.0 * f + 26.0 * (branch.own() - 0.5);
+            let size = (0.62 + 0.38 * branch.own()) * if j == 0 { 0.8 } else { 1.0 };
+            let leaf = (end, dir, (lean, side), size, 0.1 + 0.15 * branch.own());
+            if j % 2 == 0 {
+                branch.leaf(leaf.0, leaf.1, leaf.2, leaf.3, leaf.4);
+            } else {
+                front.push(leaf);
+            }
+        }
+    }
+    let total = nodes.len() as f32;
+    for (k, &(a, b, _, old)) in nodes.iter().enumerate() {
+        let half = mix(1.6, 0.8, k as f32 / total) * mm;
+        branch.put(
+            CurrantPiece::Wood(a, b, half, if old { 1.0 } else { 0.0 }),
+            0.0,
+        );
+    }
+    for leaf in front {
+        branch.leaf(leaf.0, leaf.1, leaf.2, leaf.3, leaf.4);
+    }
+    for (k, &(_, node, dir, _)) in nodes.iter().skip(spurs as usize).enumerate() {
+        let young = single - 1 - k as u32;
+        let side = if (k + spurs as usize).is_multiple_of(2) {
+            1.0
+        } else {
+            -1.0
+        };
+        let (lean, size, fresh) = match young {
+            0 => (8.0, 0.5, 1.0),
+            1 => (30.0, 0.68, 0.75),
+            2 => (44.0, 0.86, 0.5),
+            _ => (58.0, 1.0, 0.2),
+        };
+        let lean = lean + 22.0 * (branch.own() - 0.5);
+        let size = size * (0.88 + 0.24 * branch.own());
+        branch.leaf(node, dir, (lean, side), size, fresh);
+    }
+    branch
+}
+
+/// A currant's card of `count` leaves at `q`, in card lengths from its foot. Up to six
+/// leaves make one shoot of the year, its leaves 24 mm apart on long stalks and smaller
+/// towards its tip. With more it stands on older wood, whose spurs carry the rest in
+/// tufts of three or four. A blade is 5 cm long from its stalk to its tip whatever the
+/// count.
+fn currant_card(count: u32, q: Vec2) -> LaidAt {
+    const MOST: usize = CURRANT_MOST as usize + 1;
+    static BANDS: [OnceLock<Vec<Vec<CurrantPart>>>; MOST] = [const { OnceLock::new() }; MOST];
+    let count = count.min(CURRANT_MOST);
+    // A point is tested only against what reaches into its band of the card.
+    let bands = BANDS[count as usize].get_or_init(|| {
+        let parts = currant_branch(count).parts;
+        (0..CURRANT_BANDS)
+            .map(|band| {
+                let middle = (band as f32 + 0.5) / CURRANT_BANDS as f32;
+                let near = |p: &&CurrantPart| {
+                    (p.middle.y - middle).abs() <= p.reach + 0.5 / CURRANT_BANDS as f32
+                };
+                parts.iter().filter(near).copied().collect()
+            })
+            .collect()
+    });
+    let mut at = LaidAt::NOTHING;
+    let band = (q.y.clamp(0.0, 1.0) * CURRANT_BANDS as f32) as usize;
+    for part in &bands[band.min(CURRANT_BANDS - 1)] {
+        at.currant(q, part);
+    }
+    at
+}
+
+impl LaidAt {
+    /// Lays a piece of a currant's card over what is there.
+    fn currant(&mut self, q: Vec2, part: &CurrantPart) {
+        if q.distance_squared(part.middle) > part.reach * part.reach {
+            return;
+        }
+        match part.piece {
+            CurrantPiece::Leaf(base, foot, dir, len, seen) => {
+                if self.cover(0.017 * len - segment(q, base, foot).0) {
+                    // A stalk is as pale as the main veins.
+                    self.vein = 0.0;
+                    self.up = part.up;
+                }
+                let rel = (q - foot) / len;
+                let local = Vec2::new(rel.perp_dot(dir), rel.dot(dir)) / seen;
+                let at = currant_blade(local);
+                let d = at.d * len * seen.min_element();
+                if self.cover(d) {
+                    self.vein = at.vein * len * 3.0;
+                    self.within = Vec2::new(local.x, local.y.clamp(0.0, 1.0));
+                    self.up = part.up;
+                    self.lit = 0.9 + 0.2 * part.own + 0.1 * at.quilt - 0.05;
+                    // The half that rises towards the sky is a little lighter.
+                    let sky = dir.perp().dot(Vec2::new(-0.6, 0.8));
+                    self.gloss = 0.16 * smoothstep(0.1, 0.45, -local.x * sky) * at.quilt;
+                } else {
+                    self.shade = self.shade.max(1.0 - smoothstep(0.0, 0.016, -d));
+                    self.beside = self.beside.min(-d);
+                }
+            }
+            CurrantPiece::Wood(a, b, half, age) => {
+                let (d, _) = segment(q, a, b);
+                if self.cover(half - d) {
+                    let lit = 1.1 - 0.25 * (q - a).perp_dot((b - a).normalize_or(Vec2::Y)) / half;
+                    self.wood = Some(scale3(mix3(CURRANT_SHOOT, CURRANT_WOOD, age), lit));
+                }
+            }
+        }
+    }
+}
+
 /// The card of a shape whose leaves are laid over one another, see [`LaidAt`], at `p` of
 /// the picture, across it from -1 to 1. `None` for every other shape.
 fn laid_spray(shape: LeafShape, count: u32, p: Vec2) -> Option<LaidAt> {
@@ -5345,6 +5768,10 @@ fn laid_spray(shape: LeafShape, count: u32, p: Vec2) -> Option<LaidAt> {
         LeafShape::Pinnate => Some(rose_card(count, Vec2::new(p.x * ROSE_CARD * 0.5, p.y))),
         LeafShape::Paired => Some(box_card(count, Vec2::new(p.x * BOX_CARD * 0.5, p.y))),
         LeafShape::Spined => Some(holly_card(count, Vec2::new(p.x * HOLLY_CARD * 0.5, p.y))),
+        LeafShape::Palmate => Some(currant_card(
+            count,
+            Vec2::new(p.x * CURRANT_CARD * 0.5, p.y),
+        )),
         _ => None,
     }
 }
@@ -5497,10 +5924,9 @@ fn leaf_lines(shape: LeafShape, spray: u32, cells: f32, uv: Vec2) -> (f32, f32, 
     // A wall is a finer line than a vein.
     (d, vein.min(wall * 2.2 + 0.001), Some(own))
 }
-/// A hawthorn's, a dog rose's, a box's or a holly's card, see [`laid_spray`]. Its leaves lie over one another and its veins
-/// are a texel wide, so a texel near a rim or a vein is the mean of four samples. The
-/// blades are glossy
-/// and flat: with any height, a step from leaf to leaf shows as a row of beads.
+/// A hawthorn's, a dog rose's, a box's, a holly's or a currant's card, see
+/// [`laid_spray`]. Its leaves lie over one another and its veins are a texel wide, so a
+/// texel near a rim or a vein is the mean of four samples. The blades are glossy and flat: with any height, a step from leaf to leaf shows as a row of beads.
 fn laid_texel(
     shape: LeafShape,
     color: Rgb,
@@ -5595,7 +6021,11 @@ fn leaf(
 ) -> Texel {
     if matches!(
         shape,
-        LeafShape::Cleft | LeafShape::Pinnate | LeafShape::Paired | LeafShape::Spined
+        LeafShape::Cleft
+            | LeafShape::Pinnate
+            | LeafShape::Paired
+            | LeafShape::Spined
+            | LeafShape::Palmate
     ) && spray > 1
     {
         return laid_texel(shape, color, accent, spray_count(shape, spray), uv, texel);
@@ -6152,6 +6582,141 @@ fn berries(color: Rgb, blush: Rgb, count: u32, uv: Vec2, texel: f32) -> Texel {
     at
 }
 
+/// How wide a currant's string is, in widths of one berry.
+pub(crate) const STRIG_WIDE: f32 = 2.7;
+/// The stalk of a string.
+const STRIG_STALK: Rgb = [0.42, 0.5, 0.17];
+/// The length of the bare stalk over its first berry, in widths of a berry.
+const STRIG_BARE: f32 = 1.3;
+
+/// A currant's string of `count` berries, `long` berries in length, hanging from the middle
+/// of the picture's top edge: each on a short stalk of its own, to one side and the other
+/// by turns and before the string, smaller towards its end. A berry has thin skin: it
+/// is lit from within on the side away from the sun, pale lines run down it, and the dry
+/// flower hangs from its end. With `petals` they are flowers, shallow cups that face out.
+fn strig(
+    color: Rgb,
+    blush: Rgb,
+    (count, long, petals): (u32, f32, u32),
+    uv: Vec2,
+    texel: f32,
+) -> Texel {
+    // In widths of a berry, from the top of the string down.
+    let q = Vec2::new((uv.x - 0.5) * STRIG_WIDE, uv.y * long);
+    // A texel is as tall as `long / STRIG_WIDE` of its width.
+    let soft = texel * long.max(STRIG_WIDE) * 0.6;
+    let bend = |y: f32| 0.16 * (y / long * 4.0).sin();
+    let mut at = Texel {
+        color,
+        alpha: 0.0,
+        height: 0.0,
+    };
+    let mut lay = |d: f32, c: Rgb, height: f32| {
+        let cover = smoothstep(-soft, soft, d);
+        if cover > 0.0 {
+            at.color = if at.alpha <= 0.0 {
+                c
+            } else {
+                mix3(at.color, c, cover)
+            };
+            at.height = mix(at.height, height, cover);
+            at.alpha = at.alpha.max(cover);
+        }
+    };
+    let n = count.max(1);
+    let last = long - 0.62;
+    if q.y < last {
+        lay(0.055 - (q.x - bend(q.y)).abs(), STRIG_STALK, 0.2);
+    }
+    // From the tip up, those behind the string first: an upper one lies over the next.
+    for front in [false, true] {
+        for k in (0..n).rev() {
+            if (k % 3 == 2) != front {
+                continue;
+            }
+            let own = |s: u32| noise(Vec2::new(k as f32, 7.0), (64, 64), 1301 + s);
+            let t = k as f32 / (n - 1).max(1) as f32;
+            let size = (1.0 - 0.32 * t * t) * (0.92 + 0.12 * own(0));
+            let first = STRIG_BARE + 0.2;
+            let y = mix(first, last, t) + if k + 1 < n { 0.2 * (own(1) - 0.5) } else { 0.0 };
+            let side = match k % 3 {
+                0 => -1.0,
+                1 => 1.0,
+                _ => 0.5 * (own(2) - 0.5),
+            };
+            let x = bend(y)
+                + if k + 1 < n {
+                    side * (0.5 + 0.14 * own(3))
+                } else {
+                    0.0
+                };
+            let pos = Vec2::new(x, y);
+            let node = Vec2::new(bend(y - 0.42), (y - 0.42).max(0.0));
+            lay(0.04 - segment(q, node, pos).0, STRIG_STALK, 0.2);
+            let r = (q - pos) / (size * 0.5);
+            let far = r.length();
+            if far > 1.8 {
+                continue;
+            }
+            if petals > 0 {
+                // The string opens from the top down: its tip is still in bud.
+                let shade = 0.82 + 0.2 * own(5);
+                if t > 0.78 {
+                    let c = mix3(scale3(color, shade), BUD_PINK, 0.45);
+                    lay((0.62 - far) * size * 0.5, scale3(c, 1.1 - 0.5 * far), 0.4);
+                    continue;
+                }
+                // A wide cup that faces the eye more or less. Its petals are broad, touch
+                // each other and curl back at the rim, where they are palest.
+                let turn = own(4) * std::f32::consts::TAU;
+                let lean = Vec2::from_angle(own(6) * std::f32::consts::TAU);
+                let r = r + lean * r.dot(lean) * (0.7 * own(7));
+                let far = r.length();
+                let theta = r.y.atan2(r.x) + turn;
+                let wave = (theta * petals as f32 * 0.5).cos().abs();
+                let rim = 0.8 + 0.18 * wave.powf(0.5);
+                let petal = mix3(
+                    scale3(color, shade),
+                    BUD_PINK,
+                    0.35 * own(5) * smoothstep(0.95, 0.7, far / rim),
+                );
+                let gap = smoothstep(0.22, 0.05, wave) * smoothstep(0.4, 0.6, far);
+                let petal = scale3(petal, 1.0 - 0.4 * gap);
+                let cup = smoothstep(0.56, 0.46, far);
+                let mut c = mix3(petal, scale3(blush, 0.8 + 0.5 * far), cup);
+                // A stamen stands before each petal.
+                let step = std::f32::consts::TAU / petals as f32;
+                let near = (theta / step).round() * step - theta;
+                let tip = Vec2::new(far * near.cos() - 0.33, far * near.sin()).length();
+                c = mix3(c, [0.9, 0.85, 0.66], smoothstep(0.12, 0.06, tip));
+                lay((rim - far) * size * 0.5, c, 0.4);
+                continue;
+            }
+            let bulge = (1.0 - far * far).max(0.0).sqrt();
+            let lit = r.dot(Vec2::new(-0.45, -0.6)) + 0.62 * bulge;
+            // Light that came through the berry leaves it on its lower side.
+            let through = smoothstep(0.1, 0.9, r.dot(Vec2::new(0.45, 0.75)));
+            let mut c = scale3(color, 0.5 + 0.6 * smoothstep(-0.5, 0.9, lit));
+            c = mix3(c, blush, 0.55 * through);
+            let line = ((r.x - 0.25 * (own(5) - 0.5)) / bulge.max(0.25) * 4.0)
+                .cos()
+                .abs();
+            c = mix3(c, blush, 0.28 * smoothstep(0.93, 1.0, line) * bulge);
+            let spot = (r - Vec2::new(-0.32, -0.4)).length();
+            c = mix3(c, [1.0, 0.95, 0.92], 0.75 * smoothstep(0.24, 0.08, spot));
+            // Each throws a soft shade on those behind it.
+            let rim = smoothstep(1.0, 0.8, far);
+            c = scale3(c, 0.72 + 0.28 * rim);
+            lay((1.0 - far) * size * 0.5, c, 0.3 + 0.6 * bulge);
+            let end = Vec2::new(0.35 * (own(6) - 0.5), 0.94);
+            lay(0.085 - (r - end).length() * size * 0.5, BERRY_STAR, 0.4);
+        }
+    }
+    at
+}
+
+/// The tinge of a currant's flower buds and petals.
+const BUD_PINK: Rgb = [0.62, 0.36, 0.26];
 /// What is left of the flower at a berry's end.
 const BERRY_STAR: Rgb = [0.16, 0.08, 0.05];
 
@@ -6355,6 +6920,7 @@ fn glow_at(spec: &TextureSpec, cells: f32, pattern: GlowPattern, uv: Vec2, texel
                     BarkStyle::Sinewy => (0.1, 0.4),
                     BarkStyle::Cobbled => (0.1, 0.45),
                     BarkStyle::Warted => (0.4, 0.56),
+                    BarkStyle::Papery => (0.26, 0.42),
                 };
                 1.0 - smoothstep(low, high, bark(style, color, seed, 0.0, uv).height)
             }
@@ -6457,6 +7023,16 @@ fn glow_at(spec: &TextureSpec, cells: f32, pattern: GlowPattern, uv: Vec2, texel
             count,
         } => {
             let at = berries(color, blush, count, uv, texel);
+            at.alpha * at.height
+        }
+        TextureSpec::Strig {
+            color,
+            blush,
+            count,
+            long,
+            petals,
+        } => {
+            let at = strig(color, blush, (count, long, petals), uv, texel);
             at.alpha * at.height
         }
         TextureSpec::Fruit { .. } => match pattern {

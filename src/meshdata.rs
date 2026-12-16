@@ -1282,6 +1282,45 @@ impl MeshData {
         }
     }
 
+    /// A card `width` wide that hangs `length` from its fixed point `anchor` along
+    /// `down`: `sides` of them, crossed, two triangles each, so that a string of berries
+    /// shows from all round. A level of detail builds every one it is asked for, as with
+    /// [`MeshData::domed_card`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn hung_card(
+        &mut self,
+        anchor: Vec3,
+        down: Vec3,
+        (width, length): (f32, f32),
+        spin: f32,
+        sides: u32,
+        wind: Wind,
+    ) {
+        let grow = self.thinning.grow_length;
+        let (half, length) = (width * grow * 0.5, length * grow);
+        let down = down.normalize_or(-Vec3::Y);
+        self.anchors.push(Anchor {
+            pos: anchor,
+            thick: false,
+        });
+        for side in 0..sides {
+            let turn = spin + side as f32 * std::f32::consts::PI / sides as f32;
+            let x = Quat::from_axis_angle(down, turn) * perpendicular(down);
+            // Lit as a bunch of balls is: more from above than a flat card that stands.
+            let n = (x.cross(down) - down * 0.6).normalize();
+            let first = self.positions.len() as u32;
+            for (cx, v) in [(-1.0, 0.0), (1.0, 0.0), (1.0, 1.0), (-1.0, 1.0)] {
+                self.vertex(
+                    anchor + x * cx * half + down * v * length,
+                    n,
+                    Vec2::new(cx * 0.5 + 0.5, v),
+                    wind,
+                );
+            }
+            self.quad(first, first + 3, first + 2, first + 1);
+        }
+    }
+
     /// A flat square card centred on `centre`, facing `normal`.
     ///
     /// `anchor` is the point of the card that is fixed to the plant (it has to lie on

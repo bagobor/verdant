@@ -311,7 +311,9 @@ in late summer with its haws; `--flowers 1` shows it in May, under heads of whit
 on the sunlit part of its crown. The dog rose stands in June, in pink blossom; `--fruits 1`
 shows it in autumn with its hips. Box bears small pale yellow heads in April
 (`--flowers 1`) and green capsules after them (`--fruits 1`). Holly stands in December
-with red berries; `--flowers 1` shows it in May with small white flowers. With
+with red berries; `--flowers 1` shows it in May with small white flowers. Redcurrant
+stands in July with its berries in strings; `--flowers 1` shows it in April, with strings
+of small yellow-green flowers. With
 **heads on domed cards** a whole flower head is one picture on four triangles. A bush or
 tree in bloom can double in triangles.
 

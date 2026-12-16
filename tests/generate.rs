@@ -6611,3 +6611,156 @@ fn remains_weather_with_the_years() {
         );
     }
 }
+
+/// The redcurrant among the bush presets.
+const REDCURRANT: usize = 16;
+
+/// A redcurrant as its preset stands, changed by `change`.
+fn redcurrant(seed: u32, change: impl Fn(&mut verdant::plant::WoodyParams)) -> Plant {
+    let mut spec = PlantSpec::preset(PlantKind::Bush, REDCURRANT, seed);
+    let PlantParams::Bush(p) = &mut spec.params else {
+        panic!("a bush")
+    };
+    change(p);
+    generate(&spec)
+}
+
+/// A redcurrant in full crop is about 1.3 m tall and as wide as that, in leaf nearly to
+/// the ground, and carries a kilo to four of berries.
+#[test]
+fn a_redcurrant_is_a_round_bush() {
+    for seed in seeds() {
+        let plant = redcurrant(seed, |_| ());
+        let leaves = &part(&plant, "leaves").positions;
+        let mut reach: Vec<f32> = leaves.iter().map(|p| p[0].hypot(p[2])).collect();
+        reach.sort_by(f32::total_cmp);
+        let width = 2.0 * reach[reach.len() * 95 / 100];
+        let low = leaves.iter().filter(|p| p[1] < 0.2 * plant.height).count();
+        assert!(
+            (1.1..1.6).contains(&plant.height) && (0.65..1.2).contains(&(width / plant.height)),
+            "seed {seed}: {:.2} m tall, {width:.2} m wide",
+            plant.height
+        );
+        assert!(
+            low * 100 > leaves.len() * 4,
+            "seed {seed}: {low} of {} leaf corners are in the lowest fifth",
+            leaves.len()
+        );
+        assert!(
+            (1.0..4.0).contains(&plant.mass.fruits),
+            "seed {seed}: {:.1} kg of berries",
+            plant.mass.fruits
+        );
+    }
+}
+
+/// A redcurrant's card holds all of its lobed leaves, from a shoot of two to a branch
+/// of forty: none is cut off at the edge.
+#[test]
+fn a_redcurrant_card_is_a_shoot_of_lobed_leaves() {
+    use verdant::texture::{LeafShape, Paint, TextureSpec, render_with};
+    for spray in [2, 4, 8, 14, 25, 40] {
+        let card = TextureSpec::Leaf {
+            shape: LeafShape::Palmate,
+            color: [0.2, 0.36, 0.09],
+            accent: [0.36, 0.5, 0.14],
+            spray,
+        };
+        let card = render_with(&card, &Paint::default(), 512);
+        let size = card.size as usize;
+        let opaque: Vec<bool> = card.rgba.chunks(4).map(|p| p[3] > 127).collect();
+        let cut = (0..size)
+            .filter(|&i| opaque[i] || opaque[i * size] || opaque[i * size + size - 1])
+            .count();
+        assert_eq!(
+            cut, 0,
+            "{spray}: texels of the card's edge that a leaf runs over"
+        );
+        let share = opaque.iter().filter(|&&o| o).count() as f32 / opaque.len() as f32;
+        assert!((0.12..0.75).contains(&share), "{spray}: {share:.2} is leaf");
+    }
+}
+
+/// A redcurrant's berries hang straight down in strings, and so do its flowers when they
+/// are switched on. Both stay on, near and far, in a storm.
+#[test]
+fn a_redcurrant_hangs_its_berries_in_strings() {
+    for seed in seeds() {
+        let berry = redcurrant(seed, |_| ());
+        assert!(berry.mass.fruits > 0.0 && berry.mass.flowers == 0.0);
+        let bloom = redcurrant(seed, |p| (p.flowers, p.fruits) = (true, false));
+        assert!(bloom.mass.flowers > 0.0 && bloom.mass.fruits == 0.0);
+        for (plant, name, longest) in [(&berry, "fruits", 0.14), (&bloom, "flowers", 0.11)] {
+            let mesh = part(plant, name);
+            let (mut fall, mut aside) = (0.0, 0.0);
+            for t in mesh.indices.chunks(3) {
+                let at = |k: usize| mesh.positions[t[k] as usize];
+                for (a, b) in [(0, 1), (1, 2), (2, 0)] {
+                    let d = sub(at(a), at(b));
+                    let long = dot(d, d).sqrt();
+                    assert!(
+                        long < longest,
+                        "seed {seed}: an edge of {long:.3} m among the {name}"
+                    );
+                    fall += d[1].abs();
+                    aside += d[0].hypot(d[2]);
+                }
+            }
+            assert!(
+                fall > 1.5 * aside,
+                "seed {seed}: the {name} reach {fall:.1} m down and {aside:.1} m aside"
+            );
+            let lowest = mesh.positions.iter().map(|p| p[1]).fold(1.0, f32::min);
+            assert!(
+                lowest > 0.0,
+                "seed {seed}: the {name} hang down to {lowest:.2} m"
+            );
+        }
+        for (level, lod) in Lod::levels(lod_count()).iter().enumerate() {
+            for plant in [berry.at_lod(lod), bloom.at_lod(lod)] {
+                for (strength, time) in [(0.0, 0.0), (2.5, 1.7)] {
+                    let floating = floating_parts(&plant, strength, time);
+                    assert!(
+                        floating.is_empty(),
+                        "seed {seed}, level {level}, wind {strength}: {floating:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// A redcurrant is planted a foot high, stands 1.3 m tall in full crop (0.7) and 1.5 to
+/// 2 m when old (1.0). A fresh plant has no berries, and an old bush has at most three
+/// quarters as many triangles again as a grown one.
+#[test]
+fn a_redcurrant_grows_from_a_cutting_to_a_bush() {
+    for seed in [1, 7, 23] {
+        let grown: Vec<Plant> = [0.0, 0.2, 0.45, 0.7, 1.0]
+            .map(|age| generate(&aged(PlantKind::Bush, REDCURRANT, seed, age)))
+            .into();
+        let heights: Vec<f32> = grown.iter().map(|p| p.height).collect();
+        assert!(
+            heights.windows(2).all(|w| w[1] > 1.1 * w[0])
+                && (0.2..0.45).contains(&heights[0])
+                && (1.5..2.0).contains(&heights[4]),
+            "seed {seed}: heights {heights:.2?}"
+        );
+        assert_eq!(
+            grown[0].mass.fruits, 0.0,
+            "seed {seed}: a cutting's berries"
+        );
+        let young = part(&grown[1], "fruits");
+        let lowest = young.positions.iter().map(|p| p[1]).fold(1.0, f32::min);
+        assert!(
+            lowest > 0.0,
+            "seed {seed}: berries hang down to {lowest:.2} m"
+        );
+        assert!(grown[3].mass.fruits > 5.0 * grown[1].mass.fruits);
+        let (mature, old) = (grown[3].triangle_count(), grown[4].triangle_count());
+        assert!(
+            old * 4 < mature * 7,
+            "seed {seed}: {old} triangles when old, {mature} when grown"
+        );
+    }
+}

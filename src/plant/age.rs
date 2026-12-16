@@ -996,9 +996,6 @@ fn bush(p: &WoodyParams, name: &str) -> Vec<AgeRange> {
             set(&mut ranges, r);
         }
     }
-    // A wild box grows 9 cm a year for thirty years, then slower: 0.9 m at ten years, 2.2 m
-    // at 25, 3.7 m at fifty. Its stems are 6 mm thick at ten years and 37 mm at fifty. It
-    // keeps its leaves down to the ground, and loses little wood.
     // A holly starts as a narrow spire of a few spiny shoots, a hand or two high. Grown in
     // the open it is a dense cone, in leaf to the ground, some 5 m high at 30 years. Past
     // that it thickens more than it climbs: 7 to 9 m high between 40 and 80 years, with
@@ -1033,6 +1030,40 @@ fn bush(p: &WoodyParams, name: &str) -> Vec<AgeRange> {
             set(&mut ranges, r);
         }
     }
+    // A redcurrant is planted as a rooted cutting of one to three shoots, a foot high. It
+    // sends up three to five new stems a year, is as wide as it is tall by its third or
+    // fourth year, 1.3 m, and then crops in full. Left unpruned it keeps some twenty stems
+    // of mixed age, 1.7 m high, that lean further out, with a few dead ones among them.
+    if name == "Redcurrant" {
+        for r in [
+            through(range("height", 0.2, p.height * 1.3), p.height * 0.6),
+            curved("trunk_radius", 0.003, p.trunk_radius * 1.45, 1.2),
+            range("stems", 2.0, p.stems as f32 + 6.0),
+            range("stem_spread", p.stem_spread * 0.5, p.stem_spread * 0.95),
+            range("levels", 1.35, p.levels as f32),
+            range("branches", 3.0, p.branches as f32 + 1.0),
+            // A cutting's side shoots are a few centimetres; shorter ones would be left out.
+            through(
+                range("branch_length", 0.75, p.branch_length),
+                p.branch_length * 1.2,
+            ),
+            range("ramify", p.ramify, p.ramify),
+            // A leaf is 6 cm long at any age: a young plant's card is a shorter shoot.
+            range("leaf_size", p.leaf_size * 0.65, p.leaf_size),
+            range("leaf_spray", 4.0, p.leaf_spray as f32),
+            range("leaf_density", p.leaf_density * 1.2, p.leaf_density * 0.85),
+            // It bears a little in its second year and in full from its third or fourth.
+            curved("flower_density", 0.0, p.flower_density, 1.5),
+            curved("fruit_density", 0.0, p.fruit_density, 1.5),
+            late(range("dead", 0.0, p.dead.max(0.08)), 2.0),
+            late(range("withered", 0.0, p.withered.max(0.04)), 2.5),
+        ] {
+            set(&mut ranges, r);
+        }
+    }
+    // A wild box grows 9 cm a year for thirty years, then slower: 0.9 m at ten years, 2.2 m
+    // at 25, 3.7 m at fifty. Its stems are 6 mm thick at ten years and 37 mm at fifty. It
+    // keeps its leaves down to the ground, and loses little wood.
     if name == "Box" {
         for r in [
             through(range("height", 0.2, p.height * 1.7), p.height * 0.5),

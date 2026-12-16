@@ -1264,6 +1264,11 @@ pub struct WoodyParams {
     /// `flower_corymb` and one blossom to a head it is a shallow cup.
     #[serde(default)]
     pub flower_notch: f32,
+    /// With `flower_corymb`: the length of the string the `flower_head` blossoms of a head
+    /// hang along (a raceme, as a currant's), and `flower_size` the width of one of them.
+    /// 0 the head is a dome.
+    #[serde(default)]
+    pub flower_hang: f32,
     pub flower_color: Rgb,
     pub flower_centre: Rgb,
 
@@ -1282,8 +1287,9 @@ pub struct WoodyParams {
     /// The share of a leafy shoot that its berries sit along, from its foot: they are
     /// packed round its wood among the leaves, on the shoots that get light, as a
     /// holly's are. Each cluster is drawn on one small domed card, and `fruit_density`
-    /// counts the clusters on a shoot in the open. 0 they hang one by one from the twig
-    /// the shoot grows from.
+    /// counts the clusters on a shoot in the open. With `fruit_hang` each cluster is a
+    /// string of that length that hangs from the wood, as a currant's. 0 they hang one by
+    /// one from the twig the shoot grows from.
     #[serde(default)]
     pub fruit_seat: f32,
     pub fruit_color: Rgb,
@@ -1365,6 +1371,7 @@ impl Default for WoodyParams {
             flower_head: 1,
             flower_corymb: false,
             flower_notch: 0.0,
+            flower_hang: 0.0,
             flower_color: [0.98, 0.9, 0.92],
             flower_centre: [0.95, 0.8, 0.2],
             fruits: false,
@@ -2615,28 +2622,62 @@ impl WoodyParams {
                 fruit_blush: [0.7, 0.025, 0.015],
                 ..base
             },
-            // Redcurrant: a low shrub of lobed leaves with strings of red berries hanging
-            // below them.
+            // Redcurrant (Ribes rubrum) in July: a round bush of about 1.3 m, a dozen stems
+            // from the ground that rise and lean out. A leaf card is the end of a branch
+            // with three-lobed leaves of 6 cm in tufts on the spurs of its older wood and
+            // one by one up this year's shoot (see `LeafShape::Palmate`). The berries hang
+            // in strings from the spurs, under the leaves.
             16 => Self {
-                height: 1.3,
-                trunk_radius: 0.02,
-                stems: 8,
-                stem_spread: 32.0,
-                branches: 4,
-                upward: 0.4,
-                bark_color: [0.36, 0.28, 0.24],
-                leaf_shape: LeafShape::Maple,
-                leaf_size: 0.18,
-                leaf_density: 14.0,
-                leaf_color: [0.16, 0.38, 0.1],
+                wood: Wood {
+                    density: 900.0,
+                    flexibility: 0.6,
+                    strength: 45.0,
+                    ..base.wood
+                },
+                height: 1.05,
+                trunk_radius: 0.008,
+                stems: 14,
+                stem_spread: 50.0,
+                leader: 1.0,
+                levels: 2,
+                branches: 7,
+                ramify: 0.4,
+                branch_start: 0.05,
+                branch_angle: 38.0,
+                branch_length: 0.28,
+                gnarl: 0.6,
+                upward: 0.5,
+                shed: 0.0,
+                bark: BarkStyle::Papery,
+                bark_color: [0.42, 0.36, 0.29],
+                leaf_shape: LeafShape::Palmate,
+                leaf_spray: 8,
+                leaf_size: 0.21,
+                leaf_density: 8.0,
+                leaf_droop: 0.2,
+                leaf_rise: 0.4,
+                leaf_color: [0.2, 0.36, 0.09],
+                leaf_accent: [0.36, 0.5, 0.14],
+                // Flowers are off: the preset stands in July. In April the same spurs carry
+                // strings of small flat yellow-green flowers.
+                flowers: false,
+                flower_density: 3.0,
+                flower_size: 0.007,
+                flower_petals: 5,
+                flower_head: 12,
+                flower_corymb: true,
+                flower_hang: 0.06,
+                flower_color: [0.72, 0.76, 0.38],
+                flower_centre: [0.5, 0.5, 0.2],
                 fruits: true,
-                fruit_density: 0.25,
-                fruit_size: 0.008,
-                fruit_cluster: 10,
-                fruit_hang: 0.05,
-                fruit_color: [0.85, 0.05, 0.06],
-                fruit_blush: [0.95, 0.25, 0.2],
-                ramify: 1.3,
+                fruit_density: 2.5,
+                fruit_size: 0.009,
+                fruit_length: 1.0,
+                fruit_cluster: 11,
+                fruit_hang: 0.075,
+                fruit_seat: 0.3,
+                fruit_color: [0.68, 0.015, 0.02],
+                fruit_blush: [1.0, 0.22, 0.1],
                 ..base
             },
             // Bramble: thorny canes arching over to the ground, with blackberries.
@@ -4673,7 +4714,8 @@ pub(crate) struct Builder {
 /// the full tree's height. However a leaf at the very top bends, it then ends no more
 /// than this above the full plant, which is what
 /// `levels_of_detail_are_the_same_plant_with_less` allows. Bushes have none: their
-/// leaves are a large share of their height to begin with, and sit lower.
+/// leaves are a large share of their height to begin with, and sit lower. A currant has
+/// one, for its upright stems carry leaves to their very tips.
 const LONGEST_LEAF: f32 = 0.25;
 
 impl Builder {
@@ -4799,8 +4841,8 @@ pub(crate) fn leaf_material(shape: LeafShape, color: Rgb, accent: Rgb, spray: u3
             spray,
         },
         // A holly's card has what its leaves mirror drawn on it. A card turned from the eye
-        // would mirror the sky all over, and a crown of them look grey.
-        roughness: if shape == LeafShape::Spined {
+        // would mirror the sky all over, and a crown of them look grey. So would a currant's.
+        roughness: if matches!(shape, LeafShape::Spined | LeafShape::Palmate) {
             0.95
         } else {
             0.62
@@ -5109,6 +5151,9 @@ fn grow_with(
             (PlantParams::Tree(_) | PlantParams::Recipe(_), Some(height)) => {
                 Some(height * LONGEST_LEAF)
             }
+            (PlantParams::Bush(p), Some(height)) if p.leaf_shape == LeafShape::Palmate => {
+                Some(height * LONGEST_LEAF)
+            }
             _ => None,
         },
         cards: (spec.kind().has_cards() && lod.cards > 0 && !lod.voxels)
@@ -5266,10 +5311,11 @@ fn grow_with(
             }
             TextureSpec::Petal { .. }
             | TextureSpec::Blossom { .. }
+            | TextureSpec::Strig { petals: 1.., .. }
             | TextureSpec::Centre { .. } => {
                 mass.flowers += area * FLOWER_KG_PER_M2 + volume * GREEN_KG_PER_M3 * 0.5
             }
-            TextureSpec::Fruit { .. } | TextureSpec::Berries { .. } => {
+            TextureSpec::Fruit { .. } | TextureSpec::Berries { .. } | TextureSpec::Strig { .. } => {
                 mass.fruits += volume * FRUIT_KG_PER_M3
             }
             // What cards show is weighed with the full plant, see `Plant::at_lod`.

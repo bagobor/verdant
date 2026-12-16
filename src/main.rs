@@ -2235,6 +2235,7 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
         let most = match p.leaf_shape {
             LeafShape::Paired => verdant::texture::BOX_MOST,
             LeafShape::Spined => verdant::texture::HOLLY_MOST,
+            LeafShape::Palmate => verdant::texture::CURRANT_MOST,
             shape if shape.zigzag() => 26,
             _ => 9,
         };
@@ -2250,11 +2251,12 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
     e.section("Flowers", |e| {
         e.check("flowers", &mut p.flowers);
         e.f("density", &mut p.flower_density, 0.0..=12.0);
-        e.f("size (m)", &mut p.flower_size, 0.01..=0.4);
+        e.f("size (m)", &mut p.flower_size, 0.005..=0.4);
         e.u("petals", &mut p.flower_petals, 3..=12);
         e.u("blossoms per head", &mut p.flower_head, 1..=40);
         e.check("heads on domed cards", &mut p.flower_corymb);
         e.f("petal notch", &mut p.flower_notch, 0.0..=1.0);
+        e.f("hang (m)", &mut p.flower_hang, 0.0..=0.4);
         e.color("petal", &mut p.flower_color);
         e.color("centre", &mut p.flower_centre);
     });
