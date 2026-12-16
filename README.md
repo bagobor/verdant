@@ -315,7 +315,9 @@ with red berries; `--flowers 1` shows it in May with small white flowers. Redcur
 stands in July with its berries in strings; `--flowers 1` shows it in April, with strings
 of small yellow-green flowers. Each of its leaves has a stalk of its own (**stalk (m)**)
 and takes the place with the most light its bud can reach, beside its neighbours; its
-blade is folded along the main veins (**relief**). With
+blade is folded along the main veins (**relief**). From below it is grey-green with pale
+veins in the viewer, and the sun shows through it; an exported file has no colour for the
+back of a leaf. With
 **heads on domed cards** a whole flower head is one picture on four triangles. A bush or
 tree in bloom can double in triangles.
 

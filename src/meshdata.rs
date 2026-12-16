@@ -1142,14 +1142,15 @@ impl MeshData {
 
     /// A leaf in relief on a stalk of its own (see [`crate::relief`]). The stalk runs from
     /// `from` on the twig to the joint of the blade and has `sides` faces, or is one
-    /// triangle with fewer than 3. It takes its colour from the foot of the leaf's
-    /// picture, which shows the stalk over the share `drawn` of its length. Its foot moves
-    /// with the twig, in the wind `held`.
+    /// triangle with fewer than 3. It takes its colour from the midline of the leaf's
+    /// picture between the two heights in `paint`, see
+    /// [`crate::texture::LeafShape::stalk_paint`]. Its foot moves with the twig, in the
+    /// wind `held`.
     pub fn blade(
         &mut self,
         blade: &ReliefLeaf,
         (from, held): (Vec3, Wind),
-        drawn: f32,
+        paint: (f32, f32),
         sides: u32,
     ) {
         let relief = blade.relief;
@@ -1225,10 +1226,10 @@ impl MeshData {
         let ring = if sides < 3 { 2 } else { sides };
         let start = self.positions.len() as u32;
         for (pos, v, wind) in [
-            (from, 1.0, still(held)),
-            (joint, 1.0 - drawn * 0.5, still(blade.wind)),
+            (from, paint.0, still(held)),
+            (joint, paint.1, still(blade.wind)),
         ] {
-            let ring = if sides < 3 && v < 1.0 { 1 } else { ring };
+            let ring = if sides < 3 && pos == joint { 1 } else { ring };
             for k in 0..ring {
                 let (normal, side) = if ring == 1 {
                     (y, Vec3::ZERO)
@@ -1237,8 +1238,8 @@ impl MeshData {
                 } else {
                     let a = (k as f32 / ring as f32 + 0.25) * std::f32::consts::TAU;
                     let out = x * a.cos() + y * a.sin();
-                    // As thin as it is, light goes round it.
-                    ((out + Vec3::Y * 0.6).normalize_or(out), out)
+                    // As thin as it is, light goes round it and through it.
+                    ((out + Vec3::Y * 1.6).normalize_or(out), out)
                 };
                 self.vertex(pos + side * radius, normal, Vec2::new(0.5, v), wind);
             }
@@ -1248,11 +1249,12 @@ impl MeshData {
         }
         for k in 0..if sides < 3 { 0 } else { ring } {
             let next = (k + 1) % ring;
+            // Outwards: a face from behind is drawn as the underside of a leaf.
             self.quad(
-                start + k,
                 start + next,
-                start + ring + next,
+                start + k,
                 start + ring + k,
+                start + ring + next,
             );
         }
     }

@@ -1120,6 +1120,22 @@ uses them, and each draws the numbers it drew:
   ridge and break at a vein. The stalk ends at the joint of the veins, a quarter up the
   card, and `Pose::clear` bends the two lobes beside it out of its way. `leaf_relief`
   scales all of it. Other shapes get a fold about the midrib until one needs more.
+- A currant's underside is no whitened top (`TextureSpec::veined_below`). Photographs of
+  both faces of one leaf show a matt grey-green blade, main and side veins that stand out
+  pale, and a net of thin dark lines. Against the sun the blade is yellow-green and all its
+  veins are bright. The alpha of the normal map holds the veins (`currant_below`: a half is
+  blade, above it the raised veins, below it the net). `plant_fragment.wesl` turns the
+  normal of a back face, so that it is lit from below, and sums the light through the leaf
+  apart in a colour of its own, as Bevy has one colour for both. That is a second sum over
+  the lights on back faces, so only these leaves have that shader (`PLANT_UNDERSIDES`).
+  With normals turned and nothing more, undersides were near black: the scene has no light
+  off the ground, and the shader trebles the sky's for a face that looks down. Exports
+  carry an opaque normal map and no underside.
+  Stalks were wound inside out and nobody saw it until back faces looked different; then
+  every stalk was a white stick.
+- A leaf's stalk takes its colour from the main vein (`LeafShape::stalk_paint`). Painted on
+  the card below the blade, it showed as spikes on the edges of the two folded lobes beside
+  it.
 - No leaf cuts through wood, another leaf or a stalk. `Sheet` is the blade as the mesh
   has it, the same `Relief` with the same `Pose` inside `LeafShape::outline`, and
   `Sheet::free` refuses a place where the leaf would come within 2.5 mm of anything. The

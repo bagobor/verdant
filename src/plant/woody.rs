@@ -1394,7 +1394,7 @@ impl Grower<'_> {
         let mesh = self
             .out
             .part(part, || leaf_material(p.leaf_shape, color, accent, 1));
-        mesh.blade(&leaf, seat, p.leaf_shape.drawn_stalk(), sides);
+        mesh.blade(&leaf, seat, p.leaf_shape.stalk_paint(), sides);
         // Leaves are weighed by the area of their cards, of which the blade leaves out
         // the corners.
         let card = length * length * leaf_card_aspect(p.leaf_shape, 1);

@@ -216,11 +216,22 @@ impl LeafShape {
         }
     }
 
-    /// The share of a single leaf's card, from its foot, that shows the end of its stalk.
-    pub fn drawn_stalk(self) -> f32 {
+    /// How far up a single leaf's card its stalk ends and its veins start.
+    pub fn joint(self) -> f32 {
         match self {
             LeafShape::Palmate => CURRANT_FOOT,
             _ => 0.05,
+        }
+    }
+
+    /// Where on the midline of a single leaf's card a stalk of its own takes its colour
+    /// from, at its foot and at the blade, as texture coordinates from the top. A
+    /// currant's takes it from the main vein: with a stalk painted below the blade, the
+    /// lobes beside it, which are folded up, carried slivers of the paint.
+    pub fn stalk_paint(self) -> (f32, f32) {
+        match self {
+            LeafShape::Palmate => (0.42, 1.0 - CURRANT_FOOT - 0.05),
+            _ => (1.0, 1.0 - 0.5 * self.joint()),
         }
     }
 
@@ -296,6 +307,9 @@ impl LeafShape {
     /// and glossy above and have two white bands of wax below, so a branch seen from
     /// under it is silver-green. A glTF file has no colour for the back of a face, so
     /// an exported plant does not carry this.
+    ///
+    /// A leaf with an underside of its own ([`TextureSpec::veined_below`]) takes this as
+    /// the share of its colour in the light off it.
     pub fn pale_below(self) -> f32 {
         match self {
             LeafShape::Comb => 0.3,
@@ -307,8 +321,8 @@ impl LeafShape {
             LeafShape::Paired => 0.12,
             // A holly's is light green and matt beneath.
             LeafShape::Spined => 0.14,
-            // A currant's is paler beneath, with fine down on the veins.
-            LeafShape::Palmate => 0.16,
+            // A currant's is a matt grey-green beneath.
+            LeafShape::Palmate => 0.9,
             _ => 0.0,
         }
     }
@@ -575,6 +589,35 @@ impl TextureSpec {
         )
     }
 
+    /// Whether the picture has an underside of its own: the alpha of its normal map then
+    /// says where the veins are as they show from below, see [`currant_below`]. Only a
+    /// leaf alone on its card has one; on a card of many, leaves show either face.
+    pub fn veined_below(&self) -> bool {
+        matches!(
+            self,
+            TextureSpec::Leaf {
+                shape: LeafShape::Palmate,
+                spray: 0..=1,
+                ..
+            }
+        )
+    }
+
+    /// How pale the leaf is from below, see [`LeafShape::pale_below`].
+    pub fn pale_below(&self) -> f32 {
+        match self {
+            // Cards of many currant leaves show no veins of an underside, and white alone
+            // would make them look frosted.
+            TextureSpec::Leaf {
+                shape: LeafShape::Palmate,
+                spray: 2..,
+                ..
+            } => 0.16,
+            TextureSpec::Leaf { shape, .. } => shape.pale_below(),
+            _ => 0.0,
+        }
+    }
+
     /// The colour of the part before any detail is drawn on it.
     pub fn main_color(&self) -> Rgb {
         match *self {
@@ -658,7 +701,8 @@ impl Paint {
 }
 
 /// A rendered texture: sRGB colour with alpha, and a tangent-space normal map
-/// (OpenGL / glTF convention, green up).
+/// (OpenGL / glTF convention, green up). The alpha of the normal map is 255, or the veins
+/// of a leaf's underside, see [`TextureSpec::veined_below`].
 #[derive(Clone, Debug)]
 pub struct TextureData {
     pub size: u32,
@@ -775,7 +819,15 @@ fn draw(spec: &TextureSpec, paint: &Paint, size: u32) -> (Vec<u8>, Vec<u8>) {
         TextureSpec::Centre { .. } => 3.0,
         _ => 1.6,
     };
-    (rgba, normal_map(&heights, size, tiles, strength))
+    let mut normal = normal_map(&heights, size, tiles, strength);
+    if spec.veined_below() {
+        for (i, alpha) in normal.iter_mut().skip(3).step_by(4).enumerate() {
+            let (x, y) = (i as u32 % size, i as u32 / size);
+            let uv = Vec2::new((x as f32 + 0.5) * inv, (y as f32 + 0.5) * inv);
+            *alpha = (currant_below(uv).clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+        }
+    }
+    (rgba, normal)
 }
 
 fn normal_map(heights: &[f32], size: u32, wrap: bool, strength: f32) -> Vec<u8> {
@@ -2068,7 +2120,7 @@ fn leaf_outline(shape: LeafShape, p: Vec2) -> (f32, f32) {
         }
         LeafShape::Palmate => {
             let at = currant_blade(Vec2::new(q.x, p.y - CURRANT_FOOT) / CURRANT_BLADE);
-            let stalk = 0.012 - segment(q, Vec2::ZERO, Vec2::new(0.0, CURRANT_FOOT)).0;
+            let stalk = 0.012 - q.distance(Vec2::new(0.0, CURRANT_FOOT));
             ((at.d * CURRANT_BLADE).max(stalk), at.vein * CURRANT_BLADE)
         }
         LeafShape::Tuft => tuft(q, aspect),
@@ -5463,6 +5515,8 @@ struct CurrantAt {
     vein: f32,
     /// The blade bulges between its side veins: 0 on one to 1 half way to the next.
     quilt: f32,
+    /// How far from one of its five main veins, in blade lengths.
+    main: f32,
 }
 
 /// A currant's leaf at `q`, across and along from the end of its stalk, in lengths of the
@@ -5474,6 +5528,7 @@ fn currant_blade(q: Vec2) -> CurrantAt {
         d: f32::MIN,
         vein: f32::MAX,
         quilt: 0.0,
+        main: f32::MAX,
     };
     let mut mains = f32::MAX;
     for (k, (angle, long, wide)) in CURRANT_LOBES.into_iter().enumerate() {
@@ -5518,6 +5573,7 @@ fn currant_blade(q: Vec2) -> CurrantAt {
             best.vein = ribs * long;
         }
     }
+    best.main = mains;
     best.vein = best.vein.min(mains);
     best
 }
@@ -5749,12 +5805,12 @@ fn currant_card(count: u32, q: Vec2) -> LaidAt {
     at
 }
 
-/// A single currant's leaf at `q`, in card lengths from its foot: the end of its stalk and
-/// the blade, with the net of fine veins between the side veins that shows up close.
+/// A single currant's leaf at `q`, in card lengths from its foot: the blade, with the net of fine veins between the side veins that shows up close.
 fn currant_single(q: Vec2) -> LaidAt {
     let part = CurrantPart {
         piece: CurrantPiece::Leaf(
-            Vec2::ZERO,
+            // Its stalk is a mesh of its own.
+            Vec2::new(0.0, CURRANT_FOOT),
             Vec2::new(0.0, CURRANT_FOOT),
             Vec2::Y,
             CURRANT_BLADE,
@@ -5774,6 +5830,29 @@ fn currant_single(q: Vec2) -> LaidAt {
         at.vein = (at.vein * 0.6).min(wall * 2.5 + 0.02);
     }
     at
+}
+
+/// The veins of a single currant's leaf as they show from below, at `uv` of its card: a
+/// half on the blade between them, up to 1 on the main veins, which stand out pale and
+/// downy, and down to 0 on the net of fine ones, dark green lines on the grey blade.
+fn currant_below(uv: Vec2) -> f32 {
+    let p = Vec2::new(uv.x * 2.0 - 1.0, 1.0 - uv.y);
+    let q = Vec2::new(p.x * LeafShape::Palmate.aspect() * 0.5, p.y);
+    let local = (q - Vec2::new(0.0, CURRANT_FOOT)) / CURRANT_BLADE;
+    let at = currant_blade(local);
+    // A main vein is thickest at the stalk and gone at the tip of its lobe.
+    let width = mix(0.02, 0.005, local.length().min(1.0));
+    let main = 1.0 - smoothstep(width * 0.5, width, at.main);
+    let side = 0.7 * (1.0 - smoothstep(0.004, 0.014, at.vein));
+    let raised = main.max(side);
+    // The net the top has, and a finer one in its cells.
+    let line = |cells: f32, wide: f32| {
+        let (wall, _) = membrane(q, cells);
+        1.0 - smoothstep(wide * 0.3, wide, wall)
+    };
+    let net = line(22.0, 0.0032).max(0.4 * line(50.0, 0.002));
+    let grain = noise(q * 0.6, (256, 256), 83) - 0.5;
+    0.5 + 0.5 * raised - (0.42 * net - 0.12 * grain) * (1.0 - raised)
 }
 
 impl LaidAt {
@@ -7168,6 +7247,57 @@ mod tests {
     use crate::relief::{Cut, Relief};
 
     #[test]
+    fn a_currant_leafs_underside_shows_its_veins() {
+        let leaf = |shape, spray| TextureSpec::Leaf {
+            shape,
+            color: [0.2, 0.4, 0.12],
+            accent: [0.4, 0.5, 0.2],
+            spray,
+        };
+        let size = 256;
+        let data = render(&leaf(LeafShape::Palmate, 1), size);
+        let texel = |u: f32, v: f32| {
+            let i = ((v * size as f32) as u32 * size + (u * size as f32) as u32) as usize * 4;
+            (data.rgba[i + 3], data.normal[i + 3])
+        };
+        // A main vein is pale all along, and so is the stalk, which takes its colour there.
+        let (foot, top) = LeafShape::Palmate.stalk_paint();
+        for i in 0..=10 {
+            let (alpha, vein) = texel(0.5, mix(foot, top, i as f32 / 10.0));
+            assert!(
+                alpha == 255 && vein > 240,
+                "{alpha}, {vein} on the main vein"
+            );
+        }
+        // Most of the blade is blade, with a net of thin dark lines in it.
+        let alpha =
+            |picture: &[u8]| -> Vec<u8> { picture.iter().skip(3).step_by(4).copied().collect() };
+        let blade: Vec<u8> = std::iter::zip(alpha(&data.rgba), alpha(&data.normal))
+            .filter_map(|(solid, veins)| (solid == 255).then_some(veins))
+            .collect();
+        let share = |from: u8, to: u8| {
+            let within = blade.iter().filter(|n| (from..=to).contains(n)).count();
+            within as f32 / blade.len() as f32
+        };
+        assert!(share(105, 150) > 0.4, "{:.2} is blade", share(105, 150));
+        assert!(
+            (0.04..0.3).contains(&share(0, 75)),
+            "{:.2} is net",
+            share(0, 75)
+        );
+        assert!(
+            (0.04..0.3).contains(&share(190, 255)),
+            "{:.2} is veins",
+            share(190, 255)
+        );
+        // Every other picture's normal map is opaque.
+        for (shape, spray) in [(LeafShape::Palmate, 8), (LeafShape::Maple, 1)] {
+            let data = render(&leaf(shape, spray), 64);
+            assert!(alpha(&data.normal).iter().all(|a| *a == 255));
+        }
+    }
+
+    #[test]
     fn a_single_currant_leaf_lies_within_its_outline() {
         let outline = LeafShape::Palmate.outline();
         let aspect = LeafShape::Palmate.aspect();
@@ -7192,11 +7322,9 @@ mod tests {
                     side <= width(up) + 0.03,
                     "the leaf shows at {side:.2} of the card's half width, {up:.2} up"
                 );
-                // The end of the stalk is drawn for the stalk's own mesh.
                 let off = Vec2::new((u - 0.5) * LeafShape::Palmate.aspect(), up - CURRANT_FOOT);
-                let stalk = off.y < 0.02 && off.x.abs() < 0.02;
                 assert!(
-                    stalk || relief.within(off, 0.01),
+                    relief.within(off, 0.013),
                     "the leaf shows at {off}, beside its mesh"
                 );
             }

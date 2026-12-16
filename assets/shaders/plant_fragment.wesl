@@ -2,7 +2,9 @@
 // material scaled by what the vertex shader passed on (how much of it this place on
 // the plant gives off, times the pulse), the colour turned to the plant's gradient by
 // how far along it the vertex is, and the sheen of a thin film for iridescent parts.
-// The inside of the crown gets less of the ambient light. Branch cards fade out
+// The inside of the crown gets less of the ambient light. A leaf with an underside of its
+// own is lit there as a face that looks down, with the light that comes through it added
+// in a colour of its own. Branch cards fade out
 // edge-on. Forward pass only; glow casts no shadow, and a card
 // casts its whole shadow at every angle.
 
@@ -16,7 +18,10 @@ import bevy_pbr::render::{
         STANDARD_MATERIAL_FLAGS_ALPHA_MODE_ALPHA_TO_COVERAGE,
     },
 };
-import super::wind::{gradient, sheen, film, lightness, card_kept, underside};
+import bevy_pbr::render::pbr_bindings::{normal_map_texture, normal_map_sampler};
+import super::wind::{
+    gradient, sheen, film, lightness, card_kept, underside, veined_underside, through_leaf,
+};
 
 @fragment
 fn fragment(
@@ -73,11 +78,30 @@ fn fragment(
         pbr_input.material.base_color.a
     );
 
+// Sampled on both faces: a sample in a branch has no mip level.
+@if(PLANT_UNDERSIDES)
+    let veins = textureSample(normal_map_texture, normal_map_sampler, in.uv).a;
+@if(PLANT_UNDERSIDES)
+    var through = vec3<f32>(0.0);
     if !is_front {
+@if(PLANT_UNDERSIDES) {
+        let top = pbr_input.material.base_color.rgb;
+        through = through_leaf(top, veins);
+        pbr_input.material.base_color =
+            vec4<f32>(veined_underside(top, veins), pbr_input.material.base_color.a);
+        // The relief of the top from behind: its grooves are ridges here.
+        pbr_input.N = -pbr_input.N;
+        pbr_input.world_normal = -pbr_input.world_normal;
+        // No wax on it: it doesn't shine.
+        pbr_input.material.perceptual_roughness = 0.9;
+        pbr_input.material.reflectance = pbr_input.material.reflectance * 0.5;
+}
+@else {
         pbr_input.material.base_color = vec4<f32>(
             underside(pbr_input.material.base_color.rgb),
             pbr_input.material.base_color.a
         );
+}
     }
 
     let strength = sheen();
@@ -103,6 +127,35 @@ fn fragment(
 
     var out: FragmentOutput;
     if (pbr_input.material.flags & STANDARD_MATERIAL_FLAGS_UNLIT_BIT) == 0u {
+@if(PLANT_UNDERSIDES) {
+        if !is_front {
+            // Bevy lights a face and what comes through it in one colour. Here the light
+            // through the leaf is summed apart, with nothing sent back.
+            var behind = pbr_input;
+            behind.material.base_color = vec4<f32>(
+                through * pbr_input.material.diffuse_transmission,
+                pbr_input.material.base_color.a
+            );
+            behind.material.diffuse_transmission = 1.0;
+            behind.material.reflectance = vec3<f32>(0.0);
+            behind.material.emissive = vec4<f32>(0.0);
+            let lit_through = apply_pbr_lighting(behind);
+            pbr_input.material.base_color = vec4<f32>(
+                pbr_input.material.base_color.rgb
+                    * (1.0 - pbr_input.material.diffuse_transmission),
+                pbr_input.material.base_color.a
+            );
+            pbr_input.material.diffuse_transmission = 0.0;
+            // The ground sends sunlight back up, which the even light of the sky leaves out.
+            // How much was set by eye, beside photographs of both faces of one leaf.
+            pbr_input.diffuse_occlusion = pbr_input.diffuse_occlusion * 3.0;
+            out.color = apply_pbr_lighting(pbr_input);
+            out.color = vec4<f32>(out.color.rgb + lit_through.rgb, out.color.a);
+        } else {
+            out.color = apply_pbr_lighting(pbr_input);
+        }
+}
+@else
         out.color = apply_pbr_lighting(pbr_input);
     } else {
         out.color = pbr_input.material.base_color;

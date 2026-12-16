@@ -6884,7 +6884,7 @@ fn cuts(a: &[Patch], b: &[Patch], counts: impl Fn(usize, usize, V3) -> bool) -> 
 #[test]
 fn a_redcurrants_leaves_are_folded_along_their_veins() {
     use std::collections::HashMap;
-    let joint = 1.0 - verdant::texture::LeafShape::Palmate.drawn_stalk();
+    let joint = 1.0 - verdant::texture::LeafShape::Palmate.joint();
     for seed in seeds() {
         let plant = redcurrant(seed, |_| ());
         // The faces around the end of each stalk, by where it is.
@@ -6920,6 +6920,41 @@ fn a_redcurrants_leaves_are_folded_along_their_veins() {
             at(0.1),
             at(0.5),
             at(0.9)
+        );
+    }
+}
+
+/// The viewer draws a face from behind as the underside of a leaf. A redcurrant's stalks
+/// turn their faces outwards and its blades turn theirs to the sky, so that only what is an
+/// underside looks like one.
+#[test]
+fn a_redcurrants_leaves_show_their_undersides_from_below() {
+    for seed in seeds() {
+        let plant = redcurrant(seed, |_| ());
+        let outwards = |at: &[V3; 3]| cross(sub(at[1], at[0]), sub(at[2], at[0]));
+        let middle = |points: &[V3]| {
+            let sum = points.iter().fold([0.0; 3], |sum, p| add(sum, *p));
+            mul(sum, 1.0 / points.len() as f32)
+        };
+        let (stalks, blades): (Vec<Patch>, Vec<Patch>) = faces(part(&plant, "leaves"))
+            .into_iter()
+            .partition(|(_, uv)| uv.iter().all(|at| (at[0] - 0.5).abs() < 1e-4));
+        assert!(stalks.len() > 2400 && stalks.len() % 6 == 0);
+        for stalk in stalks.chunks(6) {
+            let points: Vec<V3> = stalk.iter().flat_map(|(at, _)| *at).collect();
+            let axis = middle(&points);
+            for (at, _) in stalk {
+                assert!(
+                    dot(outwards(at), sub(middle(at), axis)) > 0.0,
+                    "seed {seed}: a stalk is inside out at {axis:?}"
+                );
+            }
+        }
+        let up = blades.iter().filter(|(at, _)| outwards(at)[1] > 0.0);
+        let share = up.count() as f32 / blades.len() as f32;
+        assert!(
+            share > 0.95,
+            "seed {seed}: {share:.2} of the blades face up"
         );
     }
 }
@@ -6964,7 +6999,7 @@ fn a_redcurrants_leaves_cut_through_nothing() {
                 hits[0]
             );
             // A stalk ends in its own blade, where the veins start.
-            let joint = 1.0 - verdant::texture::LeafShape::Palmate.drawn_stalk();
+            let joint = 1.0 - verdant::texture::LeafShape::Palmate.joint();
             let hits = cuts(&blades, &stalks, |i, _, p| {
                 let ends = |k: &usize| {
                     let [u, v] = blades[i].1[*k];

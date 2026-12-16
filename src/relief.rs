@@ -145,7 +145,7 @@ impl Relief {
     pub fn of(shape: LeafShape, aspect: f32, cut: Cut) -> Self {
         let half = aspect * 0.5;
         let palmate = shape == LeafShape::Palmate;
-        let joint = if palmate { shape.drawn_stalk() } else { 0.0 };
+        let joint = if palmate { shape.joint() } else { 0.0 };
         let top = 1.0 - joint;
         // Every point off the midrib has its like on the other side.
         let mut knots = vec![Knot {

@@ -102,6 +102,25 @@ fn underside(base: vec3<f32>) -> vec3<f32> {
     return mix(base, vec3<f32>(0.2, 0.3, 0.2), wind.look.w);
 }
 
+// The same for a leaf whose picture says where its veins are (the alpha of its normal
+// map, `veins`): above a half the main veins, pale and downy, below it the fine net, dark
+// green lines on the matt grey-green blade.
+fn veined_underside(base: vec3<f32>, veins: f32) -> vec3<f32> {
+    let blade = mix(base, vec3<f32>(0.25, 0.34, 0.2), wind.look.w);
+    let raised = clamp(veins * 2.0 - 1.0, 0.0, 1.0);
+    let net = clamp(1.0 - veins * 2.0, 0.0, 1.0);
+    let ridge = blade * vec3<f32>(1.5, 1.45, 1.35);
+    let line = blade * vec3<f32>(0.5, 0.62, 0.42);
+    return mix(mix(blade, line, net), ridge, raised);
+}
+
+// What the sun shining through such a leaf looks like from below: yellower than the light
+// off it, and brightest in the veins, which have the least green in them.
+fn through_leaf(base: vec3<f32>, veins: f32) -> vec3<f32> {
+    let vein = clamp(abs(veins * 2.0 - 1.0), 0.0, 1.0);
+    return base * mix(vec3<f32>(2.1, 1.5, 1.6), vec3<f32>(3.9, 2.5, 2.8), vein);
+}
+
 // How strong the plant's iridescence is, 0 to 1.
 fn sheen() -> f32 {
     return wind.look.x;

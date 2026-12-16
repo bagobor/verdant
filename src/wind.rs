@@ -31,7 +31,9 @@ pub struct WindUniform {
     pub gust: Vec4,
     /// x: 1 for a plant whose branches swing about the limbs they grow from; y: 1 for
     /// branch cards, which fade out as they turn edge-on to the eye; z: 1 while the
-    /// wind runs with the clock (`globals.time` in the shaders), 0 while it is held.
+    /// wind runs with the clock (`globals.time` in the shaders), 0 while it is held; w: 1
+    /// for leaves whose underside has a look of its own, see
+    /// [`TextureSpec::veined_below`].
     pub shape: Vec4,
     /// x: how much brighter or dimmer than set every glow is shown, see [`GlowView`].
     pub glow: Vec4,
@@ -59,12 +61,16 @@ pub struct WindKey {
     /// Branch cards, which fade out edge-on: only their fragment shader has that test.
     /// A shader that may drop a pixel is drawn more slowly, whether it drops one or not.
     pub cards: bool,
+    /// Leaves whose underside is lit apart from their top, which costs a second sum over
+    /// the lights where it shows.
+    pub undersides: bool,
 }
 
 impl From<&WindExtension> for WindKey {
     fn from(extension: &WindExtension) -> Self {
         Self {
             cards: extension.wind.shape.y > 0.0,
+            undersides: extension.wind.shape.w > 0.0,
         }
     }
 }
@@ -110,11 +116,13 @@ impl WindExtension {
             look.iridescence.clamp(0.0, 1.0),
             look.film.clamp(50.0, 1200.0),
             0.3 * own.red + 0.55 * own.green + 0.15 * own.blue,
-            match &spec.texture {
-                TextureSpec::Leaf { shape, .. } => shape.pale_below(),
-                _ => 0.0,
-            },
+            spec.texture.pale_below(),
         );
+        self.wind.shape.w = if spec.texture.veined_below() {
+            1.0
+        } else {
+            0.0
+        };
         self.wind.shape.y = if matches!(spec.texture, TextureSpec::Cards(_)) {
             1.0
         } else {
@@ -139,17 +147,21 @@ impl MaterialExtension for WindExtension {
 
     /// Both vertex shaders read the limb matrix at locations 10 and 11, after
     /// everything Bevy's own mesh and prepass pipelines use. The fragment shader of
-    /// branch cards is told so (`PLANT_CARDS`).
+    /// branch cards is told so (`PLANT_CARDS`), and that of leaves with an underside of
+    /// their own (`PLANT_UNDERSIDES`).
     fn specialize(
         _pipeline: &MaterialExtensionPipeline,
         descriptor: &mut RenderPipelineDescriptor,
         layout: &MeshVertexBufferLayoutRef,
         key: MaterialExtensionKey<Self>,
     ) -> Result<(), SpecializedMeshPipelineError> {
-        if key.bind_group_data.cards
-            && let Some(fragment) = &mut descriptor.fragment
-        {
-            fragment.shader_defs.push("PLANT_CARDS".into());
+        if let Some(fragment) = &mut descriptor.fragment {
+            if key.bind_group_data.cards {
+                fragment.shader_defs.push("PLANT_CARDS".into());
+            }
+            if key.bind_group_data.undersides {
+                fragment.shader_defs.push("PLANT_UNDERSIDES".into());
+            }
         }
         let limb = layout.0.get_layout(&[
             ATTRIBUTE_LIMB_DIAGONAL.at_shader_location(10),
