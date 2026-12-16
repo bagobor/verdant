@@ -9,6 +9,7 @@ pub mod describe;
 pub mod export;
 pub mod meshdata;
 pub mod plant;
+pub mod relief;
 pub mod render;
 pub mod rng;
 pub mod texture;

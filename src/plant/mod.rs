@@ -1259,6 +1259,11 @@ pub struct WoodyParams {
     /// and limbs grew this year. 0 the leaves stand about their twig as they come.
     #[serde(default)]
     pub leaf_stalk: f32,
+    /// How far the blade of a single leaf stands out of its plane (`leaf_stalk`): its main
+    /// veins run in valleys, it rises to a ridge between two of them, and its lobes bend
+    /// down by `leaf_droop`. 1 as a currant's, 0 a flat card.
+    #[serde(default = "one")]
+    pub leaf_relief: f32,
 
     pub flowers: bool,
     /// Chance of a blossom at each leaf.
@@ -1380,6 +1385,7 @@ impl Default for WoodyParams {
             leaf_droop: 0.3,
             leaf_rise: 0.0,
             leaf_stalk: 0.0,
+            leaf_relief: one(),
             flowers: false,
             flower_density: 0.3,
             flower_size: 0.12,
@@ -4787,6 +4793,11 @@ impl Builder {
     /// How far this level may move a surface, as a share of the plant's height.
     pub fn coarseness(&self) -> f32 {
         self.lod.simplify
+    }
+
+    /// The smallest this level is shown, as a share of the screen's height.
+    pub fn smallest(&self) -> f32 {
+        self.lod.screen_height
     }
 
     /// Whether the next fruit or stalk of grass is built at this level of detail.

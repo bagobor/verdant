@@ -2,18 +2,21 @@
 //! the leaves and, if enabled, blossoms and fruits or berries.
 
 use std::f32::consts::TAU;
+use std::rc::Rc;
 
 use bevy::math::{Quat, Vec2, Vec3};
 
 use super::{
-    Builder, FLOWER_KG_PER_M2, FRUIT_KG_PER_M3, GRAVITY, Glow, LEAF_KG_PER_M2, Look, MaterialSpec,
-    Taper, WindResponse, WoodyParams, add_bark, bark_material, detailed, leaf_material,
+    Builder, FLOWER_KG_PER_M2, FRUIT_KG_PER_M3, GRAVITY, GREEN_KG_PER_M3, Glow, LEAF_KG_PER_M2,
+    Look, MaterialSpec, Taper, WindResponse, WoodyParams, add_bark, bark_material, detailed,
+    leaf_material,
     light::{Canopy, Foliage},
-    mosaic::{self, Blade, Habit, Mosaic, Site},
+    mosaic::{self, Blade, Habit, Mosaic, Near, Site},
     organs, skin_material,
 };
 use crate::{
-    meshdata::{Leaf, Limb, TubePoint, Wind, perpendicular},
+    meshdata::{Leaf, Limb, ReliefLeaf, TubePoint, Wind, perpendicular},
+    relief::{Cut, Relief},
     rng::Rng,
     texture::{BarkStyle, Rgb, SHOOT_BROWN, TextureSpec, leaf_card_aspect, mix3},
 };
@@ -60,7 +63,7 @@ const TUFT: u32 = 4;
 /// What a stem or limb grew this year, as a share of the plant's height.
 const NEW_SHOOT: f32 = 0.24;
 /// The ways a string of berries tries to hang clear of the leaves.
-const WAYS: u32 = 12;
+const WAYS: u32 = 36;
 /// How high in the bush strings of berries and flowers start to thin out, and above what
 /// height there are none: a currant bears on wood of two and three years.
 const FRUITING: (f32, f32) = (0.55, 0.82);
@@ -248,6 +251,8 @@ struct Grower<'a> {
     foliage: Vec<Foliage>,
     sites: Vec<Site>,
     wood: Vec<mosaic::Stretch>,
+    /// How the blades of single leaves are cut at this level of detail.
+    relief: Relief,
     /// The furthest any part swings, metres.
     swing: f32,
     /// How far the top of each stem is pushed over, metres, and how fast it swings, Hz.
@@ -366,7 +371,8 @@ pub(crate) fn build(
         let habit = Habit {
             leaf: p.leaf_size,
             stalk: p.leaf_stalk,
-            drawn_stalk: p.leaf_shape.drawn_stalk(),
+            relief: Rc::new(relief_of(p, Cut::Full)),
+            amount: p.leaf_relief,
             aspect: leaf_card_aspect(p.leaf_shape, 1),
             droop: p.leaf_droop,
             outline: p.leaf_shape.outline(),
@@ -416,8 +422,18 @@ fn pass(
         } else {
             (p.branch_start + 1.0) * 0.5
         };
+    // A whole blade is thirty pixels long where the first of the lower levels takes over,
+    // and a few pixels where the next one does.
+    let cut = if out.is_full() {
+        Cut::Full
+    } else if out.smallest() > 0.15 {
+        Cut::Folded
+    } else {
+        Cut::Flat
+    };
     let mut grower = Grower {
         p,
+        relief: relief_of(p, cut),
         detail,
         seed,
         out,
@@ -1325,7 +1341,7 @@ impl Grower<'_> {
                 if blade.is_some() || self.known.mosaic.is_none() {
                     let length = blade.map_or(full, |blade| blade.length);
                     let middle = blade.map_or(pos, |blade| {
-                        pos + blade.foot + blade.dir * blade.length * 0.5
+                        pos + blade.stalk + blade.dir * blade.length * 0.25
                     });
                     let area = length * length * aspect * share;
                     weight.add(area * LEAF_KG_PER_M2, middle);
@@ -1361,28 +1377,28 @@ impl Grower<'_> {
         let length = blade.length;
         let (part, color, accent) = leaf_look(p, withered, yellow);
         let tip = self.sway(swing + LEAF_SWING * length);
-        // Further away a blade is flat, at the mean slope of its two halves.
         let full = self.out.is_full();
-        let leaf = Leaf {
-            base: pos + blade.foot,
+        let leaf = ReliefLeaf {
+            relief: &self.relief,
+            pose: &blade.pose,
+            joint: pos + blade.stalk,
             dir: blade.dir,
             normal: blade.normal,
             length,
-            width: blade.width,
-            bend: blade.bend * if full { 1.0 } else { 0.75 },
-            fold: if full { blade.fold } else { 0.0 },
-            segments: if full { 2 } else { 1 },
             wind,
             sway_gain: tip - wind.sway,
-            // The fold follows the normals, and a curled leaf is folded too far for that.
-            puff: (blade.fold < 0.3).then_some((self.crown_centre, 0.3)),
-            floor: Some(0.01),
-            ..Leaf::default()
+            puff: Some((self.crown_centre, 0.3)),
+            floor: 0.01,
         };
         let sides = if full { 3 } else { 1 };
-        self.out
-            .part(part, || leaf_material(p.leaf_shape, color, accent, 1))
-            .stalked_leaf(&leaf, seat, p.leaf_shape.drawn_stalk(), sides);
+        let mesh = self
+            .out
+            .part(part, || leaf_material(p.leaf_shape, color, accent, 1));
+        mesh.blade(&leaf, seat, p.leaf_shape.drawn_stalk(), sides);
+        // Leaves are weighed by the area of their cards, of which the blade leaves out
+        // the corners.
+        let card = length * length * leaf_card_aspect(p.leaf_shape, 1);
+        mesh.volume += (1.0 - self.relief.cover()) * card * LEAF_KG_PER_M2 / GREEN_KG_PER_M3;
     }
 
     /// Whether the leaf with the random `number` withers at `top` of the crown, and
@@ -1941,13 +1957,17 @@ impl Grower<'_> {
                 // Of a few ways to hang it takes the first that touches no leaf
                 // and no wood.
                 let width = crate::texture::STRIG_WIDE * size * long / hang;
+                let near = self
+                    .known
+                    .mosaic
+                    .map(|mosaic| mosaic.near(pos, long + width));
                 let mut free: Option<Vec3> = None;
                 for way in 0..WAYS {
-                    let a = turn + way as f32 * TAU / WAYS as f32;
+                    let a = turn + way as f32 * (TAU / 12.0 + 0.05);
                     let lean = Vec3::new(a.cos(), 0.0, a.sin()) * r.range(0.1, 0.6);
                     let down = (lean - Vec3::Y).normalize();
-                    let clear = |mosaic: &Mosaic| !mosaic.touched(pos, pos + down * long, width);
-                    if free.is_none() && self.known.mosaic.is_none_or(clear) {
+                    let clear = |near: &Near| !near.touched(pos, pos + down * long, width);
+                    if free.is_none() && near.as_ref().is_none_or(clear) {
                         free = Some(down);
                     }
                 }
@@ -2225,6 +2245,11 @@ fn seated(path: &[TubePoint], pos: Vec3, wind: Wind) -> (Vec3, Wind) {
         })
         .min_by(|a, b| a.0.distance(pos).total_cmp(&b.0.distance(pos)))
         .unwrap_or((pos, wind))
+}
+
+/// The pattern of the blades of `p`.
+fn relief_of(p: &WoodyParams, cut: Cut) -> Relief {
+    Relief::of(p.leaf_shape, leaf_card_aspect(p.leaf_shape, 1), cut)
 }
 
 /// Marks the branches that are shed: twigs that get less than `p.shed` of the light,

@@ -314,7 +314,8 @@ shows it in autumn with its hips. Box bears small pale yellow heads in April
 with red berries; `--flowers 1` shows it in May with small white flowers. Redcurrant
 stands in July with its berries in strings; `--flowers 1` shows it in April, with strings
 of small yellow-green flowers. Each of its leaves has a stalk of its own (**stalk (m)**)
-and takes the place with the most light its bud can reach, beside its neighbours. With
+and takes the place with the most light its bud can reach, beside its neighbours; its
+blade is folded along the main veins (**relief**). With
 **heads on domed cards** a whole flower head is one picture on four triangles. A bush or
 tree in bloom can double in triangles.
 

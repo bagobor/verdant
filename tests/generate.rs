@@ -6878,6 +6878,52 @@ fn cuts(a: &[Patch], b: &[Patch], counts: impl Fn(usize, usize, V3) -> bool) -> 
     found
 }
 
+/// No leaf of a redcurrant is flat. Its blade is folded along the main veins, which meet
+/// where the stalk ends, and no two leaves are folded alike. In the distance, where a leaf
+/// is a few pixels long, it is one card.
+#[test]
+fn a_redcurrants_leaves_are_folded_along_their_veins() {
+    use std::collections::HashMap;
+    let joint = 1.0 - verdant::texture::LeafShape::Palmate.drawn_stalk();
+    for seed in seeds() {
+        let plant = redcurrant(seed, |_| ());
+        // The faces around the end of each stalk, by where it is.
+        let mut fans: HashMap<[i64; 3], Vec<V3>> = HashMap::new();
+        for (at, uv) in faces(part(&plant, "leaves")) {
+            if uv.iter().all(|at| (at[0] - 0.5).abs() < 0.1) {
+                continue;
+            }
+            let n = cross(sub(at[1], at[0]), sub(at[2], at[0]));
+            let n = mul(n, 1.0 / dot(n, n).sqrt());
+            for k in 0..3 {
+                if (uv[k][0] - 0.5).abs() < 0.01 && (uv[k][1] - joint).abs() < 0.01 {
+                    let key = at[k].map(|x| (x * 1e5).round() as i64);
+                    fans.entry(key).or_default().push(n);
+                }
+            }
+        }
+        // The sharpest angle between two faces of each blade, degrees.
+        let mut folds: Vec<f32> = fans
+            .values()
+            .map(|fan| {
+                let pairs = fan.iter().flat_map(|a| fan.iter().map(|b| dot(*a, *b)));
+                pairs.fold(1.0, f32::min).acos().to_degrees()
+            })
+            .collect();
+        folds.sort_by(f32::total_cmp);
+        let at = |share: f32| folds[(share * (folds.len() - 1) as f32) as usize];
+        assert!(
+            folds.len() > 400 && at(0.01) > 15.0 && at(0.5) > 30.0 && at(0.9) - at(0.1) > 12.0,
+            "seed {seed}: {} leaves fold by {:.0} degrees at least, {:.0} to {:.0} to {:.0}",
+            folds.len(),
+            at(0.01),
+            at(0.1),
+            at(0.5),
+            at(0.9)
+        );
+    }
+}
+
 /// No leaf of a redcurrant goes through a branch, a twig, another leaf or a stalk, at any
 /// age. This looks at the finished mesh and knows nothing of how the leaves were placed.
 #[test]
@@ -6903,7 +6949,7 @@ fn a_redcurrants_leaves_cut_through_nothing() {
             let place = format!("seed {seed}, age {age}");
             let hits = cuts(&blades, &wood, |i, _, p| on_leaf(&blades[i], p));
             assert!(hits.is_empty(), "{place}: wood in a leaf at {:?}", hits[0]);
-            // The two halves of a blade, above and below its bend, meet along their edges.
+            // The faces of a blade meet along its veins and ridges.
             let touch = |i: usize, j: usize| {
                 let (a, b) = (&blades[i].0, &blades[j].0);
                 a.iter()
@@ -6917,13 +6963,17 @@ fn a_redcurrants_leaves_cut_through_nothing() {
                 "{place}: two leaves cross at {:?}",
                 hits[0]
             );
-            // A stalk ends at the foot of its own blade.
+            // A stalk ends in its own blade, where the veins start.
+            let joint = 1.0 - verdant::texture::LeafShape::Palmate.drawn_stalk();
             let hits = cuts(&blades, &stalks, |i, _, p| {
-                let up = blades[i].1.iter().map(|uv| uv[1]).fold(0.0, f32::max);
-                let foot = (0..3).filter(|&k| blades[i].1[k][1] == up);
-                let near = foot
+                let ends = |k: &usize| {
+                    let [u, v] = blades[i].1[*k];
+                    (u - 0.5).abs() < 0.01 && (v - joint).abs() < 0.01
+                };
+                let near = (0..3)
+                    .filter(ends)
                     .map(|k| sub(blades[i].0[k], p))
-                    .any(|d| dot(d, d) < 0.004f32.powi(2));
+                    .any(|d| dot(d, d) < 0.005f32.powi(2));
                 !near && on_leaf(&blades[i], p)
             });
             assert!(

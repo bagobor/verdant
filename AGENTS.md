@@ -1097,7 +1097,7 @@ keeps `crown_taper` at 1 or less and `fruit_seat` at 0, and draws the numbers it
 
 The redcurrant (a bush preset) brought single leaves that share out the light, berries and
 flowers in hanging strings, and peeling bark (`WoodyParams::leaf_stalk`, `mosaic.rs`,
-`MeshData::stalked_leaf`, `TextureSpec::Strig`, `MeshData::hung_card`,
+`relief.rs`, `MeshData::blade`, `TextureSpec::Strig`, `MeshData::hung_card`,
 `WoodyParams::flower_hang`, `LeafShape::Palmate`, `BarkStyle::Papery`). No other preset
 uses them, and each draws the numbers it drew:
 
@@ -1111,26 +1111,39 @@ uses them, and each draws the numbers it drew:
   under 8% of the light, has no leaf: about half of them. Blades face the sky and the
   open side, 40 degrees at most at the foot, and grow from 0.86 of `leaf_size` in the
   sun to 1.25 in the shade.
+- No blade is flat (`relief.rs`). The first two versions had flat or once-folded cards and
+  looked like paper beside a photograph. A currant's five main veins run in valleys that
+  fan out from the end of the stalk, the blade rises to a ridge between two of them, and
+  the tips of the lobes bend down. `Relief` is that pattern in sixteen triangles, cut close
+  to the painted leaf, and `Pose` is one leaf's own heights: steeper and more cupped in the
+  sun, curled up when dry, each lobe a little off the others. Normals are smooth over a
+  ridge and break at a vein. The stalk ends at the joint of the veins, a quarter up the
+  card, and `Pose::clear` bends the two lobes beside it out of its way. `leaf_relief`
+  scales all of it. Other shapes get a fold about the midrib until one needs more.
 - No leaf cuts through wood, another leaf or a stalk. `Sheet` is the blade as the mesh
-  has it, two folded halves with a bend between them inside `LeafShape::outline`, and
+  has it, the same `Relief` with the same `Pose` inside `LeafShape::outline`, and
   `Sheet::free` refuses a place where the leaf would come within 2.5 mm of anything. The
   version before took a blade for a flat disc and let wood through it at a price: a third
-  of the leaves cut something. Keep `Sheet::of` in step with `MeshData::leaf`. When a
+  of the leaves cut something. `Sheet` and `MeshData::blade` read one `Relief`: change the
+  shape there and both follow. The edge and the creases are both tested against the other
+  leaf, for a ridge can poke through where no edge does. When a
   contact slipped through, it was beside the notch between two lobes, where the blade is
   narrow and the lobe next to it is not (`Sheet::covers`). The test
   `a_redcurrants_leaves_cut_through_nothing` reads the finished mesh and knows nothing
   of the planner.
 - `woody::build` grows such a plant once more, to know each bud's place before the first
-  leaf is laid. An export of four levels takes 1.8 s, against 0.4 s for the holly.
-- Far levels keep every leaf at its size (`Lod::sparing`), on three triangles: a card and
-  a stalk. Grown threefold to stand in for the missing ones, as elsewhere, they cut
+  leaf is laid. An export of four levels takes 1.0 s, against 0.4 s for the holly.
+- Far levels keep every leaf at its size (`Lod::sparing`): six triangles on the first, a
+  folded card and a stalk, and three on the others, a flat card at the mean height of the
+  blade. A flat card has no point where the stalk ends, so it moves as the stalk does and
+  doesn't flutter. Grown threefold to stand in for the missing ones, as elsewhere, they cut
   through each other. The twigs pay for it: `straightened` drops their joints, and stalks
   start on the twig as drawn and move with it (`seated`): with the sway of the branch
-  itself one came loose in a storm. A far blade is flat where the near one is folded, so a
+  itself one came loose in a storm. A far blade is plainer than the near one, so a
   handful of them touch a stalk there.
 - Strings of berries hang from the lower three quarters of the spurs. The chance of one
   falls with height and is 0 above 0.82 of the bush. A spur without leaves bears none. A
-  string tries twelve ways to hang, and is left out if each meets a leaf, wood or the
+  string tries 36 ways to hang, and is left out if each meets a leaf, wood or the
   ground. It is two crossed cards, four triangles, and one card on the far levels. A
   berry seen from very near can show a cut edge where its card crosses the other.
 - `LeafShape::Palmate` (last in the list and in `BROAD`) is the union of five egg-shaped

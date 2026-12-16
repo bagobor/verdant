@@ -2249,6 +2249,7 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
         e.f("droop", &mut p.leaf_droop, 0.0..=2.0);
         e.f("rise", &mut p.leaf_rise, 0.0..=1.0);
         e.f("stalk (m)", &mut p.leaf_stalk, 0.0..=0.2);
+        e.f("relief", &mut p.leaf_relief, 0.0..=2.0);
         e.color("leaf", &mut p.leaf_color);
         e.color("leaf edge", &mut p.leaf_accent);
         e.f("withered leaves", &mut p.withered, 0.0..=1.0);

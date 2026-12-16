@@ -4,6 +4,7 @@
 //!
 //! Every vertex carries a wind weight, see [`Wind`].
 
+use crate::relief::{Pose, Relief};
 use bevy::math::{Quat, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -238,8 +239,28 @@ impl LeafForm {
     }
 }
 
+/// What [`MeshData::blade`] builds.
+pub struct ReliefLeaf<'a> {
+    pub relief: &'a Relief,
+    pub pose: &'a Pose,
+    /// Where the stalk ends and the veins start.
+    pub joint: Vec3,
+    /// Which way the midrib runs and which way the blade faces, square to each other.
+    pub dir: Vec3,
+    pub normal: Vec3,
+    /// The length of its card.
+    pub length: f32,
+    pub wind: Wind,
+    /// How much more the blade sways a card's length from the joint.
+    pub sway_gain: f32,
+    /// See [`Leaf::puff`].
+    pub puff: Option<(Vec3, f32)>,
+    /// No part of it goes below this height.
+    pub floor: f32,
+}
+
 /// Half the width of a leaf's stalk, as a share of the length of its card.
-const STALK_RADIUS: f32 = 0.013;
+const STALK_RADIUS: f32 = 0.0095;
 
 #[derive(Clone, Debug, Default)]
 pub struct MeshData {
@@ -1119,21 +1140,74 @@ impl MeshData {
         Some((leaf.length, segments))
     }
 
-    /// A [`MeshData::leaf`] on a stalk of its own, which runs from `from` on the twig to
-    /// the leaf's base and has `sides` faces, or is one triangle with fewer than 3. It
-    /// takes its colour from the foot of the leaf's picture, which shows the stalk over
-    /// the share `drawn` of its length. The foot moves with the twig, in the wind `held`.
-    pub fn stalked_leaf(
+    /// A leaf in relief on a stalk of its own (see [`crate::relief`]). The stalk runs from
+    /// `from` on the twig to the joint of the blade and has `sides` faces, or is one
+    /// triangle with fewer than 3. It takes its colour from the foot of the leaf's
+    /// picture, which shows the stalk over the share `drawn` of its length. Its foot moves
+    /// with the twig, in the wind `held`.
+    pub fn blade(
         &mut self,
-        leaf: &Leaf,
+        blade: &ReliefLeaf,
         (from, held): (Vec3, Wind),
         drawn: f32,
         sides: u32,
     ) {
+        let relief = blade.relief;
+        let heights = relief.heights(blade.pose);
+        let (dir, normal) = (blade.dir, blade.normal);
+        let across = dir.cross(normal).normalize_or(perpendicular(dir));
+        let place = |at: Vec2, height: f32| {
+            let pos = blade.joint + (across * at.x + dir * at.y + normal * height) * blade.length;
+            pos.with_y(pos.y.max(blade.floor))
+        };
+        let points: Vec<(Vec2, Vec3)> = relief
+            .points()
+            .zip(heights)
+            .map(|(at, height)| (at, place(at, height)))
+            .collect();
+        // Light runs smoothly over a ridge and breaks at a vein: a point on one has a
+        // vertex for each part of the blade that meets there.
+        let mut corners: Vec<(usize, usize, Vec3)> = Vec::with_capacity(2 * points.len());
         let first = self.positions.len() as u32;
-        if self.leaf(leaf).is_none() {
-            return;
+        for (face, part) in relief.faces() {
+            let [a, b, c] = face.map(|k| points[k].1);
+            let n = (b - a).cross(c - a);
+            for k in face {
+                let known = corners.iter().position(|c| (c.0, c.1) == (k, part));
+                let i = known.unwrap_or_else(|| {
+                    corners.push((k, part, Vec3::ZERO));
+                    corners.len() - 1
+                });
+                corners[i].2 += n;
+                self.indices.push(first + i as u32);
+            }
         }
+        for (k, _, own) in corners {
+            let (at, pos) = points[k];
+            // Light goes through a blade, so a fold is softer to the eye than it is, and a
+            // face turned from the sky isn't black.
+            let own = own.normalize_or(normal).lerp(normal, 0.18) + Vec3::Y * 0.25;
+            let shaded = blade.puff.map_or(own, |(centre, amount)| {
+                let out = (pos - centre).normalize_or(own);
+                own.lerp(out, amount).normalize_or(own)
+            });
+            // A blade turns about its joint: the lobes behind it swing the other way. A flat
+            // card has no point there and moves as the joint does all over.
+            let (far, turn) = if relief.is_flat() {
+                (0.0, 0.0)
+            } else {
+                ((at.length() / 0.75).min(1.0), at.y)
+            };
+            let gain = (blade.sway_gain * turn).max(-blade.wind.sway);
+            let wind = Wind::new(
+                blade.wind.sway + gain,
+                blade.wind.flutter * far,
+                blade.wind.phase,
+            )
+            .with_limb(blade.wind.limb.and(dir * at.y * blade.length, gain));
+            self.vertex(pos, shaded, relief.uv(at), wind);
+        }
+
         // It stays on its twig: only the blade flutters.
         let still = |wind: Wind| Wind {
             flutter: 0.0,
@@ -1143,15 +1217,16 @@ impl MeshData {
             pos: from,
             thick: false,
         });
-        let along = (leaf.base - from).normalize_or(Vec3::Y);
+        let joint = place(Vec2::ZERO, relief.height(&heights, Vec2::ZERO));
+        let along = (joint - from).normalize_or(Vec3::Y);
         let x = along.cross(Vec3::Y).normalize_or(perpendicular(along));
         let y = x.cross(along);
-        let radius = leaf.length * STALK_RADIUS;
+        let radius = blade.length * STALK_RADIUS;
         let ring = if sides < 3 { 2 } else { sides };
         let start = self.positions.len() as u32;
         for (pos, v, wind) in [
             (from, 1.0, still(held)),
-            (leaf.base, 1.0 - drawn * 0.5, still(leaf.wind)),
+            (joint, 1.0 - drawn * 0.5, still(blade.wind)),
         ] {
             let ring = if sides < 3 && v < 1.0 { 1 } else { ring };
             for k in 0..ring {
@@ -1162,12 +1237,12 @@ impl MeshData {
                 } else {
                     let a = (k as f32 / ring as f32 + 0.25) * std::f32::consts::TAU;
                     let out = x * a.cos() + y * a.sin();
-                    (out, out)
+                    // As thin as it is, light goes round it.
+                    ((out + Vec3::Y * 0.6).normalize_or(out), out)
                 };
                 self.vertex(pos + side * radius, normal, Vec2::new(0.5, v), wind);
             }
         }
-        let end = self.positions.len() as u32;
         if sides < 3 {
             self.indices.extend([start, start + 1, start + 2]);
         }
@@ -1179,12 +1254,6 @@ impl MeshData {
                 start + ring + next,
                 start + ring + k,
             );
-        }
-        // A leaf that is grown for a lower level of detail bends with the plant at its
-        // foot, and so does the end of its stalk.
-        if self.pinned.last().is_some_and(|&(v, _)| v >= first) {
-            self.pinned
-                .extend((start + ring..end).map(|v| (v, leaf.base.y)));
         }
     }
 

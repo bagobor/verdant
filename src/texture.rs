@@ -5769,8 +5769,9 @@ fn currant_single(q: Vec2) -> LaidAt {
     at.currant(q, &part);
     if at.d > 0.0 && at.vein > 0.0 {
         let (wall, own) = membrane(q, 22.0);
-        at.lit *= 0.96 + 0.08 * own;
-        at.vein = (at.vein * 0.6).min(wall * 1.5 + 0.0105);
+        at.lit *= 0.98 + 0.04 * own;
+        // The net is shallow next to the side veins, and its cells are round on top.
+        at.vein = (at.vein * 0.6).min(wall * 2.5 + 0.02);
     }
     at
 }
@@ -6068,7 +6069,7 @@ fn laid_texel(
         alpha: alpha / taken as f32,
         // A leaf alone on its card is wrinkled: the blade bulges between sunken veins.
         height: if shape == LeafShape::Palmate && count <= 1 {
-            mottle * 0.25 + 0.45 * smoothstep(0.0, 0.05, middle.vein)
+            mottle * 0.25 + 0.28 * smoothstep(0.0, 0.05, middle.vein)
         } else {
             mottle * 0.25
         },
@@ -7164,10 +7165,13 @@ pub fn mip_chain_from(drawn: &[&[u8]], size: u32, masked: bool) -> (Vec<u8>, u32
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::relief::{Cut, Relief};
 
     #[test]
     fn a_single_currant_leaf_lies_within_its_outline() {
         let outline = LeafShape::Palmate.outline();
+        let aspect = LeafShape::Palmate.aspect();
+        let relief = Relief::of(LeafShape::Palmate, aspect, Cut::Full);
         let width = |up: f32| {
             outline
                 .windows(2)
@@ -7181,9 +7185,19 @@ mod tests {
                 let (u, up) = ((i as f32 + 0.5) / 200.0, (j as f32 + 0.5) / 200.0);
                 let side = (u * 2.0 - 1.0).abs();
                 let at = laid_spray(LeafShape::Palmate, 1, Vec2::new(u * 2.0 - 1.0, up));
+                if at.is_none_or(|at| at.d < 0.0) {
+                    continue;
+                }
                 assert!(
-                    at.is_none_or(|at| at.d < 0.0) || side <= width(up) + 0.03,
+                    side <= width(up) + 0.03,
                     "the leaf shows at {side:.2} of the card's half width, {up:.2} up"
+                );
+                // The end of the stalk is drawn for the stalk's own mesh.
+                let off = Vec2::new((u - 0.5) * LeafShape::Palmate.aspect(), up - CURRANT_FOOT);
+                let stalk = off.y < 0.02 && off.x.abs() < 0.02;
+                assert!(
+                    stalk || relief.within(off, 0.01),
+                    "the leaf shows at {off}, beside its mesh"
                 );
             }
         }

@@ -11,10 +11,12 @@
 //! and is left out.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
-use bevy::math::{Quat, Vec3};
+use bevy::math::{Quat, Vec2, Vec3};
 
 use super::light::{Canopy, Foliage};
+use crate::relief::{MOST, Pose, Relief};
 use crate::rng::Rng;
 
 /// A bud that can carry a leaf.
@@ -41,18 +43,14 @@ pub(super) struct Site {
 /// A leaf that found its place.
 #[derive(Clone, Copy)]
 pub(super) struct Blade {
-    /// From the bud to the foot of the leaf's card.
-    pub foot: Vec3,
+    /// From the bud to the end of the stalk.
+    pub stalk: Vec3,
     /// Which way the midrib runs, and which way the blade faces.
     pub dir: Vec3,
     pub normal: Vec3,
-    /// The length of its card and its width.
+    /// The length of its card.
     pub length: f32,
-    pub width: f32,
-    /// How far it bends from foot to tip and folds about its midrib, as
-    /// [`crate::meshdata::Leaf`] takes them.
-    pub bend: f32,
-    pub fold: f32,
+    pub pose: Pose,
 }
 
 /// A stretch of wood: its two ends and its radius.
@@ -63,11 +61,12 @@ pub(super) struct Habit {
     /// The length of a leaf's card and of its stalk.
     pub leaf: f32,
     pub stalk: f32,
-    /// The share of the card that shows the end of the stalk.
-    pub drawn_stalk: f32,
+    /// The pattern of a blade, and how much of its relief the leaves have.
+    pub relief: Rc<Relief>,
+    pub amount: f32,
     /// The width of the card, as a share of its length.
     pub aspect: f32,
-    /// How far a blade bends down from foot to tip, radians.
+    /// How far a blade bends down from the end of its stalk to its tip, radians.
     pub droop: f32,
     /// Half the width of the blade on its card at heights from 0, the foot, to 1.
     pub outline: &'static [(f32, f32)],
@@ -174,6 +173,11 @@ impl Mosaic {
                 * r.range(0.9, 1.1);
             let stalk = habit.stalk * site.size.sqrt() * (0.7 + 0.6 * site.down);
             let loose = r.unit_vec3() * 0.12;
+            let pose = if site.dry {
+                Pose::dry(&mut r)
+            } else {
+                Pose::of(habit.amount, habit.droop, light, &mut r)
+            };
             // The centre of its blade comes no further than this from the bud.
             let span = stalk * LENGTHS[LENGTHS.len() - 1] + 0.6 * length;
             let mut near: Vec<Roof> = mosaic
@@ -222,8 +226,7 @@ impl Mosaic {
                             continue;
                         }
                         let blade = held(
-                            habit,
-                            site,
+                            (site, pose),
                             sky,
                             loose,
                             (turn.to_radians(), rise),
@@ -269,6 +272,31 @@ impl Mosaic {
         (0..self.most).any(|node| self.blades.contains_key(&(twig, node)))
     }
 
+    /// The leaves and the wood that come within `reach` of `p`.
+    pub fn near(&self, p: Vec3, reach: f32) -> Near<'_> {
+        let by = |&&(a, b, r): &&Stretch| nearest(a, b, p).distance(p) < reach + r;
+        Near {
+            sheets: self
+                .sheets
+                .iter()
+                .filter(|s| {
+                    let (bud, joint) = s.stalk;
+                    s.centre.distance(p) < s.reach + GAP + reach
+                        || nearest(bud, joint, p).distance(p) < reach + STALK
+                })
+                .collect(),
+            wood: self.wood.iter().filter(by).copied().collect(),
+        }
+    }
+}
+
+/// What is around a place, see [`Mosaic::near`].
+pub(super) struct Near<'a> {
+    sheets: Vec<&'a Sheet>,
+    wood: Vec<Stretch>,
+}
+
+impl Near<'_> {
     /// Whether a string of berries `width` across, hanging from `a` to `b`, touches a leaf
     /// or wood. Its topmost part is next to its own twig, and its berries leave room there.
     pub fn touched(&self, a: Vec3, b: Vec3, width: f32) -> bool {
@@ -296,8 +324,7 @@ const MOSAIC_SEED: u64 = 0x4D4F_5341_4943_0001;
 /// The leaf of `site` on a stalk of `stalk` metres, turned `turn` about the branch and up
 /// by `rise`.
 fn held(
-    habit: &Habit,
-    site: &Site,
+    (site, mut pose): (&Site, Pose),
     sky: Vec3,
     loose: Vec3,
     (turn, rise): (f32, f32),
@@ -319,22 +346,33 @@ fn held(
         normal = flat * (1.0 - STEEPEST * STEEPEST).sqrt() + Vec3::Y * STEEPEST;
     }
     let dir = (level - normal * level.dot(normal)).normalize_or(level);
-    let bare = (stalk - habit.drawn_stalk * length).max(0.12 * length);
+    // A dried leaf hangs from the end of its stalk, shrunk.
+    let (dir, normal, length) = if site.dry {
+        let turn = Quat::from_axis_angle(dir.cross(normal).normalize_or(Vec3::X), -0.7);
+        (turn * dir, turn * normal, length * 0.8)
+    } else {
+        (dir, normal, length)
+    };
+    let back = Vec3::new(
+        -stem.dot(dir),
+        stem.dot(dir.cross(normal)),
+        -stem.dot(normal),
+    );
+    pose.clear(back.z / back.x.hypot(back.y).max(0.1));
     Blade {
-        foot: stem * bare,
+        // The lobes at the foot reach back beside the stalk and need room there.
+        stalk: stem * stalk.max(0.4 * length),
         dir,
         normal,
         length,
-        width: length * habit.aspect * if site.dry { 0.8 } else { 1.0 },
-        bend: -habit.droop - if site.dry { 0.6 } else { 0.0 },
-        fold: if site.dry { 0.7 } else { 0.14 },
+        pose,
     }
 }
 
 impl Disc {
     fn of(blade: &Blade, bud: Vec3) -> Self {
         Self {
-            centre: bud + blade.foot + blade.dir * blade.length * 0.52,
+            centre: bud + blade.stalk + blade.dir * blade.length * MIDDLE,
             normal: blade.normal,
             radius: blade.length * 0.45,
         }
@@ -369,28 +407,31 @@ impl Disc {
     }
 }
 
-/// A blade as it is built, and its stalk: two flat halves along the midrib, each folded
-/// up about it.
+/// How far the middle of a blade is from the end of its stalk, in lengths of its card.
+const MIDDLE: f32 = 0.27;
+
+/// A blade as it is built, and its stalk.
 struct Sheet {
     outline: &'static [(f32, f32)],
+    relief: Rc<Relief>,
+    /// The heights of the points of the relief over the plane through `joint`.
+    heights: [f32; MOST],
+    /// The lowest and the highest of them, metres.
+    span: (f32, f32),
+    /// The middle of the blade, and how far any of it is from there.
     centre: Vec3,
-    /// How far any of the blade is from its centre.
     reach: f32,
-    /// The foot of the card and the bend half way up.
-    rows: [Vec3; 2],
-    /// Which way each half runs and faces.
-    dirs: [Vec3; 2],
-    normals: [Vec3; 2],
-    /// Which way the edges are folded up at the foot, the bend and the tip.
-    lifts: [Vec3; 3],
+    /// Where the stalk ends, and the axes of the blade.
+    joint: Vec3,
+    dir: Vec3,
+    normal: Vec3,
     across: Vec3,
-    /// The length of one half and half the width of the card.
-    half: f32,
+    /// The length of the card and half its width.
+    length: f32,
     wide: f32,
-    fold: f32,
-    /// The edge of the blade, all the way round.
-    edge: Vec<Vec3>,
-    /// From the bud to the foot of the blade.
+    /// The edge of the blade, all the way round, and its valleys and ridges.
+    lines: Vec<(Vec3, Vec3)>,
+    /// From the bud to the end of the stalk.
     stalk: (Vec3, Vec3),
 }
 
@@ -407,88 +448,83 @@ const STEP: f32 = 0.007;
 
 impl Sheet {
     fn of(habit: &Habit, blade: &Blade, bud: Vec3) -> Self {
-        let across = blade.dir.cross(blade.normal).normalize_or(Vec3::X);
-        let turn = Quat::from_axis_angle(across, blade.bend * 0.5);
-        let dirs = [turn * blade.dir, turn * (turn * blade.dir)];
-        let normals = [turn * blade.normal, turn * (turn * blade.normal)];
-        let half = blade.length * 0.5;
-        let foot = bud + blade.foot;
-        let rows = [foot, foot + dirs[0] * half];
-        let wide = blade.width * 0.5;
-        let reach = habit
-            .outline
-            .iter()
-            .map(|&(v, w)| ((v * 2.0 - 1.0) * half).hypot(w * wide * (1.0 + blade.fold)))
+        let relief = Rc::clone(&habit.relief);
+        let heights = relief.heights(&blade.pose);
+        let joint = bud + blade.stalk;
+        let reach = relief
+            .points()
+            .zip(heights)
+            .map(|(at, height)| (at - Vec2::Y * MIDDLE).extend(height).length())
             .fold(0.0, f32::max);
+        let used = &heights[..relief.points().count()];
+        let low = used.iter().copied().fold(f32::MAX, f32::min);
+        let high = used.iter().copied().fold(f32::MIN, f32::max);
         Self {
             outline: habit.outline,
-            centre: foot + dirs[0] * half,
-            reach,
-            rows,
-            dirs,
-            normals,
-            lifts: [blade.normal, normals[0], normals[1]],
-            across,
-            half,
-            wide,
-            fold: blade.fold,
-            edge: Vec::new(),
-            stalk: (bud, foot),
+            heights,
+            // A little more for what is beside the pattern.
+            span: ((low - 0.03) * blade.length, (high + 0.03) * blade.length),
+            centre: joint + blade.dir * blade.length * MIDDLE,
+            reach: reach * blade.length,
+            joint,
+            dir: blade.dir,
+            normal: blade.normal,
+            across: blade.dir.cross(blade.normal).normalize_or(Vec3::X),
+            length: blade.length,
+            wide: blade.length * habit.aspect * 0.5,
+            lines: Vec::new(),
+            stalk: (bud, joint),
+            relief,
         }
     }
 
-    /// Works out the edge, which only a leaf that is clear of the wood needs.
+    /// Works out the edge and the creases, which only a leaf that is clear of the wood
+    /// needs.
     fn trace(&mut self) {
         let right = self.outline.iter().map(|&(v, w)| (v, w));
         let left = self.outline.iter().rev().map(|&(v, w)| (v, -w));
-        self.edge = right.chain(left).map(|(v, w)| self.at(v, w)).collect();
+        let edge: Vec<Vec2> = right
+            .chain(left)
+            .map(|(v, w)| Vec2::new(w * self.wide / self.length, v - self.relief.joint))
+            .collect();
+        let mut lines = Vec::with_capacity(2 * edge.len() + 20);
+        for (i, &from) in edge.iter().enumerate() {
+            let to = edge[(i + 1) % edge.len()];
+            // The edge goes up and down between two points of the outline.
+            let middle = self.at((from + to) * 0.5);
+            lines.push((self.at(from), middle));
+            lines.push((middle, self.at(to)));
+        }
+        let points: Vec<Vec3> = self.relief.points().map(|at| self.at(at)).collect();
+        let creases = self.relief.creases.iter();
+        lines.extend(creases.map(|&(a, b)| (points[a], points[b])));
+        self.lines = lines;
     }
 
-    /// The point of the blade at the height `v` of its card, `w` half-widths aside.
-    fn at(&self, v: f32, w: f32) -> Vec3 {
-        let part = usize::from(v > 0.5);
-        let up = (v * 2.0 - part as f32) * self.half;
-        let aside = w * self.wide;
-        self.rows[part]
-            + self.dirs[part] * up
-            + self.across * aside
-            + self.lift(v) * aside.abs() * self.fold
-    }
-
-    fn lift(&self, v: f32) -> Vec3 {
-        let part = usize::from(v > 0.5);
-        let up = (v * 2.0 - part as f32).clamp(0.0, 1.0);
-        self.lifts[part].lerp(self.lifts[part + 1], up)
+    /// The point of the blade at `at`, across and along from the joint, in card lengths.
+    fn at(&self, at: Vec2) -> Vec3 {
+        let height = self.relief.height(&self.heights, at);
+        self.joint + (self.across * at.x + self.dir * at.y + self.normal * height) * self.length
     }
 
     /// Where `p` is next to the blade: up its card, aside from the midrib, and over it.
     fn seen(&self, p: Vec3) -> Vec3 {
-        let aside = (p - self.rows[1]).dot(self.across);
-        // Laid flat, the point comes down by what the blade is folded up there.
-        let mut seen = self.flat(p - self.normals[0] * aside.abs() * self.fold, aside);
-        if self.fold > 0.3 {
-            for _ in 0..3 {
-                seen = self.flat(p - self.lift(seen.x) * aside.abs() * self.fold, aside);
-            }
-        }
-        seen
-    }
-
-    /// [`Sheet::seen`] for a blade without a fold.
-    fn flat(&self, p: Vec3, aside: f32) -> Vec3 {
-        let part = usize::from((p - self.rows[1]).dot(self.dirs[0] + self.dirs[1]) > 0.0);
-        let from = p - self.rows[part];
+        let from = p - self.joint;
+        let (aside, up) = (from.dot(self.across), from.dot(self.dir) / self.length);
+        let height = self
+            .relief
+            .height(&self.heights, Vec2::new(aside / self.length, up));
         Vec3::new(
-            (from.dot(self.dirs[part]) + part as f32 * self.half) / (2.0 * self.half),
+            up + self.relief.joint,
             aside,
-            from.dot(self.normals[part]),
+            from.dot(self.normal) - height * self.length,
         )
     }
 
     /// Whether a point as [`Sheet::seen`] gives it is over or under the blade, or no
     /// further than `room` beside it.
     fn covers(&self, seen: Vec3, room: f32) -> bool {
-        let spare = room / (2.0 * self.half);
+        let spare = room / self.length;
         let (first, last) = (self.outline[0], self.outline[self.outline.len() - 1]);
         if seen.x < first.0 - spare || seen.x > last.0 + spare {
             return false;
@@ -535,6 +571,13 @@ impl Sheet {
         if start > end {
             return false;
         }
+        // Most of what comes near passes over the whole blade or under it.
+        let over = (a - self.joint).dot(self.normal);
+        let rise = along.dot(self.normal);
+        let (first, last) = (over + rise * start, over + rise * end);
+        if first.min(last) > self.span.1 + room || first.max(last) < self.span.0 - room {
+            return false;
+        }
         let steps = (((end - start) * square.sqrt() / STEP).ceil() as u32).max(1);
         let mut before: Option<Vec3> = None;
         for k in 0..=steps {
@@ -572,12 +615,11 @@ impl Sheet {
             || other.touches(a, b, STALK)
             || self.stalk_near(c, d, STALK)
             || (self.centre.distance(other.centre) < self.reach + other.reach + GAP
-                && (other.cut_by_edge_of(self) || self.cut_by_edge_of(other)))
+                && (other.cut_by_lines_of(self) || self.cut_by_lines_of(other)))
     }
 
-    fn cut_by_edge_of(&self, other: &Self) -> bool {
-        let edge = &other.edge;
-        (0..edge.len()).any(|i| self.touches(edge[i], edge[(i + 1) % edge.len()], 0.0))
+    fn cut_by_lines_of(&self, other: &Self) -> bool {
+        other.lines.iter().any(|&(a, b)| self.touches(a, b, 0.0))
     }
 
     /// Whether the leaf touches none of `others` and no `wood`. What it does touch goes to
@@ -622,6 +664,8 @@ fn apart(a: Vec3, b: Vec3, c: Vec3, d: Vec3) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::relief::Cut;
+    use crate::texture::LeafShape;
 
     /// Three upright shoots a hand apart with a bud every 2 cm.
     fn shoots() -> Vec<Site> {
@@ -645,21 +689,25 @@ mod tests {
         sites
     }
 
-    const HABIT: Habit = Habit {
-        leaf: 0.08,
-        stalk: 0.045,
-        drawn_stalk: 0.25,
-        aspect: 1.04,
-        droop: 0.3,
-        outline: &[(0.0, 0.6), (0.5, 0.9), (0.95, 0.1)],
-        area: 0.6,
-        seed: 3,
-    };
+    fn habit() -> Habit {
+        let shape = LeafShape::Palmate;
+        Habit {
+            leaf: 0.08,
+            stalk: 0.045,
+            relief: Rc::new(Relief::of(shape, shape.aspect(), Cut::Full)),
+            amount: 1.0,
+            aspect: shape.aspect(),
+            droop: 0.3,
+            outline: shape.outline(),
+            area: 0.6,
+            seed: 3,
+        }
+    }
 
     #[test]
     fn blades_lie_side_by_side_in_the_light() {
         let sites = shoots();
-        let mosaic = Mosaic::lay(&HABIT, &sites, &[]);
+        let mosaic = Mosaic::lay(&habit(), &sites, &[]);
         let (kept, all) = (mosaic.discs.len(), sites.len());
         assert!(kept > 15 && kept < all, "{kept} of {all} buds have a leaf");
         for (i, a) in mosaic.discs.iter().enumerate() {
@@ -680,7 +728,7 @@ mod tests {
             }
         }
         // The same buds carry the same leaves every time.
-        let again = Mosaic::lay(&HABIT, &sites, &[]);
+        let again = Mosaic::lay(&habit(), &sites, &[]);
         assert_eq!(again.discs.len(), kept);
     }
 
@@ -699,7 +747,7 @@ mod tests {
                 ..sites[0]
             });
         }
-        let mosaic = Mosaic::lay(&HABIT, &sites, &[]);
+        let mosaic = Mosaic::lay(&habit(), &sites, &[]);
         let under = mosaic.blade(0, 0).expect("a leaf in the half shade").length;
         let over: Vec<f32> = (0..400)
             .filter_map(|k| mosaic.blade(1, k))
