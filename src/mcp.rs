@@ -17,7 +17,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use verdant::{
+use verdant_plants::{
     plant::{PlantKind, PlantParams, PlantSpec, RecipeParams},
     rng::Rng,
 };
@@ -633,9 +633,12 @@ struct Work(PathBuf);
 
 impl Work {
     /// The folder is made here and is this user's alone: one that is there already, or
-    /// a link in its place, is somebody else's, and the next name is tried.
+    /// a link in its place, is somebody else's, and the next name is tried. On Unix the
+    /// folder is made with mode 0700; on Windows it takes the permissions of the temp
+    /// folder, which is under the user's own profile unless TEMP points elsewhere.
     fn new() -> Result<Self, String> {
         static CALLS: AtomicU32 = AtomicU32::new(0);
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut builder = std::fs::DirBuilder::new();
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
@@ -677,37 +680,6 @@ impl Drop for Work {
     }
 }
 
-/// The folder a run reads `assets/` from: the one `BEVY_ASSET_ROOT` names, or else the
-/// source tree this program was built in, which `cargo run` points at and a client that
-/// starts the program does not. Without either it is where Bevy looks by itself.
-fn asset_root() -> Option<PathBuf> {
-    if let Some(root) = std::env::var_os("BEVY_ASSET_ROOT") {
-        return Some(root.into());
-    }
-    let built = Path::new(env!("CARGO_MANIFEST_DIR"));
-    if built.join("assets").is_dir() {
-        return Some(built.into());
-    }
-    let beside = || Some(std::env::current_exe().ok()?.parent()?.to_path_buf());
-    std::env::var_os("CARGO_MANIFEST_DIR")
-        .map(PathBuf::from)
-        .or_else(beside)
-}
-
-/// Whether a render has its shaders. Without them the viewer draws the ground and the
-/// sky and no plant, and says nothing of it.
-fn shaders_in(root: Option<&Path>) -> Result<(), String> {
-    let shaders = root.map(|root| root.join("assets").join("shaders"));
-    match &shaders {
-        Some(shaders) if shaders.is_dir() => Ok(()),
-        _ => Err(format!(
-            "there are no shaders to render with{}: set BEVY_ASSET_ROOT to the folder of \
-             Verdant's source, the one that holds assets/",
-            shaders.map_or(String::new(), |s| format!(" at {}", s.display()))
-        )),
-    }
-}
-
 /// Runs this program with a command line and gives what it printed. Its output goes to
 /// files: stdout here is the protocol's, and a pipe nobody reads fills up.
 fn run(command: &[String], work: &Work) -> Result<String, String> {
@@ -720,9 +692,6 @@ fn run(command: &[String], work: &Work) -> Result<String, String> {
         .stdin(Stdio::null())
         .stdout(create(&printed)?)
         .stderr(create(&said)?);
-    if let Some(root) = asset_root() {
-        run.env("BEVY_ASSET_ROOT", root);
-    }
     let mut child = run
         .spawn()
         .map_err(|e| format!("{} did not start: {e}", exe.display()))?;
@@ -775,7 +744,6 @@ fn render(arguments: &Value) -> Result<Vec<Value>, String> {
         Some(path) => may_write(std::slice::from_ref(path), "png", arguments)?,
         None => drop(overwrite(arguments)?),
     }
-    shaders_in(asset_root().as_deref())?;
     let work = Work::new()?;
     let picture = work.file("plant.png");
     let mut command = vec![
@@ -944,18 +912,6 @@ mod tests {
             files(json!({ "lod_files": true })),
             "oak.glb oak_lod1.glb oak_lod2.glb oak_lod3.glb"
         );
-    }
-
-    #[test]
-    fn a_render_without_shaders_is_refused() {
-        assert!(shaders_in(Some(Path::new(env!("CARGO_MANIFEST_DIR")))).is_ok());
-        let work = Work::new().unwrap();
-        let error = shaders_in(Some(&work.0)).unwrap_err();
-        assert!(
-            error.contains("no shaders") && error.contains("BEVY_ASSET_ROOT"),
-            "{error}"
-        );
-        assert!(shaders_in(None).is_err());
     }
 
     #[test]

@@ -28,7 +28,9 @@ use bevy::{
     },
     core_pipeline::tonemapping::Tonemapping,
     input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit},
-    light::{CascadeShadowConfigBuilder, NotShadowCaster, NotShadowReceiver, ShadowFilteringMethod},
+    light::{
+        CascadeShadowConfigBuilder, NotShadowCaster, NotShadowReceiver, ShadowFilteringMethod,
+    },
     pbr::{DistanceFog, FogFalloff},
     post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter},
     prelude::*,
@@ -45,13 +47,15 @@ use bevy_egui::{
     EguiContexts, EguiPlugin, EguiPrimaryContextPass, egui,
     input::{egui_wants_any_keyboard_input, egui_wants_any_pointer_input},
 };
-use verdant::{
-    bricks::{BrickInstance, BrickPlugin, BrickScene},
+use verdant_plants::{
     plant::{Bricks, ConiferParams, Lod, PlantKind, PlantParams, PlantSpec, generate},
-    render,
     rng::Rng,
     texture::{self, TextureSpec},
-    wind::{PlantMaterial, Wind, WindExtension, WindPlugin},
+};
+use verdant_plants_bevy::{
+    bricks::{BrickInstance, BrickPlugin, BrickScene},
+    render,
+    wind::{PlantMaterial, PlantMaterialPlugin, Wind, WindExtension, WindPlugin},
 };
 
 const HELP: &str = "\
@@ -125,8 +129,6 @@ USAGE: cargo run --release --example forest -- [options]
                        on top of the samples (on by default)
   --msaa N             samples per pixel, 1, 2 or 4 (default 4); foliage is where
                        the samples cost: 1 takes a fifth to a third off a level
-  --assets DIR         load the shaders from DIR instead of this checkout's assets:
-                       old shaders against new from one binary
   --at X,Y,Z           camera position
   --look-at X,Y,Z      point the camera looks at
 
@@ -236,7 +238,6 @@ struct Args {
     frames: u32,
     screenshot: Option<PathBuf>,
     compare: Option<PathBuf>,
-    assets: Option<String>,
     profile: bool,
     frame_log: Option<PathBuf>,
     seconds: f32,
@@ -285,7 +286,6 @@ impl Args {
             frames: 90,
             screenshot: None,
             compare: None,
-            assets: None,
             profile: false,
             frame_log: None,
             seconds: 8.0,
@@ -393,7 +393,6 @@ impl Args {
                 "--frame-log" => args.frame_log = Some(value(&mut it, &flag)?),
                 "--seconds" => args.seconds = value::<f32>(&mut it, &flag)?.max(1.0),
                 "--headless" => args.headless = true,
-                "--assets" => args.assets = Some(value(&mut it, &flag)?),
                 "--at" => args.at = Some(vec3(&mut it, &flag)?),
                 "--look-at" => args.look_at = Some(vec3(&mut it, &flag)?),
                 "--far" => args.far = Some(value::<f32>(&mut it, &flag)?.max(0.0)),
@@ -829,7 +828,10 @@ impl Grower {
             ]
         } else {
             let all = Mode::Plain.bit() | Mode::Cards.bit() | Mode::Voxels.bit();
-            vec![(all, Lod::levels(self.lods)), (PROXY_BIT, Lod::levels(self.lods))]
+            vec![
+                (all, Lod::levels(self.lods)),
+                (PROXY_BIT, Lod::levels(self.lods)),
+            ]
         };
         let modes = modes.into_iter().filter(|(bit, _)| bit & self.modes != 0);
         let mut levels: Vec<(usize, Lod, u8)> = Vec::new();
@@ -1766,8 +1768,6 @@ fn tinted(
         .clone()
 }
 
-/// Tints the parts by level, or not, as the settings say. Everything else a setting
-/// changes is spawned again by `stream`.
 // ---------------------------------------------------------------------------------------
 // The far forest
 // ---------------------------------------------------------------------------------------
@@ -1802,7 +1802,7 @@ struct ProfileBin {
 }
 
 impl Profile {
-    fn of(plant: &verdant::plant::Plant) -> Profile {
+    fn of(plant: &verdant_plants::plant::Plant) -> Profile {
         let mut tops: HashMap<IVec2, (f32, Vec3)> = HashMap::new();
         for part in &plant.parts {
             let [r, g, b] = part.material.texture.main_color();
@@ -2033,6 +2033,8 @@ fn apply_shadows(settings: Res<Settings>, mut suns: Query<&mut DirectionalLight>
     }
 }
 
+/// Tints the parts by level, or not, as the settings say. Everything else a setting
+/// changes is spawned again by `stream`.
 fn apply_settings(
     settings: Res<Settings>,
     mut last: Local<Option<Settings>>,
@@ -3267,16 +3269,6 @@ fn compare(dir: &std::path::Path, pictures: &[(String, u32, u32, Vec<u8>)]) {
 
 // ---------------------------------------------------------------------------------------
 
-/// The crate's shaders, wherever the example is started from, or those in `folder`.
-fn assets(folder: Option<&str>) -> AssetPlugin {
-    AssetPlugin {
-        file_path: folder
-            .unwrap_or(concat!(env!("CARGO_MANIFEST_DIR"), "/assets"))
-            .into(),
-        ..default()
-    }
-}
-
 fn main() -> ExitCode {
     let args = match Args::parse() {
         Ok(args) => args,
@@ -3313,7 +3305,6 @@ fn main() -> ExitCode {
     if args.headless {
         app.add_plugins(
             DefaultPlugins
-                .set(assets(args.assets.as_deref()))
                 .set(WindowPlugin {
                     primary_window: None,
                     exit_condition: bevy::window::ExitCondition::DontExit,
@@ -3327,23 +3318,19 @@ fn main() -> ExitCode {
             Duration::from_secs_f64(1.0 / 60.0)
         }));
     } else {
-        app.add_plugins(
-            DefaultPlugins
-                .set(assets(args.assets.as_deref()))
-                .set(WindowPlugin {
-                    primary_window: Some(Window {
-                        title: "Verdant forest".into(),
-                        resolution: (1600, 900).into(),
-                        present_mode: if args.profile {
-                            PresentMode::AutoNoVsync
-                        } else {
-                            PresentMode::AutoVsync
-                        },
-                        ..default()
-                    }),
-                    ..default()
-                }),
-        )
+        app.add_plugins(DefaultPlugins.set(WindowPlugin {
+            primary_window: Some(Window {
+                title: "Verdant forest".into(),
+                resolution: (1600, 900).into(),
+                present_mode: if args.profile {
+                    PresentMode::AutoNoVsync
+                } else {
+                    PresentMode::AutoVsync
+                },
+                ..default()
+            }),
+            ..default()
+        }))
         .add_plugins(EguiPlugin::default())
         .add_systems(EguiPrimaryContextPass, ui)
         .add_systems(
@@ -3365,7 +3352,7 @@ fn main() -> ExitCode {
     }
     if args.still {
         // The material alone: nothing writes the wind into every material each frame.
-        app.add_plugins(MaterialPlugin::<PlantMaterial>::default());
+        app.add_plugins(PlantMaterialPlugin);
     } else {
         app.add_plugins(WindPlugin).insert_resource(Wind {
             // Pictures are compared at one moment of the wind.
@@ -3491,7 +3478,15 @@ fn main() -> ExitCode {
     .add_systems(Startup, (setup, start_growing))
     .add_systems(
         Update,
-        (plant, apply_settings, apply_shadows, stream, tally, run_script).chain(),
+        (
+            plant,
+            apply_settings,
+            apply_shadows,
+            stream,
+            tally,
+            run_script,
+        )
+            .chain(),
     )
     .run();
     ExitCode::SUCCESS

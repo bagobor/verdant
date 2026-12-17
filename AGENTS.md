@@ -6,7 +6,13 @@ the rules that must not break, the traps, and the approaches that were tried and
 
 ## Commands
 
-Run everything from the repository root; shaders load from `assets/`.
+Run everything from the repository root. The shaders are built into `verdant-plants-bevy`
+(`crates/verdant-plants-bevy/src/shaders/`), so a binary runs from any folder. The
+repository is a Cargo workspace: `crates/verdant-plants` (generator and export, no Bevy),
+`crates/verdant-plants-bevy` (`spawn`, `render`, `wind`, `bricks`) and, at the root,
+`verdant-plants-editor` (the `verdant` program, `src/main.rs` and `src/mcp.rs`, and the
+forest example). `cargo build`, `cargo test` and `cargo clippy` at the root cover all
+three; the generator's code must never use Bevy.
 
 | Task | Command |
 |---|---|
@@ -16,6 +22,9 @@ Run everything from the repository root; shaders load from `assets/`.
 | Every parameter of a plant | `cargo run --release -- describe --kind tree --preset oak` (see below) |
 | The tools for an agent | `target/release/verdant mcp` (see below) |
 | Tests | `cargo test --release` (about a minute; a debug run takes four) |
+| The generator alone, without Bevy | `cargo test --release -p verdant-plants` |
+| The spawn plugin, no GPU | `cargo test --release -p verdant-plants-bevy --test spawn` |
+| The spawn plugin on screen | `cargo run --release -p verdant-plants-bevy --example grove` (`-- --screenshot <file>` renders off screen and quits) |
 | One test | `cargo test --release -- nothing_floats` |
 | More seeds, more levels | `VERDANT_SEEDS=1-100 VERDANT_LODS=6 cargo test --release` (see below) |
 | Only some presets | `VERDANT_PRESETS=lantern,finger cargo test --release` (see below) |
@@ -35,10 +44,10 @@ Run everything from the repository root; shaders load from `assets/`.
 | 500 000 trees, timed | `cargo run --release --example forest -- --scene taiga --count 500000 --profile --headless --modes plain,cards,voxels` |
 | Export with collision shapes | `cargo run --release -- export --kind tree --preset oak --collision --collision-leaves` |
 | Show them in a picture | `--show-collision --collision-leaves --headless --screenshot file.png` |
-| Format | `cargo fmt` |
+| Format | `cargo fmt --all` |
+| Lint, as CI runs it | `cargo clippy --release --all-targets -- -D warnings` |
+| Lint the generator alone | `cargo clippy --release --all-targets -p verdant-plants -- -D warnings` |
 
-- Running `target/release/verdant` directly shows no plants unless
-  `BEVY_ASSET_ROOT` is the repository root. `cargo run` sets it.
 - The tests build every preset at seeds 1, 7 and 23 with four levels of detail.
   `VERDANT_SEEDS=a-b` and `VERDANT_LODS=n` (up to 6) widen that. A hundred seeds at six
   levels take about an hour on one core, so split the range into chunks and run them
@@ -60,31 +69,38 @@ Run everything from the repository root; shaders load from `assets/`.
   stem span thousands of cells, and a random recipe took hours to check.
 - `cargo run` started from a script (`/usr/bin/python3`) and from the shell have
   different environments, and each rebuilds the viewer after the other (two minutes).
-  In scripts run `BEVY_ASSET_ROOT=$PWD target/release/verdant` instead.
-- `presets_are_what_they_were` compares every preset at seeds 1, 7 and 23 (meshes at
-  four levels, textures) with the hashes in `tests/presets.snapshot`. When it fails,
-  either the change was not meant to alter that plant, or it was: then write the file
-  again with `VERDANT_BLESS=1` and read its diff, since each changed line is a changed
-  plant. A new preset is a new line and needs the same. The hashes hold bit for bit on
-  one machine; another processor or maths library may round differently, so on a fresh
-  machine with untouched code, write the file again there.
-- `describe` prints every value of a parameter file as JSON: path, type, value, the
-  note above the field, the names of an enum, and the label and range of its slider.
-  Nothing of this is written down a second time. The notes and names are read from
-  the source text, built into the library (`src/describe.rs`), which leans on one
-  field or variant to a line as `cargo fmt` leaves them; a serialised type in a file
+  In scripts run `target/release/verdant` instead.
+- `presets_are_what_they_were` compares every preset at seeds 1, 7 and 23 (meshes at four
+  levels, textures, and the `.glb` an export with cards, voxels and collision writes)
+  with the hashes in `crates/verdant-plants/tests/presets.snapshot`. A change to the
+  exported file alone, a new glTF field say, changes only the last column.
+  When it fails, either the change was not meant to alter that plant, or it was: then
+  write the file again with `VERDANT_BLESS=1` and read its diff, since each changed line
+  is a changed plant. A new preset is a new line and needs the same. The hashes hold bit
+  for bit on one machine; another processor or maths library may round differently. The
+  file in the repository must match the CI runner (`macos-26`, Apple silicon); if it
+  fails with untouched code on a different machine, write the file there for local use
+  only and do not commit it. When the test fails it leaves the snapshot this machine
+  would write in `target/tmp/presets.snapshot`, and CI uploads that file as the
+  `presets.snapshot` artifact of a failed run: without Apple silicon, take that file for
+  a change that was meant to alter plants, read its diff and commit it.
+- `describe` prints every value of a parameter file as JSON: path, type, value, the note
+  above the field, the names of an enum, and the label and range of its slider. Nothing
+  of this is written down a second time. The notes and names are read from the source
+  text, built into the library (`crates/verdant-plants/src/describe.rs`), which leans on
+  one field or variant to a line as `cargo fmt` leaves them; a serialised type in a file
   not yet in its `SOURCES` shows as `undescribed` and fails
-  `every_parameter_is_described`. The ranges come from the panel: `describe` goes
-  through `plant_controls` with the controls not drawn, has one control at a time
-  change its value (`probed` in `src/main.rs`), and the one value that then differs is
-  the one that control sets. So a new control must go through the `Editor` methods
-  (`f`, `u`, `cm`, `check`, `color`, `pick`) to be described; a slider added to `ui`
-  directly is drawn but has no range in `describe`. What is not a control goes through
-  `Editor` as well (`button`, `note`, `separator`, `indent`), which leaves it out of
-  the thousands of passes `describe` makes. Hidden controls are reached by moving the
-  ones that bring them out, two moves deep; `label_fields` takes it that a control
-  brings out only controls below it in the panel, so put a switch above what it
-  shows. An enum variant the reading cannot make out shows as `undescribed` too.
+  `every_parameter_is_described`. The ranges come from the panel: `describe` goes through
+  `plant_controls` with the controls not drawn, has one control at a time change its
+  value (`probed` in `src/main.rs`), and the one value that then differs is the one that
+  control sets. So a new control must go through the `Editor` methods (`f`, `u`, `cm`,
+  `check`, `color`, `pick`) to be described; a slider added to `ui` directly is drawn but
+  has no range in `describe`. What is not a control goes through `Editor` as well
+  (`button`, `note`, `separator`, `indent`), which leaves it out of the thousands of
+  passes `describe` makes. Hidden controls are reached by moving the ones that bring them
+  out, two moves deep; `label_fields` takes it that a control brings out only controls
+  below it in the panel, so put a switch above what it shows. An enum variant the reading
+  cannot make out shows as `undescribed` too.
 - A parameter file with a name the plant does not have is refused
   (`PlantSpec::from_json`): the file is compared with the spec written out again, so
   a field that is not serialised (`skip_serializing`) would make its own name unknown.
@@ -94,17 +110,31 @@ Run everything from the repository root; shaders load from `assets/`.
   renderer (`describe`, `render`, `export`) writes its plant to a parameter file and
   runs this same program on it, so a new command line option reaches an agent by one
   name added to the tool's list of properties and to its `numbers` or `switches`.
-  Nothing but protocol messages may be printed to stdout while it serves. A run sets
-  `BEVY_ASSET_ROOT` to the folder the program was built in when it is not set.
+  Nothing but protocol messages may be printed to stdout while it serves.
   `tests/mcp.rs` speaks to the real program but leaves `render` out (it needs a
   graphics card); try that by hand: write the messages to a file, one to a line
   (`initialize`, then `tools/call` with `"name": "render"`), and run
   `target/release/verdant mcp < file`. The picture is base64 in the answer, or at
   `save_to`.
-- There is no CI. Run `cargo fmt` and `cargo test --release` before a commit.
-- `cargo clippy --all-targets` reports three warnings in the library, one in
-  `src/export.rs` and two in `src/meshdata.rs`, and six `chunks_exact` ones in
-  `tests/generate.rs`, all older than the LOD work; keep new code free of them.
+- CI (`.github/workflows/ci.yml`) runs on every pull request and every push to main,
+  on `macos-26` with Rust 1.100.0, both pinned: `cargo fmt --all --check`,
+  `cargo clippy --release --all-targets -- -D warnings` for the workspace and again
+  with `-p verdant-plants`, a check that `cargo tree -p verdant-plants` holds no `bevy`,
+  `wgpu`, `winit` or `naga`, then `cargo test --release -p verdant-plants` and
+  `cargo test --release --workspace` (all with `--locked`). `-p verdant-plants` builds
+  the generator on its own, so a Bevy feature it leans on without asking for it fails
+  there; the workspace run tests it again with Bevy's features on its dependencies, so
+  a glam feature Bevy turns on that changes the maths fails the snapshot. Two more
+  jobs, on `ubuntu-24.04` and `windows-2025` (x86), run both clippy commands and the
+  workspace's tests without `presets_are_what_they_were` and
+  `default_card_levels_of_trees_and_bushes_are_what_they_were`: their hashes and
+  triangle counts hold only on the macOS runner (on Linux the Tree's card level comes
+  out at 2706 triangles, not 2702). A new test that pins exact numbers needs the same
+  skip. Before a commit run fmt, both clippy commands and the tests, with
+  `cargo +1.100.0` to get exactly CI's lints; clippy must stay free of warnings. A
+  newer toolchain, runner image or action (pinned by commit SHA) is raised on
+  purpose, with its lint fixes and, if the hashes moved, a new snapshot in the same
+  change.
 
 ## Checking a change by eye
 
@@ -226,7 +256,7 @@ default camera unless flags say otherwise.
 
 1. **Nothing floats.** No part of a plant may come off it, in still air or wind, at any
    level of detail. `nothing_floats` and `levels_of_detail_are_the_same_plant_with_less`
-   in `tests/generate.rs` enforce it. In practice:
+   in `crates/verdant-plants/tests/generate.rs` enforce it. In practice:
    - Leaves, blossoms, fruits, sprigs and cones sit at a joint of the tube they grow
      from, never between two joints. Wind bends a tube joint by joint.
    - Whatever is attached shares the wind phase of what it is attached to. A branch gets
@@ -257,7 +287,14 @@ changes how many are drawn, or in what order, changes every plant.
 - Each child branch gets `r.fork()`, so what happens inside one branch does not disturb
   its siblings.
 - A part left out of a level of detail is still grown, with the builder muted
-  (`Builder::mute`), so the numbers stay in step.
+  (`Builder::mute`), so the numbers stay in step. A muted builder hands out a scrap
+  mesh that builds nothing (`MeshData::discards`): its primitives return at once and
+  `vertex` returns 0. So growth code must never read a mesh back (a vertex, a count,
+  `positions.len()`) to decide anything: in a muted stretch or a throwaway pass that
+  mesh is empty.
+  A new primitive starts with the same check. `MeshData::leaf` is the one that answers:
+  it returns the length the full plant's leaf has, as the weight of a flower head on it
+  is reckoned from that in every pass.
 - `woody.rs` grows a plant up to six times from clones of the same generator. The
   passes stay in step only because each draws the same numbers in the same order.
 - Light changes how long a twig grows, and length used to decide how many children a
@@ -269,9 +306,10 @@ changes how many are drawn, or in what order, changes every plant.
 
 ## How woody plants are built
 
-`src/plant/woody.rs`. Each pass grows the whole plant; `Known` carries what the earlier
-passes found into the later ones. A plant with `leaf_stalk` is grown once more before the
-last pass, with its final thickness and weights, to find its buds (`Grown::sites`).
+`crates/verdant-plants/src/plant/woody.rs`. Each pass grows the whole plant; `Known`
+carries what the earlier passes found into the later ones. A plant with `leaf_stalk` is
+grown once more before the last pass, with its final thickness and weights, to find its
+buds (`Grown::sites`).
 
 1. **Light, twice** (skipped when `light` and `shed` are 0). The first pass records
    where the foliage is; `light.rs` turns that into the light on every twig, which
@@ -305,8 +343,8 @@ Wind, inside those passes:
 - Muting nests (a shed twig inside a branch a level of detail leaves out); `Grower`
   counts it in `muted`. Do not call `out.mute(false)` directly in `woody.rs`.
 
-Thickness comes from `Taper` in `src/plant/mod.rs`. Only the trunk radius at the ground
-is a parameter:
+Thickness comes from `Taper` in `crates/verdant-plants/src/plant/mod.rs`. Only the trunk
+radius at the ground is a parameter:
 
 - Leonardo's rule at each fork: cross-sections leaving add up to the one entering.
 - Pipe model: a fork shares the cross-section by the leafy twig length each side feeds.
@@ -1251,10 +1289,12 @@ What the measurements showed:
 
 ## Levels of detail
 
-`grow()` in `src/plant/mod.rs` builds each level, then runs two passes on every part:
+`grow()` in `crates/verdant-plants/src/plant/mod.rs` builds each level, then runs two
+passes on every part:
 
 - `MeshData::simplify`: removes triangles from solid parts of lower levels.
-- `MeshData::optimize`: welds, then orders for the vertex cache, overdraw and fetch.
+- `MeshData::optimize`: welds, then orders for the vertex cache (meshoptimizer's FIFO
+  pass), overdraw and fetch.
 
 The simplifier took several attempts. What failed, so nobody repeats it:
 
@@ -1371,7 +1411,7 @@ conifers read it (`PlantKind::has_cards`).
 
 `Lod.voxels` (serde default false) draws what `Lod.cards` picks as solid voxels
 instead; `Lod::levels_for(n, cards, voxels)` puts it on the last level only
-(`src/plant/voxels.rs`).
+(`crates/verdant-plants/src/plant/voxels.rs`).
 
 - `grow` on a voxel level grows three times: the plain level, the level with the
   clusters left out (`Builder.voxels` makes `begin_cluster` return true), and, if
@@ -1448,8 +1488,9 @@ instead; `Lod::levels_for(n, cards, voxels)` puts it on the last level only
 
 ## Glow
 
-`PlantGlow` (in `src/plant/mod.rs`) sits on every parameter struct: a `Glow` for each of
-four groups of parts and one `Pulse`. Nothing in the generators knows about it.
+`PlantGlow` (in `crates/verdant-plants/src/plant/mod.rs`) sits on every parameter struct:
+a `Glow` for each of four groups of parts and one `Pulse`. Nothing in the generators
+knows about it.
 
 - `grow()` hands each part its group's `Glow` by the part's name (`GlowGroup::of`). A
   new part name must be added there, or it never glows; the panel shows the groups the
@@ -1555,10 +1596,11 @@ of it: `Builder::part()` sets `MeshData.form`, which `leaf()` reads.
 
 ## Organs
 
-`src/plant/organs.rs` holds everything a woody plant carries besides leaves, flowers and
-fruits (`Organs` on `WoodyParams`): what sits at the twig ends, beards, fringe, thorns,
-and the two ways of drawing wood other than as one tube, flesh and strands.
-`Organs::any()` is false by default, and `woody.rs` then runs the code it ran before.
+`crates/verdant-plants/src/plant/organs.rs` holds everything a woody plant carries
+besides leaves, flowers and fruits (`Organs` on `WoodyParams`): what sits at the twig
+ends, beards, fringe, thorns, and the two ways of drawing wood other than as one tube,
+flesh and strands. `Organs::any()` is false by default, and `woody.rs` then runs the code
+it ran before.
 
 - **Organs have generators of their own.** `Dice::new(seed, index)` makes one generator
   per kind of organ for the branch grown as number `index`. Nothing an organ draws
@@ -1635,14 +1677,14 @@ Both are off by default and change no old plant or file: `MeshData.shade` stays 
 (the hash and the export skip it when empty, as for glow and tint), and the export
 writes no collision nodes or extensions unless `ExportOptions::collision` is set.
 
-- **Crown shade** (`PlantLook::crown_shade`, `src/plant/mod.rs`). `Plant::crown`
-  builds a `light::Canopy` from the thin parts' triangles (middle and area) of the
-  plant it is called on, and `Plant::shade_crown` sets every vertex to
-  `1 − strength · (1 − light_at(p))`. `generate` shades the full plant by its own
-  crown; `at_lod` shades the level by the full plant's crown, so cards, voxels and
-  thinned leaves get the full plant's shade. `Canopy::light_at` treats a point below
-  the grid as standing in its bottom layer: the trunk under a crown is in its shade.
-  It draws no random numbers.
+- **Crown shade** (`PlantLook::crown_shade`, `crates/verdant-plants/src/plant/mod.rs`).
+  `Plant::crown` builds a `light::Canopy` from the thin parts' triangles (middle and
+  area) of the plant it is called on, and `Plant::shade_crown` sets every vertex to `1 −
+  strength · (1 − light_at(p))`. `generate` shades the full plant by its own crown;
+  `at_lod` shades the level by the full plant's crown, so cards, voxels and thinned
+  leaves get the full plant's shade. `Canopy::light_at` treats a point below the grid as
+  standing in its bottom layer: the trunk under a crown is in its shade. It draws no
+  random numbers.
 - In the viewer the shade is the vertex attribute `Shade` (`render::ATTRIBUTE_SHADE`,
   shader location 12, 1 where there is none). The vertex shader passes it on in the
   alpha of `out.color`; the fragment shader takes it out and sets `in.color` back to
@@ -1650,16 +1692,15 @@ writes no collision nodes or extensions unless `ExportOptions::collision` is set
   base colour by it, and multiplies `diffuse_occlusion` (ambient and environment
   light only) by it. Darkening the base colour as well was not tried; the shadows
   already take the sun from the inside of the crown.
-- **Collision** (`src/plant/collision.rs`). `MeshData::optimize` clears the tubes, so
-  `grow_with` copies every bark part's tube paths (ring centre and radius) into
-  `Plant.wood` before it. Capsules are fitted to those paths greedily (`STRAIGHT`,
-  `TAPER`); a limb ends at the first ring under `thinnest`, which still closes the
-  last capsule, or a limb that thins right after its foot gets none. The default
-  `thinnest` is 0.015 m: at 0.04 no bush stem (about 0.02 m) got a capsule. Foliage
-  spheres come from a grid of `FOLIAGE_CELLS` across the leaves.
-  `the_shapes_cover_the_limbs_and_most_of_the_leaves` holds every ring inside a
-  capsule and 60% of the leaf area inside the spheres for a tree, bush, conifer and
-  palm.
+- **Collision** (`crates/verdant-plants/src/plant/collision.rs`). `MeshData::optimize`
+  clears the tubes, so `grow_with` copies every bark part's tube paths (ring centre and
+  radius) into `Plant.wood` before it. Capsules are fitted to those paths greedily
+  (`STRAIGHT`, `TAPER`); a limb ends at the first ring under `thinnest`, which still
+  closes the last capsule, or a limb that thins right after its foot gets none. The
+  default `thinnest` is 0.015 m: at 0.04 no bush stem (about 0.02 m) got a capsule.
+  Foliage spheres come from a grid of `FOLIAGE_CELLS` across the leaves.
+  `the_shapes_cover_the_limbs_and_most_of_the_leaves` holds every ring inside a capsule
+  and 60% of the leaf area inside the spheres for a tree, bush, conifer and palm.
 - The export writes `KHR_implicit_shapes` (top-level `extensions.shapes`) and a node
   per shape with a `KHR_physics_rigid_bodies` collider, under a node `name_collision`
   added to the scene. Not checked in any engine or in Blender.
@@ -1756,13 +1797,13 @@ files are unchanged and the stored hashes hold).
 
 ## Age
 
-`src/plant/age.rs`. Trees, bushes, conifers and palms carry a `Growth`: an `age` (0
-a sapling, 1 a very old plant), the age their own parameters describe (`mature`, 0.7
-for every preset: a tree is mature at about seven tenths of its life) and a list of
-`AgeRange`s, each a path into the kind's parameters with a value for a sapling and
-one for a very old plant. `PlantParams::aged(seed)` moves every ranged number from
-the sapling's value through the plant's own value at maturity to the old one, and
-`generate` grows that plant. The rest is the grower's: a sapling's thin trunk bends
+`crates/verdant-plants/src/plant/age.rs`. Trees, bushes, conifers and palms carry a
+`Growth`: an `age` (0 a sapling, 1 a very old plant), the age their own parameters
+describe (`mature`, 0.7 for every preset: a tree is mature at about seven tenths of its
+life) and a list of `AgeRange`s, each a path into the kind's parameters with a value for
+a sapling and one for a very old plant. `PlantParams::aged(seed)` moves every ranged
+number from the sapling's value through the plant's own value at maturity to the old one,
+and `generate` grows that plant. The rest is the grower's: a sapling's thin trunk bends
 further in the wind, an old crown shades itself and sheds more.
 
 - **Old plants are unchanged.** At `age == mature` `aged` returns the plant as it
@@ -2112,10 +2153,10 @@ further in the wind, an old crown shades itself and sheds more.
 
 ## Recipes
 
-`src/plant/recipe.rs`: the eighth kind, a plant described by data. A recipe is a list
-of `AxisRule`s; each says how one stem grows and holds `Attach` rules for what grows on
-it (a further axis rule, a leaf or an organ), where and how many. The first rule is the
-stems'. A rule may name itself.
+`crates/verdant-plants/src/plant/recipe.rs`: the eighth kind, a plant described by data.
+A recipe is a list of `AxisRule`s; each says how one stem grows and holds `Attach` rules
+for what grows on it (a further axis rule, a leaf or an organ), where and how many. The
+first rule is the stems'. A rule may name itself.
 
 - **Its own grower.** It borrows `Load`, `Weight`, the wind and drag constants, organs,
   bark, flesh and strands from `woody.rs` and `organs.rs`, which made a few of their
@@ -2175,12 +2216,42 @@ stems'. A rule may name itself.
   float test), `random_recipes_hold_together`, and the eight presets in every test that
   goes through `all_plants` and in the stored hashes.
 
+## The spawn plugin
+
+`crates/verdant-plants-bevy/src/spawn.rs`: `PlantsPlugin` grows the plant of every new or
+changed `VerdantPlant` on Bevy's async compute pool and swaps its child parts when done.
+The viewer and the forest example don't use it: they keep their own caches and levels.
+
+- **`GrownPlant` means "shows what the component asks for".** `start_growing` takes it
+  off when the component changes and `finish_growing` puts it back with the new parts.
+  Tests and games wait on `Without<GrownPlant>`; keep that promise if the flow changes.
+- **A change regrows the whole plant**, even one that only swaps an override material.
+  Inserting a new `Growing` drops the old task, which cancels it.
+- **Only `PlantPart` children are replaced.** Children the game added stay. Removing the
+  component (`forget_removed`) despawns the parts and drops a growth still running.
+- **`finish_growing` skips a plant whose component changed since it last ran.** Otherwise
+  a change made after `start_growing` in the same frame would mark old parts grown and
+  hand them the new override materials; the next frame regrows it.
+- **Surfaces** (texture + paint + glow pattern) are shared through a `Mutex<Vec<Arc<Surface>>>`
+  the tasks see, least recently used first out: the first task to need one makes its
+  images, mip maps included, inside a `OnceLock` (off the main thread, where mip chains
+  would drop frames), and others wait on it. The first plant to appear takes those
+  images out and adds them to the app; the handles go in a second `OnceLock`. The images
+  use `RenderAssetUsages::RENDER_WORLD`, so a kept surface costs GPU memory only. Card
+  atlases and voxel palettes are one plant's pictures and never enter the list. Parts
+  drawn in an override material make no surface.
+- **Tests run without a GPU** (`MinimalPlugins`, assets, `MeshPlugin`, `ImagePlugin`).
+  `Assets<StandardMaterial>` comes from Bevy's PBR plugin, so a test that uses override
+  materials registers it with `init_asset`.
+- `examples/grove.rs` reads the shaders from `../../assets` (Bevy's asset root is the
+  crate folder under `cargo run`).
+
 ## Shaders
 
 - The shadow and depth prepass has no vertex normals. `plant_prepass.wesl` must not
   require `VERTEX_NORMALS` for the wind, or shadows stop following the plants.
-- The wind in `tests/generate.rs` (`wind_offset`) mirrors `assets/shaders/wind.wesl`.
-  Change both together.
+- The wind in `crates/verdant-plants/tests/generate.rs` (`wind_offset`) mirrors
+  `crates/verdant-plants-bevy/src/shaders/wind.wesl`. Change both together.
 - The shader lowers a leaning stem so that it turns and does not stretch. With sway
   offsets of tens of centimetres that term pulled willow whips off their branches, so
   for plants with `WindResponse::limbs` it uses the lean alone. Grass and flowers need
@@ -2241,11 +2312,11 @@ that isn't obvious:
   the colour (`CROWN_SHADE` 1.0 or 1.4) changed it by under half a level; the mean top
   brings it within 4. Compare with `--at 0,45,700 --look-at 0,15,-500 --count 500000
   --screenshot` against `--far 0`.
-- **Voxel bricks** (`src/bricks.rs`, the voxels mode's default; `B` and
-  `--no-bricks` switch them off). The last level of every prototype with voxels is
-  drawn without triangles or entities: compute passes trace its 4×4×4 bricks per
-  pixel into a 64-bit buffer (depth above colour, `atomicMax`), and a full-screen pass
-  writes colour and depth after the opaque meshes. The far columns are off while
+- **Voxel bricks** (`crates/verdant-plants-bevy/src/bricks.rs`, the voxels mode's
+  default; `B` and `--no-bricks` switch them off). The last level of every prototype with
+  voxels is drawn without triangles or entities: compute passes trace its 4×4×4 bricks
+  per pixel into a 64-bit buffer (depth above colour, `atomicMax`), and a full-screen
+  pass writes colour and depth after the opaque meshes. The far columns are off while
   bricks are on. Traps:
   - Metal's 64-bit atomics are min and max only, with no return value: the buffer can't
     be read with `atomicLoad`. The occlusion pass binds it again, read-only, as pairs
@@ -2294,10 +2365,8 @@ that isn't obvious:
 - **Timing on a busy machine.** Other builds and Spotlight move p50 by a factor of two
   between runs. Compare `p5 ms` (the frames nothing got in the way of), from runs of
   the two versions taken in turn, several rounds, and take the best of each. Under a
-  load average of 100 even that is good to about 2 ms. Shaders load at run time from
-  this checkout's `assets/` by an absolute path, so `BEVY_ASSET_ROOT` changes nothing
-  (a comparison made that way compared the new shaders with themselves). `--assets
-  DIR` loads them from a copy instead: old shaders against new from the same binary.
+  load average of 100 even that is good to about 2 ms. The shaders are built into the
+  binary, so old shaders against new takes two builds.
 - **One level at a time.** `--only N` draws only level N, in its own band of distance,
   with no columns; `--only none` draws no plants. `--msaa 1|2|4` sets the samples per
   pixel (4 by default).

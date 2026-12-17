@@ -24,7 +24,7 @@ use bevy_egui::{
     EguiContexts, EguiInput, EguiPlugin, EguiPreUpdateSet, EguiPrimaryContextPass, egui,
     input::egui_wants_any_pointer_input,
 };
-use verdant::{
+use verdant_plants::{
     export::{ExportOptions, write_glb},
     plant::{
         Along, Attach, AxisRule, Collision, CollisionOptions, ConeShape, ConiferHabit,
@@ -33,9 +33,11 @@ use verdant::{
         Plant, PlantGlow, PlantKind, PlantLook, PlantParams, PlantSpec, RecipeParams, Remains,
         SeedHead, TipOrgan, Wood, WoodyParams, generate,
     },
-    render,
     rng::Rng,
     texture::{self, BarkStyle, GlowPattern, LeafShape, Paint, Rgb, TextureSpec},
+};
+use verdant_plants_bevy::{
+    render,
     wind::{GlowView, PlantMaterial, Wind, WindExtension, WindPlugin},
 };
 
@@ -835,7 +837,11 @@ fn changes(path: &str, a: &serde_json::Value, b: &serde_json::Value, out: &mut V
 /// below it: in the panel a move made, only the controls below the moved one are moved,
 /// and a pair is tried in one order. And a control that brings out in this panel just
 /// what it brought out in another has nothing new behind it here.
-fn label_fields(ui: &mut egui::Ui, spec: &PlantSpec, fields: &mut [verdant::describe::Field]) {
+fn label_fields(
+    ui: &mut egui::Ui,
+    spec: &PlantSpec,
+    fields: &mut [verdant_plants::describe::Field],
+) {
     const DEPTH: usize = 2;
     // The parameters, the moves that made them, and the first control still to move.
     let mut states = std::collections::VecDeque::from([(spec.params.clone(), 0, 0)]);
@@ -903,7 +909,7 @@ fn label_fields(ui: &mut egui::Ui, spec: &PlantSpec, fields: &mut [verdant::desc
 fn describe(args: &Args) -> serde_json::Value {
     let kind = args.kind.unwrap_or(PlantKind::Tree);
     let spec = args.spec(kind, args.preset);
-    let (mut fields, lost) = verdant::describe::fields(&spec);
+    let (mut fields, lost) = verdant_plants::describe::fields(&spec);
     let mut labelled = false;
     let _ = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
         // egui may ask for the pass again; the panel is gone through once.
@@ -2237,9 +2243,9 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
         );
         // A zigzag shoot holds more leaves than the other sprays, see `spray_count`.
         let most = match p.leaf_shape {
-            LeafShape::Paired => verdant::texture::BOX_MOST,
-            LeafShape::Spined => verdant::texture::HOLLY_MOST,
-            LeafShape::Palmate => verdant::texture::CURRANT_MOST,
+            LeafShape::Paired => verdant_plants::texture::BOX_MOST,
+            LeafShape::Spined => verdant_plants::texture::HOLLY_MOST,
+            LeafShape::Palmate => verdant_plants::texture::CURRANT_MOST,
             LeafShape::Digitate | LeafShape::Crenate => 1,
             shape if shape.zigzag() => 26,
             _ => 9,
@@ -2455,7 +2461,7 @@ fn recipe_controls(e: &mut Editor, p: &mut RecipeParams) {
         }
         e.changed = true;
     }
-    if p.rules.len() < verdant::plant::recipe::MOST_RULES && e.button("add an axis rule") {
+    if p.rules.len() < verdant_plants::plant::recipe::MOST_RULES && e.button("add an axis rule") {
         p.rules.push(added_rule());
         e.changed = true;
     }
@@ -2566,7 +2572,9 @@ fn axis_controls(e: &mut Editor, rule: &mut AxisRule, rules: usize) {
         rule.grows.remove(j);
         e.changed = true;
     }
-    if rule.grows.len() < verdant::plant::recipe::MOST_ATTACHMENTS && e.button("add what grows") {
+    if rule.grows.len() < verdant_plants::plant::recipe::MOST_ATTACHMENTS
+        && e.button("add what grows")
+    {
         rule.grows.push(Attach::default());
         e.changed = true;
     }
@@ -2886,11 +2894,11 @@ fn plant_controls(ui: &mut egui::Ui, params: &mut PlantParams, groups: &[GlowGro
 }
 
 /// The age slider: the other controls are the plant at the age its preset describes.
-fn growth_controls(e: &mut Editor, growth: &mut verdant::plant::Growth) {
+fn growth_controls(e: &mut Editor, growth: &mut verdant_plants::plant::Growth) {
     e.f("age", &mut growth.age, 0.0..=1.0);
     e.note(&format!(
         "{}; the controls below are the plant at {:.2}",
-        verdant::plant::age::stage(growth.age),
+        verdant_plants::plant::age::stage(growth.age),
         growth.mature
     ));
     e.separator();
@@ -3266,7 +3274,7 @@ mod tests {
     fn describe_tells_the_ranges_of_the_panel() {
         // A palm: its panel is gone through in a fraction of the time a tree's takes.
         let spec = PlantSpec::preset(PlantKind::Palm, 0, 1);
-        let (mut fields, lost) = verdant::describe::fields(&spec);
+        let (mut fields, lost) = verdant_plants::describe::fields(&spec);
         assert_eq!(lost, Vec::<String>::new());
         let _ = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
             label_fields(ui, &spec, &mut fields);
@@ -3274,7 +3282,8 @@ mod tests {
         let field = |path: &str| fields.iter().find(|f| f.path == path).expect(path);
         let height = field("params.Palm.height");
         assert_eq!(height.label.as_deref(), Some("height (m)"));
-        let ends = |f: &verdant::describe::Field| (f.min.clone().unwrap(), f.max.clone().unwrap());
+        let ends =
+            |f: &verdant_plants::describe::Field| (f.min.clone().unwrap(), f.max.clone().unwrap());
         assert_eq!(ends(height), (json!(0.2), json!(20.0)));
         // A slider in centimetres is told in the metres of the file.
         let bark = field("params.Palm.wood.bark_base");
@@ -3300,7 +3309,7 @@ mod tests {
     /// The numbers of a spec that lie beyond the ends of their sliders, as
     /// `path: value is not in min..max`.
     fn beyond_sliders(spec: &PlantSpec) -> Vec<String> {
-        let (mut fields, _) = verdant::describe::fields(spec);
+        let (mut fields, _) = verdant_plants::describe::fields(spec);
         let _ = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
             label_fields(ui, spec, &mut fields);
         });
@@ -3319,7 +3328,7 @@ mod tests {
     /// to bring out more. That takes a few milliseconds where `beyond_sliders` takes a
     /// fifth of a second, so it is the one for many plants.
     fn shown_beyond_sliders(spec: &PlantSpec) -> Vec<String> {
-        let (fields, _) = verdant::describe::fields(spec);
+        let (fields, _) = verdant_plants::describe::fields(spec);
         let mut beyond = Vec::new();
         let _ = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
             let mut shown = spec.params.clone();
@@ -3421,7 +3430,7 @@ mod tests {
             unreachable!("a recipe was asked for");
         };
         recipe.rules.clear();
-        let (mut fields, _) = verdant::describe::fields(&spec);
+        let (mut fields, _) = verdant_plants::describe::fields(&spec);
         let _ = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
             label_fields(ui, &spec, &mut fields);
         });
