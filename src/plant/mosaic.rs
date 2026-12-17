@@ -43,17 +43,21 @@ pub(super) struct Site {
     pub three: bool,
 }
 
-/// The end of a side shoot that bears a panicle.
+/// The end of a side shoot that bears a panicle, or a bud that bears a cyme.
 #[derive(Clone, Copy)]
 pub(super) struct Bearer {
-    /// The branch, as in [`Site::twig`].
+    /// The branch, as in [`Site::twig`], and the bud on it.
     pub twig: usize,
+    pub node: u32,
     pub pos: Vec3,
-    /// Which way the panicle would like to point.
+    /// Which way the panicle or the stalk of the cyme would like to point.
     pub dir: Vec3,
-    /// Its length, and how far its berries or flowers reach from its axis.
+    /// The length of that, and how far its berries or flowers reach from its axis.
     pub length: f32,
     pub reach: f32,
+    /// For a cyme, how far below the end of its stalk its fruits hang: from the middle of the
+    /// highest to that of the lowest.
+    pub hang: Option<(f32, f32)>,
 }
 
 /// A leaf that found its place.
@@ -128,8 +132,8 @@ pub(super) struct Mosaic {
     discs: Vec<Disc>,
     sheets: Vec<Sheet>,
     wood: Vec<Stretch>,
-    /// Where the panicles point and how long they are, by their branch.
-    panicles: HashMap<usize, (Vec3, f32)>,
+    /// Where the panicles and cymes point and how long they are, by their branch and bud.
+    panicles: HashMap<(usize, u32), (Vec3, f32)>,
     /// The most buds on one branch.
     most: u32,
     /// The highest bud.
@@ -142,6 +146,9 @@ struct Disc {
     centre: Vec3,
     normal: Vec3,
     radius: f32,
+    /// A narrow blade is a disc drawn out along its midrib: from its middle to the last place
+    /// the middle of the disc gets to.
+    half: Vec3,
 }
 
 /// A blade that may shade a new one, and the way the light between the two comes.
@@ -150,6 +157,7 @@ struct Roof {
     centre: Vec3,
     light: Vec3,
     radius: f32,
+    half: Vec3,
 }
 
 /// The size of a leaf in full light and in deep shade, next to the mean: shade leaves are
@@ -243,11 +251,12 @@ impl Mosaic {
                     let between = d.centre - site.pos;
                     let up = between.dot(light);
                     let aside = (between - light * up).length_squared();
-                    let room = span + 0.5 * length + d.radius;
+                    let room = span + 0.5 * length + d.radius + d.half.length();
                     (up > -span - LAYER && up < span + FAR && aside < room * room).then_some(Roof {
                         centre: d.centre,
                         light,
                         radius: d.radius,
+                        half: d.half,
                     })
                 })
                 .collect();
@@ -288,7 +297,7 @@ impl Mosaic {
                             stalk * long,
                             length,
                         );
-                        let disc = Disc::of(&blade, site.pos);
+                        let disc = Disc::of(habit, &blade, site.pos);
                         // No leaf lies on the ground.
                         if disc.centre.y < disc.radius * 0.6 {
                             continue;
@@ -322,10 +331,10 @@ impl Mosaic {
         self.blades.get(&(twig, node)).copied()
     }
 
-    /// Which way the panicle at the end of branch `twig` points and how long it is, if there
-    /// is room for it.
-    pub fn panicle(&self, twig: usize) -> Option<(Vec3, f32)> {
-        self.panicles.get(&twig).copied()
+    /// Which way the panicle or cyme of bud `node` on branch `twig` points and how long it is,
+    /// if there is room for it.
+    pub fn panicle(&self, twig: usize, node: u32) -> Option<(Vec3, f32)> {
+        self.panicles.get(&(twig, node)).copied()
     }
 
     /// Whether branch `twig` carries any leaf.
@@ -359,11 +368,23 @@ pub(super) const BARE_STALK: f32 = 0.2;
 
 /// Finds each of the `bearers` a direction in which its panicle touches neither `wood` nor
 /// another panicle, and tells what room they take.
-fn stand(bearers: &[Bearer], wood: &[Stretch]) -> (HashMap<usize, (Vec3, f32)>, Vec<Stretch>) {
+fn stand(
+    bearers: &[Bearer],
+    wood: &[Stretch],
+) -> (HashMap<(usize, u32), (Vec3, f32)>, Vec<Stretch>) {
     let mut panicles = HashMap::with_capacity(bearers.len());
     let mut room: Vec<Stretch> = Vec::with_capacity(bearers.len());
     for (number, bearer) in bearers.iter().enumerate() {
         let spin = number as f32 * 2.399_963;
+        if let Some(hang) = bearer.hang {
+            if let Some((dir, taken)) = hung(bearer, hang, spin, wood, &room) {
+                panicles.insert((bearer.twig, bearer.node), (dir, bearer.length));
+                let end = bearer.pos + dir * bearer.length;
+                room.push(taken);
+                room.push((bearer.pos + dir * bearer.length * 0.3, end, 0.002));
+            }
+            continue;
+        }
         let found = [1.0, 0.75].into_iter().find_map(|share| {
             let length = bearer.length * share;
             (0..ASIDE).find_map(|k| {
@@ -380,7 +401,7 @@ fn stand(bearers: &[Bearer], wood: &[Stretch]) -> (HashMap<usize, (Vec3, f32)>, 
             })
         });
         if let Some((dir, length, taken)) = found {
-            panicles.insert(bearer.twig, (dir, length));
+            panicles.insert((bearer.twig, bearer.node), (dir, length));
             room.push(taken);
             // Leaves keep off its bare stalk too, which bends a little.
             let foot = bearer.pos + dir * length * 0.1;
@@ -388,6 +409,35 @@ fn stand(bearers: &[Bearer], wood: &[Stretch]) -> (HashMap<usize, (Vec3, f32)>, 
         }
     }
     (panicles, room)
+}
+
+/// How far a cyme's stalk turns aside at most.
+const ASIDE_HUNG: f32 = 1.8;
+
+/// Finds the stalk of a cyme a direction in which the fruits that hang from its end, from
+/// `high` to `low` under it, touch neither `wood` nor those of another, and tells the room
+/// they take.
+fn hung(
+    bearer: &Bearer,
+    (high, low): (f32, f32),
+    spin: f32,
+    wood: &[Stretch],
+    room: &[Stretch],
+) -> Option<(Vec3, Stretch)> {
+    let reach = bearer.length + low + bearer.reach;
+    let near = |&&(a, b, r): &&Stretch| nearest(a, b, bearer.pos).distance(bearer.pos) < reach + r;
+    let around: Vec<Stretch> = wood.iter().chain(room).filter(near).copied().collect();
+    (0..2 * ASIDE).find_map(|k| {
+        let a = spin + k as f32 * 2.399_963;
+        let share = k as f32 / (2 * ASIDE) as f32;
+        let aside = Vec3::new(a.cos(), 0.0, a.sin()) * ASIDE_HUNG * share;
+        let dir = (bearer.dir + aside).normalize_or(Vec3::Y);
+        let end = bearer.pos + dir * bearer.length;
+        let (from, to) = (end - Vec3::Y * high, end - Vec3::Y * low);
+        let clear = |&(a, b, r): &Stretch| apart(from, to, a, b) > bearer.reach + r;
+        (to.y > 2.0 * bearer.reach && around.iter().all(clear))
+            .then_some((dir, (from, to, bearer.reach)))
+    })
 }
 
 /// What is around a place, see [`Mosaic::near`].
@@ -479,7 +529,14 @@ fn held(
     pose.clear(back.z / back.x.hypot(back.y).max(0.1), habit.relief.foot);
     Blade {
         // The lobes at the foot reach back beside the stalk and need room there.
-        stalk: stem * stalk.max(if site.three { 0.2 } else { 0.4 } * length),
+        stalk: stem
+            * stalk.max(if habit.relief.joint <= 0.0 {
+                0.0
+            } else if site.three {
+                0.2 * length
+            } else {
+                0.4 * length
+            }),
         dir,
         normal,
         length,
@@ -489,11 +546,22 @@ fn held(
 }
 
 impl Disc {
-    fn of(blade: &Blade, bud: Vec3) -> Self {
+    fn of(habit: &Habit, blade: &Blade, bud: Vec3) -> Self {
+        let narrow = habit.relief.joint <= 0.0;
+        let wide = if narrow {
+            (0.46 * habit.aspect).min(0.45)
+        } else {
+            0.45
+        };
         Self {
-            centre: bud + blade.stalk + blade.dir * blade.length * MIDDLE,
+            centre: bud + blade.stalk + blade.dir * blade.length * habit.relief.middle(),
             normal: blade.normal,
-            radius: blade.length * 0.45,
+            radius: blade.length * wide,
+            half: if narrow {
+                blade.dir * blade.length * (0.42 - wide).max(0.0)
+            } else {
+                Vec3::ZERO
+            },
         }
     }
 
@@ -507,7 +575,14 @@ impl Disc {
             let between = other.centre - self.centre;
             let up = between.dot(other.light);
             let room = self.radius + other.radius;
-            let aside = between.length_squared() - up * up;
+            let aside = if self.half == Vec3::ZERO {
+                between.length_squared() - up * up
+            } else {
+                // How far the two midribs are apart as the light sees them.
+                let flat = |v: Vec3| v - other.light * v.dot(other.light);
+                let (own, its, to) = (flat(self.half), flat(other.half), flat(between));
+                apart(-own, own, to - its, to + its).powi(2)
+            };
             if aside >= room * room {
                 continue;
             }
@@ -525,9 +600,6 @@ impl Disc {
         Some(sum)
     }
 }
-
-/// How far the middle of a blade is from the end of its stalk, in lengths of its card.
-const MIDDLE: f32 = 0.27;
 
 /// A blade as it is built, and its stalk.
 struct Sheet {
@@ -577,7 +649,7 @@ impl Sheet {
         let reach = relief
             .points()
             .zip(heights)
-            .map(|(at, height)| (at - Vec2::Y * MIDDLE).extend(height).length())
+            .map(|(at, height)| (at - Vec2::Y * relief.middle()).extend(height).length())
             .fold(0.0, f32::max);
         let used = &heights[..relief.points().count()];
         let low = used.iter().copied().fold(f32::MAX, f32::min);
@@ -591,7 +663,7 @@ impl Sheet {
             heights,
             // A little more for what is beside the pattern.
             span: ((low - 0.03) * blade.length, (high + 0.03) * blade.length),
-            centre: joint + blade.dir * blade.length * MIDDLE,
+            centre: joint + blade.dir * blade.length * relief.middle(),
             reach: reach * blade.length,
             joint,
             dir: blade.dir,

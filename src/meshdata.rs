@@ -1224,12 +1224,14 @@ impl MeshData {
         let y = x.cross(along);
         let radius = blade.length * STALK_RADIUS;
         let ring = if sides < 3 { 2 } else { sides };
+        // A blade that begins at the end of its stalk is as wide there as the stalk.
+        let pointed = sides < 3 || relief.joint <= 0.0;
         let start = self.positions.len() as u32;
         for (pos, v, wind) in [
             (from, paint.0, still(held)),
             (joint, paint.1, still(blade.wind)),
         ] {
-            let ring = if sides < 3 && pos == joint { 1 } else { ring };
+            let ring = if pointed && pos == joint { 1 } else { ring };
             for k in 0..ring {
                 let (normal, side) = if ring == 1 {
                     (y, Vec3::ZERO)
@@ -1249,6 +1251,11 @@ impl MeshData {
         }
         for k in 0..if sides < 3 { 0 } else { ring } {
             let next = (k + 1) % ring;
+            if pointed {
+                let end = start + ring;
+                self.indices.extend([start + next, start + k, end]);
+                continue;
+            }
             // Outwards: a face from behind is drawn as the underside of a leaf.
             self.quad(
                 start + next,
@@ -1591,6 +1598,116 @@ impl MeshData {
                 }
             }
         }
+    }
+
+    /// A spindle's capsule of four lobes, `width` across and `length` long, that hangs from
+    /// `top` along `axis`. `open` is how far it has split, 0 to 1: its lobes spread and the
+    /// seeds swell out of its far end. Round it the part `u_range` of the picture's width is
+    /// wrapped, see [`crate::texture::TextureSpec::Capsules`].
+    pub fn capsule(
+        &mut self,
+        (top, axis): (Vec3, Vec3),
+        (width, length): (f32, f32),
+        open: f32,
+        turn: f32,
+        u_range: (f32, f32),
+        wind: Wind,
+    ) {
+        /// Where round it the points of its two rings are, in twelfths: the upper has one on
+        /// the back of each lobe, the lower one in each furrow and two on each lobe. Each
+        /// begins and ends in the furrow where the picture does.
+        const UPPER: [f32; 6] = [0.0, 1.5, 4.5, 7.5, 10.5, 12.0];
+        const LOWER: usize = 13;
+        let mix = |closed: f32, opened: f32| closed + (opened - closed) * open;
+        let down = axis.normalize_or(-Vec3::Y);
+        let side = perpendicular(down);
+        let other = down.cross(side);
+        let place = |k: f32, along: f32, out: f32| {
+            let a = turn + k / 12.0 * std::f32::consts::TAU;
+            let u = u_range.0 + (u_range.1 - u_range.0) * k / 12.0;
+            let around = side * a.cos() + other * a.sin();
+            (top + down * length * along + around * width * out, u)
+        };
+        let mut points: Vec<(Vec3, Vec2)> = Vec::with_capacity(36);
+        for k in UPPER {
+            let furrow = k % 12.0 == 0.0;
+            let (pos, u) = place(
+                k,
+                if furrow { 0.22 } else { 0.2 },
+                if furrow { 0.2 } else { 0.4 },
+            );
+            points.push((pos, Vec2::new(u, 0.3)));
+        }
+        for k in 0..LOWER {
+            let (along, out) = if k % 3 == 0 {
+                (mix(0.66, 0.64), mix(0.28, 0.26))
+            } else {
+                (mix(0.7, 0.8), mix(0.48, 0.53))
+            };
+            let (pos, u) = place(k as f32, along, out);
+            points.push((pos, Vec2::new(u, 0.69)));
+        }
+        let upper = UPPER.len();
+        let mut faces: Vec<[usize; 3]> = Vec::with_capacity(34);
+        let (mut a, mut b) = (0, 0);
+        while a + 1 < upper || b + 1 < LOWER {
+            let ahead = UPPER.get(a + 1).map_or(f32::MAX, |k| k + UPPER[a]);
+            if b + 1 < LOWER && (2 * b + 1) as f32 <= ahead {
+                faces.push([a, upper + b, upper + b + 1]);
+                b += 1;
+            } else {
+                faces.push([a, upper + b, a + 1]);
+                a += 1;
+            }
+        }
+        // Its two ends are points, with a vertex for each face that meets there.
+        let ends = points.len();
+        for k in 0..upper - 1 {
+            let u = (points[k].1.x + points[k + 1].1.x) * 0.5;
+            faces.push([points.len(), k, k + 1]);
+            points.push((top + down * length * 0.03, Vec2::new(u, 0.0)));
+        }
+        let far = points.len();
+        for k in upper..upper + LOWER - 1 {
+            let u = (points[k].1.x + points[k + 1].1.x) * 0.5;
+            faces.push([points.len(), k, k + 1]);
+            points.push((top + down * length * mix(0.9, 0.96), Vec2::new(u, 1.0)));
+        }
+        // The vertex that stands for all at the same place.
+        let same = |i: usize| match i {
+            _ if i >= far => far,
+            _ if i >= ends => ends,
+            _ if i == upper - 1 => 0,
+            _ if i == ends - 1 => upper,
+            _ => i,
+        };
+        let middle = top + down * length * 0.5;
+        let mut normals = vec![Vec3::ZERO; points.len()];
+        for face in &mut faces {
+            let [a, b, c] = face.map(|i| points[i].0);
+            let mut n = (b - a).cross(c - a);
+            if n.dot((a + b + c) / 3.0 - middle) < 0.0 {
+                face.swap(1, 2);
+                n = -n;
+            }
+            for i in *face {
+                normals[same(i)] += n;
+            }
+        }
+        let first = self.positions.len() as u32;
+        self.anchors.push(Anchor {
+            pos: top + down * length * 0.03,
+            thick: true,
+        });
+        self.fixed.extend(first..first + points.len() as u32);
+        for (i, &(pos, uv)) in points.iter().enumerate() {
+            self.vertex(pos, normals[same(i)].normalize_or(down), uv, wind);
+        }
+        for face in faces {
+            let [a, b, c] = face.map(|i| first + i as u32);
+            self.triangle(a, b, c);
+        }
+        self.volume += 0.5 * width * width * length;
     }
 
     /// A ball too small to show its roundness, as eight triangles: a point at either

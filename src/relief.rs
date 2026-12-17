@@ -12,7 +12,7 @@
 use bevy::math::{Vec2, Vec3};
 
 use crate::rng::Rng;
-use crate::texture::{BRAMBLE_LEAFLETS, LeafShape};
+use crate::texture::{BRAMBLE_LEAFLETS, LeafShape, SPINDLE_WIDE};
 
 /// The most points a pattern has.
 pub const MOST: usize = 32;
@@ -153,6 +153,10 @@ const LEAFLET_TIP: f32 = 1.01;
 /// half its width.
 const LEAFLET_EDGE: [(f32, f32); 2] = [(0.33, 1.04), (0.74, 0.97)];
 
+/// Two points of the edge of a spindle's leaf: how far up the blade, and how far from the
+/// midrib next to half its width.
+const CRENATE_EDGE: [(f32, f32); 2] = [(0.31, 1.08), (0.7, 1.02)];
+
 impl Relief {
     /// The pattern of `shape` on a card `aspect` times as wide as it is long.
     pub fn of(shape: LeafShape, aspect: f32, cut: Cut) -> Self {
@@ -272,6 +276,15 @@ impl Relief {
                     ]);
                 }
                 both(&right, 4);
+            }
+            Cut::Full if shape == LeafShape::Crenate => {
+                middle(&mut knots, 0.5);
+                middle(&mut knots, 1.0);
+                for (y, out) in CRENATE_EDGE {
+                    let x = out * SPINDLE_WIDE;
+                    pair(&mut knots, x, y, x, (0, 0));
+                }
+                both(&[([0, 3, 1], 0), ([1, 3, 5], 0), ([1, 5, 2], 0)], 3);
             }
             Cut::Full => {
                 middle(&mut knots, 0.5 * top);
@@ -401,6 +414,12 @@ impl Relief {
     /// Whether it is one flat card ([`Cut::Flat`]), which has no point at the joint.
     pub fn is_flat(&self) -> bool {
         self.knots.len() == 4
+    }
+
+    /// How far the middle of the blade is from the end of the stalk, in lengths of the card.
+    pub fn middle(&self) -> f32 {
+        // The lobes of a hand reach back beside the stalk.
+        if self.joint > 0.0 { 0.27 } else { 0.5 }
     }
 
     /// The share of the card that the pattern covers.

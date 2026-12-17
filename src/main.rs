@@ -2240,7 +2240,7 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
             LeafShape::Paired => verdant::texture::BOX_MOST,
             LeafShape::Spined => verdant::texture::HOLLY_MOST,
             LeafShape::Palmate => verdant::texture::CURRANT_MOST,
-            LeafShape::Digitate => 1,
+            LeafShape::Digitate | LeafShape::Crenate => 1,
             shape if shape.zigzag() => 26,
             _ => 9,
         };
@@ -2282,6 +2282,7 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
         e.f("hang (m)", &mut p.fruit_hang, 0.0..=0.4);
         e.f("along the shoot", &mut p.fruit_seat, 0.0..=1.0);
         e.f("panicle (m)", &mut p.panicle, 0.0..=0.4);
+        e.f("cyme (m)", &mut p.cyme, 0.0..=0.1);
         e.color("colour", &mut p.fruit_color);
         e.color("blush", &mut p.fruit_blush);
     });

@@ -319,7 +319,10 @@ blade is folded along the main veins (**relief**). From below it is grey-green w
 veins in the viewer, and the sun shows through it; an exported file has no colour for the
 back of a leaf. Bramble stands in August: canes arch over and come down to the ground,
 with green, red and black berries in panicles (**panicle (m)**) at the ends of the side
-shoots. `--flowers 1` shows it in June, in pink blossom. With
+shoots. `--flowers 1` shows it in June, in pink blossom. Spindle stands at the beginning of
+October: leaves in pairs on square green twigs, and pink capsules that hang from forked
+stalks (**cyme (m)**) in the axils, some split round their orange seeds. `--flowers 1` shows
+it in May, with small greenish flowers on the same stalks. With
 **heads on domed cards** a whole flower head is one picture on four triangles. A bush or
 tree in bloom can double in triangles.
 

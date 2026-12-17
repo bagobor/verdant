@@ -8,8 +8,8 @@ use bevy::math::{Quat, Vec2, Vec3};
 
 use super::{
     Builder, FLOWER_KG_PER_M2, FRUIT_KG_PER_M3, GRAVITY, GREEN_KG_PER_M3, Glow, LEAF_KG_PER_M2,
-    Look, MaterialSpec, Taper, WindResponse, WoodyParams, add_bark, bark_material, detailed,
-    leaf_material,
+    Look, MaterialSpec, Phyllotaxis, Taper, WindResponse, WoodyParams, add_bark, bark_material,
+    detailed, leaf_material,
     light::{Canopy, Foliage},
     mosaic::{self, Bearer, Blade, Habit, Mosaic, Near, Site},
     organs, skin_material,
@@ -18,7 +18,9 @@ use crate::{
     meshdata::{Leaf, Limb, ReliefLeaf, TubePoint, Wind, perpendicular},
     relief::{Cut, Relief},
     rng::Rng,
-    texture::{BarkStyle, RIPENESS, Rgb, SHOOT_BROWN, TextureSpec, leaf_card_aspect, mix3},
+    texture::{
+        BarkStyle, CAPSULES, RIPENESS, Rgb, SHOOT_BROWN, TextureSpec, leaf_card_aspect, mix3,
+    },
 };
 
 const GOLDEN_ANGLE: f32 = 2.399_963;
@@ -625,7 +627,11 @@ impl Grower<'_> {
             let joints = if caned { 16.0 } else { 12.0 };
             detailed(joints, self.detail, if caned { 10 } else { 6 })
         } else {
-            let stretch = if p.leaf_stalk > 0.0 { 2.0 } else { 1.5 };
+            let stretch = match p.leaf_stalk > 0.0 {
+                true if p.cyme > 0.0 => 2.5,
+                true => 2.0,
+                false => 1.5,
+            };
             detailed((8.0 - stretch * b.level as f32).max(3.0), self.detail, 2)
         };
         if last_level && p.leaf_stalk <= 0.0 {
@@ -637,7 +643,10 @@ impl Grower<'_> {
         let sides = (10.0 - 2.5 * b.level as f32).max(3.0);
         // Where every leaf is built the thin wood between them has to cost less.
         let sides = if p.leaf_stalk > 0.0 && b.level > 0 {
-            if self.out.is_full() {
+            if self.out.is_full() && p.bark == BarkStyle::Winged {
+                // Its twigs are square.
+                4.0
+            } else if self.out.is_full() {
                 5.0 - (b.level as f32).min(2.0)
             } else {
                 3.0
@@ -847,7 +856,33 @@ impl Grower<'_> {
             straightened(&path, error, longest)
         });
         let (bark, bark_of) = self.bark_of(b);
+        // The top of a spindle's stem is as green as the limbs beside it.
+        let green = (p.cyme > 0.0 && b.level == 0 && bark == "bark")
+            .then(|| path.iter().position(|q| skin_youth(p, q.radius) > 0.5))
+            .flatten()
+            .filter(|&i| i > 0 && i + 1 < path.len());
         match &drawn {
+            None if green.is_some() => {
+                let cut = green.unwrap_or(0);
+                let (low, mut high) = (&path[..=cut], path[cut..].to_vec());
+                // Past its last limb it is a twig.
+                if let Some(tip) = high.last_mut() {
+                    tip.radius = tip.radius.min(0.0011);
+                }
+                let long: f32 = low.windows(2).map(|w| w[0].pos.distance(w[1].pos)).sum();
+                let round = Vec2::new(around, self.bark_v);
+                let (below, above) = match rough.len() == path.len() {
+                    true => (&rough[..=cut], &rough[cut..]),
+                    false => (&rough[..0], &rough[..0]),
+                };
+                let mesh = self.out.part(bark, bark_of);
+                mesh.tube_sunk(low, below, sides, round, b.phase, b.v_start, sink);
+                let (style, color, seed) = (p.bark, p.bark_color, self.seed);
+                let skin = move || skin_material(style, color, seed, 1.0);
+                let start = b.v_start + long * self.bark_v;
+                let mesh = self.out.part("young bark", skin);
+                mesh.tube_sunk(&high, above, sides, round, b.phase, start, 0.0);
+            }
             None => {
                 self.out.part(bark, bark_of).tube_sunk(
                     straight.as_deref().unwrap_or(&path),
@@ -1386,10 +1421,20 @@ impl Grower<'_> {
         };
         let aspect = leaf_card_aspect(p.leaf_shape, 1);
         let spin = r.f32() * TAU;
+        // Leaves in pairs: two buds share a place, and the last two the tip.
+        let paired = p.arrangement == Phyllotaxis::Opposite;
+        let nodes = if paired { nodes.div_ceil(2) * 2 } else { nodes };
+        let mut shift = 0.0;
         for i in 0..nodes {
             let (slot, turn, level) = p.arrangement.place(i, false);
             let own = r.f32();
-            let t = if i + 1 == nodes {
+            let own = if slot == i {
+                shift = own;
+                own
+            } else {
+                shift + 0.12 * own
+            };
+            let t = if i + if paired { 2 } else { 1 } >= nodes {
                 1.0
             } else {
                 first + (1.0 - first) * (slot as f32 + own) / nodes as f32
@@ -1398,7 +1443,10 @@ impl Grower<'_> {
             let (spin, base) = turn_base(along, spin, level);
             let out = Quat::from_axis_angle(along, spin + turn + r.signed() * 0.25) * base;
             let left = nodes - 1 - i;
-            let size = if spur && p.panicle > 0.0 {
+            let size = if spur && paired {
+                // The lowest pair of a shoot is the smallest, the last the largest.
+                r.range(0.85, 1.0) * (0.62 + 0.38 * (i / 2) as f32 / (nodes / 2 - 1).max(1) as f32)
+            } else if spur && p.panicle > 0.0 {
                 // Smaller than a cane's, and smaller still up to the panicle.
                 r.range(0.8, 1.0) * (1.0 - 0.4 * i as f32 / nodes as f32)
             } else if spur {
@@ -1465,7 +1513,12 @@ impl Grower<'_> {
             // this year's shoots, and hardly any at the top of the bush, which is young.
             // A spur too dark to keep a leaf does not bear.
             let fed = self.known.mosaic.is_none_or(|mosaic| mosaic.feeds(index));
-            if spur && fed && 4 * i < 3 * nodes && p.panicle <= 0.0 {
+            if spur && fed && p.cyme > 0.0 && 5 * i < 3 * nodes {
+                let mut own = Rng::new(number ^ CYME_SEED);
+                let bud = (index, i, pos, along, out);
+                self.cyme(b, bud, seat, &mut own, (&mut weight, &mut drag));
+            }
+            if spur && fed && 4 * i < 3 * nodes && p.panicle <= 0.0 && p.cyme <= 0.0 {
                 let mut own = Rng::new(number ^ BERRY_SEED);
                 self.strings(b, (pos, seat), &mut own, (&mut weight, &mut drag));
             }
@@ -2045,15 +2098,17 @@ impl Grower<'_> {
                 if self.muted == self.unseen {
                     self.bearers.push(Bearer {
                         twig: index,
+                        node: 0,
                         pos,
                         dir,
                         length: full,
                         reach: full * 0.7 * PEDICEL.0 + size * 0.6,
+                        hang: None,
                     });
                 }
                 Some((dir, full))
             }
-            Some(mosaic) => mosaic.panicle(index).filter(|&(dir, length)| {
+            Some(mosaic) => mosaic.panicle(index, 0).filter(|&(dir, length)| {
                 let (from, to) = (pos + dir * length * 0.1, pos + dir * length);
                 !mosaic.near(from, length).leaf_at(from, to, 0.001)
             }),
@@ -2203,6 +2258,232 @@ impl Grower<'_> {
                 mesh.ellipsoid_in(centre, radii, -way, 3, 6, u_range, wind);
             } else {
                 mesh.diamond_in(centre, radii.x, -way, u_range, wind);
+            }
+        }
+    }
+
+    /// The cyme of bud `node` on branch `index` (see [`WoodyParams::cyme`]): a stiff stalk from
+    /// the axil of a leaf that forks at its end. Flowers stand on the forks, and capsules hang
+    /// from them. The [`Mosaic`] has found it a place.
+    fn cyme(
+        &mut self,
+        b: &Branch,
+        (index, node, pos, along, out): (usize, u32, Vec3, Vec3, Vec3),
+        (seat, wind): (Vec3, Wind),
+        r: &mut Rng,
+        (weight, drag): (&mut Weight, &mut Weight),
+    ) {
+        let p = self.p;
+        // Shoots in the sun bear most.
+        let light = self.known.canopy.map_or(0.6, |c| c.light_at(pos));
+        let sun = ((light - BLOOM_LIGHT.0) / (BLOOM_LIGHT.1 - BLOOM_LIGHT.0)).clamp(0.05, 1.0);
+        let (own, which) = (r.f32() / sun, r.f32());
+        let fruits = p.fruits && own < p.fruit_density;
+        let flowers = p.flowers && own < p.flower_density;
+        let capsules = match (fruits, flowers) {
+            (false, false) => return,
+            (true, true) => which < 0.5,
+            (fruits, _) => fruits,
+        };
+        let (most, size) = if capsules {
+            (p.fruit_cluster, p.fruit_size)
+        } else {
+            (p.flower_head, p.flower_size)
+        };
+        // Not every flower sets fruit.
+        let share = r.range(if capsules { 0.3 } else { 0.5 }, 1.0);
+        let count = ((most.max(1) as f32 * share).ceil() as u32).max(1);
+        let length = p.cyme * r.range(0.75, 1.2);
+        let spin = r.f32() * TAU;
+        // Four at most stand round the fork, and the others under its middle.
+        let ring = count.min(4);
+        let wide = size
+            * match ring {
+                1 => 0.0,
+                2 => 0.56,
+                3 => 0.66,
+                _ => 0.8,
+            };
+        let ring_of = |k: u32| k < ring;
+        let long = size * p.fruit_length;
+        // From the fork to the stalk of a capsule, up its ring, and down.
+        let drop = size * 0.5;
+        let hang = (
+            drop + 0.35 * long,
+            drop + 0.75 * long + (count - ring) as f32 * long * 1.15,
+        );
+        let mass = if capsules {
+            FRUIT_KG_PER_M3 * 0.5 * size * size * long * count as f32
+        } else {
+            size * size * FLOWER_KG_PER_M2 * count as f32
+        };
+        let like = (out + Vec3::Y * 0.25 + along * 0.35).normalize_or(out);
+        let placed = match self.known.mosaic {
+            None => {
+                if self.muted == self.unseen {
+                    self.bearers.push(Bearer {
+                        twig: index,
+                        node,
+                        pos,
+                        dir: like,
+                        length,
+                        reach: wide + size * 0.62,
+                        hang: Some(if capsules { hang } else { (0.0, 0.0) }),
+                    });
+                }
+                Some((like, length))
+            }
+            Some(mosaic) => mosaic.panicle(index, node).filter(|&(dir, length)| {
+                let (from, to) = (pos + dir * length * 0.3, pos + dir * length);
+                !mosaic.near(from, length).leaf_at(from, to, 0.001)
+            }),
+        };
+        let Some((dir, length)) = placed else { return };
+        let fork = pos + dir * length;
+        weight.add(mass, fork);
+        drag.add(
+            size * size * count as f32 * FRUIT_DRAG * std::f32::consts::FRAC_PI_4,
+            fork,
+        );
+        let Some(mosaic) = self.known.mosaic else {
+            return;
+        };
+        let wind = Wind {
+            flutter: 0.0,
+            ..wind
+        };
+        let fork = seat + dir * length;
+        let whole = self.out.is_full();
+        let far = self.relief.is_flat();
+        let wood = |pos: Vec3, radius: f32| TubePoint {
+            pos,
+            radius,
+            sway: wind.sway,
+            limb: wind.limb,
+        };
+        // Where each head is fixed, which way it points and how it differs.
+        let mut heads = Vec::with_capacity(count as usize);
+        for k in 0..count {
+            let (tilt, jitter, chance) = (r.unit_vec3() * 0.22, r.f32(), r.f32());
+            let a = spin + k as f32 * TAU / ring as f32;
+            let aside = Vec3::new(a.cos(), 0.0, a.sin());
+            let (at, way) = if capsules {
+                let (aside, down) = if ring_of(k) {
+                    (aside * wide, drop * (0.8 + 0.35 * jitter))
+                } else {
+                    let under = long * 1.15 * (k + 1 - ring) as f32;
+                    (Vec3::ZERO, drop + under)
+                };
+                let lean = aside * (0.35 / size.max(1e-4));
+                (
+                    fork + aside - Vec3::Y * down,
+                    (lean + tilt - Vec3::Y).normalize(),
+                )
+            } else if k == 0 {
+                (fork + dir * size * 0.5, (dir + Vec3::Y + tilt).normalize())
+            } else {
+                let a = spin + k as f32 * TAU / (count - 1) as f32;
+                let aside = Vec3::new(a.cos(), 0.0, a.sin());
+                let way = (aside + dir * 0.5 + Vec3::Y * 0.45).normalize();
+                (
+                    fork + way * size * 0.95,
+                    (way + Vec3::Y * 0.6 + tilt).normalize(),
+                )
+            };
+            // One that would stand in a leaf has dropped.
+            let (centre, radius) = if capsules {
+                (at + way * long * 0.5, size * 0.56)
+            } else {
+                (at, size * 0.5)
+            };
+            let near = mosaic.near(centre, radius + size);
+            if !near.leaf_in(centre, radius) && !near.leaf_at(fork, at, 0.0) {
+                heads.push((at, way, jitter, chance));
+            }
+        }
+        if heads.is_empty() {
+            return;
+        }
+        let (bark, bark_of) = self.bark_of(b);
+        let mesh = self.out.part(bark, bark_of);
+        let round = Vec2::new(1.0, self.bark_v);
+        if whole {
+            let path = [wood(seat, 0.0011), wood(fork, 0.0009)];
+            mesh.tube(&path, 3, round, b.phase, 0.0);
+        } else {
+            mesh.spike(wood(seat, 0.0012), wood(fork, 0.0), 3, round, b.phase);
+        }
+        if !far {
+            for &(at, way, ..) in &heads {
+                let end = at + way * size * if capsules { 0.12 } else { 0.0 };
+                mesh.spike(wood(fork, 0.0008), wood(end, 0.0), 3, round, b.phase);
+            }
+        }
+        // Where the forks are too thin to draw, one head stands for all.
+        let (kept, grow) = if far {
+            (1, (heads.len() as f32).powf(0.4) * 1.1)
+        } else {
+            (heads.len(), 1.0)
+        };
+        for &(at, way, jitter, chance) in &heads[..kept] {
+            let at = if far { fork } else { at };
+            if !capsules {
+                let size = size * grow * (0.85 + 0.3 * jitter);
+                self.out
+                    .part("flowers", || MaterialSpec {
+                        texture: TextureSpec::Cross {
+                            color: p.flower_color,
+                            centre: p.flower_centre,
+                        },
+                        roughness: 0.6,
+                        thin: true,
+                        glow: Glow::default(),
+                        look: Look::default(),
+                    })
+                    .domed_card(
+                        at,
+                        at + way * size * 0.1,
+                        way,
+                        size,
+                        -size * 0.1,
+                        chance * 40.0,
+                        wind,
+                    );
+                continue;
+            }
+            let ripe = [0.12, 0.4, 0.6].iter().filter(|&&at| chance > at).count();
+            let size = size * grow * (0.9 + 0.2 * jitter) * [0.9, 1.0, 1.0, 0.98][ripe];
+            let long = size * p.fruit_length;
+            let column = ripe as f32 / CAPSULES as f32;
+            let u_range = (column, column + 1.0 / CAPSULES as f32);
+            let mesh = self.out.part("fruits", || MaterialSpec {
+                texture: TextureSpec::Capsules {
+                    color: p.fruit_color,
+                    blush: p.fruit_blush,
+                },
+                roughness: 0.55,
+                thin: false,
+                glow: Glow::default(),
+                look: Look::default(),
+            });
+            if whole {
+                let open = [0.0, 0.0, 0.35, 1.0][ripe];
+                mesh.capsule((at, way), (size, long), open, jitter * TAU, u_range, wind);
+                // Seeds hang out of an open one.
+                let coat = (4.0 / CAPSULES as f32, 1.0);
+                for k in 0..if ripe == 3 {
+                    1 + (jitter * 2.0) as u32
+                } else {
+                    0
+                } {
+                    let a = jitter * 40.0 + k as f32 * 2.4;
+                    let aside = Vec3::new(a.cos(), 0.0, a.sin()) * size * 0.2;
+                    let down = long * (0.84 + 0.24 * k as f32 * jitter);
+                    let radii = Vec3::new(0.23, 0.29, 0.23) * size;
+                    mesh.ellipsoid_in(at + way * down + aside, radii, -way, 3, 5, coat, wind);
+                }
+            } else {
+                mesh.diamond_in(at + way * size * 0.4, size * 0.48, -way, u_range, wind);
             }
         }
     }
@@ -2407,6 +2688,7 @@ const SMALL_HEAD: f32 = 0.1;
 /// What the generator of a shoot's flower heads is told apart by.
 const CORYMB_SEED: u64 = 0x5BD1_E995_0C0B_1A5E;
 /// And that of its berries.
+const CYME_SEED: u64 = 0x4359_4D45;
 const BERRY_SEED: u64 = 0x3C6E_F372_FE94_F82B;
 /// And that of a side shoot's panicle.
 const PANICLE_SEED: u64 = 0x50414E_49434C45;

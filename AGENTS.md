@@ -1207,6 +1207,31 @@ a plant of canes. No other preset uses these:
   `trunks_stand_well_below_their_buckling_height` asks for 2 times, not 3. `flexibility` 0.16
   keeps the leaves from being drawn out in wind. No source gives the stiffness or the strength.
 
+The spindle (a bush preset) brought narrow single leaves, leaves in pairs and cymes
+(`WoodyParams::cyme` and `Grower::cyme` in `woody.rs`, `LeafShape::Crenate`,
+`TextureSpec::Capsules` and `Cross`, `BarkStyle::Winged`, `MeshData::capsule`). No other
+preset uses these:
+
+- A leaf shape with `joint()` 0 starts at the end of its stalk. The planner then takes it for
+  a capsule along its midrib instead of a disc (`Disc::half`), and the stalk may be as short
+  as the preset says. Currant and bramble leaves keep the disc, and their plants are bit for
+  bit what they were.
+- With `Phyllotaxis::Opposite` two buds of `single_leaves` share a place and the last two
+  share the tip. The lowest pair of a shoot is the smallest. The planner may still drop one
+  leaf of a pair for want of light or room.
+- `hung` in `mosaic.rs` finds each cyme a direction in which its capsules hang clear of wood
+  and of other cymes. The leaves are laid after that and keep off. A capsule that would
+  still touch a leaf is left out.
+- `cyme` asks the canopy for the light at the bud, so shoots in the sun bear most. With the
+  same number of capsules spread evenly, most of them were out of sight inside the crown.
+- A capsule is 34 triangles: four points round its shoulders, twelve round its rim, and a fan
+  at each end. 72 looked the same from a metre away and put most of the plant's
+  triangles in its fruit.
+- The stem is drawn in two parts, brown below and green above (`skin_youth`), and its last
+  joint runs out to a twig. Drawn in one, it ended in a brown stub in the middle of the crown.
+- The meshes are reordered for the vertex cache, so the faces of a leaf do not lie together.
+  The tests find them by their shared corners (`leaf_of`).
+
 Palms (`frond.rs`) plan the crown before the trunk, because the trunk bends under it:
 fronds and coconuts are drawn into `Frond` and `Nut` lists first, in the order the
 random numbers were always drawn, then the trunk is bent and everything is built. Dead

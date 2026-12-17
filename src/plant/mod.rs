@@ -1321,6 +1321,14 @@ pub struct WoodyParams {
     /// 0: none.
     #[serde(default)]
     pub panicle: f32,
+    /// On a plant with `leaf_stalk`: the length, metres, of the stalks of the cymes that its
+    /// flowers and fruits sit in, as a spindle's: stiff stalks from the axils of the leaves on
+    /// the lower part of a shoot, each forked at its end. Four-lobed capsules hang from the
+    /// forks, and some have split and show their seeds in `fruit_blush`. `fruit_density` and
+    /// `flower_density` are the share of those axils that bear, `fruit_cluster` and
+    /// `flower_head` the most fruits and flowers of a cyme. 0: none.
+    #[serde(default)]
+    pub cyme: f32,
     pub fruit_color: Rgb,
     pub fruit_blush: Rgb,
 
@@ -1413,6 +1421,7 @@ impl Default for WoodyParams {
             fruit_hang: 0.06,
             fruit_seat: 0.0,
             panicle: 0.0,
+            cyme: 0.0,
             fruit_color: [0.8, 0.1, 0.08],
             fruit_blush: [0.75, 0.75, 0.2],
         }
@@ -2824,30 +2833,64 @@ impl WoodyParams {
                 fruit_blush: [0.3, 0.35, 0.55],
                 ..base
             },
-            // Spindle: green, corky-ridged stems, leaves in pairs, pink capsules opening
-            // on orange seeds.
+            // Spindle (Euonymus europaeus) at the beginning of October: a loose, spreading
+            // bush of about 2.8 m. Its twigs are green and square and leave each other in
+            // pairs at wide angles. Each dark leaf, 7 cm long, has a card and a place in the
+            // light of its own (see `leaf_stalk`). From the lower axils of the shoots pink
+            // capsules hang on forked stalks (see `cyme`), some split round orange seeds.
             20 => Self {
+                wood: Wood {
+                    density: 860.0,
+                    flexibility: 0.6,
+                    strength: 60.0,
+                    bark_base: 0.002,
+                    bark_top: 0.0003,
+                    ..base.wood
+                },
                 arrangement: Phyllotaxis::Opposite,
-                height: 3.0,
-                trunk_radius: 0.045,
-                stems: 5,
-                stem_spread: 20.0,
-                branches: 6,
-                upward: 0.35,
-                bark: BarkStyle::Striped,
-                bark_color: [0.36, 0.4, 0.3],
-                leaf_shape: LeafShape::Lanceolate,
-                leaf_size: 0.28,
-                leaf_density: 18.0,
-                leaf_color: [0.16, 0.36, 0.1],
+                height: 2.3,
+                trunk_radius: 0.02,
+                stems: 7,
+                stem_spread: 32.0,
+                leader: 0.1,
+                levels: 2,
+                branches: 14,
+                ramify: 1.1,
+                branch_start: 0.12,
+                branch_angle: 72.0,
+                branch_length: 0.5,
+                crown_taper: 0.1,
+                gnarl: 0.65,
+                upward: 0.3,
+                light: 0.3,
+                shed: 0.04,
+                bark: BarkStyle::Winged,
+                bark_color: [0.54, 0.38, 0.28],
+                young_bark: 0.007,
+                leaf_shape: LeafShape::Crenate,
+                leaf_spray: 1,
+                leaf_size: 0.088,
+                leaf_stalk: 0.011,
+                leaf_density: 48.0,
+                leaf_droop: 0.22,
+                leaf_color: [0.17, 0.32, 0.095],
+                leaf_accent: [0.26, 0.38, 0.12],
+                // Flowers are off: in May the same stalks carry them.
+                flowers: false,
+                flower_density: 0.5,
+                flower_size: 0.01,
+                flower_petals: 4,
+                flower_head: 7,
+                flower_color: [0.74, 0.83, 0.46],
+                flower_centre: [0.36, 0.55, 0.16],
                 fruits: true,
-                fruit_density: 0.15,
+                fruit_density: 0.14,
                 fruit_size: 0.014,
-                fruit_cluster: 3,
-                fruit_hang: 0.03,
-                fruit_color: [0.9, 0.25, 0.5],
-                fruit_blush: [0.95, 0.55, 0.15],
-                ramify: 1.3,
+                fruit_length: 0.78,
+                fruit_cluster: 6,
+                fruit_color: [0.86, 0.16, 0.33],
+                fruit_blush: [0.96, 0.36, 0.04],
+                cyme: 0.025,
                 ..base
             },
             _ => base,
@@ -4926,7 +4969,7 @@ pub(crate) fn leaf_material(shape: LeafShape, color: Rgb, accent: Rgb, spray: u3
         // would mirror the sky all over, and a crown of them look grey. So would a currant's.
         roughness: if matches!(
             shape,
-            LeafShape::Spined | LeafShape::Palmate | LeafShape::Digitate
+            LeafShape::Spined | LeafShape::Palmate | LeafShape::Digitate | LeafShape::Crenate
         ) {
             0.95
         } else {
@@ -5404,6 +5447,7 @@ fn grow_with(
             }
             TextureSpec::Petal { .. }
             | TextureSpec::Blossom { .. }
+            | TextureSpec::Cross { .. }
             | TextureSpec::Strig { petals: 1.., .. }
             | TextureSpec::Centre { .. } => {
                 mass.flowers += area * FLOWER_KG_PER_M2 + volume * GREEN_KG_PER_M3 * 0.5
@@ -5411,7 +5455,8 @@ fn grow_with(
             TextureSpec::Fruit { .. }
             | TextureSpec::Berries { .. }
             | TextureSpec::Strig { .. }
-            | TextureSpec::Drupes { .. } => mass.fruits += volume * FRUIT_KG_PER_M3,
+            | TextureSpec::Drupes { .. }
+            | TextureSpec::Capsules { .. } => mass.fruits += volume * FRUIT_KG_PER_M3,
             // What cards show is weighed with the full plant, see `Plant::at_lod`.
             TextureSpec::Cards(_) | TextureSpec::Voxels(_) => {}
             // A cut face is the end of wood that is weighed already.

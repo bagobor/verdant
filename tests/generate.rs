@@ -1840,18 +1840,20 @@ fn bush_stems_lean_with_the_plant_and_do_not_swing() {
     for (i, name) in PlantKind::Bush.presets().iter().enumerate() {
         let bush = generate(&PlantSpec::preset(PlantKind::Bush, i, 7));
         assert!(bush.wind.bend > 0.0, "{name}");
-        let bark = part(&bush, "bark");
+        // Where the skin of the branches is still green, they are a part of their own.
+        let wood = ["bark", "young bark"]
+            .into_iter()
+            .filter_map(|name| bush.parts.iter().find(|p| p.name == name))
+            .flat_map(|p| p.mesh.positions.iter().zip(&p.mesh.wind));
         // The stems are what reaches the ground; their rhythm is theirs alone.
-        let stems: Vec<f32> = bark
-            .positions
-            .iter()
-            .zip(&bark.wind)
+        let stems: Vec<f32> = wood
+            .clone()
             .filter(|(p, _)| p[1] < bush.height * 0.02)
             .map(|(_, w)| w[3])
             .collect();
         assert!(!stems.is_empty(), "{name}");
         let mut swinging = 0;
-        for w in &bark.wind {
+        for (_, w) in wood {
             if stems.contains(&w[3]) {
                 assert_eq!(w[1], 0.0, "{name}: a stem swings");
             } else if w[1] > 0.0 {
@@ -7180,6 +7182,19 @@ fn stalks_and_blades(plant: &Plant) -> (Vec<Patch>, Vec<Patch>) {
         .partition(|(_, uv)| uv.iter().all(|at| (at[0] - 0.5).abs() < 1e-4))
 }
 
+/// Whether the place `p` on a face of a leaf shows leaf: the rest of its picture is clear.
+fn painted(picture: &verdant::texture::TextureData, (at, uv): &Patch, p: V3) -> bool {
+    let (a, b, c) = (sub(at[1], at[0]), sub(at[2], at[0]), sub(p, at[0]));
+    let (aa, ab, bb) = (dot(a, a), dot(a, b), dot(b, b));
+    let (ca, cb, det) = (dot(c, a), dot(c, b), aa * bb - ab * ab);
+    let (v, w) = ((bb * ca - ab * cb) / det, (aa * cb - ab * ca) / det);
+    let [x, y] = [0, 1].map(|k| {
+        let at = uv[0][k] * (1.0 - v - w) + uv[1][k] * v + uv[2][k] * w;
+        ((at * picture.size as f32) as u32).min(picture.size - 1)
+    });
+    picture.rgba[((y * picture.size + x) * 4 + 3) as usize] > 127
+}
+
 /// A bramble is a mound of canes that arch over and come down again: wider than it is high,
 /// with leaves down to the ground all round it. Every cane starts in the ground.
 #[test]
@@ -7248,20 +7263,8 @@ fn a_brambles_leaves_cut_through_nothing() {
         for age in [0.1, 0.35, 0.7, 1.0] {
             let plant = bramble(seed, |p| p.growth.age = age);
             let leaf = plant.parts.iter().find(|p| p.name == "leaves");
-            let size = 512;
-            let picture = verdant::texture::render(&leaf.expect("leaves").material.texture, size);
-            let size = picture.size;
-            let on_leaflet = |(at, uv): &Patch, p: V3| {
-                let (a, b, c) = (sub(at[1], at[0]), sub(at[2], at[0]), sub(p, at[0]));
-                let (aa, ab, bb) = (dot(a, a), dot(a, b), dot(b, b));
-                let (ca, cb, det) = (dot(c, a), dot(c, b), aa * bb - ab * ab);
-                let (v, w) = ((bb * ca - ab * cb) / det, (aa * cb - ab * ca) / det);
-                let [x, y] = [0, 1].map(|k| {
-                    let at = uv[0][k] * (1.0 - v - w) + uv[1][k] * v + uv[2][k] * w;
-                    ((at * size as f32) as u32).min(size - 1)
-                });
-                picture.rgba[((y * size + x) * 4 + 3) as usize] > 127
-            };
+            let picture = verdant::texture::render(&leaf.expect("leaves").material.texture, 512);
+            let on_leaflet = |patch: &Patch, p: V3| painted(&picture, patch, p);
             let others: Vec<Patch> = plant
                 .parts
                 .iter()
@@ -7372,6 +7375,217 @@ fn a_bramble_grows_from_two_canes_to_a_thicket() {
         let (mature, old) = (grown[3].triangle_count(), grown[4].triangle_count());
         assert!(
             old * 4 < mature * 7,
+            "seed {seed}: {old} triangles when old, {mature} when grown"
+        );
+    }
+}
+
+/// The spindle among the bush presets.
+const SPINDLE: usize = 20;
+
+/// A spindle as its preset stands, changed by `change`.
+fn spindle(seed: u32, change: impl Fn(&mut verdant::plant::WoodyParams)) -> Plant {
+    let mut spec = PlantSpec::preset(PlantKind::Bush, SPINDLE, seed);
+    let PlantParams::Bush(p) = &mut spec.params else {
+        panic!("a bush")
+    };
+    change(p);
+    generate(&spec)
+}
+
+/// Which leaf each of `faces` belongs to: those of one leaf share their corners.
+fn leaf_of(faces: &[&Patch]) -> Vec<usize> {
+    use std::collections::HashMap;
+    fn root(of: &mut [usize], mut i: usize) -> usize {
+        while of[i] != i {
+            of[i] = of[of[i]];
+            i = of[i];
+        }
+        i
+    }
+    let mut of: Vec<usize> = (0..faces.len()).collect();
+    let mut seen: HashMap<[u32; 3], usize> = HashMap::new();
+    for (i, (at, _)) in faces.iter().enumerate() {
+        for p in at {
+            let first = *seen.entry(p.map(f32::to_bits)).or_insert(i);
+            let (a, b) = (root(&mut of, first), root(&mut of, i));
+            of[a] = b;
+        }
+    }
+    (0..faces.len()).map(|i| root(&mut of, i)).collect()
+}
+
+/// A spindle's leaves leave the twig two by two, one on each side. Each has a blade of six
+/// triangles on a stalk of its own and turns its upper face to the sky.
+#[test]
+fn a_spindles_leaves_sit_in_pairs() {
+    use std::collections::HashMap;
+    for seed in seeds() {
+        let plant = spindle(seed, |_| ());
+        assert!(
+            (2.2..3.4).contains(&plant.height),
+            "seed {seed}: {:.2} m tall",
+            plant.height
+        );
+        let (stalks, blades) = stalks_and_blades(&plant);
+        let leaves = stalks.len() / 3;
+        assert!(
+            leaves > 4000 && stalks.len() == 3 * leaves && blades.len() == 6 * leaves,
+            "seed {seed}: {} triangles of stalks, {} of blades",
+            stalks.len(),
+            blades.len()
+        );
+        let all: Vec<&Patch> = stalks.iter().chain(&blades).collect();
+        let of = leaf_of(&all);
+        // Where each stalk starts and which way it goes: its faces share the far end, which
+        // is the one further down the picture of the stalk.
+        let mut each: HashMap<usize, (V3, V3, V3)> = HashMap::new();
+        for ((at, uv), leaf) in all.iter().zip(&of) {
+            let (from, to, normal) = each.entry(*leaf).or_default();
+            if uv.iter().all(|at| (at[0] - 0.5).abs() < 1e-4) {
+                let end = (0..3)
+                    .max_by(|&a, &b| uv[a][1].total_cmp(&uv[b][1]))
+                    .expect("three corners");
+                *to = at[end];
+                for k in (0..3).filter(|&k| k != end) {
+                    *from = add(*from, mul(at[k], 1.0 / 6.0));
+                }
+            } else {
+                *normal = add(*normal, cross(sub(at[1], at[0]), sub(at[2], at[0])));
+            }
+        }
+        assert_eq!(each.len(), leaves, "seed {seed}");
+        let stalk: Vec<(V3, V3)> = each.values().map(|l| (l.0, sub(l.1, l.0))).collect();
+        let paired = stalk
+            .iter()
+            .enumerate()
+            .filter(|&(i, &(foot, way))| {
+                stalk.iter().enumerate().any(|(j, &(other, its))| {
+                    let apart = sub(foot, other);
+                    i != j
+                        && dot(apart, apart) < 0.012f32.powi(2)
+                        && dot(way, its) < 0.6 * dot(way, way).sqrt() * dot(its, its).sqrt()
+                })
+            })
+            .count();
+        let share = paired as f32 / leaves as f32;
+        assert!(
+            share > 0.7,
+            "seed {seed}: {share:.2} of the leaves are paired"
+        );
+        let tilts = each.values().map(|l| l.2[1] / dot(l.2, l.2).sqrt());
+        let steep = tilts.filter(|&up| up < 0.5).count();
+        assert!(
+            steep * 50 < leaves,
+            "seed {seed}: {steep} of {leaves} leaves stand at more than 60 degrees"
+        );
+    }
+}
+
+/// No leaf of a spindle goes through a twig, a capsule, another leaf or a stalk, at any age.
+#[test]
+fn a_spindles_leaves_cut_through_nothing() {
+    for seed in seeds() {
+        for age in [0.1, 0.35, 0.7, 1.0] {
+            let plant = spindle(seed, |p| p.growth.age = age);
+            let leaf = plant.parts.iter().find(|p| p.name == "leaves");
+            let picture = verdant::texture::render(&leaf.expect("leaves").material.texture, 512);
+            let on_leaf = |patch: &Patch, p: V3| painted(&picture, patch, p);
+            let others: Vec<Patch> = plant
+                .parts
+                .iter()
+                .filter(|p| !p.material.thin)
+                .flat_map(|p| faces(&p.mesh))
+                .collect();
+            let (stalks, blades) = stalks_and_blades(&plant);
+            let all: Vec<&Patch> = blades.iter().chain(&stalks).collect();
+            let of = leaf_of(&all);
+            let place = format!("seed {seed}, age {age}");
+            let hits = cuts(&blades, &others, |i, _, p| on_leaf(&blades[i], p));
+            assert!(
+                hits.is_empty(),
+                "{place}: {} through leaves, {:?}",
+                hits.len(),
+                hits[0]
+            );
+            let hits = cuts(&blades, &blades, |i, j, p| {
+                i < j && of[i] != of[j] && on_leaf(&blades[i], p) && on_leaf(&blades[j], p)
+            });
+            assert!(
+                hits.is_empty(),
+                "{place}: {} leaves cross, {:?}",
+                hits.len(),
+                hits[0]
+            );
+            let hits = cuts(&blades, &stalks, |i, j, p| {
+                of[i] != of[blades.len() + j] && on_leaf(&blades[i], p)
+            });
+            assert!(
+                hits.is_empty(),
+                "{place}: {} stalks in leaves, {:?}",
+                hits.len(),
+                hits[0]
+            );
+        }
+    }
+}
+
+/// A spindle's capsules hang from forked stalks in its leaf axils, and its flowers stand on
+/// the same stalks when they are switched on. Both stay on, near and far, in a storm.
+#[test]
+fn a_spindle_bears_cymes() {
+    for seed in seeds() {
+        let fruit = spindle(seed, |_| ());
+        assert!(fruit.mass.fruits > 0.5 && fruit.mass.flowers == 0.0);
+        let bloom = spindle(seed, |p| (p.flowers, p.fruits) = (true, false));
+        assert!(bloom.mass.flowers > 0.0 && bloom.mass.fruits == 0.0);
+        let both = spindle(seed, |p| p.flowers = true);
+        assert!(both.mass.flowers > 0.0 && both.mass.fruits > 0.0);
+        let bare = spindle(seed, |p| p.cyme = 0.0);
+        assert!(bare.mass.fruits > 0.0, "seed {seed}: strings, not cymes");
+        // Every skin of the picture is in use, from the closed capsule to the bare seed.
+        let many = verdant::texture::CAPSULES;
+        let mut used = vec![0; many as usize];
+        for uv in &part(&fruit, "fruits").uvs {
+            used[((uv[0] * many as f32) as usize).min(many as usize - 1)] += 1;
+        }
+        assert!(used.iter().all(|&n| n > 200), "seed {seed}: {used:?}");
+        for (level, lod) in Lod::levels(lod_count()).iter().enumerate() {
+            for plant in [fruit.at_lod(lod), bloom.at_lod(lod)] {
+                for (strength, time) in [(0.0, 0.0), (2.5, 1.7)] {
+                    let floating = floating_parts(&plant, strength, time);
+                    assert!(
+                        floating.is_empty(),
+                        "seed {seed}, level {level}, wind {strength}: {floating:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// A spindle starts as a seedling of a few leaves without fruit and grows into a tall bush.
+#[test]
+fn a_spindle_grows_from_a_seedling_to_a_tall_bush() {
+    for seed in [1, 7, 23] {
+        let grown: Vec<Plant> = [0.0, 0.2, 0.45, 0.7, 1.0]
+            .map(|age| generate(&aged(PlantKind::Bush, SPINDLE, seed, age)))
+            .into();
+        let heights: Vec<f32> = grown.iter().map(|p| p.height).collect();
+        assert!(
+            heights.windows(2).all(|w| w[1] > w[0])
+                && (0.2..0.5).contains(&heights[0])
+                && (3.4..5.5).contains(&heights[4]),
+            "seed {seed}: heights {heights:.2?}"
+        );
+        assert_eq!(
+            grown[0].mass.fruits, 0.0,
+            "seed {seed}: a seedling's capsules"
+        );
+        assert!(grown[3].mass.fruits > 3.0 * grown[1].mass.fruits);
+        let (mature, old) = (grown[3].triangle_count(), grown[4].triangle_count());
+        assert!(
+            old < mature * 2,
             "seed {seed}: {old} triangles when old, {mature} when grown"
         );
     }

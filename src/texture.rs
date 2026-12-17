@@ -128,10 +128,14 @@ pub enum LeafShape {
     /// own, spread from the end of the leaf's stalk like the fingers of a hand, with gaps
     /// between them. See `bramble_single`.
     Digitate,
+    /// A spindle's leaf, one to a card: broadest in the middle, a wedge at its foot and drawn
+    /// out to a point, with a fine edge of small blunt teeth and about eight side veins that
+    /// bend towards the tip and join before they reach the edge. See `spindle_single`.
+    Crenate,
 }
 
 impl LeafShape {
-    pub const BROAD: [LeafShape; 17] = [
+    pub const BROAD: [LeafShape; 18] = [
         LeafShape::Ovate,
         LeafShape::Lanceolate,
         LeafShape::Round,
@@ -149,6 +153,7 @@ impl LeafShape {
         LeafShape::Spined,
         LeafShape::Palmate,
         LeafShape::Digitate,
+        LeafShape::Crenate,
     ];
 
     /// Whether a spray of these leaves is a zigzag shoot with the leaves set apart on
@@ -199,6 +204,7 @@ impl LeafShape {
             LeafShape::Spined => "Spined (holly)",
             LeafShape::Palmate => "Palmate (currant)",
             LeafShape::Digitate => "Digitate (bramble)",
+            LeafShape::Crenate => "Crenate (spindle)",
         }
     }
 
@@ -219,6 +225,7 @@ impl LeafShape {
                 (0.96, 0.02),
             ],
             LeafShape::Digitate => &BRAMBLE_OUTLINE,
+            LeafShape::Crenate => &SPINDLE_OUTLINE,
             _ => &[(0.0, 1.0), (1.0, 1.0)],
         }
     }
@@ -237,6 +244,7 @@ impl LeafShape {
         match self {
             LeafShape::Palmate => CURRANT_FOOT,
             LeafShape::Digitate => BRAMBLE_FOOT,
+            LeafShape::Crenate => 0.0,
             _ => 0.05,
         }
     }
@@ -250,6 +258,7 @@ impl LeafShape {
             LeafShape::Palmate => (0.42, 1.0 - CURRANT_FOOT - 0.05),
             // A bramble's from the stalk of its end leaflet.
             LeafShape::Digitate => (0.85 - BRAMBLE_FOOT, 0.95 - BRAMBLE_FOOT),
+            LeafShape::Crenate => (0.8, 0.97),
             _ => (1.0, 1.0 - 0.5 * self.joint()),
         }
     }
@@ -284,6 +293,7 @@ impl LeafShape {
             LeafShape::Spined => 0.68,
             LeafShape::Palmate => 1.04,
             LeafShape::Digitate => 1.0,
+            LeafShape::Crenate => SPINDLE_ASPECT,
         }
     }
 
@@ -342,7 +352,7 @@ impl LeafShape {
             // A holly's is light green and matt beneath.
             LeafShape::Spined => 0.14,
             // A currant's is a matt grey-green beneath.
-            LeafShape::Palmate | LeafShape::Digitate => 0.9,
+            LeafShape::Palmate | LeafShape::Digitate | LeafShape::Crenate => 0.9,
             _ => 0.0,
         }
     }
@@ -425,10 +435,14 @@ pub enum BarkStyle {
     /// `bark_color` along the edges, where the sun reddens it first, and greener in the
     /// furrows (bramble).
     Angled,
+    /// Broken lines of brown cork up the stem, with the green or grey-green skin between them
+    /// still whole. Its young skin is green, with four thin lines of cork along the edges of
+    /// the square twig (spindle).
+    Winged,
 }
 
 impl BarkStyle {
-    pub const ALL: [BarkStyle; 23] = [
+    pub const ALL: [BarkStyle; 24] = [
         BarkStyle::Furrowed,
         BarkStyle::Smooth,
         BarkStyle::Birch,
@@ -452,6 +466,7 @@ impl BarkStyle {
         BarkStyle::Warted,
         BarkStyle::Papery,
         BarkStyle::Angled,
+        BarkStyle::Winged,
     ];
 
     pub fn label(self) -> &'static str {
@@ -479,6 +494,7 @@ impl BarkStyle {
             BarkStyle::Warted => "Warted (holly)",
             BarkStyle::Papery => "Papery (currant)",
             BarkStyle::Angled => "Angled (bramble)",
+            BarkStyle::Winged => "Winged (spindle)",
         }
     }
 
@@ -567,6 +583,20 @@ pub enum TextureSpec {
         color: Rgb,
         blush: Rgb,
     },
+    /// The skin of a spindle's capsule, wrapped round it from its stalk (the top of the
+    /// picture) to its far end. The picture holds [`CAPSULES`] of them side by side, from a
+    /// pale closed one to one that has split between its four lobes and shows its seeds,
+    /// and at the right the skin of a seed that has come out: `color` is that of a ripe capsule, `blush` that of the seeds.
+    Capsules {
+        color: Rgb,
+        blush: Rgb,
+    },
+    /// A spindle's flower from above: four narrow petals of `color` set apart like a cross, and
+    /// four stamens on a square disc of `centre`.
+    Cross {
+        color: Rgb,
+        centre: Rgb,
+    },
     Centre {
         color: Rgb,
     },
@@ -617,6 +647,7 @@ impl TextureSpec {
             TextureSpec::Leaf { .. }
                 | TextureSpec::Petal { .. }
                 | TextureSpec::Blossom { .. }
+                | TextureSpec::Cross { .. }
                 | TextureSpec::Berries { .. }
                 | TextureSpec::Strig { .. }
                 | TextureSpec::Cards(_)
@@ -634,7 +665,7 @@ impl TextureSpec {
                 spray: 0..=1,
                 ..
             } | TextureSpec::Leaf {
-                shape: LeafShape::Digitate,
+                shape: LeafShape::Digitate | LeafShape::Crenate,
                 ..
             }
         )
@@ -678,6 +709,8 @@ impl TextureSpec {
             | TextureSpec::Strig { color, .. }
             | TextureSpec::Fruit { color, .. }
             | TextureSpec::Drupes { color, .. }
+            | TextureSpec::Capsules { color, .. }
+            | TextureSpec::Cross { color, .. }
             | TextureSpec::Centre { color } => color,
             TextureSpec::EndGrain { wood, .. } => wood,
             TextureSpec::Deadwood { color, years, .. } => weathered(color, years),
@@ -706,6 +739,8 @@ impl TextureSpec {
             TextureSpec::Berries { .. } => "berries",
             TextureSpec::Strig { .. } => "strig",
             TextureSpec::Drupes { .. } => "drupes",
+            TextureSpec::Capsules { .. } => "capsules",
+            TextureSpec::Cross { .. } => "cross",
             TextureSpec::Centre { .. } => "centre",
             TextureSpec::EndGrain { .. } => "end-grain",
             TextureSpec::Deadwood { .. } => "deadwood",
@@ -868,7 +903,7 @@ fn draw(spec: &TextureSpec, paint: &Paint, size: u32) -> (Vec<u8>, Vec<u8>) {
     let strength = match spec {
         TextureSpec::Bark { .. } | TextureSpec::Deadwood { .. } => 5.0,
         TextureSpec::Centre { .. } => 3.0,
-        TextureSpec::Drupes { .. } => 1.2,
+        TextureSpec::Drupes { .. } | TextureSpec::Capsules { .. } => 1.2,
         _ => 1.6,
     };
     let mut normal = normal_map(&heights, size, tiles, strength);
@@ -878,6 +913,10 @@ fn draw(spec: &TextureSpec, paint: &Paint, size: u32) -> (Vec<u8>, Vec<u8>) {
                 shape: LeafShape::Digitate,
                 ..
             } => bramble_below,
+            TextureSpec::Leaf {
+                shape: LeafShape::Crenate,
+                ..
+            } => spindle_below,
             _ => currant_below,
         };
         for (i, alpha) in normal.iter_mut().skip(3).step_by(4).enumerate() {
@@ -955,12 +994,13 @@ fn far_end(spec: &TextureSpec, uv: Vec2) -> Option<(f32, Rgb)> {
             Some((t, mix3(base, tip, smoothstep(0.0, 1.0, t))))
         }
         TextureSpec::Petal { color, .. } => Some((1.0 - uv.y, color)),
-        TextureSpec::Blossom { color, .. } | TextureSpec::Berries { color, .. } => {
-            Some((rim(0.47), color))
-        }
+        TextureSpec::Blossom { color, .. }
+        | TextureSpec::Cross { color, .. }
+        | TextureSpec::Berries { color, .. } => Some((rim(0.47), color)),
         TextureSpec::Fruit { color, .. }
         | TextureSpec::Strig { color, .. }
-        | TextureSpec::Drupes { color, .. } => Some((uv.y, color)),
+        | TextureSpec::Drupes { color, .. }
+        | TextureSpec::Capsules { color, .. } => Some((uv.y, color)),
         TextureSpec::Centre { color } => Some((rim(0.5), color)),
     }
 }
@@ -1061,6 +1101,8 @@ fn shade_plain(spec: &TextureSpec, cells: f32, uv: Vec2, texel: f32) -> Texel {
         } => blossom(color, centre, petals, uv, texel),
         TextureSpec::Fruit { color, blush } => fruit(color, blush, uv),
         TextureSpec::Drupes { color, blush } => drupes(color, blush, uv),
+        TextureSpec::Capsules { color, blush } => capsules(color, blush, uv),
+        TextureSpec::Cross { color, centre } => cross(color, centre, uv, texel),
         TextureSpec::Berries {
             color,
             blush,
@@ -1278,6 +1320,27 @@ fn young_skin(seed: u32, uv: Vec2) -> (f32, f32, f32) {
     )
 }
 
+/// The skin of a spindle's twig, as [`young_skin`]: smooth and green, with a thin broken line
+/// of cork along each of the four edges of the twig in place of lenticels.
+fn square_skin(seed: u32, uv: Vec2) -> (f32, f32, f32) {
+    let mottle = fbm(uv, (4, 3), 3, seed + 61);
+    let speck = fbm(uv, (40, 40), 2, seed + 62);
+    let edge = (uv.x * 4.0 - (uv.x * 4.0).round()).abs();
+    let whole = fbm(
+        Vec2::new((uv.x * 4.0).round() * 0.25, uv.y),
+        (4, 5),
+        2,
+        seed + 63,
+    );
+    let wide = 0.07 * smoothstep(0.3, 0.5, whole) * (0.7 + 0.6 * speck);
+    let cork = 1.0 - smoothstep(wide * 0.6, wide + 0.02, edge);
+    (
+        0.4 + 0.08 * mottle + 0.45 * cork,
+        0.84 + 0.2 * mottle + 0.12 * speck,
+        cork,
+    )
+}
+
 fn bark(style: BarkStyle, color: Rgb, seed: u32, youth: f32, uv: Vec2) -> Texel {
     let fine = fbm(uv, (24, 24), 3, seed + 7);
     // How far the texel is bark that a flake has just come off (`BarkStyle::Flaked`).
@@ -1286,6 +1349,8 @@ fn bark(style: BarkStyle, color: Rgb, seed: u32, youth: f32, uv: Vec2) -> Texel 
     let mut cork = 0.0;
     // How green it has stayed, in a furrow of a cane (`BarkStyle::Angled`).
     let mut green = 0.0;
+    // How far it is a line of cork (`BarkStyle::Winged`).
+    let mut wing = 0.0;
     let (height, shade) = match style {
         BarkStyle::Furrowed => {
             let n = fbm(uv, (7, 2), 4, seed);
@@ -1781,6 +1846,25 @@ fn bark(style: BarkStyle, color: Rgb, seed: u32, youth: f32, uv: Vec2) -> Texel 
                     * (0.86 + 0.14 * sinew),
             )
         }
+        BarkStyle::Winged => {
+            // Ridges of cork run up the stem side by side, bend a little, swell, split and
+            // end, each crumbled across. The skin between them stays smooth.
+            const RIDGES: f32 = 8.0;
+            let warp = 0.9 * (fbm(uv, (3, 3), 3, seed + 181) - 0.5);
+            let x = uv.x * RIDGES + warp;
+            let own = x.round().rem_euclid(RIDGES) / RIDGES;
+            let off = (x - x.round()).abs();
+            let whole = fbm(Vec2::new(own, uv.y), (8, 3), 2, seed + 183);
+            let ragged = fbm(uv, (22, 16), 3, seed + 182);
+            let wide = 0.4 * smoothstep(0.32, 0.62, whole) * (0.45 + 1.1 * ragged);
+            wing = smoothstep(0.05, -0.03, off - wide) * smoothstep(0.02, 0.1, wide);
+            let crumb = fbm(uv, (26, 34), 3, seed + 184);
+            let cloud = fbm(uv, (4, 4), 3, seed + 185);
+            (
+                0.18 + wing * (0.4 + 0.4 * crumb) + 0.05 * fine,
+                mix(0.84 + 0.32 * cloud, 0.5 + 0.9 * crumb, wing),
+            )
+        }
         BarkStyle::Fluted => {
             // A few broad ridges that wander and turn slowly round the stem, rounded
             // like sinews under a thin, smooth skin. One turn of the twist per tile
@@ -1831,6 +1915,8 @@ fn bark(style: BarkStyle, color: Rgb, seed: u32, youth: f32, uv: Vec2) -> Texel 
         mix3(c, scale3(PAPER_BROWN, shade), 0.9 * fresh)
     } else if style == BarkStyle::Angled {
         mix3(c, scale3(CANE_GREEN, shade), 0.75 * green)
+    } else if style == BarkStyle::Winged {
+        mix3(scale3(SPINDLE_SKIN, shade), c, 0.1 + 0.9 * wing)
     } else {
         c
     };
@@ -1844,7 +1930,11 @@ fn bark(style: BarkStyle, color: Rgb, seed: u32, youth: f32, uv: Vec2) -> Texel 
     // A stem that is still young wears its skin, and the bark breaks through it:
     // first along the bark's own furrows, the lowest of its heights, and in
     // patches, then over the ridges and plates between them.
-    let (skin_height, skin_shade, lenticel) = young_skin(seed, uv);
+    let (skin_height, skin_shade, lenticel) = if style == BarkStyle::Winged {
+        square_skin(seed, uv)
+    } else {
+        young_skin(seed, uv)
+    };
     // A fir's skin has resin blisters where another has lenticels: the same low
     // bumps across the stem, a little darker than the skin and not pale cork.
     let (young, bump) = match style {
@@ -1854,6 +1944,7 @@ fn bark(style: BarkStyle, color: Rgb, seed: u32, youth: f32, uv: Vec2) -> Texel 
         BarkStyle::Corky => (SKIN_ASH, scale3(SKIN_ASH, 0.7)),
         BarkStyle::Stringy => (SKIN_RED, scale3(SKIN_RED, 0.82)),
         BarkStyle::Sinewy => (SKIN_HAW, LENTICEL),
+        BarkStyle::Winged => (SPINDLE_GREEN, SPINDLE_CORK),
         _ => (SKIN_OLIVE, LENTICEL),
     };
     let skin = mix3(mix3(color, young, 0.8), bump, lenticel * 0.85);
@@ -2201,6 +2292,10 @@ fn leaf_outline(shape: LeafShape, p: Vec2) -> (f32, f32) {
         }
         LeafShape::Digitate => {
             let at = bramble_single(Vec2::new(q.x, p.y));
+            (at.d, at.vein)
+        }
+        LeafShape::Crenate => {
+            let at = spindle_single(Vec2::new(q.x, p.y));
             (at.d, at.vein)
         }
         LeafShape::Tuft => tuft(q, aspect),
@@ -3922,6 +4017,7 @@ fn spray_aspect(shape: LeafShape) -> f32 {
         LeafShape::Spined => HOLLY_CARD,
         LeafShape::Palmate => CURRANT_CARD,
         LeafShape::Digitate => 1.0,
+        LeafShape::Crenate => SPINDLE_ASPECT,
         _ => SPRAY_ASPECT,
     }
 }
@@ -4013,7 +4109,7 @@ fn spray_count(shape: LeafShape, spray: u32) -> u32 {
         LeafShape::Paired => BOX_MOST,
         LeafShape::Spined => HOLLY_MOST,
         LeafShape::Palmate => CURRANT_MOST,
-        LeafShape::Digitate => 1,
+        LeafShape::Digitate | LeafShape::Crenate => 1,
         _ if shape.zigzag() => 26,
         _ => 9,
     })
@@ -6183,6 +6279,7 @@ fn laid_spray(shape: LeafShape, count: u32, p: Vec2) -> Option<LaidAt> {
             p.y,
         ))),
         LeafShape::Digitate => Some(bramble_single(Vec2::new(p.x * 0.5, p.y))),
+        LeafShape::Crenate => Some(spindle_single(Vec2::new(p.x * SPINDLE_ASPECT * 0.5, p.y))),
         LeafShape::Palmate => Some(currant_card(
             count,
             Vec2::new(p.x * CURRANT_CARD * 0.5, p.y),
@@ -6394,6 +6491,16 @@ fn laid_texel(
             mix3(c, HOLLY_RIM, (vein * 0.75).max(rim * 0.8))
         } else if shape == LeafShape::Digitate {
             mix3(c, BRAMBLE_VEIN, vein * 0.42)
+        } else if shape == LeafShape::Crenate {
+            // The midrib stands out pale from the stalk to the tip, the side veins hardly.
+            let main = 0.009 * (1.0 - 0.8 * at.within.y);
+            let main = 1.0 - smoothstep(main * 0.5, main + 0.004, at.within.x.abs());
+            let rim = 1.0 - smoothstep(0.0, 0.004, at.rim);
+            mix3(
+                mix3(c, accent, (vein * 0.4).max(rim * 0.45)),
+                SPINDLE_VEIN,
+                main * 0.85,
+            )
         } else {
             mix3(c, pale, vein * 0.4)
         };
@@ -6426,7 +6533,7 @@ fn laid_texel(
         // A leaf alone on its card is wrinkled: the blade bulges between sunken veins.
         height: if shape == LeafShape::Palmate && count <= 1 {
             mottle * 0.25 + 0.28 * smoothstep(0.0, 0.05, middle.vein)
-        } else if shape == LeafShape::Digitate {
+        } else if matches!(shape, LeafShape::Digitate | LeafShape::Crenate) {
             mottle * 0.1 + 0.27 * middle.bulge
         } else {
             mottle * 0.25
@@ -6447,7 +6554,10 @@ fn leaf(
         shape,
         LeafShape::Cleft | LeafShape::Pinnate | LeafShape::Paired | LeafShape::Spined
     );
-    let alone = matches!(shape, LeafShape::Palmate | LeafShape::Digitate);
+    let alone = matches!(
+        shape,
+        LeafShape::Palmate | LeafShape::Digitate | LeafShape::Crenate
+    );
     if laid && spray > 1 || alone && cells <= 0.0 {
         return laid_texel(shape, color, accent, spray_count(shape, spray), uv, texel);
     }
@@ -6937,6 +7047,232 @@ fn fruit(color: Rgb, blush: Rgb, uv: Vec2) -> Texel {
     }
 }
 
+/// Width of the card of a spindle's leaf next to its length.
+const SPINDLE_ASPECT: f32 = 0.46;
+/// Half the width of its blade, in lengths of the blade.
+pub(crate) const SPINDLE_WIDE: f32 = 0.208;
+/// Side veins to a blade length along the midrib, and how steeply they leave it.
+const SPINDLE_VEINS: f32 = 10.0;
+const SPINDLE_SLANT: f32 = 0.6;
+/// The teeth along one edge.
+const SPINDLE_TEETH: f32 = 34.0;
+/// The midrib from above, and the stalk.
+const SPINDLE_VEIN: Rgb = [0.46, 0.56, 0.24];
+/// The skin of a twig and of an older stem, and the cork on both.
+const SPINDLE_GREEN: Rgb = [0.31, 0.4, 0.17];
+const SPINDLE_SKIN: Rgb = [0.31, 0.37, 0.22];
+const SPINDLE_CORK: Rgb = [0.5, 0.39, 0.28];
+/// See [`LeafShape::outline`].
+const SPINDLE_OUTLINE: [(f32, f32); 13] = [
+    (0.0, 0.07),
+    (0.08, 0.33),
+    (0.17, 0.6),
+    (0.27, 0.82),
+    (0.38, 0.94),
+    (0.5, 0.97),
+    (0.6, 0.92),
+    (0.7, 0.79),
+    (0.78, 0.63),
+    (0.85, 0.46),
+    (0.91, 0.3),
+    (0.96, 0.18),
+    (1.0, 0.03),
+];
+
+/// A spindle's blade at `q`, across and along from its foot, in lengths of the blade.
+fn spindle_blade(q: Vec2) -> LeafletAt {
+    let (x, t) = (q.x.abs(), q.y.clamp(0.0, 1.0));
+    // Both ends run to a point, the one at the tip drawn out further.
+    let full = (t / 0.95).min(1.0);
+    let half = SPINDLE_WIDE
+        * (std::f32::consts::PI * full.powf(0.96))
+            .sin()
+            .max(0.0)
+            .powf(mix(0.9, 0.82, smoothstep(0.4, 0.8, t)));
+    let half = half.max(0.42 * (1.0 - t) * smoothstep(0.8, 0.94, t));
+    // Small blunt teeth that lean towards the tip. The lowest part of the edge has none.
+    let f = (t * SPINDLE_TEETH + 0.5 * f32::from(q.x > 0.0)).fract();
+    let tooth = if f < 0.7 { f / 0.7 } else { (1.0 - f) / 0.3 };
+    let cut = 0.009 * (tooth.powf(0.7) - 0.6);
+    let half = half + cut * smoothstep(0.08, 0.2, t) * smoothstep(1.0, 0.93, t);
+    // The blade goes on into its stalk.
+    let half = half.max(0.011 * smoothstep(0.2, 0.1, t));
+    let d = (half - x).min(q.y + 0.004).min(1.0 - q.y);
+    // A side vein leaves at a wide angle, bends towards the tip and fades into the next one
+    // before the edge.
+    let rung = (t - SPINDLE_SLANT * x * (1.0 + 2.6 * x)) * SPINDLE_VEINS + 0.35 * q.x.signum();
+    let off = (rung - rung.round()).abs() / SPINDLE_VEINS;
+    let lost = smoothstep(0.05, 0.015, d);
+    LeafletAt {
+        d,
+        side: if rung > 0.4 && rung < 8.9 {
+            off + 0.03 * lost
+        } else {
+            f32::MAX
+        },
+        main: x,
+        between: rung - rung.floor(),
+    }
+}
+
+/// A spindle's leaf at `q`, in card lengths from the foot of its card.
+fn spindle_single(q: Vec2) -> LaidAt {
+    let mut laid = LaidAt::NOTHING;
+    let at = spindle_blade(q);
+    if !laid.cover(at.d) {
+        return laid;
+    }
+    let arch = (std::f32::consts::PI * at.between).sin();
+    let flank = (std::f32::consts::TAU * at.between).sin();
+    let (wall, own) = membrane(q, 30.0);
+    let rim = smoothstep(0.0, 0.05, at.d) * smoothstep(0.0, 0.04, at.main);
+    laid.vein = (at.side * 1.6 + 0.002).min(wall * 3.5 + 0.012);
+    laid.within = Vec2::new(q.x, q.y.clamp(0.0, 1.0));
+    laid.up = 0.3;
+    laid.lit = 0.96 + 0.07 * own + 0.018 * flank * rim;
+    // The blade is a little leathery: what stands towards the light shines.
+    laid.gloss = 0.03 * smoothstep(0.1, 0.9, flank) * rim;
+    laid.bulge = arch * rim * 0.3 + 0.25 * smoothstep(0.0, 0.006, wall);
+    laid
+}
+
+/// The underside of a spindle's leaf at `uv` of its card, as [`currant_below`]: matt, with a
+/// strong midrib, thin side veins and a faint net.
+fn spindle_below(uv: Vec2) -> f32 {
+    let q = Vec2::new((uv.x - 0.5) * SPINDLE_ASPECT, 1.0 - uv.y);
+    let at = spindle_blade(q);
+    let width = mix(0.016, 0.003, q.y.clamp(0.0, 1.0));
+    let main = 1.0 - smoothstep(width * 0.5, width, at.main);
+    let side = 0.6 * (1.0 - smoothstep(0.0025, 0.008, at.side));
+    let (wall, _) = membrane(q, 30.0);
+    let net = 1.0 - smoothstep(0.0008, 0.0026, wall);
+    let grain = noise(q * 0.8, (256, 256), 89) - 0.5;
+    let raised = main.max(side) * smoothstep(-0.01, 0.0, at.d);
+    0.5 + 0.5 * raised - (0.2 * net - 0.08 * grain) * (1.0 - raised)
+}
+
+/// How many skins a picture of [`TextureSpec::Capsules`] holds: of a pale capsule that is
+/// still closed, a ripe one, one that has begun to split and an open one, and of a seed.
+pub const CAPSULES: u32 = 5;
+/// A capsule before it turns pink.
+const CAPSULE_PALE: Rgb = [0.86, 0.5, 0.33];
+
+/// Capsules side by side, see [`TextureSpec::Capsules`]. The four furrows of each are at the
+/// quarters of its width, the first on the seam.
+fn capsules(color: Rgb, blush: Rgb, uv: Vec2) -> Texel {
+    let many = CAPSULES as f32;
+    let ripe = (uv.x * many).floor().clamp(0.0, many - 1.0);
+    let (around, down) = (uv.x * many - ripe, uv.y.clamp(0.0, 1.0));
+    if ripe > 3.5 {
+        // A seed in its wet orange coat.
+        let cloud = fbm(uv, (30, 6), 2, 1307);
+        return Texel {
+            color: scale3(blush, (0.86 + 0.24 * cloud) * mix(1.06, 0.8, down)),
+            alpha: 1.0,
+            height: 0.5 + 0.1 * cloud,
+        };
+    }
+    let lobe = around * 4.0;
+    // 0 in a furrow, 1 on the back of a lobe.
+    let back = 1.0 - 2.0 * (lobe - lobe.floor() - 0.5).abs();
+    let cloud = fbm(uv, (24, 6), 3, 1301);
+    let grain = fbm(uv, (120, 30), 2, 1303);
+    let mut c = if ripe < 0.5 {
+        mix3(
+            CAPSULE_PALE,
+            color,
+            smoothstep(0.35, 0.7, cloud + 0.25 * (back - 0.5)),
+        )
+    } else {
+        scale3(
+            mix3(color, [0.98, 0.6, 0.62], 0.3 * smoothstep(0.4, 0.75, cloud)),
+            1.0,
+        )
+    };
+    c = scale3(
+        c,
+        (0.9 + 0.2 * grain) * mix(0.5, 1.0, smoothstep(0.0, 0.34, back)),
+    );
+    // A fine line runs down the back of each lobe, where it will split.
+    c = scale3(
+        c,
+        1.0 - 0.14 * smoothstep(0.93, 0.99, back) * smoothstep(0.15, 0.3, down),
+    );
+    // The dry calyx round the stalk.
+    c = mix3(c, [0.3, 0.2, 0.13], 1.0 - smoothstep(0.03, 0.055, down));
+    let mut height = 0.5 + 0.3 * back;
+    // The seeds show first along the split, then all over the open end.
+    let (edge, show) = if ripe < 1.5 {
+        (2.0, 0.0)
+    } else if ripe < 2.5 {
+        let split = 0.95 - 0.4 * smoothstep(0.72, 1.0, back);
+        (split, smoothstep(split - 0.015, split + 0.015, down))
+    } else {
+        let rim = 0.68 - 0.06 * back;
+        (rim, smoothstep(rim - 0.012, rim + 0.012, down))
+    };
+    if show > 0.0 {
+        let shine =
+            (1.0 - ((back - 0.62) / 0.16).powi(2) - ((down - 0.83) / 0.05).powi(2)).max(0.0);
+        let deep = mix(0.5, 1.0, smoothstep(0.0, 0.07, down - edge))
+            * mix(0.55, 1.0, smoothstep(0.05, 0.4, back));
+        let seed = scale3(mix3(blush, scale3(blush, 0.82), cloud), deep);
+        c = mix3(c, mix3(seed, [1.0, 0.9, 0.75], 0.6 * shine), show);
+        height = mix(height, 0.2 + 0.4 * back, show);
+    } else if ripe > 1.5 {
+        // The rim of the valves is paler.
+        c = mix3(
+            c,
+            [0.98, 0.66, 0.68],
+            0.4 * smoothstep(edge - 0.06, edge - 0.02, down),
+        );
+    }
+    Texel {
+        color: c,
+        alpha: 1.0,
+        height,
+    }
+}
+
+/// A spindle's flower, see [`TextureSpec::Cross`].
+fn cross(color: Rgb, centre: Rgb, uv: Vec2, texel: f32) -> Texel {
+    let p = uv - Vec2::splat(0.5);
+    // Everything comes four times: turn the point into the quarter round the first petal.
+    let quarter = std::f32::consts::FRAC_PI_2;
+    let turn = (p.y.atan2(p.x) / quarter).round() * quarter;
+    let q = Vec2::from_angle(-turn).rotate(p);
+    let t = ((q.x - 0.06) / 0.42).clamp(0.0, 1.0);
+    let wide = 0.095
+        * (std::f32::consts::PI * t.powf(0.8))
+            .sin()
+            .max(0.0)
+            .powf(0.6);
+    let petal = (wide - q.y.abs()).min(0.48 - q.x);
+    let disc = 0.125 - p.x.abs().max(p.y.abs()) - 0.25 * (p.length() - 0.125).max(0.0);
+    // A stamen stands at each corner of the disc, between two petals.
+    let s = Vec2::new(p.x.abs(), p.y.abs());
+    let thread = 0.011 - segment(s, Vec2::splat(0.07), Vec2::splat(0.14)).0;
+    let anther = 0.03 - s.distance(Vec2::splat(0.15));
+    let d = petal.max(disc).max(thread).max(anther);
+    let alpha = smoothstep(-texel, texel, d);
+    let mut c = mix3(scale3(color, 0.8), color, smoothstep(0.1, 0.35, t));
+    c = scale3(c, 1.0 - 0.16 * (1.0 - smoothstep(0.0, 0.012, q.y.abs())));
+    if disc > 0.0 {
+        c = scale3(centre, 0.8 + 0.4 * smoothstep(0.0, 0.05, p.length()));
+    }
+    if thread > 0.0 {
+        c = mix3(color, [0.95, 0.96, 0.85], 0.5);
+    }
+    if anther > 0.0 {
+        c = [0.93, 0.86, 0.5];
+    }
+    Texel {
+        color: if alpha < 0.02 { color } else { c },
+        alpha,
+        height: smoothstep(0.0, 0.03, disc.max(anther)),
+    }
+}
+
 /// How many berries of different ripeness a picture of [`TextureSpec::Drupes`] holds.
 pub const RIPENESS: u32 = 4;
 /// The drupelets in each ring round a berry, from its stalk to its far end.
@@ -7414,6 +7750,8 @@ fn glow_at(spec: &TextureSpec, cells: f32, pattern: GlowPattern, uv: Vec2, texel
                     BarkStyle::Warted => (0.4, 0.56),
                     BarkStyle::Papery => (0.26, 0.42),
                     BarkStyle::Angled => (0.12, 0.3),
+                    // The skin between its ridges is smooth, so only the dips in it.
+                    BarkStyle::Winged => (0.19, 0.208),
                 };
                 1.0 - smoothstep(low, high, bark(style, color, seed, 0.0, uv).height)
             }
@@ -7529,6 +7867,8 @@ fn glow_at(spec: &TextureSpec, cells: f32, pattern: GlowPattern, uv: Vec2, texel
             at.alpha * at.height
         }
         TextureSpec::Drupes { color, blush } => drupes(color, blush, uv).height,
+        TextureSpec::Capsules { color, blush } => capsules(color, blush, uv).height,
+        TextureSpec::Cross { color, centre } => cross(color, centre, uv, texel).height,
         TextureSpec::Fruit { .. } => match pattern {
             Spots | Veins | Cracks => dots(uv, 6, 109),
             // A fruit has no outline; its far end glows instead.

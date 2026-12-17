@@ -1084,6 +1084,30 @@ fn bush(p: &WoodyParams, name: &str) -> Vec<AgeRange> {
             set(&mut ranges, r);
         }
     }
+    // A spindle is 2.5 m high at ten years and 4 m at twenty. A seedling is a few green
+    // shoots; it flowers from its third or fourth year on, and the old bush, up to 6 m high,
+    // leans out over a thicker foot.
+    if name == "Spindle" {
+        for r in [
+            through(range("height", 0.3, p.height * 1.55), p.height * 0.6),
+            curved("trunk_radius", 0.003, p.trunk_radius * 1.9, 1.3),
+            range("stems", 2.0, p.stems as f32),
+            range("stem_spread", p.stem_spread * 0.5, p.stem_spread * 1.1),
+            range("levels", 1.35, p.levels as f32),
+            range("branches", 4.0, p.branches as f32),
+            range("branch_length", p.branch_length, p.branch_length),
+            range("ramify", p.ramify, p.ramify),
+            range("leaf_size", p.leaf_size * 0.8, p.leaf_size),
+            range("leaf_stalk", p.leaf_stalk * 0.8, p.leaf_stalk),
+            range("leaf_density", p.leaf_density, p.leaf_density),
+            curved("flower_density", 0.0, p.flower_density, 1.5),
+            curved("fruit_density", 0.0, p.fruit_density, 1.5),
+            late(range("dead", 0.0, p.dead.max(0.06)), 2.0),
+            late(range("withered", 0.0, p.withered.max(0.05)), 2.5),
+        ] {
+            set(&mut ranges, r);
+        }
+    }
     // A wild box grows 9 cm a year for thirty years, then slower: 0.9 m at ten years, 2.2 m
     // at 25, 3.7 m at fifty. Its stems are 6 mm thick at ten years and 37 mm at fifty. It
     // keeps its leaves down to the ground, and loses little wood.
