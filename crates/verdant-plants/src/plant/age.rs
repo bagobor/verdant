@@ -62,6 +62,12 @@ pub struct AgeRange {
     /// end (dead limbs come with great age); less goes on at about the pace it had and
     /// slows down until it hardly changes (a tree grows taller ever more slowly).
     pub late: f32,
+    /// Its value for a young plant (age `YOUNG` of a plant mature at `MATURE`), for a
+    /// number that does not lie between the sapling's and the plant's own on the way:
+    /// a beech bears its largest leaves as a young tree. Without it the value moves
+    /// straight from the one to the other.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub young: Option<f32>,
 }
 
 impl Default for AgeRange {
@@ -72,6 +78,7 @@ impl Default for AgeRange {
             old: 0.0,
             curve: 1.0,
             late: 1.0,
+            young: None,
         }
     }
 }
@@ -79,6 +86,10 @@ impl Default for AgeRange {
 /// The age the presets describe: a tree is mature at about seven tenths of its life,
 /// and grows on, ever more slowly, until it dies.
 pub const MATURE: f32 = 0.7;
+
+/// The age an [`AgeRange`]'s `young` value is reached at, for a plant mature at
+/// `MATURE`: a tree with a crown of its own, well short of its full size.
+pub const YOUNG: f32 = 0.3;
 
 /// How a tree's height and crown grow on past maturity: at first at about the pace
 /// they grew up at, then more and more slowly (see [`AgeRange::late`]).
@@ -141,11 +152,18 @@ impl Growth {
         let age = self.age.clamp(0.0, 1.0);
         let mature = mature.clamp(0.01, 0.99);
         if age <= mature {
-            lerp(
-                range.sapling,
-                own,
-                (age / mature).powf(range.curve.max(0.1)),
-            )
+            let curve = range.curve.max(0.1);
+            match range.young {
+                None => lerp(range.sapling, own, (age / mature).powf(curve)),
+                Some(young) => {
+                    let turn = mature * YOUNG / MATURE;
+                    if age <= turn {
+                        lerp(range.sapling, young, (age / turn).powf(curve))
+                    } else {
+                        lerp(young, own, (age - turn) / (mature - turn))
+                    }
+                }
+            }
         } else {
             let t = ((age - mature) / (1.0 - mature)).clamp(0.0, 1.0);
             let late = range.late.max(0.1);
@@ -181,6 +199,7 @@ impl Growth {
                 || !range.old.is_finite()
                 || !range.curve.is_finite()
                 || !range.late.is_finite()
+                || range.young.is_some_and(|young| !young.is_finite())
             {
                 return Err(format!("growth range '{name}' is not a finite number"));
             }
@@ -339,6 +358,16 @@ fn range(path: &str, sapling: f32, old: f32) -> AgeRange {
         old,
         curve: 1.0,
         late: 1.0,
+        young: None,
+    }
+}
+
+/// [`range`] that passes through `young` on its way from the sapling's value to the
+/// plant's own.
+fn through(range: AgeRange, young: f32) -> AgeRange {
+    AgeRange {
+        young: Some(young),
+        ..range
     }
 }
 
@@ -533,6 +562,305 @@ fn tree(p: &WoodyParams, name: &str) -> Vec<AgeRange> {
             &mut ranges,
             range("upward", (p.upward + 0.4).min(0.3), p.upward - 0.1),
         ),
+        // A Lombardy poplar is a column all its life: its limbs leave the trunk
+        // near the ground, bend up and run beside it. It grows fast and has most
+        // of its height early. An old one is broader, most of all low down, with
+        // dead wood in its top.
+        "Lombardy poplar" => {
+            for r in [
+                through(late(range("height", h * 0.12, h * 1.2), SLOWING), h * 0.52),
+                // The largest are little over a metre through. A young one is a
+                // pole, slimmer for its height than the grown tree.
+                through(
+                    curved("trunk_radius", h * 0.12 / 70.0, p.trunk_radius * 1.8, 1.15),
+                    p.trunk_radius * 0.3,
+                ),
+                range("branches", 12.0, p.branches as f32),
+                range("branch_start", p.branch_start, p.branch_start),
+                late(range("branch_angle", 30.0, 36.0), CROWN_SLOWING),
+                range("upward", p.upward, p.upward),
+                late(
+                    range("branch_length", p.branch_length * 0.95, 0.6),
+                    CROWN_SLOWING,
+                ),
+                late(range("crown_taper", p.crown_taper, 0.7), CROWN_SLOWING),
+                range("gnarl", p.gnarl * 0.4, 0.8),
+                // Two orders of branches at every age, as on the alder: limbs, and
+                // the leafy shoots that stand along them. A young tree has few
+                // shoots on each limb and gains them with age.
+                through(
+                    late(range("levels", 1.35, p.levels as f32), CROWN_SLOWING),
+                    p.levels as f32,
+                ),
+                late(range("ramify", 0.4, p.ramify), CROWN_SLOWING),
+                // Leaves are largest on the young tree and smallest on the old one.
+                // An old shoot card is a sixth longer and carries twenty leaves for
+                // its eleven, each 0.7 of the size: more leaf on a card, so the old
+                // crown fills out on the cards and twig joints it had.
+                through(
+                    range(
+                        "leaf_size",
+                        (p.leaf_size * 1.2).min(h * 0.12 * 0.13),
+                        p.leaf_size * 1.18,
+                    ),
+                    p.leaf_size * 1.2,
+                ),
+                range("leaf_spray", p.leaf_spray as f32, p.leaf_spray as f32 + 9.0),
+                range("leaf_density", p.leaf_density * 0.5, p.leaf_density * 0.9),
+                // Canker kills an old poplar from the top down: slowly, or the tree
+                // would lose more leaf in its last years than it grows.
+                late(range("dead", 0.0, p.dead.max(0.12)), 2.0),
+                // Its dead top stands: a limb that broke out of the top would
+                // leave the tree shorter than it was.
+                range("broken", 0.0, 0.0),
+                late(range("withered", 0.0, p.withered.max(0.08)), 3.0),
+            ] {
+                set(&mut ranges, r);
+            }
+        }
+        // A young beech is a narrow oval of steep limbs. They lean out as the tree
+        // ages, and an old one in the open is a dome wider than it is tall that keeps
+        // its low limbs.
+        "Beech" => {
+            for r in [
+                late(range("height", h * 0.12, h * 1.3), SLOWING),
+                // Its trunk stays a column: stout in old age, never a cone. A young one
+                // is no whip either: it carries a full crown of leaves from the start,
+                // and a stem a third the width of a leaf looked like a wire under it.
+                // By the pipe model (stem cross-section per leaf area) the whip fed
+                // its leaves through a third of the wood the mature tree has for them;
+                // this keeps it above half.
+                curved("trunk_radius", h * 0.12 / 80.0, p.trunk_radius * 1.7, 1.35),
+                late(range("branch_angle", 26.0, 80.0), CROWN_SLOWING),
+                late(range("upward", 0.45, -0.05), CROWN_SLOWING),
+                late(
+                    range("branch_length", p.branch_length * 0.8, 0.7),
+                    CROWN_SLOWING,
+                ),
+                late(range("branch_start", 0.08, p.branch_start), CROWN_SLOWING),
+                late(range("crown_taper", 0.3, 0.3), CROWN_SLOWING),
+                // Its crown is already four orders of fine twigs: an old one has more
+                // of them on every limb, not a fifth order.
+                late(range("levels", 1.35, p.levels as f32), CROWN_SLOWING),
+                late(range("ramify", p.ramify, p.ramify * 1.1), CROWN_SLOWING),
+                // A young beech bears the largest leaves it ever will, a fifth longer
+                // than a mature tree's; those of an old crown are three tenths shorter,
+                // and there are more of them on a twig. A sapling's shoots are short, an
+                // eighth of its height, so that a leaf is about as wide as its stem.
+                through(
+                    range(
+                        "leaf_size",
+                        (p.leaf_size * 1.2).min(h * 0.12 * 0.13),
+                        p.leaf_size * 0.7,
+                    ),
+                    p.leaf_size * 1.2,
+                ),
+                range("leaf_density", p.leaf_density, p.leaf_density * 2.0),
+            ] {
+                set(&mut ranges, r);
+            }
+        }
+        // A young hornbeam is a narrow cone of steep limbs on a straight leader. They
+        // lean out as it ages, the lowest furthest, and an old one in the open is a
+        // dome wider than it is tall that hangs to the ground.
+        "Hornbeam" => {
+            for r in [
+                late(range("height", h * 0.12, h * 1.25), SLOWING),
+                // A fluted column, stout in old age. A sapling carries a full crown
+                // from the start and is no whip, see the beech.
+                curved("trunk_radius", h * 0.12 / 80.0, p.trunk_radius * 1.8, 1.35),
+                late(range("branch_angle", 28.0, 66.0), CROWN_SLOWING),
+                late(range("upward", 0.4, -0.05), CROWN_SLOWING),
+                late(
+                    range("branch_length", p.branch_length * 0.7, p.branch_length),
+                    CROWN_SLOWING,
+                ),
+                late(range("branch_start", 0.1, p.branch_start), CROWN_SLOWING),
+                late(range("crown_taper", 0.8, 0.6), CROWN_SLOWING),
+                // Four orders of fine twigs already: an old crown has more of them,
+                // not a fifth order.
+                late(range("levels", 1.35, p.levels as f32), CROWN_SLOWING),
+                late(range("ramify", p.ramify, p.ramify * 1.05), CROWN_SLOWING),
+                // Leaves are largest on the young tree and smallest on the old one,
+                // which has more of them to a twig, as on the beech. An old shoot
+                // carries two more leaves, so a leaf is 0.7 of its mature size on a
+                // shoot 0.8 as long, and the old crown holds more leaf, not less.
+                through(
+                    range(
+                        "leaf_size",
+                        (p.leaf_size * 1.2).min(h * 0.12 * 0.13),
+                        p.leaf_size * 0.8,
+                    ),
+                    p.leaf_size * 1.2,
+                ),
+                range("leaf_spray", p.leaf_spray as f32, p.leaf_spray as f32 + 2.0),
+                range("leaf_density", p.leaf_density, p.leaf_density * 2.0),
+                // A veteran keeps a full crown: little of it dies back.
+                late(range("dead", 0.0, p.dead.max(0.1)), 2.5),
+                late(range("withered", 0.0, p.withered.max(0.1)), 3.0),
+            ] {
+                set(&mut ranges, r);
+            }
+        }
+        // A young linden is a narrow egg of steep limbs. The crown stays taller than
+        // wide to maturity, then spreads: a very old one in the open is a billowing
+        // dome as wide as it is tall, its lowest limbs arching down to the ground.
+        "Linden" => {
+            for r in [
+                late(range("height", h * 0.12, h * 1.35), SLOWING),
+                // An old linden's trunk is massive. A sapling carries a full crown
+                // and is no whip, see the beech.
+                curved("trunk_radius", h * 0.12 / 80.0, p.trunk_radius * 2.0, 1.15),
+                late(range("branch_angle", 30.0, 74.0), CROWN_SLOWING),
+                late(range("upward", 0.4, -0.1), CROWN_SLOWING),
+                late(
+                    range("branch_length", p.branch_length * 0.8, 0.57),
+                    CROWN_SLOWING,
+                ),
+                late(range("branch_start", 0.12, 0.05), CROWN_SLOWING),
+                late(range("crown_taper", 0.8, 0.4), CROWN_SLOWING),
+                // Four orders already: an old crown has more twigs, not a fifth.
+                late(range("levels", 1.35, p.levels as f32), CROWN_SLOWING),
+                late(range("ramify", p.ramify, p.ramify), CROWN_SLOWING),
+                // Leaves are largest on the young tree and smallest on the old one.
+                // An old shoot is as long as a mature one and carries twelve
+                // leaves for its eight, each 0.7 of the size: the card keeps its
+                // area, so the old crown stays as full twig for twig.
+                through(
+                    range(
+                        "leaf_size",
+                        (p.leaf_size * 1.2).min(h * 0.12 * 0.13),
+                        p.leaf_size,
+                    ),
+                    p.leaf_size * 1.2,
+                ),
+                range("leaf_spray", p.leaf_spray as f32, p.leaf_spray as f32 + 4.0),
+                range("leaf_density", p.leaf_density, p.leaf_density * 1.8),
+                // Blossom is sparser on the wide old crown than leaf.
+                curved("flower_density", 0.0, p.flower_density * 0.6, JUVENILE),
+                // A veteran keeps a full crown: little of it dies back.
+                late(range("dead", 0.0, p.dead.max(0.1)), 2.5),
+                late(range("withered", 0.0, p.withered.max(0.1)), 3.0),
+            ] {
+                set(&mut ranges, r);
+            }
+        }
+        // An alder is a pioneer: it shoots up as an open, broadly conical pole on a
+        // straight leader and has most of its height early. The crown fills and
+        // the limbs settle level by maturity. An old one is broader and blunt, an
+        // arched crown of crooked limbs that turn up at their ends, on a trunk
+        // that is still no giant's.
+        "Alder" => {
+            for r in [
+                through(late(range("height", h * 0.12, h * 1.2), SLOWING), h * 0.5),
+                // A slender trunk all its life, and a pole in youth: a planted alder
+                // of nine years is 11 m tall and 14 cm thick, 80 times as tall as
+                // thick, and a mature one 55 times. A sapling carries leaves on its
+                // whole stem and is no whip, see the beech.
+                through(
+                    curved("trunk_radius", h * 0.12 / 70.0, p.trunk_radius * 1.7, 1.15),
+                    p.trunk_radius * 0.36,
+                ),
+                // A young alder is broadly conical and open: a dozen thin limbs
+                // stand well out from the pole with air between them, and more come
+                // as it gains height.
+                range("branches", 11.0, p.branches as f32),
+                late(range("branch_angle", 58.0, p.branch_angle), CROWN_SLOWING),
+                late(range("upward", 0.14, 0.1), CROWN_SLOWING),
+                late(
+                    range("branch_length", p.branch_length * 0.97, 0.46),
+                    CROWN_SLOWING,
+                ),
+                late(range("branch_start", 0.1, p.branch_start), CROWN_SLOWING),
+                late(range("crown_taper", 1.0, 0.35), CROWN_SLOWING),
+                range("gnarl", p.gnarl * 0.4, 1.5),
+                // Two orders of branches, both out by the young tree: the leafy
+                // shoots stand along the side branches, which is how an alder
+                // carries them. A third order was thousands of stub twigs with two
+                // shoot cards each, half the tree's triangles. A young tree has few
+                // side branches on each limb and gains them with age, so its leaf
+                // mass rises with no jump where an order comes out.
+                through(
+                    late(range("levels", 1.35, p.levels as f32), CROWN_SLOWING),
+                    p.levels as f32,
+                ),
+                late(range("ramify", 0.4, p.ramify), CROWN_SLOWING),
+                // Leaves are largest on the young tree and smallest on the old one.
+                // An old shoot card is a fifth longer and carries thirteen leaves
+                // for its seven, each 0.7 of the size, and a twig carries three
+                // cards where it carried four. The old crown has the leaf area of
+                // ten-leaf cards at 1.2 of the density on three fifths of the
+                // triangles: a card is four triangles whatever it draws, and a
+                // twig has a joint for every two cards.
+                through(
+                    range(
+                        "leaf_size",
+                        (p.leaf_size * 1.2).min(h * 0.12 * 0.13),
+                        p.leaf_size * 1.2,
+                    ),
+                    p.leaf_size * 1.2,
+                ),
+                range("leaf_spray", p.leaf_spray as f32, p.leaf_spray as f32 + 6.0),
+                range("leaf_density", p.leaf_density * 0.5, p.leaf_density * 0.75),
+                // An alder's leaves fall green, and few wither on the tree.
+                late(range("dead", 0.0, p.dead.max(0.2)), 2.5),
+                late(range("withered", 0.0, p.withered.max(0.08)), 3.0),
+            ] {
+                set(&mut ranges, r);
+            }
+        }
+        // A young wych elm is one slender stem with long thin branches that arch
+        // out from it. The stem parts low into its limbs as the tree grows up:
+        // they outgrow it and carry the crown, a broad dense dome that is as wide
+        // as it is tall on an old tree, on a short trunk of great thickness.
+        "Elm" => {
+            for r in [
+                through(late(range("height", h * 0.19, h * 1.36), SLOWING), h * 0.62),
+                // A planted wych elm was 20 m tall and 60 cm through at forty
+                // years, one in the open 15 m and 44 cm at fifty. The largest
+                // are 160 to 230 cm through at 25 m.
+                curved("trunk_radius", h * 0.19 / 70.0, p.trunk_radius * 1.9, 2.6),
+                // The limbs are no longer than a leader's side branches at first
+                // and outgrow the stem with the years.
+                through(
+                    late(range("limbs", 1.0, p.limbs * 0.96), CROWN_SLOWING),
+                    1.8,
+                ),
+                late(range("branch_start", 0.15, 0.3), CROWN_SLOWING),
+                late(range("branch_angle", 45.0, 25.0), CROWN_SLOWING),
+                late(range("upward", 0.3, 0.2), CROWN_SLOWING),
+                late(
+                    range("branch_length", p.branch_length * 0.95, 0.66),
+                    CROWN_SLOWING,
+                ),
+                late(range("crown_taper", 0.8, 0.2), CROWN_SLOWING),
+                range("gnarl", p.gnarl * 0.4, 0.85),
+                // Four orders already: an old crown has more twigs, not a fifth.
+                late(range("levels", 1.35, p.levels as f32), CROWN_SLOWING),
+                late(range("ramify", 1.2, p.ramify * 1.08), CROWN_SLOWING),
+                range("shed", 0.15, 0.35),
+                // Leaves are largest on the young tree and smallest on the old one.
+                // A sapling's shoot has seven leaves and an old tree's twenty-six,
+                // each 0.7 of the grown tree's, on a card an eighth longer.
+                through(
+                    range(
+                        "leaf_size",
+                        (p.leaf_size * 1.2).min(h * 0.19 * 0.13),
+                        p.leaf_size * 1.13,
+                    ),
+                    p.leaf_size * 0.8,
+                ),
+                range("leaf_spray", 7.0, p.leaf_spray as f32 + 10.0),
+                range("leaf_density", p.leaf_density * 1.3, p.leaf_density * 0.9),
+                // Dead wood comes late and stays small, and no limb breaks off:
+                // more of either and an old tree has fewer leaves than a younger one.
+                late(range("dead", 0.0, p.dead.max(0.06)), 2.5),
+                range("broken", 0.0, 0.0),
+                late(range("withered", 0.0, p.withered.max(0.08)), 3.0),
+            ] {
+                set(&mut ranges, r);
+            }
+        }
         // An old apple is low and broad, its limbs crooked and propped.
         "Apple tree" => {
             set(
@@ -552,7 +880,7 @@ fn tree(p: &WoodyParams, name: &str) -> Vec<AgeRange> {
 /// A bush. A young one is a few thin stems, close together; an old one has more of
 /// them, thicker and spread wider, and bears more. A very old one has dead stems
 /// among the live ones and withered leaves.
-fn bush(p: &WoodyParams, _name: &str) -> Vec<AgeRange> {
+fn bush(p: &WoodyParams, name: &str) -> Vec<AgeRange> {
     let mut ranges = vec![
         late(range("height", p.height * 0.25, p.height * 1.15), SLOWING),
         range("ramify", p.ramify, p.ramify * 1.25),
@@ -592,6 +920,221 @@ fn bush(p: &WoodyParams, _name: &str) -> Vec<AgeRange> {
         ));
     }
     ranges.extend(organs(p, 0.5, p.height * 0.25));
+    // A young hawthorn is a thorny shrub, branched from near the ground and about as
+    // wide as it is tall. Its limbs then outgrow the short trunk and spread, and a
+    // grown one in the open is a dense dome wider than it is tall that keeps its low
+    // limbs. An old one is broader still, on a stout gnarled trunk, with a little dead
+    // wood in its crown.
+    if name == "Hawthorn" {
+        for r in [
+            // About 0.6 m at three years, 3 m at twelve, 5 m at fifty and 6 to 7 m at a
+            // century, counting the limbs that rise over the trunk.
+            through(
+                curved("height", 0.45, p.height * 1.08, 0.8),
+                p.height * 0.75,
+            ),
+            range("stems", 1.0, 1.0),
+            // A trunk of about 24 cm at fifty years, 2 mm of wood a year, and near 40 cm
+            // on an old tree.
+            curved("trunk_radius", 0.004, p.trunk_radius * 1.6, 1.3),
+            range("limbs", 1.7, p.limbs * 1.25),
+            range("leader", 0.35, p.leader),
+            range("branch_angle", 46.0, p.branch_angle - 4.0),
+            late(range("upward", 0.15, p.upward - 0.04), CROWN_SLOWING),
+            late(range("branch_start", 0.02, p.branch_start), CROWN_SLOWING),
+            late(range("levels", 1.35, p.levels as f32), CROWN_SLOWING),
+            range("ramify", p.ramify, p.ramify),
+            // Blossom comes with age whether or not the plant carries it now, so that
+            // switching it on does not make a sapling bloom.
+            curved("flower_density", 0.0, p.flower_density, JUVENILE),
+            range("gnarl", p.gnarl * 0.6, (p.gnarl * 1.2).min(1.5)),
+            // A sapling's shoots are shorter, their leaves a little smaller.
+            range("leaf_size", p.leaf_size * 0.57, p.leaf_size),
+            // The crown keeps its count of twigs as it spreads: one twig more to a
+            // branch is a fifth more wood to draw, and a whole number of limbs or twigs
+            // can only step, so an old tree drew a quarter more triangles at one age
+            // and a quarter fewer at the next. Its limbs are a quarter longer and so
+            // are its twigs: fewer shoots and thorns to a metre hold their count to
+            // within a tenth of the grown tree's. An old shoot carries more spurs, a
+            // fifth more leaves, which fills the wider crown.
+            range("leaf_spray", p.leaf_spray as f32, p.leaf_spray as f32 + 4.0),
+            range("leaf_density", p.leaf_density, p.leaf_density * 0.65),
+            range(
+                "organs.thorns.density",
+                p.organs.thorns.density,
+                p.organs.thorns.density * 0.8,
+            ),
+            curved("fruit_density", 0.0, p.fruit_density * 0.55, JUVENILE),
+            // It keeps its low limbs, and little of an open-grown crown dies back.
+            range("shed", p.shed * 0.5, p.shed),
+            late(range("dead", 0.0, p.dead.max(0.06)), 2.0),
+            late(range("withered", 0.0, p.withered.max(0.1)), 2.5),
+        ] {
+            set(&mut ranges, r);
+        }
+    }
+    // A young dog rose is a few upright canes. It is as tall as it gets within ten years;
+    // after that new canes rise from the stool every year, longer ones that arch over the
+    // old, and the bush spreads into a mound wider than it is tall.
+    if name == "Dog rose" {
+        for r in [
+            through(range("height", 0.6, p.height * 1.12), p.height * 0.8),
+            curved("trunk_radius", 0.004, p.trunk_radius * 1.05, 1.2),
+            range("stems", 3.0, p.stems as f32 * 1.2),
+            range("stem_spread", p.stem_spread * 0.55, p.stem_spread * 1.1),
+            range("arch", p.arch * 0.25, p.arch),
+            range("levels", p.levels as f32, p.levels as f32),
+            range("branches", 7.0, p.branches as f32),
+            range("leaf_size", p.leaf_size * 0.6, p.leaf_size),
+            // The older the bush, the more canes shade each other.
+            range("leaf_density", p.leaf_density, p.leaf_density * 0.8),
+            // It flowers from its third to fifth year, and fruits as freely.
+            curved("flower_density", 0.0, p.flower_density, 1.5),
+            curved("fruit_density", 0.0, p.fruit_density, 1.5),
+            late(range("withered", 0.0, p.withered.max(0.06)), 2.5),
+        ] {
+            set(&mut ranges, r);
+        }
+    }
+    // A holly starts as a narrow spire of a few spiny shoots, a hand or two high. Grown in
+    // the open it is a dense cone, in leaf to the ground, some 5 m high at 30 years. Past
+    // that it thickens more than it climbs: 7 to 9 m high between 40 and 80 years, with
+    // a rounder top, on a stem 15 to 35 cm thick.
+    if name == "Holly" {
+        for r in [
+            through(range("height", 0.3, p.height * 1.75), p.height * 0.5),
+            curved("trunk_radius", 0.005, p.trunk_radius * 1.9, 1.2),
+            range("stems", 1.0, 1.0),
+            range("levels", 1.35, p.levels as f32),
+            range("branches", 11.0, p.branches as f32),
+            through(
+                range("branch_length", 0.6, p.branch_length * 0.9),
+                p.branch_length,
+            ),
+            range("ramify", p.ramify, p.ramify),
+            through(range("crown_taper", 0.6, 1.0), p.crown_taper),
+            late(
+                range("branch_start", 0.02, p.branch_start * 1.5),
+                CROWN_SLOWING,
+            ),
+            range("gnarl", p.gnarl * 0.6, p.gnarl * 1.5),
+            // A leaf is 6 cm long at any age: a young plant's card is one shoot of the year.
+            range("leaf_size", 0.11, p.leaf_size * 1.35),
+            range("leaf_spray", 7.0, p.leaf_spray as f32 + 30.0),
+            range("leaf_density", p.leaf_density * 1.8, p.leaf_density * 0.75),
+            curved("flower_density", 0.0, p.flower_density, JUVENILE),
+            range("shed", 0.0, p.shed),
+            late(range("dead", 0.0, p.dead.max(0.05)), 2.0),
+            late(range("withered", 0.0, p.withered.max(0.02)), 2.5),
+        ] {
+            set(&mut ranges, r);
+        }
+    }
+    // A redcurrant is planted as a rooted cutting of one to three shoots, a foot high. It
+    // sends up three to five new stems a year, is as wide as it is tall by its third or
+    // fourth year, 1.3 m, and then crops in full. Left unpruned it keeps some twenty stems
+    // of mixed age, 1.7 m high, that lean further out, with a few dead ones among them.
+    if name == "Redcurrant" {
+        for r in [
+            through(range("height", 0.2, p.height * 1.3), p.height * 0.6),
+            curved("trunk_radius", 0.003, p.trunk_radius * 1.45, 1.2),
+            range("stems", 2.0, p.stems as f32 + 6.0),
+            range("stem_spread", p.stem_spread * 0.5, p.stem_spread * 0.95),
+            range("levels", 1.35, p.levels as f32),
+            range("branches", 3.0, p.branches as f32 + 1.0),
+            // A cutting's side shoots are a few centimetres; shorter ones would be left out.
+            through(
+                range("branch_length", 0.75, p.branch_length),
+                p.branch_length * 1.2,
+            ),
+            range("ramify", p.ramify, p.ramify),
+            // A leaf and its stalk are as long at any age.
+            range("leaf_size", p.leaf_size * 0.9, p.leaf_size),
+            range("leaf_stalk", p.leaf_stalk * 0.9, p.leaf_stalk),
+            range("leaf_density", p.leaf_density, p.leaf_density),
+            // It bears a little in its second year and in full from its third or fourth.
+            curved("flower_density", 0.0, p.flower_density, 1.5),
+            curved("fruit_density", 0.0, p.fruit_density, 1.5),
+            late(range("dead", 0.0, p.dead.max(0.08)), 2.0),
+            late(range("withered", 0.0, p.withered.max(0.04)), 2.5),
+        ] {
+            set(&mut ranges, r);
+        }
+    }
+    // A bramble starts as a rooted cane tip or a seedling. Its first canes stand upright and
+    // short and only carry leaves; from its third year on it bears. Every year longer canes
+    // arch over the old ones and root where they touch the ground, until the mound is about
+    // 2 m high and twice as wide.
+    if name == "Bramble" {
+        for r in [
+            through(range("height", 0.45, p.height * 1.25), p.height * 0.7),
+            curved("trunk_radius", 0.003, p.trunk_radius * 1.25, 1.2),
+            range("stems", 2.0, p.stems as f32 * 1.2),
+            range("stem_spread", p.stem_spread * 0.5, p.stem_spread * 1.1),
+            range("arch", p.arch * 0.3, p.arch),
+            range("levels", p.levels as f32, p.levels as f32),
+            range("branches", 4.0, p.branches as f32 + 1.0),
+            range("leaf_size", p.leaf_size * 0.75, p.leaf_size),
+            range("leaf_stalk", p.leaf_stalk * 0.75, p.leaf_stalk),
+            range("leaf_density", p.leaf_density, p.leaf_density),
+            curved("flower_density", 0.0, p.flower_density, 1.5),
+            curved("fruit_density", 0.0, p.fruit_density, 1.5),
+            late(range("withered", 0.0, p.withered.max(0.06)), 2.5),
+        ] {
+            set(&mut ranges, r);
+        }
+    }
+    // A spindle is 2.5 m high at ten years and 4 m at twenty. A seedling is a few green
+    // shoots; it flowers from its third or fourth year on, and the old bush, up to 6 m high,
+    // leans out over a thicker foot.
+    if name == "Spindle" {
+        for r in [
+            through(range("height", 0.3, p.height * 1.55), p.height * 0.6),
+            curved("trunk_radius", 0.003, p.trunk_radius * 1.9, 1.3),
+            range("stems", 2.0, p.stems as f32),
+            range("stem_spread", p.stem_spread * 0.5, p.stem_spread * 1.1),
+            range("levels", 1.35, p.levels as f32),
+            range("branches", 4.0, p.branches as f32),
+            range("branch_length", p.branch_length, p.branch_length),
+            range("ramify", p.ramify, p.ramify),
+            range("leaf_size", p.leaf_size * 0.8, p.leaf_size),
+            range("leaf_stalk", p.leaf_stalk * 0.8, p.leaf_stalk),
+            range("leaf_density", p.leaf_density, p.leaf_density),
+            curved("flower_density", 0.0, p.flower_density, 1.5),
+            curved("fruit_density", 0.0, p.fruit_density, 1.5),
+            late(range("dead", 0.0, p.dead.max(0.06)), 2.0),
+            late(range("withered", 0.0, p.withered.max(0.05)), 2.5),
+        ] {
+            set(&mut ranges, r);
+        }
+    }
+    // A wild box grows 9 cm a year for thirty years, then slower: 0.9 m at ten years, 2.2 m
+    // at 25, 3.7 m at fifty. Its stems are 6 mm thick at ten years and 37 mm at fifty. It
+    // keeps its leaves down to the ground, and loses little wood.
+    if name == "Box" {
+        for r in [
+            through(range("height", 0.2, p.height * 1.7), p.height * 0.5),
+            curved("trunk_radius", 0.002, p.trunk_radius * 1.15, 1.2),
+            range("stems", 3.0, p.stems as f32 + 5.0),
+            range("stem_spread", p.stem_spread * 0.6, p.stem_spread * 0.75),
+            range("levels", 1.35, p.levels as f32),
+            range("branches", 6.0, p.branches as f32),
+            range("branch_length", p.branch_length, p.branch_length * 0.7),
+            range("ramify", p.ramify, p.ramify),
+            range("gnarl", p.gnarl * 0.6, p.gnarl * 1.5),
+            // A leaf is 2 to 3 cm long at any age, so a small plant's card is a shorter piece of
+            // branch, with fewer leaves.
+            range("leaf_size", p.leaf_size * 0.4, p.leaf_size * 1.08),
+            range("leaf_spray", 10.0, p.leaf_spray as f32 + 40.0),
+            range("leaf_density", p.leaf_density * 2.0, p.leaf_density * 0.65),
+            curved("flower_density", 0.0, p.flower_density, JUVENILE),
+            range("shed", 0.0, p.shed),
+            late(range("dead", 0.0, p.dead.max(0.06)), 2.0),
+            late(range("withered", 0.0, p.withered.max(0.04)), 2.5),
+        ] {
+            set(&mut ranges, r);
+        }
+    }
     ranges
 }
 
@@ -682,8 +1225,231 @@ fn conifer(p: &ConiferParams, name: &str) -> Vec<AgeRange> {
             );
             set(&mut ranges, range("gaps", 0.0, (p.gaps + 0.15).min(0.8)));
         }
+        // A young fir is a narrow cone of rising branches. The crown rounds as the
+        // leader slows, and on an old tree the branches under it overtop it: the
+        // "stork's nest". The lowest branches hang further with age.
+        "Silver fir" => {
+            set(
+                &mut ranges,
+                late(range("height", h * 0.1, h * 1.3), SLOWING),
+            );
+            set(
+                &mut ranges,
+                curved("trunk_radius", h * 0.1 / 70.0, p.trunk_radius * 1.7, 1.4),
+            );
+            // Grown in the open it keeps two thirds of its height in crown, and its
+            // lowest branches go on growing.
+            set(
+                &mut ranges,
+                range("crown_start", 0.02, (p.crown_start + 0.18).min(0.75)),
+            );
+            set(
+                &mut ranges,
+                range("branch_length", p.branch_length * 1.4, p.branch_length),
+            );
+            set(&mut ranges, range("gaps", 0.0, (p.gaps + 0.15).min(0.8)));
+            // An old fir's top goes flat; it does not brown as an old spruce's does,
+            // and it loses its low branches whole and keeps few dead ones.
+            set(&mut ranges, late(range("dead", 0.0, p.dead.max(0.06)), 2.5));
+            set(
+                &mut ranges,
+                late(range("withered", 0.0, p.withered.max(0.06)), 3.0),
+            );
+            set(&mut ranges, range("crown_shape", 0.78, 0.5));
+            set(&mut ranges, curved("nest", 0.0, 0.9, 3.0));
+            set(&mut ranges, range("lift", p.lift * 1.3, p.lift * 0.8));
+            set(&mut ranges, range("droop", p.droop * 0.9, p.droop * 1.6));
+            set(
+                &mut ranges,
+                range("sprig_size", p.sprig_size * 0.75, p.sprig_size),
+            );
+            // A young fir's branches are needled to the trunk and close set with
+            // side branches; an old one's are long, and bare for most of their length.
+            set(
+                &mut ranges,
+                range(
+                    "sprig_density",
+                    p.sprig_density * 1.8,
+                    p.sprig_density * 0.9,
+                ),
+            );
+        }
+        // A young larch is a narrow spire of whips that reach up, a metre and more of
+        // leader a year or two after planting. As its branches lengthen they level
+        // off, sweep down and hang their branchlets in curtains, and the crown
+        // broadens. An old one stands on a clear trunk under long, heavy limbs and a
+        // top gone blunt.
+        "European larch" => {
+            set(
+                &mut ranges,
+                late(range("height", h * 0.08, h * 1.3), SLOWING),
+            );
+            set(
+                &mut ranges,
+                curved("trunk_radius", h * 0.08 / 150.0, p.trunk_radius * 1.6, 1.35),
+            );
+            // A ring of branches a year: a sapling has a handful.
+            set(&mut ranges, range("whorls", 5.0, p.whorls as f32 * 1.25));
+            set(
+                &mut ranges,
+                range("crown_start", 0.03, (p.crown_start + 0.12).min(0.75)),
+            );
+            set(
+                &mut ranges,
+                range(
+                    "branch_length",
+                    p.branch_length * 1.15,
+                    p.branch_length * 1.2,
+                ),
+            );
+            set(&mut ranges, range("crown_shape", 1.0, 0.45));
+            set(&mut ranges, curved("nest", 0.0, 0.7, 3.0));
+            set(&mut ranges, range("weep", 0.35, 1.0));
+            set(&mut ranges, range("lift", p.lift * 1.4, p.lift * 0.6));
+            set(&mut ranges, range("droop", p.droop * 0.5, p.droop * 1.4));
+            set(&mut ranges, range("gaps", 0.0, (p.gaps + 0.04).min(0.8)));
+            // Its needles are nearly full size from the first year. On an old tree
+            // the branchlets have grown on: its curtains hang longer, and fewer to
+            // the metre of branch.
+            set(
+                &mut ranges,
+                range("sprig_size", p.sprig_size * 0.85, p.sprig_size * 1.25),
+            );
+            set(
+                &mut ranges,
+                range(
+                    "sprig_density",
+                    p.sprig_density * 1.2,
+                    p.sprig_density * 0.75,
+                ),
+            );
+            // It sheds its shaded branches whole, and its needles every autumn:
+            // little dead wood, and nothing brown in summer.
+            set(&mut ranges, late(range("dead", 0.0, p.dead.max(0.05)), 2.5));
+            set(&mut ranges, range("withered", 0.0, p.withered));
+        }
+        // A young Douglas fir is a broad, dense cone with branches to the ground, a
+        // metre of leader a year by its tenth. It outgrows spruce and fir, cleans its
+        // trunk slowly and keeps a pointed top for a century and more; an old one
+        // is a tall column of long limbs that sweep down, over a thick bole.
+        "Douglas fir" => {
+            set(
+                &mut ranges,
+                late(range("height", h * 0.06, h * 1.22), SLOWING),
+            );
+            set(
+                &mut ranges,
+                curved("trunk_radius", h * 0.06 / 80.0, p.trunk_radius * 1.3, 1.1),
+            );
+            // A ring of branches a year: a sapling has a handful. A young tree's rings
+            // are crowded with branches, and the weak ones go first in the shade.
+            set(&mut ranges, range("whorls", 6.0, p.whorls as f32));
+            set(
+                &mut ranges,
+                range(
+                    "branches_per_whorl",
+                    p.branches_per_whorl as f32 + 2.0,
+                    p.branches_per_whorl as f32,
+                ),
+            );
+            set(
+                &mut ranges,
+                range("crown_start", 0.02, (p.crown_start + 0.12).min(0.75)),
+            );
+            set(
+                &mut ranges,
+                range(
+                    "branch_length",
+                    p.branch_length * 1.5,
+                    p.branch_length * 1.08,
+                ),
+            );
+            set(&mut ranges, range("crown_shape", 0.85, 0.5));
+            set(&mut ranges, curved("nest", 0.0, 0.3, 3.0));
+            // A young tree's sprays lie level along branches that sweep up at their
+            // ends; they hang from the long limbs of an old one.
+            set(
+                &mut ranges,
+                range("hang", p.hang * 0.2, (p.hang * 1.15).min(1.0)),
+            );
+            set(&mut ranges, range("lift", p.lift, p.lift * 0.8));
+            set(&mut ranges, range("droop", p.droop * 0.5, p.droop * 1.2));
+            set(&mut ranges, range("gaps", 0.0, (p.gaps + 0.05).min(0.8)));
+            // Its needles are full size from the first year, and a young tree's
+            // branches are needled to the trunk and close set with side branches.
+            set(
+                &mut ranges,
+                range("sprig_size", p.sprig_size * 0.83, p.sprig_size),
+            );
+            set(
+                &mut ranges,
+                curved(
+                    "sprig_density",
+                    p.sprig_density * 3.3,
+                    p.sprig_density * 0.85,
+                    0.6,
+                ),
+            );
+            // It holds dead branches under its crown for decades, and its needles
+            // do not brown.
+            set(&mut ranges, late(range("dead", 0.0, p.dead.max(0.08)), 2.5));
+            set(&mut ranges, range("withered", 0.0, p.withered));
+            set(
+                &mut ranges,
+                range(
+                    "wood.bark_base",
+                    p.wood.bark_base * 0.12,
+                    p.wood.bark_base * 1.7,
+                ),
+            );
+        }
         // A cypress keeps its branches to the ground all its life.
         "Cypress" => set(&mut ranges, range("crown_start", 0.0, p.crown_start)),
+        // So does a juniper. It grows a few centimetres a year: a seedling of five
+        // years is a shoot the height of a hand, a plant of twenty stands to the
+        // chest, and the column is full grown after half a century. Its stem
+        // thickens for as long as it lives. An old plant is a little taller and
+        // wider, and more open, with dead limbs and a gap here and there.
+        "Common juniper" => {
+            set(&mut ranges, range("crown_start", 0.0, p.crown_start));
+            set(
+                &mut ranges,
+                late(range("height", h * 0.04, h * 1.25), SLOWING),
+            );
+            set(
+                &mut ranges,
+                range("trunk_radius", h * 0.04 / 90.0, p.trunk_radius * 1.9),
+            );
+            // A seedling is one shoot with a few side shoots.
+            set(&mut ranges, range("whorls", 2.0, p.whorls as f32 * 1.1));
+            set(
+                &mut ranges,
+                range("branches_per_whorl", 3.0, p.branches_per_whorl as f32),
+            );
+            set(
+                &mut ranges,
+                range(
+                    "branch_length",
+                    p.branch_length * 1.3,
+                    p.branch_length * 1.25,
+                ),
+            );
+            // An old column opens: its limbs lean out under their own weight.
+            set(&mut ranges, range("droop", p.droop * 0.9, p.droop * 0.75));
+            // Its needles are full size from the first year.
+            set(
+                &mut ranges,
+                range("sprig_size", p.sprig_size * 0.75, p.sprig_size),
+            );
+            set(
+                &mut ranges,
+                late(
+                    range("sprig_density", p.sprig_density, p.sprig_density * 0.6),
+                    SLOWING,
+                ),
+            );
+            set(&mut ranges, range("gaps", 0.0, (p.gaps + 0.15).min(0.8)));
+        }
         _ => {}
     }
     ranges
@@ -752,6 +1518,33 @@ mod tests {
             growth.age = age;
             assert!((growth.value(&r, 10.0) - want).abs() < 1e-5, "{age}");
         }
+    }
+
+    #[test]
+    fn a_range_can_pass_through_a_young_value() {
+        let mut growth = Growth {
+            mature: MATURE,
+            ranges: vec![through(range("leaf_size", 0.2, 0.7), 1.2)],
+            ..Growth::default()
+        };
+        let r = growth.ranges[0].clone();
+        for (age, want) in [
+            (0.0, 0.2),
+            (0.15, 0.7),
+            (YOUNG, 1.2),
+            (0.5, 1.1),
+            (MATURE, 1.0),
+            (1.0, 0.7),
+        ] {
+            growth.age = age;
+            assert!((growth.value(&r, 1.0) - want).abs() < 1e-5, "{age}");
+        }
+        // A file written before `young` reads as a straight sapling half, and one
+        // without it is written without it.
+        let plain: AgeRange = serde_json::from_str(r#"{"path":"height","sapling":1.0}"#).unwrap();
+        assert_eq!(plain.young, None);
+        assert!(!serde_json::to_string(&plain).unwrap().contains("young"));
+        assert!(serde_json::to_string(&r).unwrap().contains("\"young\":1.2"));
     }
 
     #[test]

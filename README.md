@@ -181,17 +181,18 @@ trees: alpha-tested needles drawn up close. `NANITE_PLAN.md` says how to close t
 |---|---|---|
 | grass | Meadow grass, Tall dry grass, Lawn tuft, Reeds, Wheat, Wild oats, Pampas grass, Flowering meadow, Clover lawn, Bluebell grass, Glow grass, Aurora grass | seed heads (six types), flowers (four types) |
 | flower | Daisy, Tulip, Poppy, Sunflower, Bluebell cluster, Neon orchid, Opal lily | stem and ground leaves |
-| bush | Round shrub, Berry bush, Flowering bush, Rose bush, Bare thicket, Lantern-berry bush, Scarab bush | leaves, flowers, berries, organs |
-| tree | Oak, Birch, Apple tree, Cherry blossom, Maple (autumn), Willow, Moon willow, Glassleaf tree, Lantern tree, Finger tree, Thorn-moss tree | leaves, flowers, fruits, organs |
-| conifer | Spruce, Pine, Cypress, Crystal spruce, Scots pine, Norway spruce | cones, lost branches, hanging shoots, dead stubs, single needles up close |
+| bush | Round shrub, Berry bush, Flowering bush, Rose bush, Bare thicket, Lantern-berry bush, Scarab bush, Hazel, Elder, Hawthorn, Blackthorn, Dog rose, Privet, Red dogwood, Box, Holly, Redcurrant, Bramble, Broom, Bilberry, Spindle | leaves, flowers (single or in umbels), berries, organs |
+| tree | Oak, Birch, Apple tree, Cherry blossom, Maple (autumn), Willow, Moon willow, Glassleaf tree, Lantern tree, Finger tree, Thorn-moss tree, Beech, Hornbeam, Linden, Alder, Lombardy poplar, Elm | leaves, flowers (single or in umbels), fruits, organs |
+| conifer | Spruce, Pine, Cypress, Crystal spruce, Scots pine, Norway spruce, Silver fir, European larch, Douglas fir, Common juniper | cones or juniper berries, lost branches, hanging shoots, dead stubs, single needles up close |
 | palm | Coconut palm, Date palm, Young palm, Sunset palm | coconuts or dates |
 | fern | Forest fern, Bracken, Ember fern, Flame fern | |
 | recipe | Glowcap mushrooms, Orb stalks, Pod plant, Tendril berry, Giant rose trunk, Flame bush, Feather plume, Tipped stalks | whatever its rules grow |
 
 ### Pines and ragged spruces
 
-A conifer's **crown** is either rings of branches (every preset before the Scots pine)
-or pine limbs and tufts. The Scots pine uses the second: a long, slightly crooked bare
+A conifer's **crown** is rings of branches (every preset before the Scots pine), pine
+limbs and tufts, or a juniper's ascending limbs (described further down). The Scots
+pine uses the second: a long, slightly crooked bare
 trunk, grey-brown low down and orange higher up (a gradient along the wood), and a few
 limbs in loose rings that rise and then spread, fork into shoots and end in tufts of
 needles, with sky between the clumps.
@@ -206,10 +207,99 @@ Three options make any conifer look like one grown in a crowded forest:
 - **Stubs on the trunk** (`stubs`): short dead branch stubs on the bare trunk below
   the crown.
 
-The **needle picture** is one of three textures: the old fan of needles, a fine shoot
-(a bottlebrush of side twigs, used by the Norway spruce) or a needle tuft (a pine's
-bundle of long needles). All of these are off in the old presets, which grow what they
-always did.
+The **needle picture** is one of seven textures: the old fan of needles, a fine shoot
+(a bottlebrush of side twigs, used by the Norway spruce), a flat shoot (a fir's spray
+seen from above), a rosette twig (a larch's hanging branchlets), a soft shoot (a
+Douglas fir's spray, needled all round), a prickly shoot (a juniper's whorls of three)
+or a needle tuft (a pine's bundle of long needles). All of these are off in the old presets, which grow
+what they always did.
+
+The flat shoot is drawn needle by needle: 55 cm of forking shoot with blunt needles
+1.4 mm wide, 70 degrees to a pale twig, a rank of short ones lying forward over it,
+lighter on the year's growth, a bud at every tip. Needles that fine need texels: the
+picture comes at twice the texture size asked for (1024 at the default 512), and the
+viewer draws it again for each smaller mip level, where a shoot is the band its
+needles fill. An exported glTF holds the full picture, and its reader makes the
+smaller levels.
+
+Four more make a fir, as the silver fir preset uses them:
+
+- **Flat sprays** (`fan`, 0 to 1): each branch bears side branches to either side in
+  its own plane, so a ring of branches is a tier of flat plates. The flat shoot
+  picture is the end of a branch with its own twigs: one closes each side branch,
+  smaller ones fork from the wood behind it, and all lie in the plane of the spray.
+  The wood further in is bare. Short shoots grow from the trunk between the rings.
+  The picture is pale on its underside in the viewer, as a fir's needles are.
+  The trunk ends in a leader as thin as a shoot, one year's shoot long. The two
+  rings under it are single shoots and forked ones, and a branch is no longer than
+  its years allow, so the top is a cone about half as far out as it is deep.
+- **Upper branches rise** (`lift`, degrees) and **flat top** (`nest`, 0 to 1): the
+  upper rings point up while the lowest hang, and the top rings stay long, which
+  rounds an old tree's top into a "stork's nest". Age raises `nest` on its own, and
+  the rings of a flat top crowd under a leader that has all but stopped.
+- **Young skin below** (`young_bark`, metres of trunk radius): thinner wood wears the
+  bark's smooth young skin, the trunk's upper part included. The **checked** bark is
+  a fir's: silver-grey skin with resin blisters that cracks into small pale plates.
+- **Upright cones** (cone shape): slim cones that stand on the branches of the top of
+  the crown and nowhere below, up to three in a row on a branch that bears them.
+
+One more makes a larch, as the European larch preset uses it:
+
+- **Limp branchlets** (`weep`, 0 to 1): the needles hang in curtains. The rosette
+  twig picture is a piece of curtain, six limp branchlets side by side: rosettes of
+  thirty-odd soft needles stand on the knobs of their older wood, and single needles
+  along the year's straw-yellow shoot. Pieces hang under each branch and under its
+  side branches, which leave it to one side and the other by turns. They hang
+  straight down at 1 and half way to level at 0.5. The branch turns up at its end
+  and closes in a whip, a shoot lined with rosettes. The branches of the top six
+  rings are whips with side whips under a leader as thin as a shoot, so the top is a
+  spire. A thick branch is a rounder tube than a fir's: a larch's wood shows between
+  its curtains. The picture is drawn needle by needle at twice the texture size, as
+  the flat shoot is.
+- The **flaked** bark is a larch's: grey-brown plates of flakes that lie over one
+  another, between fissures that wander up the stem, red-brown inside and pinkish
+  where a flake has come off. Its young skin is grey-brown with small warts.
+- **Small upright cones** (cone shape): egg-shaped cones, 3.5 cm on the preset, that
+  stand on the branches all along the crown.
+
+Flat sprays and hanging together make a Douglas fir, as its preset uses them:
+
+- **Fringed shelves** (`fan` with `hang`): the sprays lie in the plane of their
+  branch as a fir's do, and each sprig turns down at its foot, as a hand at the
+  wrist, up to 80 degrees at `hang` 1. The one that closes a side branch falls
+  furthest, the ones behind it half as far, and the top of the crown half as far as
+  its foot. Sprigs stand further back along a side branch than a fir's, a young
+  branch grows further in a year, and the cones hang in the upper crown only.
+- The **soft shoot** picture is 60 cm of a Douglas fir's spray: four years of a
+  leading shoot that forks each year, needles of 27 mm that stand all round an
+  olive twig, and a pointed red-brown bud at every tip. It is drawn needle by needle
+  at twice the texture size, as the flat shoot is.
+- The **corky** bark is a Douglas fir's: ridges of cork that run up the stem and
+  weave into each other, about two dozen round a trunk, with deep furrows between
+  them whose walls are orange-brown. Its young skin is smooth and ash grey.
+
+Ascending limbs make a common juniper's column, as its preset uses them:
+
+- **Ascending limbs** (the crown's habit): one stem, branched from the ground. Its
+  limbs leave it singly all the way up, rise steeply and turn upright beside it.
+  Every limb bears sprigs on the sides that face out of the column and ends in one.
+  A sprig is the end of a branch with its own twigs, set on the wood as one. The
+  lowest limbs spread nearer level and are shorter: the column's skirt. Near the top
+  the limbs and sprigs stand steeper, so the crown ends in a point under the leader.
+  Short sprigs line the stem between the limbs.
+- **Stems of its own** (`stems`, 0 to 6): that many of the lowest limbs are stems,
+  upright before long and half to five sixths as tall as the plant.
+- The **prickly shoot** picture is 20 cm of a juniper's leading shoot with its side
+  shoots: needles of 13 mm in whorls of three, 6 mm apart, spread at nearly right
+  angles, with a pale band of wax down the face they turn to the shoot's tip. A
+  plant too small for a sprig that long carries the picture's tip, so a seedling's
+  needles keep three quarters of a grown plant's length.
+- The **stringy** bark is thin strips that run up the stem, grey-brown outside, with
+  loose ends and red-brown wood where a strip has lifted or come away. Its young
+  skin is smooth and red-brown.
+- **Berries** take two or three years to ripen, so green ones (the part
+  `unripe cones`) sit beside the blue-black ones on the same twig. Each is 8 mm
+  across and eight triangles.
 
 **Single needles up close** (`real_needles`, pines only, on for the Scots pine) draws
 the full level of detail the way virtual geometry does it: every needle is a blade of
@@ -227,6 +317,35 @@ triangles (11 400 at the next level), shown only while the tree fills half the
 screen or more. The needles are a blue-green sage, lighter than a spruce's. The
 `forest` example switches them off: a few hundred pines at that size would take minutes
 to build.
+
+### Blossom on trees and bushes
+
+Any tree or bush can flower: switch on **Flowers** in the viewer, or pass `--flowers
+<share>`, the share of the preset's own blossom. Above 0 it takes the fruits off, and 0
+takes the blossom off. `--fruits <share>` does the same for fruits. The hawthorn stands
+in late summer with its haws; `--flowers 1` shows it in May, under heads of white blossom
+on the sunlit part of its crown. The dog rose stands in June, in pink blossom; `--fruits 1`
+shows it in autumn with its hips. Box bears small pale yellow heads in April
+(`--flowers 1`) and green capsules after them (`--fruits 1`). Holly stands in December
+with red berries; `--flowers 1` shows it in May with small white flowers. Redcurrant
+stands in July with its berries in strings; `--flowers 1` shows it in April, with strings
+of small yellow-green flowers. Each of its leaves has a stalk of its own (**stalk (m)**)
+and takes the place with the most light its bud can reach, beside its neighbours; its
+blade is folded along the main veins (**relief**). From below it is grey-green with pale
+veins in the viewer, and the sun shows through it; an exported file has no colour for the
+back of a leaf. Bramble stands in August: canes arch over and come down to the ground,
+with green, red and black berries in panicles (**panicle (m)**) at the ends of the side
+shoots. `--flowers 1` shows it in June, in pink blossom. Spindle stands at the beginning of
+October: leaves in pairs on square green twigs, and pink capsules that hang from forked
+stalks (**cyme (m)**) in the axils, some split round their orange seeds. `--flowers 1` shows
+it in May, with small greenish flowers on the same stalks. With
+**heads on domed cards** a whole flower head is one picture on four triangles. A bush or
+tree in bloom can double in triangles.
+
+```sh
+cargo run --release -- --kind bush --preset hawthorn --flowers 1
+cargo run --release -- --kind bush --preset "dog rose" --fruits 1
+```
 
 ### Seed heads and flowers of grass
 
@@ -745,7 +864,8 @@ has no step and 0.7 itself is always the preset.
 Each preset stores how its species changes with age as a list of ranges in its
 parameter file (`growth.ranges`): a parameter's path, its value for a sapling and its
 value for a very old plant, with how it gets there. In between, the value passes
-through the preset's own at maturity. Edit the list in a file to make a plant age
+through the preset's own at maturity. A range may also give a `young` value, reached
+at age 0.3: the beech's leaves are largest on a young tree and smallest on an old one. Edit the list in a file to make a plant age
 differently.
 
 The ranges change the plant's proportions, and the grower does the rest:
@@ -865,6 +985,36 @@ lower limit on top: a twig heavy with fruit is thicker than its share.
 under its own weight (Greenhill: (7.8373 E I / (ρ g A))^⅓). Every tree, bush, conifer
 and palm preset stands at least three times below it, as real trees do; a test keeps it
 that way.
+
+### Stems that can stand
+
+The trunk's radius is a parameter, and a parameter can ask for a wire under a crown
+that no wood would carry. `generate` measures the grown plant and holds the stems of a
+tree, bush, conifer or palm to three limits. `Plant::stature` holds the measurements;
+a stem's radius is taken a tenth of the way up, above the swell of its foot.
+
+| Limit | Measure | Least |
+|---|---|---|
+| wood to feed the leaves (the pipe model) | cross-section of the stems over the area of the leaves | 1.3 cm² per m² of leaf card |
+| a column that does not buckle | `Wood::buckling_height` of the thickest stem over the plant's height | 2.2 |
+| a foot that a gale does not break | the wind speed at which the bending stress in the stems, 4M / (π Σr³), reaches the wood's strength; M is the push of a 10 m/s wind on every leaf and stretch of wood times its height, and grows with the square of the speed | 18 m/s |
+
+A plant that falls short is grown again with its trunk radius multiplied by what it
+lacks, up to four times. `Plant::spec` then holds the radius it was grown with and
+`Plant::stature.thickened` how many times the radius asked for that is. The viewer's
+statistics and `verdant export` print the stem's numbers, with a line for a trunk
+that was made thicker.
+The least values sit just under the thinnest presets (at its own age the linden has
+1.6 cm² of stem per m² of leaf, the hazel stands 2.6 times below buckling and the dog
+rose breaks at 21 m/s), so a preset at its own age is grown once and is bit for bit
+what it was. The limits bind on saplings and young plants whose crown fills out before
+the trunk does, and on trunk radii set by hand: an oak with its trunk radius set to
+1.6 cm grew a 10 cm stem that a wind of 12 m/s breaks, and now gets 13 cm. Limp wood buckles sooner, so a high flexibility thickens a tall trunk too:
+a 15 m oak of flexibility 10 needs a trunk radius of 0.34 m.
+
+Leaf area here is the area of the leaf cards, which overlap and stand in for several
+leaves each. It is several times a real crown's, so the 1.3 cm² is a number for this
+generator's plants; measured trees have a few cm² of sapwood alone per m² of leaf.
 
 ### Arrangement of branches and leaves
 
@@ -1275,7 +1425,9 @@ each, its trunk from close by.
 - **Fringe.** Bristles standing out of the wood: on the stems alone, or out to a
   branch order you choose.
 - **Thorns.** Cones along the wood, out to a branch order you choose. Thin wood
-  carries shorter thorns.
+  carries shorter thorns, and wood thicker than a radius you choose carries none, as
+  a hawthorn's trunk and old limbs have shed theirs. **Hooked back** turns them towards
+  the foot of their branch on a broad foot, as a rose's prickles are.
 - **Flesh.** The wood is drawn thicker than it is: a swollen foot, a belly at a chosen
   height, twigs with club ends. The wood inside carries the plant as before; the flesh
   around it has a density of its own (lighter than wood by default) and weighs on it.
@@ -1379,8 +1531,9 @@ This is the fourth step of [FANTASY_PLAN.md](FANTASY_PLAN.md).
 
 | Path | Contents |
 |---|---|
-| `crates/verdant-plants/src/plant/` | parameters, presets and the generators for each kind; `light.rs` is the light inside a crown (for competition for light and crown shade), `collision.rs` the collision shapes, `organs.rs` what a woody plant carries besides leaves and fruits, `recipe.rs` plants from recipes |
+| `crates/verdant-plants/src/plant/` | parameters, presets and the generators for each kind; `light.rs` is the light inside a crown (for competition for light and crown shade), `collision.rs` the collision shapes, `organs.rs` what a woody plant carries besides leaves and fruits, `recipe.rs` plants from recipes, `mosaic.rs` the places single leaves take by light |
 | `crates/verdant-plants/src/meshdata.rs` | mesh building blocks: tubes, leaves, cards, ellipsoids, turned shapes; the simplifier and mesh optimizer passes |
+| `crates/verdant-plants/src/relief.rs` | the folds of a single leaf along its veins |
 | `crates/verdant-plants/src/texture.rs` | procedural bark, skin, leaf, petal, blossom and fruit textures, their gradients and cells, and their glow maps |
 | `crates/verdant-plants/src/export.rs` | the `.glb` writer |
 | `crates/verdant-plants-bevy/src/wind.rs`, `crates/verdant-plants-bevy/src/shaders/` | the wind material and its shaders, which also scale and pulse the glow and draw gradients and iridescence |

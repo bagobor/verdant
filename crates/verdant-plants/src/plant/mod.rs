@@ -20,6 +20,7 @@ mod flower;
 mod frond;
 mod grass;
 mod light;
+mod mosaic;
 mod organs;
 pub mod recipe;
 mod remains;
@@ -124,6 +125,20 @@ impl PlantKind {
                 "Bare thicket",
                 "Lantern-berry bush",
                 "Scarab bush",
+                "Hazel",
+                "Elder",
+                "Hawthorn",
+                "Blackthorn",
+                "Dog rose",
+                "Privet",
+                "Red dogwood",
+                "Box",
+                "Holly",
+                "Redcurrant",
+                "Bramble",
+                "Broom",
+                "Bilberry",
+                "Spindle",
             ],
             PlantKind::Tree => &[
                 "Oak",
@@ -137,6 +152,12 @@ impl PlantKind {
                 "Lantern tree",
                 "Finger tree",
                 "Thorn-moss tree",
+                "Beech",
+                "Hornbeam",
+                "Linden",
+                "Alder",
+                "Lombardy poplar",
+                "Elm",
             ],
             PlantKind::Conifer => &[
                 "Spruce",
@@ -145,6 +166,10 @@ impl PlantKind {
                 "Crystal spruce",
                 "Scots pine",
                 "Norway spruce",
+                "Silver fir",
+                "European larch",
+                "Douglas fir",
+                "Common juniper",
             ],
             PlantKind::Palm => &["Coconut palm", "Date palm", "Young palm", "Sunset palm"],
             PlantKind::Fern => &["Forest fern", "Bracken", "Ember fern", "Flame fern"],
@@ -236,7 +261,33 @@ impl PlantParams {
         }
     }
 
+    /// Whether each leaf has a card and a place of its own ([`WoodyParams::leaf_stalk`]):
+    /// the lower levels of detail then keep all of them.
+    pub fn single_leaves(&self) -> bool {
+        matches!(self, Self::Tree(p) | Self::Bush(p) if p.leaf_stalk > 0.0)
+    }
+
     /// The wood the plant is built from; `None` for plants without any.
+    /// The radius of the trunk or of the thickest stem at the ground, for the kinds
+    /// that take one.
+    pub fn trunk_radius(&self) -> Option<f32> {
+        match self {
+            PlantParams::Bush(p) | PlantParams::Tree(p) => Some(p.trunk_radius),
+            PlantParams::Conifer(p) => Some(p.trunk_radius),
+            PlantParams::Palm(p) => Some(p.trunk_radius),
+            _ => None,
+        }
+    }
+
+    fn trunk_radius_mut(&mut self) -> Option<&mut f32> {
+        match self {
+            PlantParams::Bush(p) | PlantParams::Tree(p) => Some(&mut p.trunk_radius),
+            PlantParams::Conifer(p) => Some(&mut p.trunk_radius),
+            PlantParams::Palm(p) => Some(&mut p.trunk_radius),
+            _ => None,
+        }
+    }
+
     pub fn wood(&self) -> Option<&Wood> {
         match self {
             PlantParams::Bush(p) | PlantParams::Tree(p) => Some(&p.wood),
@@ -1118,6 +1169,11 @@ pub struct WoodyParams {
     pub stems: u32,
     /// How far the stems of a bush lean apart, degrees.
     pub stem_spread: f32,
+    /// How far the stems of a bush arch over: each grows up from the ground and then
+    /// bends outwards, the more the nearer its tip. 0 they grow up, 1 the tips turn half
+    /// way round and hang. What grows from an arch leaves it on its upper side.
+    #[serde(default)]
+    pub arch: f32,
     /// Levels of branching above the trunk.
     pub levels: u32,
     /// Branches leaving the trunk; each further level has fewer.
@@ -1133,6 +1189,10 @@ pub struct WoodyParams {
     pub arrangement: Phyllotaxis,
     /// Length of a branch relative to its parent.
     pub branch_length: f32,
+    /// How long the limbs that leave the trunk grow, against what `branch_length`
+    /// gives them: 1 the same. Over 1 they outgrow a short trunk, which then parts
+    /// into its limbs low down, as a wych elm's does.
+    pub limbs: f32,
     /// How crooked the wood grows.
     pub gnarl: f32,
     /// Positive: branches turn up towards the light. Negative: they weep.
@@ -1156,10 +1216,22 @@ pub struct WoodyParams {
     /// Share of the leaves that are dying on the twig: yellowing, then curled and
     /// brown. 0 keeps every leaf green.
     pub withered: f32,
-    /// 0: a round crown; 1: a conical one, widest at the bottom.
+    /// 0: a round crown; 1: a conical one, widest at the bottom; 2: a cone that runs out
+    /// to a point.
     pub crown_taper: f32,
     pub bark: BarkStyle,
     pub bark_color: Rgb,
+    /// How much the youngest order of twigs differs from the old wood: 0 they wear
+    /// the trunk's bark, 1 they are the smooth brown shoots of their first years.
+    pub young_wood: f32,
+    /// How straight the trunk grows whatever the gnarl of its limbs: 0 as crooked as
+    /// they are, 1 one straight leader to the top, as an alder's is.
+    pub leader: f32,
+    /// The radius, m, below which a stem still wears its smooth young skin dotted
+    /// with lenticels. The bark breaks through as the stem thickens and is whole at
+    /// three times this radius. Limbs thinner than twice this radius wear the skin on
+    /// a tree whose trunk has its bark. 0: every stem wears the bark.
+    pub young_bark: f32,
 
     pub leaves: bool,
     pub leaf_shape: LeafShape,
@@ -1174,12 +1246,49 @@ pub struct WoodyParams {
     pub leaf_accent: Rgb,
     /// How much leaves hang, radians.
     pub leaf_droop: f32,
+    /// How far the leafy shoots turn upright, with the face of their cards to the
+    /// outside of the crown, as they grow on a shrub in the sun: 0 they leave their
+    /// twig as they come and face the sky, 1 they stand.
+    #[serde(default)]
+    pub leaf_rise: f32,
+    /// The length of a leaf's stalk, metres. Above 0 every leaf is a single one on a stalk
+    /// of its own, whatever `leaf_spray` says, and the stalks move the blades to where the
+    /// light is: they lie side by side facing the sky or the open side of the crown, those
+    /// in the shade larger, and a bud that finds no light carries none (a leaf mosaic, as
+    /// a currant's). `leaf_density` then counts buds, on the twigs and on what the stems
+    /// and limbs grew this year. 0 the leaves stand about their twig as they come.
+    #[serde(default)]
+    pub leaf_stalk: f32,
+    /// How far the blade of a single leaf stands out of its plane (`leaf_stalk`): its main
+    /// veins run in valleys, it rises to a ridge between two of them, and its lobes bend
+    /// down by `leaf_droop`. 1 as a currant's, 0 a flat card.
+    #[serde(default = "one")]
+    pub leaf_relief: f32,
 
     pub flowers: bool,
     /// Chance of a blossom at each leaf.
     pub flower_density: f32,
     pub flower_size: f32,
     pub flower_petals: u32,
+    /// Blossoms in a flower head: 1 for single blossoms, more for a flat-topped head of
+    /// small florets on stalks (an umbel, as on elder). `flower_size` is then the width
+    /// of the whole head.
+    pub flower_head: u32,
+    /// Draw a whole flower head on one small domed card instead of blossom by blossom.
+    /// The heads then sit along the leafy shoots that get light, and `flower_density`
+    /// counts them on a shoot in the open (a corymb, as on hawthorn).
+    #[serde(default)]
+    pub flower_corymb: bool,
+    /// How deep the petals are notched at the end, 0 to 1. Above 0 a single blossom is
+    /// drawn as a wild rose's: five broad petals and a ring of yellow stamens. With
+    /// `flower_corymb` and one blossom to a head it is a shallow cup.
+    #[serde(default)]
+    pub flower_notch: f32,
+    /// On a plant with `leaf_stalk`: the length of the string the `flower_head` blossoms of a
+    /// head hang along (a raceme, as a currant's), and `flower_size` the width of one of
+    /// them. `flower_density` then counts the strings at a bud of the older wood.
+    #[serde(default)]
+    pub flower_hang: f32,
     pub flower_color: Rgb,
     pub flower_centre: Rgb,
 
@@ -1187,10 +1296,39 @@ pub struct WoodyParams {
     /// Chance of a fruit (or a cluster of berries) at each leaf.
     pub fruit_density: f32,
     pub fruit_size: f32,
+    /// The length of a fruit against its width: under 1 a berry, over 1 an egg, as a
+    /// rose's hip.
+    #[serde(default = "berry")]
+    pub fruit_length: f32,
     /// Fruits per cluster.
     pub fruit_cluster: u32,
     /// How far fruits hang below the twig, metres.
     pub fruit_hang: f32,
+    /// The share of a leafy shoot that its berries sit along, from its foot: they are
+    /// packed round its wood among the leaves, on the shoots that get light, as a
+    /// holly's are. Each cluster is drawn on one small domed card, and `fruit_density`
+    /// counts the clusters on a shoot in the open. 0 they hang
+    /// one by one from the twig the shoot grows from. On a plant with `leaf_stalk` they hang
+    /// from the buds of its older wood in strings as long as `fruit_hang`, as a currant's.
+    #[serde(default)]
+    pub fruit_seat: f32,
+    /// On a plant with `leaf_stalk`: the length, metres, of the panicles of berries or
+    /// flowers that end its side shoots, as a bramble's. Its stems are then canes that live
+    /// for two years. Every other one is of this year and carries leaves all along; the rest
+    /// carry side shoots, which rise at 45 degrees from the upper side of the cane.
+    /// `fruit_density` and `flower_density` are the share of the side shoots that bear, and
+    /// `fruit_cluster` and `flower_head` count the berries and the flowers of a panicle.
+    /// 0: none.
+    #[serde(default)]
+    pub panicle: f32,
+    /// On a plant with `leaf_stalk`: the length, metres, of the stalks of the cymes that its
+    /// flowers and fruits sit in, as a spindle's: stiff stalks from the axils of the leaves on
+    /// the lower part of a shoot, each forked at its end. Four-lobed capsules hang from the
+    /// forks, and some have split and show their seeds in `fruit_blush`. `fruit_density` and
+    /// `flower_density` are the share of those axils that bear, `fruit_cluster` and
+    /// `flower_head` the most fruits and flowers of a cyme. 0: none.
+    #[serde(default)]
+    pub cyme: f32,
     pub fruit_color: Rgb,
     pub fruit_blush: Rgb,
 
@@ -1212,6 +1350,13 @@ pub struct WoodyParams {
     pub growth: Growth,
 }
 
+/// How long a berry is against its width.
+const BERRY: f32 = 0.94;
+
+fn berry() -> f32 {
+    BERRY
+}
+
 impl Default for WoodyParams {
     fn default() -> Self {
         Self {
@@ -1225,6 +1370,7 @@ impl Default for WoodyParams {
             trunk_radius: 0.24,
             stems: 1,
             stem_spread: 0.0,
+            arch: 0.0,
             levels: 3,
             branches: 8,
             ramify: 1.0,
@@ -1232,6 +1378,7 @@ impl Default for WoodyParams {
             branch_angle: 52.0,
             arrangement: Phyllotaxis::Spiral,
             branch_length: 0.62,
+            limbs: 1.0,
             gnarl: 0.55,
             upward: 0.45,
             light: 0.7,
@@ -1242,6 +1389,9 @@ impl Default for WoodyParams {
             crown_taper: 0.15,
             bark: BarkStyle::Furrowed,
             bark_color: [0.36, 0.27, 0.2],
+            young_wood: 0.0,
+            leader: 0.0,
+            young_bark: 0.0,
             leaves: true,
             leaf_shape: LeafShape::Oak,
             leaf_spray: 5,
@@ -1250,17 +1400,28 @@ impl Default for WoodyParams {
             leaf_color: [0.15, 0.36, 0.08],
             leaf_accent: [0.3, 0.46, 0.1],
             leaf_droop: 0.3,
+            leaf_rise: 0.0,
+            leaf_stalk: 0.0,
+            leaf_relief: one(),
             flowers: false,
             flower_density: 0.3,
             flower_size: 0.12,
             flower_petals: 5,
+            flower_head: 1,
+            flower_corymb: false,
+            flower_notch: 0.0,
+            flower_hang: 0.0,
             flower_color: [0.98, 0.9, 0.92],
             flower_centre: [0.95, 0.8, 0.2],
             fruits: false,
             fruit_density: 0.12,
             fruit_size: 0.04,
+            fruit_length: BERRY,
             fruit_cluster: 1,
             fruit_hang: 0.06,
+            fruit_seat: 0.0,
+            panicle: 0.0,
+            cyme: 0.0,
             fruit_color: [0.8, 0.1, 0.08],
             fruit_blush: [0.75, 0.75, 0.2],
         }
@@ -1676,6 +1837,8 @@ impl WoodyParams {
                         width: 0.034,
                         levels: 2,
                         color: [0.62, 0.22, 0.14],
+                        hook: 0.0,
+                        shed_at: 0.0,
                     },
                     beard: Beard {
                         density: 2.0,
@@ -1697,6 +1860,269 @@ impl WoodyParams {
                     },
                     ..Organs::default()
                 },
+                ..Self::default()
+            },
+            // Beech: a short, pale grey trunk with creased skin under a broad egg-shaped
+            // crown. Its limbs leave the trunk wide and level, the lowest the longest,
+            // and carry four orders of fine twigs; the leaves stand apart on zigzag
+            // shoots, dark at the base of each and fresh at its tip.
+            11 => Self {
+                arrangement: Phyllotaxis::TwoRanked,
+                wood: Wood {
+                    density: 1000.0,
+                    flexibility: 0.55,
+                    strength: 60.0,
+                    bark_base: 0.006,
+                    bark_top: 0.001,
+                    bark_falloff: 1.5,
+                    ..Wood::default()
+                },
+                height: 9.0,
+                trunk_radius: 0.28,
+                levels: 4,
+                branches: 11,
+                branch_start: 0.22,
+                branch_angle: 72.0,
+                branch_length: 0.62,
+                gnarl: 0.3,
+                upward: -0.15,
+                light: 0.0,
+                shed: 0.0,
+                crown_taper: 0.5,
+                bark: BarkStyle::Wrinkled,
+                bark_color: [0.64, 0.65, 0.63],
+                leaf_shape: LeafShape::Toothed,
+                leaf_size: 0.36,
+                leaf_density: 18.0,
+                leaf_color: [0.3, 0.5, 0.14],
+                leaf_accent: [0.62, 0.76, 0.24],
+                leaf_droop: 0.6,
+                ramify: 1.35,
+                leaf_spray: 9,
+                young_wood: 0.8,
+                ..Self::default()
+            },
+            // Hornbeam: in the open a dense dome wider than it is tall, on a short grey trunk
+            // of twisting sinews. The limbs fan out from low on it and the lowest hang
+            // close to the ground. Small pleated leaves in two rows; the wood is the
+            // hardest and heaviest of these trees.
+            12 => Self {
+                arrangement: Phyllotaxis::TwoRanked,
+                wood: Wood {
+                    density: 1000.0,
+                    flexibility: 0.5,
+                    strength: 65.0,
+                    bark_base: 0.005,
+                    bark_top: 0.001,
+                    bark_falloff: 1.5,
+                    ..Wood::default()
+                },
+                height: 7.2,
+                trunk_radius: 0.28,
+                levels: 4,
+                branches: 12,
+                branch_start: 0.08,
+                branch_angle: 62.0,
+                branch_length: 0.8,
+                gnarl: 0.3,
+                upward: 0.0,
+                shed: 0.0,
+                crown_taper: 0.7,
+                bark: BarkStyle::Fluted,
+                bark_color: [0.62, 0.63, 0.6],
+                leaf_shape: LeafShape::Pleated,
+                leaf_size: 0.32,
+                leaf_density: 22.0,
+                leaf_color: [0.2, 0.42, 0.1],
+                leaf_accent: [0.5, 0.72, 0.2],
+                leaf_droop: 0.5,
+                ramify: 1.15,
+                light: 0.0,
+                leaf_spray: 9,
+                young_wood: 0.8,
+                ..Self::default()
+            },
+            // Linden (small-leaved lime): a tall, dense egg of a crown, taller than wide,
+            // that begins low on the trunk. Small heart-shaped leaves hang on long
+            // stalks in two rows on thin red shoots, the shoots themselves all round
+            // the twigs so that the crown is full from every side. Small heads of pale yellow blossom in
+            // summer. The branches do not compete for light: the crown is even.
+            13 => Self {
+                arrangement: Phyllotaxis::Spiral,
+                wood: Wood {
+                    density: 850.0,
+                    flexibility: 0.6,
+                    strength: 50.0,
+                    bark_base: 0.025,
+                    bark_top: 0.002,
+                    bark_falloff: 1.5,
+                    ..Wood::default()
+                },
+                height: 10.5,
+                trunk_radius: 0.27,
+                levels: 4,
+                branches: 14,
+                branch_start: 0.1,
+                branch_angle: 62.0,
+                branch_length: 0.5,
+                gnarl: 0.4,
+                upward: 0.05,
+                crown_taper: 0.6,
+                bark: BarkStyle::Furrowed,
+                bark_color: [0.4, 0.35, 0.3],
+                leaf_shape: LeafShape::Heart,
+                leaf_size: 0.345,
+                leaf_density: 24.0,
+                leaf_color: [0.17, 0.38, 0.09],
+                leaf_accent: [0.34, 0.5, 0.14],
+                leaf_droop: 0.9,
+                flowers: true,
+                flower_density: 0.1,
+                flower_size: 0.05,
+                flower_petals: 5,
+                flower_color: [0.93, 0.9, 0.6],
+                flower_centre: [0.85, 0.8, 0.35],
+                flower_head: 5,
+                ramify: 1.3,
+                shed: 0.0,
+                leaf_spray: 8,
+                light: 0.0,
+                young_wood: 0.8,
+                ..Self::default()
+            },
+            // Alder: a narrow, airy cone on one straight leader that runs to the very
+            // top, with level limbs that shorten towards it. Leafy shoots stand along
+            // the side branches: dark racquet-shaped leaves, notched at the end, on
+            // stalks along a brown twig. A few small woody cones hang on in clusters.
+            // The bark is fissured up the stem and cracked across into small plates.
+            // Young stems and thin limbs wear a smooth olive skin dotted with lenticels.
+            14 => Self {
+                wood: Wood {
+                    density: 800.0,
+                    flexibility: 1.0,
+                    strength: 45.0,
+                    bark_base: 0.015,
+                    bark_top: 0.001,
+                    bark_falloff: 1.5,
+                    ..Wood::default()
+                },
+                height: 9.5,
+                trunk_radius: 0.17,
+                levels: 2,
+                branches: 20,
+                branch_start: 0.12,
+                branch_angle: 70.0,
+                branch_length: 0.35,
+                gnarl: 0.3,
+                upward: 0.0,
+                crown_taper: 0.75,
+                bark: BarkStyle::Plated,
+                bark_color: [0.36, 0.34, 0.29],
+                leaf_shape: LeafShape::Notched,
+                leaf_size: 0.325,
+                leaf_density: 18.0,
+                leaf_color: [0.1, 0.27, 0.09],
+                leaf_accent: [0.2, 0.37, 0.12],
+                leaf_droop: 0.5,
+                fruits: true,
+                fruit_density: 0.017,
+                fruit_size: 0.016,
+                fruit_cluster: 3,
+                fruit_hang: 0.03,
+                fruit_color: [0.24, 0.16, 0.1],
+                fruit_blush: [0.3, 0.22, 0.12],
+                ramify: 2.8,
+                shed: 0.0,
+                light: 0.0,
+                leaf_spray: 7,
+                young_wood: 0.8,
+                leader: 0.9,
+                young_bark: 0.04,
+                ..Self::default()
+            },
+            // Lombardy poplar: a tall spindle of many limbs that leave the trunk from
+            // near the ground, bend up and run beside it, each set with upright leafy
+            // shoots. Its leaves are rounded rhombs drawn out to a tip, hanging on
+            // long flat stalks. Old bark is grey and furrowed in a net; young stems
+            // are smooth and grey-green.
+            15 => Self {
+                wood: Wood {
+                    density: 700.0,
+                    flexibility: 1.4,
+                    strength: 40.0,
+                    bark_base: 0.025,
+                    bark_top: 0.001,
+                    bark_falloff: 2.0,
+                    ..Wood::default()
+                },
+                height: 12.5,
+                trunk_radius: 0.22,
+                levels: 2,
+                branches: 32,
+                branch_start: 0.03,
+                branch_angle: 34.0,
+                branch_length: 0.55,
+                gnarl: 0.3,
+                upward: 1.4,
+                crown_taper: 0.8,
+                bark: BarkStyle::Netted,
+                bark_color: [0.43, 0.41, 0.37],
+                leaf_shape: LeafShape::Rhombic,
+                leaf_size: 0.45,
+                leaf_density: 9.0,
+                leaf_color: [0.13, 0.33, 0.08],
+                leaf_accent: [0.3, 0.45, 0.12],
+                leaf_droop: 0.6,
+                ramify: 1.2,
+                shed: 0.0,
+                light: 0.3,
+                leaf_spray: 11,
+                young_wood: 0.8,
+                leader: 0.8,
+                young_bark: 0.035,
+                ..Self::default()
+            },
+            // Wych elm: a short trunk that parts low into long limbs, which rise
+            // steeply and arch out under a broad, dense dome, the outer twigs
+            // hanging a little. Large rough leaves on a lopsided base lie in two
+            // rows along the shoots, the largest at each shoot's tip. Old bark is
+            // grey-brown, in long flat ridges; young stems are smooth and grey.
+            16 => Self {
+                arrangement: Phyllotaxis::Spiral,
+                wood: Wood {
+                    density: 900.0,
+                    flexibility: 0.9,
+                    strength: 55.0,
+                    bark_base: 0.03,
+                    bark_top: 0.002,
+                    bark_falloff: 1.5,
+                    ..Wood::default()
+                },
+                height: 7.0,
+                trunk_radius: 0.335,
+                levels: 4,
+                branches: 7,
+                branch_start: 0.28,
+                branch_angle: 26.0,
+                branch_length: 0.62,
+                limbs: 2.8,
+                gnarl: 0.5,
+                upward: 0.25,
+                crown_taper: 0.3,
+                bark: BarkStyle::Ridged,
+                bark_color: [0.42, 0.39, 0.34],
+                leaf_shape: LeafShape::Oblique,
+                leaf_size: 0.5,
+                leaf_density: 5.0,
+                leaf_color: [0.11, 0.27, 0.08],
+                leaf_accent: [0.22, 0.36, 0.1],
+                leaf_droop: 0.45,
+                ramify: 3.4,
+                shed: 0.2,
+                light: 0.0,
+                leaf_spray: 16,
+                young_wood: 0.8,
+                young_bark: 0.04,
                 ..Self::default()
             },
             _ => Self::default(),
@@ -1835,6 +2261,638 @@ impl WoodyParams {
                 },
                 ..base
             },
+            // Hazel: many straight stems from the ground, round leaves in two rows, nuts
+            // in pairs.
+            7 => Self {
+                arrangement: Phyllotaxis::TwoRanked,
+                height: 3.5,
+                trunk_radius: 0.05,
+                stems: 9,
+                stem_spread: 26.0,
+                branches: 6,
+                gnarl: 0.4,
+                upward: 0.5,
+                bark_color: [0.42, 0.32, 0.24],
+                leaf_shape: LeafShape::Round,
+                leaf_size: 0.32,
+                leaf_density: 10.0,
+                leaf_color: [0.18, 0.38, 0.1],
+                leaf_accent: [0.32, 0.46, 0.14],
+                fruits: true,
+                fruit_density: 0.08,
+                fruit_size: 0.018,
+                fruit_cluster: 2,
+                fruit_color: [0.55, 0.4, 0.2],
+                fruit_blush: [0.45, 0.55, 0.2],
+                ..base
+            },
+            // Elder: a few crooked stems with corky grey bark, leaves in opposite pairs,
+            // flat heads of cream blossom.
+            8 => Self {
+                arrangement: Phyllotaxis::Opposite,
+                wood: Wood {
+                    bark_base: 0.004,
+                    ..base.wood
+                },
+                height: 3.5,
+                trunk_radius: 0.055,
+                stems: 6,
+                stem_spread: 30.0,
+                upward: 0.2,
+                gnarl: 0.7,
+                bark: BarkStyle::Furrowed,
+                bark_color: [0.45, 0.42, 0.36],
+                leaf_shape: LeafShape::Lanceolate,
+                leaf_size: 0.4,
+                leaf_density: 14.0,
+                flowers: true,
+                flower_density: 0.15,
+                flower_size: 0.24,
+                flower_petals: 5,
+                flower_color: [0.96, 0.94, 0.82],
+                flower_centre: [0.95, 0.9, 0.6],
+                flower_head: 24,
+                ..base
+            },
+            // Hawthorn (Crataegus monogyna): a small tree of hedges and pasture, about
+            // 5.5 m tall at fifty years. Its short trunk parts low into crooked limbs,
+            // and in the open the crown is a dense dome, wider than tall, that keeps its
+            // branches down near the ground. A leaf card is a shoot of two years with
+            // cleft leaves (see `LeafShape::Cleft`). Haws are about 1 cm and red, six
+            // to a bunch. The bark is grey-brown scales over sinews, orange-brown where
+            // a scale has fallen; a stem is smooth until it is about 3 cm thick.
+            9 => Self {
+                wood: Wood {
+                    density: 850.0,
+                    flexibility: 0.7,
+                    strength: 55.0,
+                    bark_base: 0.012,
+                    bark_top: 0.001,
+                    bark_falloff: 1.2,
+                    ..Wood::default()
+                },
+                height: 2.6,
+                trunk_radius: 0.12,
+                stems: 1,
+                levels: 4,
+                branches: 9,
+                ramify: 1.6,
+                branch_start: 0.12,
+                branch_angle: 54.0,
+                branch_length: 0.5,
+                limbs: 3.4,
+                crown_taper: 0.3,
+                gnarl: 0.9,
+                leader: 0.1,
+                upward: 0.0,
+                light: 0.3,
+                shed: 0.1,
+                bark: BarkStyle::Sinewy,
+                bark_color: [0.5, 0.46, 0.4],
+                young_bark: 0.015,
+                leaf_shape: LeafShape::Cleft,
+                leaf_spray: 22,
+                leaf_size: 0.28,
+                leaf_density: 24.0,
+                leaf_color: [0.1, 0.26, 0.07],
+                leaf_accent: [0.3, 0.45, 0.12],
+                leaf_droop: 0.25,
+                // Blossom is off: the preset stands in late summer, with its haws. In May
+                // it is heads of 11 white blossoms and 3 buds, 4 to 6 cm across.
+                flowers: false,
+                flower_density: 6.5,
+                flower_size: 0.053,
+                flower_petals: 5,
+                flower_head: 14,
+                flower_corymb: true,
+                flower_color: [0.97, 0.96, 0.92],
+                flower_centre: [0.72, 0.76, 0.3],
+                fruits: true,
+                fruit_density: 0.02,
+                fruit_size: 0.011,
+                fruit_cluster: 6,
+                fruit_color: [0.7, 0.08, 0.06],
+                fruit_blush: [0.55, 0.1, 0.08],
+                organs: Organs {
+                    // A thorn is a short shoot that ends in a spine, 1 to 2.5 cm long, on
+                    // the shoots of the last few years. The card draws those on the
+                    // youngest; a limb sheds them as it thickens.
+                    thorns: Thorns {
+                        density: 4.0,
+                        length: 0.016,
+                        width: 0.003,
+                        levels: 3,
+                        color: [0.36, 0.3, 0.26],
+                        hook: 0.0,
+                        shed_at: 0.02,
+                    },
+                    ..Organs::default()
+                },
+                ..base
+            },
+            // Blackthorn: a dark, spiny thicket of many stems with blue-black sloes.
+            10 => Self {
+                height: 2.5,
+                trunk_radius: 0.035,
+                stems: 10,
+                stem_spread: 30.0,
+                branches: 6,
+                branch_angle: 60.0,
+                gnarl: 1.0,
+                upward: 0.3,
+                bark_color: [0.16, 0.14, 0.14],
+                leaf_size: 0.22,
+                leaf_density: 16.0,
+                leaf_color: [0.13, 0.3, 0.1],
+                fruits: true,
+                fruit_density: 0.2,
+                fruit_size: 0.012,
+                fruit_cluster: 1,
+                fruit_hang: 0.01,
+                fruit_color: [0.12, 0.12, 0.25],
+                fruit_blush: [0.35, 0.38, 0.5],
+                organs: Organs {
+                    thorns: Thorns {
+                        density: 8.0,
+                        length: 0.025,
+                        width: 0.004,
+                        levels: 2,
+                        color: [0.2, 0.17, 0.16],
+                        hook: 0.0,
+                        shed_at: 0.0,
+                    },
+                    ..Organs::default()
+                },
+                ..base
+            },
+            // Dog rose (Rosa canina): a loose mound of arching canes, wider than tall, about
+            // 2.5 m high. Each cane rises from the ground, then bends over under its own
+            // length, and flowers on short leafy shoots along its upper side. A leaf card
+            // is such a shoot, with seven toothed leaflets to a leaf (see
+            // `LeafShape::Pinnate`). The preset stands in June, in blossom; its hips wait
+            // for `fruits`.
+            11 => Self {
+                wood: Wood {
+                    density: 900.0,
+                    flexibility: 0.6,
+                    strength: 60.0,
+                    ..base.wood
+                },
+                height: 3.0,
+                trunk_radius: 0.022,
+                stems: 20,
+                stem_spread: 40.0,
+                arch: 1.0,
+                levels: 2,
+                branches: 12,
+                // Two or three flowering shoots to a side branch.
+                ramify: 0.35,
+                branch_start: 0.06,
+                branch_length: 0.34,
+                crown_taper: 0.5,
+                gnarl: 0.8,
+                upward: -0.3,
+                light: 0.3,
+                bark_color: [0.36, 0.35, 0.21],
+                leaf_shape: LeafShape::Pinnate,
+                leaf_spray: 7,
+                leaf_size: 0.27,
+                leaf_density: 45.0,
+                leaf_color: [0.13, 0.31, 0.08],
+                leaf_accent: [0.32, 0.48, 0.14],
+                flowers: true,
+                flower_density: 0.8,
+                flower_size: 0.048,
+                flower_petals: 5,
+                flower_corymb: true,
+                flower_notch: 0.6,
+                flower_color: [0.95, 0.66, 0.76],
+                flower_centre: [0.85, 0.52, 0.08],
+                fruits: false,
+                fruit_density: 0.14,
+                fruit_size: 0.013,
+                fruit_length: 1.6,
+                fruit_cluster: 3,
+                fruit_color: [0.8, 0.11, 0.04],
+                fruit_blush: [0.88, 0.34, 0.07],
+                organs: Organs {
+                    // Prickles of one size, 6 to 12 mm long, hooked back on a broad foot.
+                    // The card draws those of the leafy shoots.
+                    thorns: Thorns {
+                        density: 14.0,
+                        length: 0.0105,
+                        width: 0.0085,
+                        levels: 0,
+                        color: [0.47, 0.35, 0.25],
+                        hook: 1.0,
+                        shed_at: 0.0,
+                    },
+                    ..Organs::default()
+                },
+                ..base
+            },
+            // Privet: upright twiggy stems, narrow dark leaves in pairs, small white
+            // blossoms.
+            12 => Self {
+                arrangement: Phyllotaxis::Opposite,
+                height: 2.0,
+                trunk_radius: 0.028,
+                stems: 9,
+                stem_spread: 22.0,
+                branches: 6,
+                upward: 0.6,
+                bark_color: [0.4, 0.38, 0.34],
+                leaf_shape: LeafShape::Lanceolate,
+                leaf_size: 0.22,
+                leaf_density: 18.0,
+                leaf_color: [0.08, 0.26, 0.07],
+                leaf_accent: [0.14, 0.32, 0.1],
+                flowers: true,
+                flower_density: 0.3,
+                flower_size: 0.08,
+                flower_petals: 4,
+                flower_color: [0.98, 0.98, 0.95],
+                flower_centre: [0.9, 0.88, 0.7],
+                wood: Wood {
+                    flexibility: 1.1,
+                    ..base.wood
+                },
+                flower_head: 8,
+                ..base
+            },
+            // Red dogwood: a thicket of straight blood-red stems, leaves in pairs, small
+            // black berries in clusters.
+            13 => Self {
+                arrangement: Phyllotaxis::Opposite,
+                height: 2.5,
+                trunk_radius: 0.03,
+                stems: 11,
+                stem_spread: 30.0,
+                upward: 0.55,
+                gnarl: 0.4,
+                bark_color: [0.55, 0.14, 0.1],
+                leaf_size: 0.24,
+                leaf_density: 10.0,
+                leaf_color: [0.16, 0.36, 0.1],
+                fruits: true,
+                fruit_density: 0.1,
+                fruit_size: 0.009,
+                fruit_cluster: 8,
+                fruit_color: [0.06, 0.06, 0.1],
+                fruit_blush: [0.2, 0.2, 0.3],
+                ..base
+            },
+            // Box (Buxus sempervirens), grown wild: a dense rounded shrub, wider than it is
+            // tall and in leaf down to the ground, about 2.2 m high at 25 years. It stands
+            // on hard stems 4 cm thick, hidden by its leaves. A leaf card is the
+            // end of a branch of three years, with leaves of 2 to 3 cm in pairs (see
+            // `LeafShape::Paired`).
+            14 => Self {
+                wood: Wood {
+                    density: 1100.0,
+                    flexibility: 0.9,
+                    strength: 70.0,
+                    ..base.wood
+                },
+                arrangement: Phyllotaxis::Opposite,
+                height: 1.85,
+                trunk_radius: 0.022,
+                stems: 11,
+                stem_spread: 55.0,
+                levels: 2,
+                branches: 11,
+                ramify: 1.0,
+                branch_start: 0.04,
+                branch_angle: 50.0,
+                branch_length: 0.5,
+                crown_taper: 0.55,
+                gnarl: 0.4,
+                upward: 0.12,
+                shed: 0.02,
+                light: 0.2,
+                bark: BarkStyle::Cobbled,
+                bark_color: [0.55, 0.48, 0.36],
+                leaf_shape: LeafShape::Paired,
+                leaf_spray: 130,
+                leaf_size: 0.19,
+                leaf_density: 21.0,
+                leaf_color: [0.1, 0.22, 0.04],
+                leaf_accent: [0.32, 0.46, 0.12],
+                leaf_droop: 0.0,
+                leaf_rise: 1.0,
+                // Flowers are off: the preset stands in summer. In April tight heads of
+                // pale yellow stamens, about 1 cm across, sit in the axils of the leaves.
+                flowers: false,
+                flower_density: 2.0,
+                flower_size: 0.012,
+                flower_petals: 4,
+                flower_head: 7,
+                flower_corymb: true,
+                flower_color: [0.88, 0.82, 0.46],
+                flower_centre: [0.7, 0.72, 0.26],
+                // So are its capsules, green and 7 mm long.
+                fruits: false,
+                fruit_density: 0.3,
+                fruit_size: 0.007,
+                fruit_length: 1.2,
+                fruit_cluster: 1,
+                fruit_hang: 0.0,
+                fruit_color: [0.34, 0.42, 0.16],
+                fruit_blush: [0.5, 0.42, 0.22],
+                ..base
+            },
+            // Holly (Ilex aquifolium), grown in the open: a dense evergreen cone on one
+            // straight stem, in leaf to the ground, about 5 m high at some 30 years. Its
+            // branches leave the stem nearly level and turn up at their ends. A leaf card
+            // is the end of a branch of two years with spiny leaves of 6 cm all round its
+            // shoots (see `LeafShape::Spined`).
+            15 => Self {
+                wood: Wood {
+                    density: 950.0,
+                    flexibility: 1.1,
+                    strength: 60.0,
+                    ..base.wood
+                },
+                height: 4.8,
+                trunk_radius: 0.078,
+                stems: 1,
+                stem_spread: 14.0,
+                leader: 0.85,
+                levels: 2,
+                branches: 44,
+                ramify: 1.0,
+                branch_start: 0.03,
+                branch_angle: 82.0,
+                branch_length: 0.36,
+                crown_taper: 1.6,
+                gnarl: 0.45,
+                upward: 0.2,
+                light: 0.1,
+                shed: 0.03,
+                bark: BarkStyle::Warted,
+                bark_color: [0.49, 0.46, 0.4],
+                leaf_shape: LeafShape::Spined,
+                leaf_spray: 40,
+                leaf_size: 0.27,
+                leaf_density: 11.0,
+                leaf_droop: 0.1,
+                leaf_rise: 0.65,
+                leaf_color: [0.13, 0.26, 0.03],
+                leaf_accent: [0.28, 0.42, 0.11],
+                // Flowers are off: the preset stands in December. In May small clusters of
+                // white flowers, four petals and 7 mm across, sit in the same axils.
+                flowers: false,
+                flower_density: 9.0,
+                flower_size: 0.025,
+                flower_petals: 4,
+                flower_head: 13,
+                flower_notch: 0.85,
+                flower_corymb: true,
+                flower_color: [0.95, 0.94, 0.88],
+                flower_centre: [0.62, 0.7, 0.32],
+                // A female tree in December. Its berries are 7 to 10 mm across and sit in
+                // clusters round last year's wood, five to ten to a shoot.
+                fruits: true,
+                fruit_density: 5.0,
+                fruit_size: 0.0095,
+                fruit_length: 1.0,
+                fruit_cluster: 12,
+                fruit_hang: 0.0,
+                fruit_seat: 0.7,
+                fruit_color: [0.88, 0.05, 0.02],
+                fruit_blush: [0.7, 0.025, 0.015],
+                ..base
+            },
+            // Redcurrant (Ribes rubrum) in July: a round bush of about 1.3 m, a dozen stems
+            // from the ground that rise and lean out. Every three-lobed leaf, 7 cm long and 8
+            // wide, stands on a stalk of its own that holds it flat in the light (see
+            // `leaf_stalk`), in tufts on the spurs and one by one up this year's shoots. The
+            // berries hang in strings from the spurs of the older wood, under the leaves.
+            16 => Self {
+                wood: Wood {
+                    density: 900.0,
+                    flexibility: 0.6,
+                    strength: 45.0,
+                    ..base.wood
+                },
+                height: 1.2,
+                trunk_radius: 0.008,
+                stems: 14,
+                stem_spread: 50.0,
+                leader: 1.0,
+                levels: 2,
+                branches: 8,
+                ramify: 0.4,
+                branch_start: 0.05,
+                branch_angle: 38.0,
+                branch_length: 0.28,
+                gnarl: 0.6,
+                upward: 0.5,
+                shed: 0.0,
+                bark: BarkStyle::Papery,
+                bark_color: [0.42, 0.36, 0.29],
+                leaf_shape: LeafShape::Palmate,
+                leaf_spray: 1,
+                leaf_size: 0.088,
+                leaf_stalk: 0.045,
+                leaf_density: 60.0,
+                leaf_droop: 0.3,
+                leaf_color: [0.22, 0.4, 0.1],
+                leaf_accent: [0.36, 0.5, 0.14],
+                // Flowers are off: the preset stands in July. In April the same spurs carry
+                // strings of small flat yellow-green flowers.
+                flowers: false,
+                flower_density: 4.0,
+                flower_size: 0.007,
+                flower_petals: 5,
+                flower_head: 12,
+                flower_hang: 0.06,
+                flower_color: [0.72, 0.76, 0.38],
+                flower_centre: [0.5, 0.5, 0.2],
+                fruits: true,
+                fruit_density: 3.6,
+                fruit_size: 0.009,
+                fruit_length: 1.0,
+                fruit_cluster: 11,
+                fruit_hang: 0.075,
+                fruit_color: [0.68, 0.015, 0.02],
+                fruit_blush: [1.0, 0.22, 0.1],
+                ..base
+            },
+            // Bramble (Rubus fruticosus agg., after R. ulmifolius) in August: a mound of canes
+            // that rise, arch over and come down to the ground again. Those of this year carry a leaf of
+            // five leaflets every ten centimetres, each on a stalk of its own that holds it to
+            // the light (see `leaf_stalk`). Those of last year carry side shoots on their upper
+            // side, with leaves of three leaflets and a panicle of berries at the end.
+            17 => Self {
+                wood: Wood {
+                    density: 900.0,
+                    flexibility: 0.16,
+                    strength: 90.0,
+                    ..base.wood
+                },
+                height: 2.5,
+                trunk_radius: 0.0064,
+                stems: 44,
+                stem_spread: 40.0,
+                arch: 1.3,
+                levels: 1,
+                branches: 13,
+                branch_start: 0.14,
+                branch_length: 0.2,
+                crown_taper: 0.3,
+                gnarl: 0.5,
+                upward: 0.0,
+                light: 0.0,
+                shed: 0.0,
+                bark: BarkStyle::Angled,
+                bark_color: [0.42, 0.22, 0.22],
+                leaf_shape: LeafShape::Digitate,
+                leaf_spray: 1,
+                leaf_size: 0.165,
+                leaf_stalk: 0.05,
+                leaf_density: 30.0,
+                leaf_droop: 0.3,
+                leaf_color: [0.235, 0.4, 0.115],
+                leaf_accent: [0.34, 0.46, 0.14],
+                // Flowers are off: in June the same panicles carry them.
+                flowers: false,
+                flower_density: 0.4,
+                flower_size: 0.026,
+                flower_petals: 5,
+                flower_head: 14,
+                flower_notch: 0.1,
+                flower_color: [0.87, 0.5, 0.66],
+                flower_centre: [0.62, 0.6, 0.42],
+                fruits: true,
+                fruit_density: 0.36,
+                fruit_size: 0.015,
+                fruit_length: 0.95,
+                fruit_cluster: 15,
+                fruit_color: [0.06, 0.035, 0.07],
+                fruit_blush: [0.62, 0.05, 0.07],
+                panicle: 0.105,
+                organs: Organs {
+                    thorns: Thorns {
+                        density: 26.0,
+                        length: 0.0085,
+                        width: 0.0075,
+                        levels: 1,
+                        color: [0.55, 0.25, 0.22],
+                        hook: 0.8,
+                        shed_at: 0.0,
+                    },
+                    ..Organs::default()
+                },
+                ..base
+            },
+            // Broom: a broom of green, ridged switches, nearly leafless, covered in
+            // yellow blossoms.
+            18 => Self {
+                height: 1.8,
+                trunk_radius: 0.016,
+                stems: 12,
+                stem_spread: 22.0,
+                branches: 6,
+                branch_angle: 22.0,
+                upward: 0.8,
+                bark: BarkStyle::Striped,
+                bark_color: [0.2, 0.36, 0.12],
+                leaf_shape: LeafShape::Lanceolate,
+                leaf_size: 0.06,
+                leaf_density: 6.0,
+                leaf_color: [0.18, 0.34, 0.1],
+                flowers: true,
+                flower_density: 1.2,
+                flower_size: 0.04,
+                flower_petals: 5,
+                flower_color: [0.98, 0.85, 0.1],
+                flower_centre: [0.95, 0.6, 0.05],
+                ..base
+            },
+            // Bilberry: a knee-high carpet of green twigs, small leaves and blue berries.
+            19 => Self {
+                height: 0.35,
+                trunk_radius: 0.006,
+                stems: 14,
+                stem_spread: 40.0,
+                branches: 6,
+                upward: 0.6,
+                bark: BarkStyle::Striped,
+                bark_color: [0.22, 0.38, 0.14],
+                leaf_size: 0.05,
+                leaf_density: 24.0,
+                leaf_color: [0.16, 0.4, 0.1],
+                leaf_accent: [0.3, 0.48, 0.12],
+                fruits: true,
+                fruit_density: 0.15,
+                fruit_size: 0.008,
+                fruit_cluster: 1,
+                fruit_hang: 0.006,
+                fruit_color: [0.12, 0.14, 0.32],
+                fruit_blush: [0.3, 0.35, 0.55],
+                ..base
+            },
+            // Spindle (Euonymus europaeus) at the beginning of October: a loose, spreading
+            // bush of about 2.8 m. Its twigs are green and square and leave each other in
+            // pairs at wide angles. Each dark leaf, 7 cm long, has a card and a place in the
+            // light of its own (see `leaf_stalk`). From the lower axils of the shoots pink
+            // capsules hang on forked stalks (see `cyme`), some split round orange seeds.
+            20 => Self {
+                wood: Wood {
+                    density: 860.0,
+                    flexibility: 0.6,
+                    strength: 60.0,
+                    bark_base: 0.002,
+                    bark_top: 0.0003,
+                    ..base.wood
+                },
+                arrangement: Phyllotaxis::Opposite,
+                height: 2.3,
+                trunk_radius: 0.02,
+                stems: 7,
+                stem_spread: 32.0,
+                leader: 0.1,
+                levels: 2,
+                branches: 14,
+                ramify: 1.1,
+                branch_start: 0.12,
+                branch_angle: 72.0,
+                branch_length: 0.5,
+                crown_taper: 0.1,
+                gnarl: 0.65,
+                upward: 0.3,
+                light: 0.3,
+                shed: 0.04,
+                bark: BarkStyle::Winged,
+                bark_color: [0.54, 0.38, 0.28],
+                young_bark: 0.007,
+                leaf_shape: LeafShape::Crenate,
+                leaf_spray: 1,
+                leaf_size: 0.088,
+                leaf_stalk: 0.011,
+                leaf_density: 48.0,
+                leaf_droop: 0.22,
+                leaf_color: [0.17, 0.32, 0.095],
+                leaf_accent: [0.26, 0.38, 0.12],
+                // Flowers are off: in May the same stalks carry them.
+                flowers: false,
+                flower_density: 0.5,
+                flower_size: 0.01,
+                flower_petals: 4,
+                flower_head: 7,
+                flower_color: [0.74, 0.83, 0.46],
+                flower_centre: [0.36, 0.55, 0.16],
+                fruits: true,
+                fruit_density: 0.14,
+                fruit_size: 0.014,
+                fruit_length: 0.78,
+                fruit_cluster: 6,
+                fruit_color: [0.86, 0.16, 0.33],
+                fruit_blush: [0.96, 0.36, 0.04],
+                cyme: 0.025,
+                ..base
+            },
             _ => base,
         }
     }
@@ -1868,6 +2926,8 @@ pub struct ConiferParams {
     pub cone_density: f32,
     pub cone_size: f32,
     pub cone_color: Rgb,
+    /// Woody scaled cones (the default), or the round, fleshy berries of a juniper.
+    pub cone_shape: ConeShape,
     pub wood: Wood,
     /// Light the plant gives off; off unless set.
     #[serde(default)]
@@ -1881,7 +2941,11 @@ pub struct ConiferParams {
     /// ones keep their bare wood; the lower crown, in the shade, loses most.
     pub gaps: f32,
     /// How far the sprigs hang below their branch, 0 (level, the default) to 1: the
-    /// curtains of a Norway spruce.
+    /// curtains of a Norway spruce. With `fan` the branch stays a flat shelf and its
+    /// sprigs turn down at the wrist, those at the ends of its side branches most:
+    /// the fringed shelves of a Douglas fir. Such a tree keeps sprigs further back
+    /// along its side branches than a fir, its young branches grow faster beside
+    /// the leader, and its cones hang in the upper crown.
     pub hang: f32,
     /// Dead branch stubs left on the bare trunk below the crown.
     pub stubs: u32,
@@ -1897,8 +2961,73 @@ pub struct ConiferParams {
     /// Share of the sprigs and tufts whose needles have yellowed or browned on the
     /// branch, more of them high in the crown. 0 (the default) keeps every one green.
     pub withered: f32,
+    /// Flat sprays, 0 (the default: a pair of sprigs at each joint of a branch) to 1.
+    /// Above 0 each joint bears a side branch to either side in the branch's own
+    /// plane, longer the further it is from the branch's tip. A sprig closes it as
+    /// the end of the branch, smaller ones fork from the wood behind that one, and
+    /// the wood further in is bare: the flat plate of a fir's branch, bare near the
+    /// trunk.
+    pub fan: f32,
+    /// How much more upright the top ring's branches leave the trunk than the lowest
+    /// ring's, in degrees; 0 by default. A fir's upper branches rise and its lowest
+    /// hang.
+    pub lift: f32,
+    /// How flat the top of the crown is, 0 (a pointed leader, the default) to 1: the
+    /// branches under the leader stay long and grow up past it, the "stork's nest" of
+    /// an old fir.
+    pub nest: f32,
+    /// The trunk radius, in metres, up to which the trunk wears its smooth young skin;
+    /// the bark has all of it at three times this. 0 (the default) is bark from the
+    /// first year. Branches thinner than twice this wear the skin too.
+    pub young_bark: f32,
+    /// Limp branchlets, 0 (the default: sprigs in pairs along the branch) to 1. Above
+    /// 0 a sprig is a piece of curtain, several branchlets side by side: pieces hang
+    /// under the branch and under its side branches, which leave it to one side and
+    /// the other by turns. They hang straight down at 1 and half way between that
+    /// and level at 0.5. The branch turns up at its end and closes in a whip, a
+    /// shoot set with rosettes. The branches of the top rings are whips with side
+    /// whips, under a leader as thin as a shoot. A larch.
+    pub weep: f32,
+    /// Ascending limbs only: how many of the lowest limbs are stems of their own,
+    /// which rise beside the main stem to over half its height and end in a spire.
+    /// 0 by default: one stem.
+    #[serde(default)]
+    pub stems: u32,
     /// How the plant changes with age, from a sapling to a very old plant.
     pub growth: Growth,
+}
+
+/// What a conifer bears.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ConeShape {
+    /// A woody cone of scales, hanging from its branch: spruce, pine.
+    #[default]
+    Cone,
+    /// A round, fleshy berry with a pale bloom, sitting on the shoot: juniper.
+    Berry,
+    /// A long cone standing upright on the branches of the top of the crown, and
+    /// nowhere below: fir.
+    Upright,
+    /// A small egg of a cone standing on its branch, anywhere in the crown: larch.
+    Egg,
+}
+
+impl ConeShape {
+    pub const ALL: [ConeShape; 4] = [
+        ConeShape::Cone,
+        ConeShape::Berry,
+        ConeShape::Upright,
+        ConeShape::Egg,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ConeShape::Cone => "Woody cones",
+            ConeShape::Berry => "Berries (juniper)",
+            ConeShape::Upright => "Upright cone (fir)",
+            ConeShape::Egg => "Small upright cone (larch)",
+        }
+    }
 }
 
 /// How a conifer's crown is built.
@@ -1911,15 +3040,24 @@ pub enum ConiferHabit {
     /// An old pine: a long bare trunk with a few crooked limbs that rise and spread,
     /// forking into shoots that end in tufts of long needles.
     Pine,
+    /// A juniper: limbs that leave the stem singly from the ground up, rise steeply
+    /// and turn upright beside it, with twigs on the sides that face out, each ending
+    /// in a sprig. A column of foliage with a spire for every stem.
+    Ascending,
 }
 
 impl ConiferHabit {
-    pub const ALL: [ConiferHabit; 2] = [ConiferHabit::Whorled, ConiferHabit::Pine];
+    pub const ALL: [ConiferHabit; 3] = [
+        ConiferHabit::Whorled,
+        ConiferHabit::Pine,
+        ConiferHabit::Ascending,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             ConiferHabit::Whorled => "Rings of branches",
             ConiferHabit::Pine => "Pine limbs and tufts",
+            ConiferHabit::Ascending => "Ascending limbs (juniper)",
         }
     }
 }
@@ -1957,6 +3095,7 @@ impl Default for ConiferParams {
             cone_density: 0.25,
             cone_size: 0.09,
             cone_color: [0.42, 0.27, 0.14],
+            cone_shape: ConeShape::Cone,
             habit: ConiferHabit::Whorled,
             gaps: 0.0,
             hang: 0.0,
@@ -1965,6 +3104,12 @@ impl Default for ConiferParams {
             real_needles: false,
             dead: 0.0,
             withered: 0.0,
+            fan: 0.0,
+            lift: 0.0,
+            nest: 0.0,
+            young_bark: 0.0,
+            weep: 0.0,
+            stems: 0,
             growth: Growth::default(),
         }
     }
@@ -2093,6 +3238,155 @@ impl ConiferParams {
                 cones: true,
                 cone_density: 0.12,
                 cone_size: 0.12,
+                ..Self::default()
+            },
+            // Silver fir: tiers of flat plates of dark needles, the upper ones rising and
+            // the lowest hanging, on a trunk that stays smooth and pale grey for decades.
+            // An open-grown tree of about a hundred years, branched low, with its cones
+            // standing upright in the top of the crown.
+            6 => Self {
+                wood: Wood {
+                    density: 800.0,
+                    flexibility: 1.0,
+                    strength: 40.0,
+                    bark_base: 0.014,
+                    bark_top: 0.002,
+                    bark_falloff: 1.0,
+                    ..Wood::default()
+                },
+                height: 26.0,
+                trunk_radius: 0.46,
+                crown_start: 0.14,
+                whorls: 46,
+                branches_per_whorl: 5,
+                branch_length: 0.19,
+                droop: 14.0,
+                lift: 32.0,
+                nest: 0.25,
+                crown_shape: 0.62,
+                bark: BarkStyle::Checked,
+                young_bark: 0.13,
+                bark_color: [0.58, 0.57, 0.54],
+                sprig_size: 0.55,
+                sprig_density: 1.45,
+                fan: 1.0,
+                needle_shape: LeafShape::Comb,
+                needle_color: [0.12, 0.24, 0.08],
+                needle_accent: [0.31, 0.43, 0.16],
+                cones: true,
+                cone_density: 0.5,
+                cone_size: 0.14,
+                cone_shape: ConeShape::Upright,
+                cone_color: [0.42, 0.36, 0.2],
+                ..Self::default()
+            },
+            // European larch: a light, pointed crown of downswept branches that turn up
+            // at their ends, hung with limp branchlets; soft light-green needles in
+            // rosettes on short shoots, small upright cones, thick scaly bark.
+            7 => Self {
+                wood: Wood {
+                    density: 900.0,
+                    flexibility: 0.85,
+                    strength: 55.0,
+                    bark_base: 0.03,
+                    bark_top: 0.003,
+                    bark_falloff: 1.0,
+                    ..Wood::default()
+                },
+                height: 24.0,
+                trunk_radius: 0.41,
+                crown_start: 0.2,
+                whorls: 44,
+                branches_per_whorl: 5,
+                branch_length: 0.25,
+                droop: 25.0,
+                lift: 45.0,
+                crown_shape: 0.7,
+                weep: 0.9,
+                young_bark: 0.06,
+                bark: BarkStyle::Flaked,
+                bark_color: [0.4, 0.36, 0.32],
+                sprig_size: 0.5,
+                sprig_density: 2.0,
+                needle_color: [0.56, 0.66, 0.24],
+                needle_accent: [0.72, 0.8, 0.36],
+                cones: true,
+                cone_density: 0.1,
+                cone_size: 0.035,
+                cone_shape: ConeShape::Egg,
+                cone_color: [0.45, 0.3, 0.2],
+                needle_shape: LeafShape::Rosettes,
+                gaps: 0.1,
+                ..Self::default()
+            },
+            // Douglas fir: a tall spire that outgrows spruce and fir. Its branches are
+            // shelves of soft sprays that hang at their ends, the lower ones sweeping
+            // down; cones hang in its upper crown, and its bark is thick cork in
+            // deep furrows.
+            8 => Self {
+                wood: Wood {
+                    density: 750.0,
+                    flexibility: 0.85,
+                    strength: 50.0,
+                    bark_base: 0.06,
+                    bark_top: 0.004,
+                    bark_falloff: 1.0,
+                    ..Wood::default()
+                },
+                height: 34.0,
+                trunk_radius: 0.62,
+                crown_start: 0.2,
+                whorls: 44,
+                branches_per_whorl: 5,
+                branch_length: 0.24,
+                droop: 30.0,
+                crown_shape: 0.58,
+                gaps: 0.35,
+                hang: 0.75,
+                fan: 1.0,
+                lift: 44.0,
+                stubs: 6,
+                young_bark: 0.09,
+                bark: BarkStyle::Corky,
+                bark_color: [0.36, 0.31, 0.27],
+                sprig_size: 0.6,
+                sprig_density: 0.9,
+                needle_shape: LeafShape::Brush,
+                needle_color: [0.16, 0.32, 0.1],
+                needle_accent: [0.36, 0.5, 0.2],
+                cones: true,
+                cone_density: 0.2,
+                cone_size: 0.075,
+                cone_color: [0.5, 0.34, 0.2],
+                ..Self::default()
+            },
+            // Common juniper: a dense column of steep limbs from the ground up, on
+            // one stem and two lesser ones, with prickly grey-green needles in threes,
+            // blue-black berries beside green ones and bark that peels in strips.
+            9 => Self {
+                height: 4.0,
+                trunk_radius: 0.04,
+                crown_start: 0.0,
+                whorls: 20,
+                branches_per_whorl: 6,
+                branch_length: 0.29,
+                droop: -42.0,
+                crown_shape: 0.45,
+                bark: BarkStyle::Stringy,
+                bark_color: [0.34, 0.25, 0.2],
+                young_bark: 0.012,
+                sprig_size: 0.2,
+                sprig_density: 46.0,
+                needle_color: [0.27, 0.36, 0.14],
+                needle_accent: [0.53, 0.6, 0.36],
+                cones: true,
+                cone_density: 0.1,
+                cone_size: 0.008,
+                cone_color: [0.1, 0.12, 0.22],
+                cone_shape: ConeShape::Berry,
+                needle_shape: LeafShape::Whorls,
+                habit: ConiferHabit::Ascending,
+                stems: 2,
                 ..Self::default()
             },
             _ => Self::default(),
@@ -2381,6 +3675,20 @@ pub const CONE_KG_PER_M3: f32 = 450.0;
 pub(crate) const GRAVITY: f32 = 9.81;
 /// How many times its load a branch can carry before it breaks.
 pub(crate) const SAFETY: f32 = 4.0;
+
+/// The least stem cross-section per leaf area a tree, bush, conifer or palm is grown
+/// with, see [`Stature::pipe`]. The thinnest preset has 1.6e-4 at its own age (the
+/// linden); a whip under a full crown of leaves has a third of that.
+pub const LEAST_PIPE: f32 = 1.3e-4;
+/// The least a stem stands below the height it would buckle at, see
+/// [`Stature::buckling`]. The presets' stems stand 2.5 times below it or more; trees
+/// in the open about four times (McMahon).
+pub const LEAST_BUCKLING: f32 = 2.2;
+/// The wind, m/s, every plant's stems stand without breaking, see [`Stature::gale`]:
+/// a gale. The presets' weakest (the dog rose) breaks at 19.
+pub const LEAST_GALE: f32 = 18.0;
+/// How many times [`generate`] grows a plant again with thicker stems at most.
+const STOUTER_ROUNDS: usize = 4;
 
 /// The material a woody plant is built from. The generator uses it to work out how far
 /// branches sag under their own weight and that of their leaves and fruits, how thick
@@ -2704,6 +4012,145 @@ impl Mass {
     }
 }
 
+/// A standing plant's stems at the ground and what they carry, measured on the full
+/// plant. [`generate`] holds a tree's, bush's, conifer's or palm's trunk to three
+/// things by these numbers: wood enough to feed its leaves, a column that does not
+/// buckle under itself, and a foot that a gale does not break.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Stature {
+    /// Stems that leave the ground.
+    pub stems: u32,
+    /// Radius of the thickest of them, bark included, metres. Stems are measured a
+    /// tenth of the way up, above the swell of the foot.
+    pub radius: f32,
+    /// Their cross-sections together, m².
+    pub section: f32,
+    /// Their radii cubed, together, m³: what resists bending.
+    pub cubes: f32,
+    /// Area of the leaves, needles or fronds, m² (of their cards, as they are weighed).
+    pub leaves: f32,
+    /// Bending moment about the ground in wind of strength 1 (10 m/s), N·m: the push
+    /// on every leaf and every stretch of wood times its height.
+    pub wind: f32,
+    /// How many times thicker than its parameters asked [`generate`] made the trunk
+    /// for the plant to stand; 1 if they asked for enough.
+    pub thickened: f32,
+}
+
+impl Stature {
+    /// How far up a stem its radius is taken, as a share of its height.
+    pub const MEASURED_AT: f32 = 0.1;
+
+    /// Stem wood per leaf: cross-section over leaf area. The pipe model
+    /// (Shinozaki) takes each unit of leaf to be fed by a pipe of its own down to the
+    /// ground, so the ratio is about the same for a sapling and a great tree. A bare
+    /// plant has no limit.
+    pub fn pipe(&self) -> f32 {
+        if self.leaves > 0.0 {
+            self.section / self.leaves
+        } else {
+            f32::INFINITY
+        }
+    }
+
+    /// How many times its own `height` a column as thick as the thickest stem could
+    /// stand before buckling under its weight, see [`Wood::buckling_height`].
+    pub fn buckling(&self, wood: &Wood, height: f32) -> f32 {
+        wood.buckling_height(self.radius) / height.max(1e-3)
+    }
+
+    /// The wind, m/s, in which the bending stress in the stems, 4M / (π Σr³), reaches
+    /// the strength of the wood, taking the push to grow with the square of the speed
+    /// (leaves fold out of a storm, so a real crown is pushed less).
+    pub fn gale(&self, wood: &Wood) -> f32 {
+        let stress = 4.0 * self.wind / (std::f32::consts::PI * self.cubes.max(1e-12));
+        if stress > 0.0 {
+            10.0 * (wood.strength.max(1.0) * 1.0e6 / stress).sqrt()
+        } else {
+            f32::INFINITY
+        }
+    }
+
+    /// How many times thicker the stems have to be for the plant to stand by all
+    /// three limits; 1 or less if they are thick enough. The cross-section grows with
+    /// the square of that, the buckling height with its ⅔ power, the wind withstood
+    /// with its 3/2 power.
+    pub fn wanting(&self, wood: &Wood, height: f32) -> f32 {
+        if self.stems == 0 {
+            return 1.0;
+        }
+        let pipe = (LEAST_PIPE / self.pipe()).sqrt();
+        let buckling = (LEAST_BUCKLING / self.buckling(wood, height)).powf(1.5);
+        let gale = (LEAST_GALE / self.gale(wood)).powf(2.0 / 3.0);
+        pipe.max(buckling).max(gale)
+    }
+
+    fn of(parts: &[Part], wood: &[Vec<(Vec3, f32)>]) -> Self {
+        let mut stature = Stature {
+            thickened: 1.0,
+            ..Stature::default()
+        };
+        for path in wood {
+            // A stem starts at the ground, or below it when the wood is sunk.
+            let Some(&(foot, _)) = path.first() else {
+                continue;
+            };
+            if foot.y <= 0.01 {
+                // Its radius a tenth of the way up, above the swell of its foot, as a
+                // forester measures a trunk above the butt.
+                // A trunk drawn in two skins is two tubes, the upper going on from the
+                // very ring the lower ends with: its height is that of both.
+                let mut top = path.iter().map(|p| p.0.y).fold(0.0, f32::max);
+                let mut end = path[path.len() - 1];
+                while let Some(next) = wood.iter().find(|next| {
+                    next.len() > 1
+                        && next[0].0.y > 0.01
+                        && next[0].0.distance_squared(end.0) < 1e-10
+                        && (next[0].1 - end.1).abs() < 1e-6
+                }) {
+                    top = next.iter().map(|p| p.0.y).fold(top, f32::max);
+                    end = next[next.len() - 1];
+                }
+                let at = top * Stature::MEASURED_AT;
+                let radius = path
+                    .windows(2)
+                    .find(|w| w[0].0.y <= at && w[1].0.y > at)
+                    .map_or(path[0].1, |w| {
+                        let t = (at - w[0].0.y) / (w[1].0.y - w[0].0.y).max(1e-6);
+                        w[0].1 + (w[1].1 - w[0].1) * t
+                    });
+                stature.stems += 1;
+                stature.radius = stature.radius.max(radius);
+                stature.section += std::f32::consts::PI * radius * radius;
+                stature.cubes += radius.powi(3);
+            }
+            for w in path.windows(2) {
+                let ((a, ra), (b, rb)) = (w[0], w[1]);
+                let lever = ((a.y + b.y) * 0.5).max(0.0);
+                stature.wind +=
+                    woody::WIND_PRESSURE * a.distance(b) * (ra + rb) * woody::WOOD_DRAG * lever;
+            }
+        }
+        for part in parts.iter().filter(|p| p.material.thin) {
+            let (mut area, mut levered) = (0.0f32, 0.0f32);
+            for t in part.mesh.indices.as_chunks::<3>().0 {
+                let [a, b, c] = t.map(|i| Vec3::from_array(part.mesh.positions[i as usize]));
+                let triangle = (b - a).cross(c - a).length() * 0.5;
+                area += triangle;
+                levered += triangle * ((a.y + b.y + c.y) / 3.0).max(0.0);
+            }
+            if matches!(
+                part.material.texture,
+                TextureSpec::Leaf { .. } | TextureSpec::Blade { .. }
+            ) {
+                stature.leaves += area;
+            }
+            stature.wind += woody::WIND_PRESSURE * woody::LEAF_DRAG * levered;
+        }
+        stature
+    }
+}
+
 // ---------------------------------------------------------------------------------------
 // Glow
 // ---------------------------------------------------------------------------------------
@@ -2873,8 +4320,10 @@ impl GlowGroup {
             "bark" | "dead wood" | "stems" | "thorns" | "beards" | "twigs" => Some(GlowGroup::Wood),
             "leaves" | "yellowing leaves" | "dead leaves" | "blades" | "fronds" | "needles"
             | "dead needles" | "hairs" | "moss" => Some(GlowGroup::Leaves),
-            "flowers" | "petals" | "centres" => Some(GlowGroup::Flowers),
-            "fruits" | "seeds" | "cones" | "awns" | "pods" | "beads" => Some(GlowGroup::Fruits),
+            "flowers" | "umbels" | "petals" | "centres" => Some(GlowGroup::Flowers),
+            "fruits" | "seeds" | "cones" | "unripe cones" | "awns" | "pods" | "beads" => {
+                Some(GlowGroup::Fruits)
+            }
             _ => None,
         }
     }
@@ -3228,6 +4677,8 @@ pub struct Plant {
     pub wind: WindResponse,
     /// Estimated weight of the plant, by kind of part.
     pub mass: Mass,
+    /// Its stems at the ground and what they carry, as measured on the full plant.
+    pub stature: Stature,
     /// A voxel level's voxels as bricks, for a renderer that traces them; `None` on
     /// every other level.
     pub bricks: Option<std::sync::Arc<Bricks>>,
@@ -3239,6 +4690,32 @@ pub struct Plant {
 }
 
 impl Plant {
+    /// The plant's description with stems thick enough for what they carry, if they
+    /// are not: enough wood to feed the leaves ([`LEAST_PIPE`]), a column that does
+    /// not buckle ([`LEAST_BUCKLING`]) and a foot a gale does not break
+    /// ([`LEAST_GALE`]). Trees, bushes, conifers and palms; a plant that stands by all
+    /// three is left as it is, bit for bit.
+    fn stouter(&self) -> Option<PlantSpec> {
+        let wood = self.spec.params.wood()?;
+        // A plant that has fallen is measured as it stood.
+        let height = self.pose.map_or(self.height, |pose| pose.standing);
+        let wanting = self.stature.wanting(wood, height);
+        // Within a hundredth is near enough: the second growth need not be a third.
+        if wanting.is_nan() || wanting <= 1.01 {
+            return None;
+        }
+        let mut spec = self.spec.clone();
+        let radius = spec.params.trunk_radius_mut()?;
+        // No stouter than a quarter of its height: a description that asks for more
+        // is not one of a plant.
+        let stout = (*radius * wanting * 1.02).min(height * 0.25);
+        if stout <= *radius {
+            return None;
+        }
+        *radius = stout;
+        Some(spec)
+    }
+
     /// This plant (which has to be the full one) at a lower level of detail. Its size,
     /// weight and bending in the wind stay those of the full plant, so levels can be
     /// swapped unnoticed.
@@ -3250,6 +4727,7 @@ impl Plant {
             height: self.height,
             radius: self.radius,
             mass: self.mass,
+            stature: self.stature,
             ..grow(&self.spec, lod, Some(self.height), self.pose)
         };
         // Every level is shaded by the crown of the full plant.
@@ -3323,6 +4801,8 @@ pub(crate) struct Builder {
     /// The longest a leaf may be grown to at a lower level of detail, if there is a
     /// limit, see [`LONGEST_LEAF`].
     longest_leaf: Option<f32>,
+    /// Whether every leaf has a card and a place of its own, see [`Lod::sparing`].
+    single_leaves: bool,
     /// The cards that stand in for whole small branches at this level, see
     /// [`cards`].
     cards: Option<std::sync::Arc<cards::Plan>>,
@@ -3342,7 +4822,8 @@ pub(crate) struct Builder {
 /// the full tree's height. However a leaf at the very top bends, it then ends no more
 /// than this above the full plant, which is what
 /// `levels_of_detail_are_the_same_plant_with_less` allows. Bushes have none: their
-/// leaves are a large share of their height to begin with, and sit lower.
+/// leaves are a large share of their height to begin with, and sit lower. A currant has
+/// one, for its upright stems carry leaves to their very tips.
 const LONGEST_LEAF: f32 = 0.25;
 
 impl Builder {
@@ -3375,7 +4856,11 @@ impl Builder {
     }
 
     fn new_part(&mut self, name: &'static str, material: MaterialSpec) -> usize {
-        let mut thinning = self.lod.thinning(name, self.twigs > 0);
+        let mut thinning = if self.single_leaves {
+            self.lod.sparing(name)
+        } else {
+            self.lod.thinning(name, self.twigs > 0)
+        };
         if let Some(longest) = self.longest_leaf {
             thinning.longest = longest;
         }
@@ -3389,6 +4874,16 @@ impl Builder {
             material,
         });
         self.parts.len() - 1
+    }
+
+    /// How far this level may move a surface, as a share of the plant's height.
+    pub fn coarseness(&self) -> f32 {
+        self.lod.simplify
+    }
+
+    /// The smallest this level is shown, as a share of the screen's height.
+    pub fn smallest(&self) -> f32 {
+        self.lod.screen_height
     }
 
     /// Whether the next fruit or stalk of grass is built at this level of detail.
@@ -3407,6 +4902,9 @@ impl Builder {
     pub fn keeps_twig(&mut self, bare: bool) -> bool {
         let i = self.twigs;
         self.twigs += 1;
+        if self.single_leaves {
+            return true;
+        }
         let share = if bare {
             self.lod.keep
         } else {
@@ -3440,9 +4938,22 @@ pub fn furthest_sway(mesh: &MeshData) -> f32 {
 }
 
 pub(crate) fn bark_material(style: BarkStyle, color: Rgb, seed: u32) -> MaterialSpec {
+    skin_material(style, color, seed, 0.0)
+}
+
+/// Bark on a stem that still wears some of its smooth young skin: `youth` 1 is all
+/// skin, which is glossier than any bark, and 0 is [`bark_material`].
+pub(crate) fn skin_material(style: BarkStyle, color: Rgb, seed: u32, youth: f32) -> MaterialSpec {
+    let youth = youth.clamp(0.0, 1.0);
+    let rough = style.roughness();
     MaterialSpec {
-        texture: TextureSpec::Bark { style, color, seed },
-        roughness: style.roughness(),
+        texture: TextureSpec::Bark {
+            style,
+            color,
+            seed,
+            youth,
+        },
+        roughness: rough + (rough.min(0.6) - rough) * youth,
         thin: false,
         glow: Glow::default(),
         look: Look::default(),
@@ -3457,7 +4968,16 @@ pub(crate) fn leaf_material(shape: LeafShape, color: Rgb, accent: Rgb, spray: u3
             accent,
             spray,
         },
-        roughness: 0.62,
+        // A holly's card has what its leaves mirror drawn on it. A card turned from the eye
+        // would mirror the sky all over, and a crown of them look grey. So would a currant's.
+        roughness: if matches!(
+            shape,
+            LeafShape::Spined | LeafShape::Palmate | LeafShape::Digitate | LeafShape::Crenate
+        ) {
+            0.95
+        } else {
+            0.62
+        },
         thin: true,
         glow: Glow::default(),
         look: Look::default(),
@@ -3594,6 +5114,13 @@ impl Lod {
         self.keep.clamp(0.0, 1.0).powf(0.4)
     }
 
+    /// [`Lod::thinning`] for a plant whose leaves each have a place of their own: grown to
+    /// cover for missing ones they would cut through each other. Such a leaf is down to
+    /// three triangles after the first level, so all of them stay.
+    fn sparing(&self, name: &str) -> Thinning {
+        Self { keep: 1.0, ..*self }.thinning(name, false)
+    }
+
     /// How the part called `name` is thinned out at this level. Where whole twigs are
     /// left out as well (`twigs`), more of the leaves stay on the others.
     fn thinning(&self, name: &str, twigs: bool) -> Thinning {
@@ -3632,6 +5159,19 @@ pub fn generate(spec: &PlantSpec) -> Plant {
         }
     };
     let mut plant = grow(spec, &Lod::FULL, None, None);
+    let asked = spec.params.trunk_radius();
+    // A stem too thin for what it carries is thickened, and the plant grown again: a
+    // few times at most, since thicker wood catches a little more wind itself and a
+    // stem tapers above its foot.
+    for _ in 0..STOUTER_ROUNDS {
+        match plant.stouter() {
+            Some(stouter) => plant = grow(&stouter, &Lod::FULL, None, None),
+            None => break,
+        }
+    }
+    if let (Some(asked), Some(grown)) = (asked, plant.spec.params.trunk_radius()) {
+        plant.stature.thickened = grown / asked.max(1e-6);
+    }
     if let Some(canopy) = plant.crown() {
         plant.shade_crown(&canopy);
     }
@@ -3749,8 +5289,12 @@ fn grow_with(
             (PlantParams::Tree(_) | PlantParams::Recipe(_), Some(height)) => {
                 Some(height * LONGEST_LEAF)
             }
+            (PlantParams::Bush(p), Some(height)) if p.leaf_stalk > 0.0 => {
+                Some(height * LONGEST_LEAF)
+            }
             _ => None,
         },
+        single_leaves: spec.params.single_leaves(),
         cards: (spec.kind().has_cards() && lod.cards > 0 && !lod.voxels)
             .then(|| cards::plan(spec, lod.cards, lod.rings))
             .flatten(),
@@ -3810,6 +5354,12 @@ fn grow_with(
         .filter(|p| matches!(p.material.texture, TextureSpec::Bark { .. }))
         .flat_map(|p| p.mesh.tube_paths().map(<[_]>::to_vec))
         .collect();
+    // Measured on the full plant, standing; its lower levels take it from there.
+    let stature = if lod.is_full() {
+        Stature::of(&parts, &wood)
+    } else {
+        Stature::default()
+    };
     for part in &mut parts {
         part.mesh.bake_bend(height);
         // A lower level loses the triangles that can't be told apart at its distance.
@@ -3872,7 +5422,7 @@ fn grow_with(
         _ => GREEN_KG_PER_M3,
     };
     let leaf_kg_per_m2 = match &spec.params {
-        PlantParams::Conifer(_) => NEEDLE_KG_PER_M2,
+        PlantParams::Conifer(p) => NEEDLE_KG_PER_M2 * p.needle_shape.weight(),
         PlantParams::Palm(_) => FROND_KG_PER_M2,
         _ => LEAF_KG_PER_M2,
     };
@@ -3885,7 +5435,9 @@ fn grow_with(
             0.0
         };
         match part.material.texture {
-            _ if part.name == "cones" => mass.fruits += volume * CONE_KG_PER_M3,
+            _ if part.name == "cones" || part.name == "unripe cones" => {
+                mass.fruits += volume * CONE_KG_PER_M3
+            }
             _ if part.name == "seeds" => mass.fruits += volume * SEED_HEAD_KG_PER_M3,
             // Bristles and plumes are part of the seed heads.
             _ if part.name == "awns" => mass.fruits += area * LEAF_KG_PER_M2 * 0.5,
@@ -3898,10 +5450,16 @@ fn grow_with(
             }
             TextureSpec::Petal { .. }
             | TextureSpec::Blossom { .. }
+            | TextureSpec::Cross { .. }
+            | TextureSpec::Strig { petals: 1.., .. }
             | TextureSpec::Centre { .. } => {
                 mass.flowers += area * FLOWER_KG_PER_M2 + volume * GREEN_KG_PER_M3 * 0.5
             }
-            TextureSpec::Fruit { .. } => mass.fruits += volume * FRUIT_KG_PER_M3,
+            TextureSpec::Fruit { .. }
+            | TextureSpec::Berries { .. }
+            | TextureSpec::Strig { .. }
+            | TextureSpec::Drupes { .. }
+            | TextureSpec::Capsules { .. } => mass.fruits += volume * FRUIT_KG_PER_M3,
             // What cards show is weighed with the full plant, see `Plant::at_lod`.
             TextureSpec::Cards(_) | TextureSpec::Voxels(_) => {}
             // A cut face is the end of wood that is weighed already.
@@ -3915,6 +5473,7 @@ fn grow_with(
         radius,
         wind,
         mass,
+        stature,
         bricks,
         wood,
         pose,

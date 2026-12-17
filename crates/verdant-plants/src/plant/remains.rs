@@ -372,7 +372,9 @@ pub(crate) fn cut(
         }
         part.mesh.limb.fill([0.0; 6]);
         // Dead bark weathers.
-        if let TextureSpec::Bark { style, color, seed } = part.material.texture
+        if let TextureSpec::Bark {
+            style, color, seed, ..
+        } = part.material.texture
             && years > 0.0
         {
             part.material.texture = TextureSpec::Deadwood {

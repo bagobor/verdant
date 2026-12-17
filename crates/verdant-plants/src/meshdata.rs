@@ -4,6 +4,7 @@
 //!
 //! Every vertex carries a wind weight, see [`Wind`].
 
+use crate::relief::{Pose, Relief};
 use glam::{Quat, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -237,6 +238,29 @@ impl LeafForm {
         wanted.clamp(2, 16).div_ceil(2) * 2
     }
 }
+
+/// What [`MeshData::blade`] builds.
+pub struct ReliefLeaf<'a> {
+    pub relief: &'a Relief,
+    pub pose: &'a Pose,
+    /// Where the stalk ends and the veins start.
+    pub joint: Vec3,
+    /// Which way the midrib runs and which way the blade faces, square to each other.
+    pub dir: Vec3,
+    pub normal: Vec3,
+    /// The length of its card.
+    pub length: f32,
+    pub wind: Wind,
+    /// How much more the blade sways a card's length from the joint.
+    pub sway_gain: f32,
+    /// See [`Leaf::puff`].
+    pub puff: Option<(Vec3, f32)>,
+    /// No part of it goes below this height.
+    pub floor: f32,
+}
+
+/// Half the width of a leaf's stalk, as a share of the length of its card.
+const STALK_RADIUS: f32 = 0.0095;
 
 #[derive(Clone, Debug, Default)]
 pub struct MeshData {
@@ -1066,6 +1090,55 @@ impl MeshData {
         }
     }
 
+    /// A twig at its cheapest: a ring of `sides` corners at `foot` drawn to a point at
+    /// `tip`, one triangle a side. Its wood is counted; it is no limb of the plant.
+    pub fn spike(
+        &mut self,
+        foot: TubePoint,
+        tip: TubePoint,
+        sides: u32,
+        uv_repeat: Vec2,
+        phase: f32,
+    ) {
+        if self.discards {
+            return;
+        }
+        let along = tip.pos - foot.pos;
+        let length = along.length();
+        if length <= 0.0 {
+            return;
+        }
+        self.volume += std::f32::consts::FRAC_PI_3 * length * foot.radius * foot.radius;
+        // Levels of detail keep what it stands on and what it carries where they are.
+        for pos in [foot.pos, tip.pos] {
+            self.anchors.push(Anchor { pos, thick: true });
+        }
+        let tangent = along / length;
+        let side = perpendicular(tangent);
+        let up = tangent.cross(side);
+        let sides = sides.max(3);
+        let first = self.positions.len() as u32;
+        for s in 0..=sides {
+            let a = s as f32 / sides as f32 * std::f32::consts::TAU;
+            let normal = side * a.cos() + up * a.sin();
+            self.vertex(
+                foot.pos + normal * foot.radius,
+                normal,
+                Vec2::new(s as f32 / sides as f32 * uv_repeat.x, 0.0),
+                Wind::new(foot.sway, 0.0, phase).with_limb(foot.limb),
+            );
+        }
+        let point = self.vertex(
+            tip.pos,
+            tangent,
+            Vec2::new(uv_repeat.x * 0.5, length * uv_repeat.y),
+            Wind::new(tip.sway, 0.0, phase).with_limb(tip.limb),
+        );
+        for s in 0..sides {
+            self.triangle(first + s, first + s + 1, point);
+        }
+    }
+
     /// A ribbon through `points`; `u` runs from `u_range.0` on the left edge to
     /// `u_range.1` on the right.
     pub fn strip(&mut self, points: &[StripPoint], u_range: (f32, f32)) {
@@ -1090,12 +1163,17 @@ impl MeshData {
     /// facing `normal`, and curls by `bend` radians over its length (positive curls towards
     /// `normal`; a leaf that faces up droops with a negative bend). `fold` lifts the edges into a
     /// V. The image's bottom centre is the leaf's base.
-    pub fn leaf(&mut self, leaf: &Leaf) {
+    ///
+    /// Returns the length it is built at and in how many stretches, for what sits on it:
+    /// a level of detail grows and straightens the leaves it keeps. `None` for one that
+    /// it leaves out. A mesh that discards what is built into it answers as a full plant's
+    /// would: the weight of what sits on the leaf is reckoned from it.
+    pub fn leaf(&mut self, leaf: &Leaf) -> Option<(f32, u32)> {
         if self.discards {
-            return;
+            return Some((leaf.length, leaf.segments.max(1)));
         }
         if !self.thinning.next() {
-            return;
+            return None;
         }
         let thinning = self.thinning;
         let grown = thinning.grow_length > 1.0 || thinning.grow_width > 1.0;
@@ -1107,7 +1185,8 @@ impl MeshData {
             ..*leaf
         };
         if !self.form.is_plain() {
-            return self.sheet(leaf, grown);
+            self.sheet(leaf, grown);
+            return Some((leaf.length, leaf.segments));
         }
         let dir = leaf.dir.normalize_or(Vec3::Y);
         let mut normal =
@@ -1139,7 +1218,7 @@ impl MeshData {
                 pos,
                 side: across * width,
                 normal: shaded,
-                v: 1.0 - t,
+                v: leaf.v_range.0 + (leaf.v_range.1 - leaf.v_range.0) * t,
                 wind: Wind::new(
                     leaf.wind.sway + leaf.sway_gain * t,
                     leaf.wind.flutter * t,
@@ -1204,6 +1283,136 @@ impl MeshData {
             }
         }
         self.strip_points = points;
+        Some((leaf.length, segments))
+    }
+
+    /// A leaf in relief on a stalk of its own (see [`crate::relief`]). The stalk runs from
+    /// `from` on the twig to the joint of the blade and has `sides` faces, or is one
+    /// triangle with fewer than 3. It takes its colour from the midline of the leaf's
+    /// picture between the two heights in `paint`, see
+    /// [`crate::texture::LeafShape::stalk_paint`]. Its foot moves with the twig, in the
+    /// wind `held`.
+    pub fn blade(
+        &mut self,
+        blade: &ReliefLeaf,
+        (from, held): (Vec3, Wind),
+        paint: (f32, f32),
+        sides: u32,
+    ) {
+        if self.discards {
+            return;
+        }
+        let relief = blade.relief;
+        let heights = relief.heights(blade.pose);
+        let (dir, normal) = (blade.dir, blade.normal);
+        let across = dir.cross(normal).normalize_or(perpendicular(dir));
+        let place = |at: Vec2, height: f32| {
+            let pos = blade.joint + (across * at.x + dir * at.y + normal * height) * blade.length;
+            pos.with_y(pos.y.max(blade.floor))
+        };
+        let points: Vec<(Vec2, Vec3)> = relief
+            .points()
+            .zip(heights)
+            .map(|(at, height)| (at, place(at, height)))
+            .collect();
+        // Light runs smoothly over a ridge and breaks at a vein: a point on one has a
+        // vertex for each part of the blade that meets there.
+        let mut corners: Vec<(usize, usize, Vec3)> = Vec::with_capacity(2 * points.len());
+        let first = self.positions.len() as u32;
+        for (face, part) in relief.faces() {
+            let [a, b, c] = face.map(|k| points[k].1);
+            let n = (b - a).cross(c - a);
+            for k in face {
+                let known = corners.iter().position(|c| (c.0, c.1) == (k, part));
+                let i = known.unwrap_or_else(|| {
+                    corners.push((k, part, Vec3::ZERO));
+                    corners.len() - 1
+                });
+                corners[i].2 += n;
+                self.indices.push(first + i as u32);
+            }
+        }
+        for (k, _, own) in corners {
+            let (at, pos) = points[k];
+            // Light goes through a blade, so a fold is softer to the eye than it is, and a
+            // face turned from the sky isn't black.
+            let own = own.normalize_or(normal).lerp(normal, 0.18) + Vec3::Y * 0.25;
+            let shaded = blade.puff.map_or(own, |(centre, amount)| {
+                let out = (pos - centre).normalize_or(own);
+                own.lerp(out, amount).normalize_or(own)
+            });
+            // A blade turns about its joint: the lobes behind it swing the other way. A flat
+            // card has no point there and moves as the joint does all over.
+            let (far, turn) = if relief.is_flat() {
+                (0.0, 0.0)
+            } else {
+                ((at.length() / 0.75).min(1.0), at.y)
+            };
+            let gain = (blade.sway_gain * turn).max(-blade.wind.sway);
+            let wind = Wind::new(
+                blade.wind.sway + gain,
+                blade.wind.flutter * far,
+                blade.wind.phase,
+            )
+            .with_limb(blade.wind.limb.and(dir * at.y * blade.length, gain));
+            self.vertex(pos, shaded, relief.uv(at), wind);
+        }
+
+        // It stays on its twig: only the blade flutters.
+        let still = |wind: Wind| Wind {
+            flutter: 0.0,
+            ..wind
+        };
+        self.anchors.push(Anchor {
+            pos: from,
+            thick: false,
+        });
+        let joint = place(Vec2::ZERO, relief.height(&heights, Vec2::ZERO));
+        let along = (joint - from).normalize_or(Vec3::Y);
+        let x = along.cross(Vec3::Y).normalize_or(perpendicular(along));
+        let y = x.cross(along);
+        let radius = blade.length * STALK_RADIUS;
+        let ring = if sides < 3 { 2 } else { sides };
+        // A blade that begins at the end of its stalk is as wide there as the stalk.
+        let pointed = sides < 3 || relief.joint <= 0.0;
+        let start = self.positions.len() as u32;
+        for (pos, v, wind) in [
+            (from, paint.0, still(held)),
+            (joint, paint.1, still(blade.wind)),
+        ] {
+            let ring = if pointed && pos == joint { 1 } else { ring };
+            for k in 0..ring {
+                let (normal, side) = if ring == 1 {
+                    (y, Vec3::ZERO)
+                } else if sides < 3 {
+                    (y, x * (k as f32 * 2.0 - 1.0))
+                } else {
+                    let a = (k as f32 / ring as f32 + 0.25) * std::f32::consts::TAU;
+                    let out = x * a.cos() + y * a.sin();
+                    // As thin as it is, light goes round it and through it.
+                    ((out + Vec3::Y * 1.6).normalize_or(out), out)
+                };
+                self.vertex(pos + side * radius, normal, Vec2::new(0.5, v), wind);
+            }
+        }
+        if sides < 3 {
+            self.indices.extend([start, start + 1, start + 2]);
+        }
+        for k in 0..if sides < 3 { 0 } else { ring } {
+            let next = (k + 1) % ring;
+            if pointed {
+                let end = start + ring;
+                self.indices.extend([start + next, start + k, end]);
+                continue;
+            }
+            // Outwards: a face from behind is drawn as the underside of a leaf.
+            self.quad(
+                start + next,
+                start + k,
+                start + ring + k,
+                start + ring + next,
+            );
+        }
     }
 
     /// A leaf as [`MeshData::leaf`] builds it, shaped by `self.form`: a sheet several
@@ -1277,7 +1486,7 @@ impl MeshData {
                 grid.push((
                     pos + side * (half * x) + face * lift,
                     shaded,
-                    Vec2::new(u, 1.0 - t),
+                    Vec2::new(u, leaf.v_range.0 + (leaf.v_range.1 - leaf.v_range.0) * t),
                     wind,
                 ));
             }
@@ -1328,6 +1537,92 @@ impl MeshData {
         if grown {
             self.pinned
                 .extend((0..columns).map(|j| (first + j, leaf.base.y)));
+        }
+    }
+
+    /// A square card bent into a low roof: its corners lie `size` apart around `centre`
+    /// and its middle stands `rise` over them along `normal`. Four triangles that show a
+    /// domed flower head from the side as well as from above. A level of detail builds
+    /// every one it is asked for: the caller leaves out those whose leaf is not there.
+    #[allow(clippy::too_many_arguments)]
+    pub fn domed_card(
+        &mut self,
+        anchor: Vec3,
+        centre: Vec3,
+        normal: Vec3,
+        size: f32,
+        rise: f32,
+        spin: f32,
+        wind: Wind,
+    ) {
+        if self.discards {
+            return;
+        }
+        let grow = self.thinning.grow_length;
+        let (size, rise) = (size * grow, rise * grow);
+        let n = normal.normalize_or(Vec3::Y);
+        let x = Quat::from_axis_angle(n, spin) * perpendicular(n);
+        let y = n.cross(x);
+        let h = size * 0.5;
+        self.anchors.push(Anchor {
+            pos: anchor,
+            thick: false,
+        });
+        let first = self.positions.len() as u32;
+        for (cx, cy) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+            let out = x * cx + y * cy;
+            self.vertex(
+                centre + out * h,
+                (n + out * 0.35).normalize(),
+                Vec2::new(cx * 0.5 + 0.5, 0.5 - cy * 0.5),
+                wind,
+            );
+        }
+        self.vertex(centre + n * rise, n, Vec2::splat(0.5), wind);
+        for i in 0..4 {
+            self.triangle(first + 4, first + i, first + (i + 1) % 4);
+        }
+    }
+
+    /// A card `width` wide that hangs `length` from its fixed point `anchor` along
+    /// `down`: `sides` of them, crossed, two triangles each, so that a string of berries
+    /// shows from all round. A level of detail builds every one it is asked for, as with
+    /// [`MeshData::domed_card`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn hung_card(
+        &mut self,
+        anchor: Vec3,
+        down: Vec3,
+        (width, length): (f32, f32),
+        spin: f32,
+        sides: u32,
+        wind: Wind,
+    ) {
+        if self.discards {
+            return;
+        }
+        let grow = self.thinning.grow_length;
+        let (half, length) = (width * grow * 0.5, length * grow);
+        let down = down.normalize_or(-Vec3::Y);
+        self.anchors.push(Anchor {
+            pos: anchor,
+            thick: false,
+        });
+        for side in 0..sides {
+            let turn = spin + side as f32 * std::f32::consts::PI / sides as f32;
+            let x = Quat::from_axis_angle(down, turn) * perpendicular(down);
+            // Lit as a bunch of balls is: more from above than a flat card that stands.
+            let n = (x.cross(down) - down * 0.6).normalize();
+            let first = self.positions.len() as u32;
+            for (cx, v) in [(-1.0, 0.0), (1.0, 0.0), (1.0, 1.0), (-1.0, 1.0)] {
+                self.vertex(
+                    anchor + x * cx * half + down * v * length,
+                    n,
+                    Vec2::new(cx * 0.5 + 0.5, v),
+                    wind,
+                );
+            }
+            self.quad(first, first + 3, first + 2, first + 1);
         }
     }
 
@@ -1400,6 +1695,22 @@ impl MeshData {
         sectors: u32,
         wind: Wind,
     ) {
+        self.ellipsoid_in(centre, radii, axis, rings, sectors, (0.0, 1.0), wind);
+    }
+
+    /// [`MeshData::ellipsoid`] round which only the part `u_range` of the picture's width is
+    /// wrapped.
+    #[allow(clippy::too_many_arguments)]
+    pub fn ellipsoid_in(
+        &mut self,
+        centre: Vec3,
+        radii: Vec3,
+        axis: Vec3,
+        rings: u32,
+        sectors: u32,
+        u_range: (f32, f32),
+        wind: Wind,
+    ) {
         if self.discards {
             return;
         }
@@ -1425,17 +1736,188 @@ impl MeshData {
                 self.vertex(
                     centre + rot * (unit * radii),
                     normal,
-                    Vec2::new(s as f32 / sectors as f32, r as f32 / rings as f32),
+                    Vec2::new(
+                        u_range.0 + (u_range.1 - u_range.0) * (s as f32 / sectors as f32),
+                        r as f32 / rings as f32,
+                    ),
                     wind,
                 );
             }
         }
         let ring = sectors + 1;
+        // Its ends are points: of the squares round them only one half is there.
+        let whole = u_range == (0.0, 1.0);
         for r in 0..rings {
             for s in 0..sectors {
                 let a = first + r * ring + s;
-                self.quad(a, a + 1, a + ring + 1, a + ring);
+                if whole || r > 0 && r + 1 < rings {
+                    self.quad(a, a + 1, a + ring + 1, a + ring);
+                } else if r == 0 {
+                    self.triangle(a, a + ring + 1, a + ring);
+                } else {
+                    self.triangle(a, a + 1, a + ring);
+                }
             }
+        }
+    }
+
+    /// A spindle's capsule of four lobes, `width` across and `length` long, that hangs from
+    /// `top` along `axis`. `open` is how far it has split, 0 to 1: its lobes spread and the
+    /// seeds swell out of its far end. Round it the part `u_range` of the picture's width is
+    /// wrapped, see [`crate::texture::TextureSpec::Capsules`].
+    pub fn capsule(
+        &mut self,
+        (top, axis): (Vec3, Vec3),
+        (width, length): (f32, f32),
+        open: f32,
+        turn: f32,
+        u_range: (f32, f32),
+        wind: Wind,
+    ) {
+        /// Where round it the points of its two rings are, in twelfths: the upper has one on
+        /// the back of each lobe, the lower one in each furrow and two on each lobe. Each
+        /// begins and ends in the furrow where the picture does.
+        const UPPER: [f32; 6] = [0.0, 1.5, 4.5, 7.5, 10.5, 12.0];
+        const LOWER: usize = 13;
+        if self.discards {
+            return;
+        }
+        let mix = |closed: f32, opened: f32| closed + (opened - closed) * open;
+        let down = axis.normalize_or(-Vec3::Y);
+        let side = perpendicular(down);
+        let other = down.cross(side);
+        let place = |k: f32, along: f32, out: f32| {
+            let a = turn + k / 12.0 * std::f32::consts::TAU;
+            let u = u_range.0 + (u_range.1 - u_range.0) * k / 12.0;
+            let around = side * a.cos() + other * a.sin();
+            (top + down * length * along + around * width * out, u)
+        };
+        let mut points: Vec<(Vec3, Vec2)> = Vec::with_capacity(36);
+        for k in UPPER {
+            let furrow = k % 12.0 == 0.0;
+            let (pos, u) = place(
+                k,
+                if furrow { 0.22 } else { 0.2 },
+                if furrow { 0.2 } else { 0.4 },
+            );
+            points.push((pos, Vec2::new(u, 0.3)));
+        }
+        for k in 0..LOWER {
+            let (along, out) = if k % 3 == 0 {
+                (mix(0.66, 0.64), mix(0.28, 0.26))
+            } else {
+                (mix(0.7, 0.8), mix(0.48, 0.53))
+            };
+            let (pos, u) = place(k as f32, along, out);
+            points.push((pos, Vec2::new(u, 0.69)));
+        }
+        let upper = UPPER.len();
+        let mut faces: Vec<[usize; 3]> = Vec::with_capacity(34);
+        let (mut a, mut b) = (0, 0);
+        while a + 1 < upper || b + 1 < LOWER {
+            let ahead = UPPER.get(a + 1).map_or(f32::MAX, |k| k + UPPER[a]);
+            if b + 1 < LOWER && (2 * b + 1) as f32 <= ahead {
+                faces.push([a, upper + b, upper + b + 1]);
+                b += 1;
+            } else {
+                faces.push([a, upper + b, a + 1]);
+                a += 1;
+            }
+        }
+        // Its two ends are points, with a vertex for each face that meets there.
+        let ends = points.len();
+        for k in 0..upper - 1 {
+            let u = (points[k].1.x + points[k + 1].1.x) * 0.5;
+            faces.push([points.len(), k, k + 1]);
+            points.push((top + down * length * 0.03, Vec2::new(u, 0.0)));
+        }
+        let far = points.len();
+        for k in upper..upper + LOWER - 1 {
+            let u = (points[k].1.x + points[k + 1].1.x) * 0.5;
+            faces.push([points.len(), k, k + 1]);
+            points.push((top + down * length * mix(0.9, 0.96), Vec2::new(u, 1.0)));
+        }
+        // The vertex that stands for all at the same place.
+        let same = |i: usize| match i {
+            _ if i >= far => far,
+            _ if i >= ends => ends,
+            _ if i == upper - 1 => 0,
+            _ if i == ends - 1 => upper,
+            _ => i,
+        };
+        let middle = top + down * length * 0.5;
+        let mut normals = vec![Vec3::ZERO; points.len()];
+        for face in &mut faces {
+            let [a, b, c] = face.map(|i| points[i].0);
+            let mut n = (b - a).cross(c - a);
+            if n.dot((a + b + c) / 3.0 - middle) < 0.0 {
+                face.swap(1, 2);
+                n = -n;
+            }
+            for i in *face {
+                normals[same(i)] += n;
+            }
+        }
+        let first = self.positions.len() as u32;
+        self.anchors.push(Anchor {
+            pos: top + down * length * 0.03,
+            thick: true,
+        });
+        self.fixed.extend(first..first + points.len() as u32);
+        for (i, &(pos, uv)) in points.iter().enumerate() {
+            self.vertex(pos, normals[same(i)].normalize_or(down), uv, wind);
+        }
+        for face in faces {
+            let [a, b, c] = face.map(|i| first + i as u32);
+            self.triangle(a, b, c);
+        }
+        self.volume += 0.5 * width * width * length;
+    }
+
+    /// A ball too small to show its roundness, as eight triangles: a point at either
+    /// end of `axis` and four round its middle. A berry a few millimetres across is
+    /// one. It is not simplified.
+    pub fn diamond(&mut self, centre: Vec3, radius: f32, axis: Vec3, wind: Wind) {
+        self.diamond_in(centre, radius, axis, (0.0, 1.0), wind);
+    }
+
+    /// [`MeshData::diamond`] round which only the part `u_range` of the picture's width is
+    /// wrapped.
+    pub fn diamond_in(
+        &mut self,
+        centre: Vec3,
+        radius: f32,
+        axis: Vec3,
+        u_range: (f32, f32),
+        wind: Wind,
+    ) {
+        if self.discards {
+            return;
+        }
+        self.volume += 4.0 / 3.0 * std::f32::consts::PI * radius.powi(3);
+        let up = axis.normalize_or(Vec3::Y);
+        let side = perpendicular(up);
+        let other = up.cross(side);
+        let first = self.positions.len() as u32;
+        self.anchors.push(Anchor {
+            pos: centre,
+            thick: true,
+        });
+        self.fixed.extend(first..first + 6);
+        let corners = [up, side, other, -side, -other, -up];
+        for (n, unit) in corners.into_iter().enumerate() {
+            let uv = match n {
+                0 => Vec2::new(0.5, 0.0),
+                5 => Vec2::new(0.5, 1.0),
+                _ => Vec2::new((n - 1) as f32 / 4.0, 0.5),
+            };
+            let uv = Vec2::new(u_range.0 + (u_range.1 - u_range.0) * uv.x, uv.y);
+            self.vertex(centre + unit * radius, unit, uv, wind);
+        }
+        for k in 0..4 {
+            let (a, b) = (first + 1 + k, first + 1 + (k + 1) % 4);
+            self.triangle(first, a, b);
+            self.triangle(first + 5, b, a);
         }
     }
 
@@ -1681,6 +2163,10 @@ pub struct Leaf {
     /// Extra sway gained along the leaf (long fronds and blades swing at the tip).
     pub sway_gain: f32,
     pub u_range: (f32, f32),
+    /// The picture's `v` at the foot of the leaf and at its tip: `(1, 0)` shows all
+    /// of it. A card that shows a part of the picture takes less, as a fir's young
+    /// shoot takes the last year of its card's leading shoot.
+    pub v_range: (f32, f32),
     /// Blend shading normals towards "away from this point" for a soft, full crown.
     pub puff: Option<(Vec3, f32)>,
     /// Width multiplier along the leaf for shapes cut in geometry instead of alpha.
@@ -1703,6 +2189,7 @@ impl Default for Leaf {
             wind: Wind::default(),
             sway_gain: 0.0,
             u_range: (0.0, 1.0),
+            v_range: (1.0, 0.0),
             puff: None,
             floor: None,
             taper: None,
@@ -1792,6 +2279,32 @@ mod tests {
                         "bend {bend}, ribs {ribs}: a face turned in"
                     );
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn a_diamond_is_eight_faces_that_look_outwards() {
+        let mut mesh = MeshData::default();
+        let (centre, radius) = (Vec3::new(0.3, 1.0, -0.2), 0.004);
+        mesh.diamond(centre, radius, Vec3::new(0.2, 1.0, 0.1), Wind::default());
+        assert_eq!((mesh.positions.len(), mesh.triangle_count()), (6, 8));
+        let ball = 4.0 / 3.0 * std::f32::consts::PI * radius.powi(3);
+        assert!((mesh.volume - ball).abs() < ball * 1e-3);
+        for t in mesh.indices.chunks(3) {
+            let [a, b, c] =
+                [t[0], t[1], t[2]].map(|i| Vec3::from_array(mesh.positions[i as usize]));
+            let face = (b - a).cross(c - a);
+            assert!(face.length() > 1e-12, "a triangle without area");
+            assert!(
+                face.dot((a + b + c) / 3.0 - centre) > 0.0,
+                "a face turned in"
+            );
+            for i in t {
+                let at = Vec3::from_array(mesh.positions[*i as usize]);
+                assert!((at.distance(centre) - radius).abs() < 1e-6);
+                let normal = Vec3::from_array(mesh.normals[*i as usize]);
+                assert!(normal.dot(at - centre) > 0.0);
             }
         }
     }

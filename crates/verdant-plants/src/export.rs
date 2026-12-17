@@ -249,7 +249,11 @@ pub fn glb_levels(levels: &[(Lod, Plant)], options: &ExportOptions) -> io::Resul
                                 Ok(textures.len() - 1)
                             };
                             let color = add(&data.rgba, "color")?;
-                            let normal = add(&data.normal, "normal")?;
+                            // Its alpha is the viewer's, for the underside of a leaf: a
+                            // reader that multiplies by it would bend the normals.
+                            let mut normal = data.normal.clone();
+                            normal.iter_mut().skip(3).step_by(4).for_each(|a| *a = 255);
+                            let normal = add(&normal, "normal")?;
                             rendered.push((spec, paint, color, normal));
                             (color, normal)
                         }

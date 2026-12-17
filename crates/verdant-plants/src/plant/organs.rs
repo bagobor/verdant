@@ -229,6 +229,14 @@ pub struct Thorns {
     /// file can ask for, needs it set to carry thorns on every order.
     pub levels: u32,
     pub color: Rgb,
+    /// How far a thorn turns back towards the foot of its branch from its own foot to
+    /// its point, radians: 0 a straight spine that leans forward, about 1 a rose's
+    /// hook, which leaves the wood on a broad foot.
+    pub hook: f32,
+    /// How thick wood grows, its radius in metres, before it sheds its thorns: wood
+    /// thicker than this carries none, as a hawthorn's old limbs and trunk do. 0: wood
+    /// of any thickness keeps them.
+    pub shed_at: f32,
 }
 
 impl Default for Thorns {
@@ -240,6 +248,8 @@ impl Default for Thorns {
             // Every order a tree of the panel can have: its branching ends at 4.
             levels: 4,
             color: [0.3, 0.2, 0.16],
+            hook: 0.0,
+            shed_at: 0.0,
         }
     }
 }
@@ -841,7 +851,7 @@ fn count(density: f32, length: f32, detail: f32) -> u32 {
 }
 
 /// Thorns along a branch `length` long; `at` gives the socket at a share of the way
-/// along it.
+/// along it, and `clear` tells whether a thorn from one point to another meets no leaf.
 pub(crate) fn thorns(
     o: &Thorns,
     detail: f32,
@@ -849,6 +859,7 @@ pub(crate) fn thorns(
     out: &mut Builder,
     length: f32,
     at: &dyn Fn(f32) -> Socket,
+    clear: &dyn Fn(Vec3, Vec3) -> bool,
     seed: u32,
     wood: f32,
 ) -> Carried {
@@ -861,14 +872,24 @@ pub(crate) fn thorns(
         let keep = out.keeps_whole();
         let s = at(t);
         let radial = Quat::from_axis_angle(s.dir, around) * perpendicular(s.dir);
+        let hooked = o.hook > 0.0;
+        let lean = if hooked { 0.4 * lean } else { lean };
         let axis = (radial + s.dir * lean).normalize_or(radial);
         if !s.clears_ground(axis) {
+            continue;
+        }
+        // Old wood has shed them. The test comes after every draw, so the thorns that
+        // stay are where they would be without it.
+        if o.shed_at > 0.0 && s.radius > o.shed_at {
             continue;
         }
         // Thin wood carries small thorns.
         let long = long.min(s.radius * 12.0);
         let width = o.width.min(s.radius * 1.6) * (long / o.length.max(1e-4)).min(1.0).sqrt();
         if long < 1e-4 || width < 1e-5 {
+            continue;
+        }
+        if !clear(s.pos, s.pos + axis * (s.radius + long)) {
             continue;
         }
         carried.add(
@@ -882,18 +903,43 @@ pub(crate) fn thorns(
         // A cone from the axis of the branch: its foot is inside the wood whatever
         // the level of detail makes of the branch.
         let whole = s.radius * 1.1 + long;
+        // A straight spine is a cone from the middle of the wood. A hook starts just under
+        // the bark, so that its broad foot is as wide on thick wood as on thin.
+        let cone = [(0.0, 1.0), (1.0, 0.0)];
+        let round = out.is_full() && detail >= 1.0;
+        // Wood drawn with few sides has its faces nearer to its middle.
+        let under = s.radius * if round { 0.88 } else { 0.45 };
+        let hidden = (s.radius - under) / (s.radius - under + long);
+        let claw = [
+            (0.0, 1.0),
+            (hidden + 0.32 * (1.0 - hidden), 0.46),
+            (1.0, 0.0),
+        ];
+        // On the thin shoots of a bramble they are specks.
+        let speck = hooked && o.length < 0.01 && long < o.length * 0.8;
+        let claw = if speck { &cone[..] } else { &claw[..] };
+        let (from, length, radius, profile, toward) = if hooked {
+            (under, s.radius - under + long, width * 0.5, claw, -s.dir)
+        } else {
+            (0.0, whole, width * 0.5 * whole / long, &cone[..], s.dir)
+        };
         out.part("thorns", || bark_material(BarkStyle::Smooth, o.color, seed))
             .lathe(&Lathe {
-                base: s.pos,
+                base: s.pos + axis * from,
                 axis,
-                length: whole,
-                radius: (width * 0.5 * whole / long).min(s.radius * 0.8),
-                profile: &[(0.0, 1.0), (1.0, 0.0)],
-                bend: 0.0,
-                toward: s.dir,
+                length,
+                radius: radius.min(s.radius * 0.8),
+                profile,
+                bend: o.hook.max(0.0),
+                toward,
                 ribs: 0,
                 rib_depth: 0.0,
-                sectors: detailed(5.0, detail, 4),
+                // A hook of a few millimetres is as round with three.
+                sectors: match hooked {
+                    true if o.length < 0.01 => 3,
+                    true => 4,
+                    false => detailed(5.0, detail, 4),
+                },
                 wind: s.wind(),
             });
     }

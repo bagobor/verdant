@@ -292,7 +292,10 @@ changes how many are drawn, or in what order, changes every plant.
   `vertex` returns 0. So growth code must never read a mesh back (a vertex, a count,
   `positions.len()`) to decide anything: in a muted stretch or a throwaway pass that
   mesh is empty.
-- `woody.rs` grows a plant up to five times from clones of the same generator. The
+  A new primitive starts with the same check. `MeshData::leaf` is the one that answers:
+  it returns the length the full plant's leaf has, as the weight of a flower head on it
+  is reckoned from that in every pass.
+- `woody.rs` grows a plant up to six times from clones of the same generator. The
   passes stay in step only because each draws the same numbers in the same order.
 - Light changes how long a twig grows, and length used to decide how many children a
   branch has. Whether a child exists is therefore decided on `Branch.nominal`, the
@@ -304,7 +307,9 @@ changes how many are drawn, or in what order, changes every plant.
 ## How woody plants are built
 
 `crates/verdant-plants/src/plant/woody.rs`. Each pass grows the whole plant; `Known`
-carries what the earlier passes found into the later ones.
+carries what the earlier passes found into the later ones. A plant with `leaf_stalk` is
+grown once more before the last pass, with its final thickness and weights, to find its
+buds (`Grown::sites`).
 
 1. **Light, twice** (skipped when `light` and `shed` are 0). The first pass records
    where the foliage is; `light.rs` turns that into the light on every twig, which
@@ -347,10 +352,218 @@ radius at the ground is a parameter:
   load pulls.
 - The wood's strength is only a lower limit and rarely decides anything.
 
+Stems that can stand: `generate` measures the full plant (`Stature::of`, kept in
+`Plant::stature`) and grows it again with a thicker `trunk_radius` if its stems fall
+short of `LEAST_PIPE`, `LEAST_BUCKLING` or `LEAST_GALE` (`Plant::stouter`, up to
+`STOUTER_ROUNDS` times). Trees, bushes, conifers and palms; recipe plants are measured
+and left alone, since a recipe has no trunk radius.
+
+- No preset at its own age may fall short: `stouter` must return `None` for it, or
+  its hashes change. `stems_stand_by_what_they_carry` checks both that and the limits
+  at every age. Lower a limit before you let a new preset break it, or thicken the
+  preset.
+- `cargo test --release --test generate stature_report -- --ignored --nocapture`
+  prints the table (`VERDANT_AGES`, `VERDANT_SEEDS`, `VERDANT_PRESETS` narrow it).
+  Run it before changing a limit, a drag coefficient or `WIND_PRESSURE`.
+- The thinnest presets at their own age, seeds 1, 7 and 23: linden 1.62e-4 m² of
+  stem per m² of leaf (limit 1.3e-4); hazel and spindle 2.6 times below buckling
+  (limit 2.2; Norway spruce 2.5 at ages 0.1 to 0.3); dog rose breaks at 19 m/s at
+  age 0.3 (limit 18).
+- Radii are measured a tenth of the way up a stem (`Stature::MEASURED_AT`). At the
+  ground the foot swells to about 1.8 times the parameter, which would flatter every
+  number.
+- The measured radius is not the parameter: an oak's is about 1.8 times its
+  `trunk_radius` a tenth up, because the bole widens towards the ground (Metzger),
+  and more under a very thin one (a 1.6 cm radius draws a 10 cm stem).
+  `stouter` scales the parameter by the ratio it lacks and relies on the next round
+  to correct the rest. Do not set the parameter from the measured radius: that
+  overshot by 66%.
+- Leaf area is card area, several times a real crown's (the beech has a leaf area
+  index near 18), so `LEAST_PIPE` is calibrated on the presets and is below the few
+  1e-4 of sapwood alone that measured trees have.
+- Lower levels are not measured: `at_lod` copies the full plant's `stature`.
+- At the buckling limit a trunk's own frequency falls only with 1/√height, whatever
+  the wood. A slow `wind.rate` therefore needs a very tall tree: the 15 m whip of limp
+  wood that `wind_moves_a_plant_by_its_size` used to grow is now thickened 8 times
+  and follows the wind, and the test grows a 60 m tree for a rate under 0.9.
+- `Stature::thickened` is what `stem_summary` in `main.rs` reports. A trunk slider
+  below the limit changes nothing but that line.
+
 Conifers (`conifer.rs`) use the same `Taper` with one fork per ring of branches. A
 conifer branch swings in proportion to its length (`FULL_SWAY_LENGTH`): with one swing
 in metres for every branch, the short upswept branches of a cypress were thrown through
 the trunk, which counts as floating once the trunk of a low level encloses them.
+
+The beech brought three things (all last in their lists or off by default):
+
+- `LeafShape::Toothed` is a broad leaf with eight straight vein pairs and a tooth at
+  each vein's end. Its spray is not the other shapes' spray: a brown zigzag shoot
+  (`toothed_shoot`, `toothed_node`, `toothed_twig`) with the leaves alternating on
+  two sides, each sized from the gap between nodes so that two leaves of one side do
+  not touch. `spray_leaves` also returns how far up the shoot a leaf sits, and
+  `leaf()` shades by it: the lowest leaves darker than the leaf colour, the last
+  ones most of the way to the accent. The other shapes' sprays keep their numbers.
+- `BarkStyle::Wrinkled` is smooth skin with fine creases across the stem, a few
+  longer folds and small dark scars. Its glow range sits high (0.62 to 0.78): the
+  skin's heights are all near 0.8, and the range of a deep-furrowed style lit none
+  of it (`every_skin_has_relief_and_cracks_to_light`).
+- `WoodyParams::young_wood` (0 by default) draws the last order of twigs as a part
+  of their own, `twigs`, in smooth bark mixed towards `SHOOT_BROWN`. At 0 they stay
+  in `bark` and no old tree changes. `PlantLook::of` already keeps a gradient off
+  `twigs` (the pine's rule).
+
+The hornbeam brought one more shape and a paler skin:
+
+- `LeafShape::Pleated` (last in the list and in `BROAD`) is the toothed leaf's
+  relative: an oval on a rounded base with twelve vein pairs (`PLEATS`), a large
+  tooth at each vein's end and two small ones between. `pleat()` gives the phase
+  between two side veins, and `leaf()` uses it to fold the blade: colour 20%
+  lighter on a ridge and darker in a furrow, the same wave in the height map.
+  `LeafShape::zigzag()` says which shapes draw the brown zigzag shoot with fresh
+  leaves at the tip (`Toothed` and `Pleated`); `spray_leaves` returns a fourth
+  number for it, the point's place within its leaf. No other shape's picture
+  changes (`presets_are_what_they_were`).
+- `BarkStyle::Fluted` keeps its ridges in the height map and lost most of them in
+  the colour: grooves a quarter darker (they were 45%) under pale streaks along the
+  stem. Hornbeam skin is one silver grey over ridge and groove; the old colour
+  drew a black-and-grey striped trunk. Only the hornbeam uses the style.
+
+The linden brought the heart:
+
+- `LeafShape::Heart` (last in the list and in `BROAD`, a zigzag shape) is as wide
+  as long. Its outline is measured round the joint of stalk and blade: full length
+  towards the tip and nothing at the notch, so two lobes hang past the joint.
+  `HEART` says how far they hang, how far the abrupt tip is drawn out, how wide
+  the blade is and how long its stalk on a shoot. One lobe is a tenth larger, the
+  one towards the base of the shoot. The edge is a fine saw. Three vein rays a
+  side spread from the joint, the first sends branches to the edge, and side
+  veins leave the upper midrib; the finest are drawn at a third of the midrib's
+  width, because a small-leaved lime's are faint.
+- **A heart shoot has a layout of its own** in `toothed_shoot`, `toothed_node` and
+  `spray_leaves`. Every leaf hangs out on a stalk 0.3 of its length at about sixty
+  degrees, so the blades stand clear of the twig and of each other, the twig is
+  thin, red and turns half as far, and stalks and blades vary a little from leaf
+  to leaf. The leaf length follows from the count in closed form: 0.18 of the
+  card at eight leaves, 0.126 at twelve. The first card had eleven leaves at a
+  fifth of the card each, with no stalks: they overlapped by two fifths, and a
+  reader set the card beside a photograph of a shoot and saw nothing alike.
+  Compare the card itself with a photograph of a shoot, not only the crown.
+- What the descriptions say (Trees and Shrubs Online, the Bavarian forestry
+  institute's *Winterlinde* report): blade 3.5 to 7 cm long and as wide,
+  asymmetrically heart-shaped at the base; twigs 1.3 to 3.5 mm thick and shining
+  red in the sun; leaves and branches strictly in two rows, on zigzag shoots that
+  form flat fans; pyramidal young, egg-shaped later, a dense wide dome when old
+  and in the open; blossom of 5 to 8 held up above the leaves; sprouts on old
+  trunks. The model has no trunk sprouts and no blue-green leaf underside.
+
+The alder brought the notched racquet:
+
+- `LeafShape::Notched` (last in the list and in `BROAD`, a zigzag shape) is 0.84
+  as wide as long and widest at 0.6 of its length. The base is a straight wedge,
+  the broad end is blunt with a small notch (`NOTCH`) where other leaves have a
+  tip. Seven straight side veins a side (`NOTCHED_VEINS`) run to a wavy edge: a
+  shallow lobe at each vein's end and small teeth between. The side veins are
+  drawn 2.5 times finer than the midrib and the blade folds along them an eighth
+  as deep as a hornbeam's (`pleat` takes the veins now). At a third as deep the
+  leaves in the crown read as striped hornbeam leaves.
+- **Stalked shoots are one layout for two shapes.** `stalked(shape)` gives the
+  heart and the notched leaf a `Stalked`: stalk length, twig width, how far the
+  twig turns at a leaf, how close two leaves of one side sit (`fit`) and the
+  twig's colour. The heart's numbers are the ones it had, so the linden's card
+  is the same picture. An alder's stalk is a quarter of the leaf, its twig is
+  3.2 mm thick, nearly straight and brown, and its leaves overlap a little
+  (`fit` 0.8): at 0.96 the card of seven was mostly air beside a photograph of a
+  shoot. Leaf length on the card: 0.231 at seven leaves, 0.172 at ten.
+- What the descriptions say (Trees and Shrubs Online, Wikipedia, Oregon State,
+  Virginia Tech, the Woodland Trust, Aas in LWF Wissen 42, USDA Silvics): leaf
+  4 to 10 cm, obovate to nearly round, tip rounded or notched and never pointed,
+  wedge base, doubly toothed and lobulate, 7 or 8 vein pairs, stalk 1 to 2.5 cm,
+  dark glossy green, falls green; leaves alternate; twigs sticky and green at
+  first, then brown and reddish towards the tip, with stalked purple buds; a
+  trunk that runs straight to the top of a narrow cone, level side limbs, an
+  arched crown of crooked limbs when old; dark bark that breaks into small
+  plates, smooth and green-brown when young; cones 1 to 2 cm in clusters of
+  three to eight, on the tree all year. The model has no catkins, no stalked
+  buds, one bark at every age and no paler leaf underside.
+- `BarkStyle::Plated` (last in `ALL`, past the nine a random recipe picks from)
+  is the alder's bark: fissures wander up the stem (a ridged `fbm`, 11 by 3)
+  and the ridges between them are cracked across into plates, the cells of
+  `facets` on a net of 20 by 6 with a bent, ragged edge. A plate has its own
+  shade and thickness, stands off the stem at one end, and parts from its
+  neighbours by a hairline or a gap. `Furrowed` drew a smooth dark column and
+  `Scaly` round blobs with dark outlines, neither like the photographs. A first
+  try with rows of plates in straight columns read as brickwork: the plates
+  must come from an irregular net.
+- `WoodyParams::young_bark` (0 by default, 0.04 on the alder; "young skin below
+  (m)" in the editor) is the stem radius below which wood still wears its
+  smooth young skin: olive brown, glossy, dotted with pale lenticels
+  (`young_skin` in `texture.rs`). `TextureSpec::Bark` carries it as `youth`.
+  The bark breaks through as the stem thickens, first along its own furrows
+  (its lowest heights) and in patches, and is whole at three times the radius.
+  The trunk's radius sets the "bark" part's `youth`, so a tree's bark ages
+  with no step. A limb thinner than twice the radius goes to a part of its
+  own, "young bark", all skin, on a tree whose trunk has bark. Before this
+  every tree wore one bark at every age and a sapling alder had an old tree's
+  plates. At 0 the texture, the parts and the roughness are bit for bit what
+  they were (`bark` returns before it draws any skin). A plant that needs
+  smooth young stems (cherry, poplar, birch saplings) sets this one number.
+
+The Lombardy poplar brought the rhombic leaf and the netted bark:
+
+- `LeafShape::Rhombic` (last in the list and in `BROAD`, a zigzag shape) is 0.94
+  as wide as long and widest at 0.31 of its length (`RHOMBIC`): a wedge base
+  that rounds into the widest place, then a taper drawn hollow into a long tip,
+  with seventeen blunt teeth a side past the corner. Its first drawing had
+  straight sides and sharp corners and read as a triangle. Its `Stalked` shoot
+  is straight and yellow-brown (`POPLAR_SHOOT`), with stalks 0.6 of the blade
+  and `fit` 0.82. At `fit` 0.62 the leaves of one side overlapped, and where two
+  overlap the nearer one cuts a straight edge into the other: every leaf on the
+  card had a corner missing. Look at the card, not only at the tree.
+- A zigzag shoot now draws up to twenty leaves (`spray_count`, was fifteen), for
+  the old poplar's card. No other preset asks for more than thirteen.
+- `BarkStyle::Netted` (last in `ALL`) is black poplar bark: two families of
+  ridges lean across the stem, one twice as steeply as the other, and both
+  wander (`fbm` 3 by 4). The height is the higher of the two, so the ridges run
+  into each other and part again, and what neither covers is a lens-shaped
+  furrow. Eight ridges round the stem, cracks along the ridge tops (a ridged
+  `fbm`, 28 by 4), grain 72 by 9. The slants are whole turns per tile (2 and
+  -1), which keeps the picture tiling. With five ridges and a furrow below 0.42
+  of the wave the furrows were dark diamonds a hand wide: black poplar furrows
+  are slits. `Furrowed` on the same trunk was a blur beside the photographs.
+
+The wych elm brought the oblique leaf, the ridged bark and limbs that outgrow
+the trunk:
+
+- `LeafShape::Oblique` (last in the list and in `BROAD`, a zigzag shape) is 0.56
+  as wide as long and widest at 0.56 of its length, with a tapering point, a
+  double saw edge (fifteen large teeth a side, three small ones to each) and
+  fifteen vein pairs (`OBLIQUE_VEINS`). Its base is lopsided: the half towards
+  the shoot tip starts at 0.02 of the length and rounds over the stalk, the
+  other half at 0.1. `spray_leaves` mirrors the leaves of one side so the long
+  half always faces the tip, lays them close along a nearly straight twig
+  (`toothed_node` turns it 0.008 a leaf, a beech's 0.022) and draws the lowest
+  at 0.58 of the last ones' length. `toothed_shoot` gives this shape a `reach`
+  of 5 and a longest leaf of 0.38 of the card (others 2.9 and 0.36), so the
+  leaves overlap their neighbours as an elm's do. Its first card had small
+  leaves far apart on a thick zigzag twig and read as a hornbeam.
+- A zigzag shoot now draws up to twenty-six leaves (`spray_count`, was twenty),
+  for the old elm's card. The editor's slider follows.
+- `BarkStyle::Ridged` (last in `ALL`) is old elm bark: thirteen ridges round the
+  stem that wander together (`fbm` 3 by 2) and weave past each other (7 by 5).
+  The fissure between two ridges widens, pinches shut and opens again (`gap`),
+  so ridges run together for a stretch. Each ridge is cracked across into five
+  flakes a tile at its own heights; a flake has its own shade and thickness
+  (`noise` at the flake's cell), lifts towards its upper end and breaks off
+  there over a crack. Its first version took the higher of two leaning wave
+  families, as `Netted` does, and was nearly all ridge with lens-shaped pits.
+  The second had smooth lips for flakes and read as ribbons of wood grain.
+- A `Ridged` tree's young skin is grey (`SKIN_GREY`); every other style keeps
+  the olive skin. `bark` picks the colour by style, so no preset changes.
+- `WoodyParams::limbs` (1 by default, "limb length" in the editor) multiplies
+  the length of the branches that leave the trunk and of no others. Over 1 the
+  limbs outgrow a short trunk, which then reads as a stem that parts low into
+  its limbs. Without it a tree here is a leader with side branches, and no
+  setting of `branch_start`, `branch_length` or `leader` forks it.
 
 Pines, gaps, hanging shoots and stubs came later (`ConiferParams::habit`, `gaps`,
 `hang`, `stubs`, `needle_shape`; all off by default):
@@ -405,6 +618,657 @@ Pines, gaps, hanging shoots and stubs came later (`ConiferParams::habit`, `gaps`
   hashes cover the full level's textures only, so this changed none of them.
 - The Norway spruce's trunk is 0.36 m at 20 m: at 0.3 it stood only 2.8 times below
   buckling, and `trunks_stand_well_below_their_buckling_height` wants 3.
+
+The silver fir brought flat sprays, a crown whose top goes flat, the checked bark and
+upright cones (`ConiferParams::fan`, `lift`, `nest`, `young_bark`, all 0 by default;
+`LeafShape::Comb`, `BarkStyle::Checked`, `ConeShape::Upright`):
+
+- `fan` turns each joint's pair of sprigs into a pair of side branches in the branch's
+  plane. A side branch is as long as the branch has grown past its joint (`FAN_GROWTH`,
+  at most `FAN_LONGEST`), so a tier is a triangle of wood with its needles in the outer
+  shell.
+- The fir's card (`LeafShape::Comb`) is the end of a branch, twigs and all, so it is
+  placed as one and never as a leaf. One sprig closes each side branch and carries on
+  from its wood; behind it up to `FAN_PAIRS` pairs of smaller ones (`FAN_SIDE`) fork
+  from the wood at `FAN_FORK` degrees, `FAN_PAIR_STEP` of a sprig apart, as the card's
+  own side shoots fork from its twig. The branch itself bears `FAN_AXIS` more behind
+  the sprig at its end, at joints. All lie in the plane of the spray: a sprig rolls
+  about its length by `FAN_ROLL` at most, and by `FAN_SUN_ROLL` more above `FAN_SUN`
+  of the crown, where a sun shoot's needles stand up round it. The first placing
+  hung two sprigs at each of three places along the side branch, one of them stood
+  on edge so that the tier showed from the side: with a card that draws its own
+  twigs that read as leaves on a stick, and half of them showed their pale backs.
+- What shows a tier from the side now is its fall, as on the tree. The branches of a
+  ring leave within `FAN_SPREAD` of one angle, each side branch sags by its own share
+  of `FAN_SAG_SPREAD` and no more than `FAN_DROP` metres in all, and a sprig that
+  forks falls by `FAN_FALL` for each radian it turns. The young fir hangs its branches
+  nearly as far as the mature one (`droop` from 0.9 of the preset's): at 0.3 its
+  tiers were level lines with sky between them.
+- Sprigs are life-size: with `FAN_LIFE` the mean sprig at the foot of the crown is
+  `sprig_size`, the 55 cm the card was measured at. A sprig is no longer than
+  `FAN_YOUNG` times its branch, or the year-old branches under the leader carry four
+  years of shoot.
+- A side branch's wood is `FAN_WOOD` of its branch's thickness and 12 mm at most, and
+  falls no more than `FAN_DROP` below where it leaves by its sag. A sprig crosses that
+  wood with the middle of its foot edge, between the spike's two ends, and wind does
+  not move the three alike: where a vertex stands low and sways far the shader bows
+  its path (`over` in `wind_offset`), which is not linear along a spike. On a side
+  branch 2.1 m long that hung from 2.2 m to 0.9 m the sprig came 2.5 mm off a spike
+  1.3 mm thick there. Thicker wood and less fall only made that rarer, so
+  `triangles_touch` now also joins two triangles whose edges pass within the
+  tolerance (`segments_apart`); before, the tolerance held for corners only.
+- A young fir has 1.8 times the side branches to the metre (`sprig_density` in the age
+  arm) and an old one 0.9: a young branch is needled to the trunk, and the young tree
+  has triangles to spare.
+- The top is measured against photographs of tops (the rule for every plant: compare
+  the leader, the top rings and the tip's thickness with a photo of a real top, and
+  each feature's size with the others). The first top had a trunk 2 to 14 cm thick
+  at its tip, half a metre of it bare over the top ring, a tuft of four four-year
+  sprigs for a leader and top branches a third as long as the photographed ones.
+  - The trunk ends as thick as a shoot (`FAN_LEADER`, 4 mm radius) and a branch takes
+    of its cross-section by the square of its reach (`FAN_PIPE`), so the trunk thins
+    over the whole top: 1 cm at the tip and 3 cm 1.3 m below it on the young tree.
+  - The top ring leaves one leader's length below the tip, and the leader is one
+    shoot of a year from that ring to the tip (`shoot`): a strip of the card's last
+    year (`FAN_SHOOT_U`, `FAN_SHOOT_V`, through `Leaf::v_range`), laid piece by piece,
+    two crossed. A sprig card there would be four years of shoot on a shoot of one.
+  - A branch is as long as its years allow (`FAN_YOUNG_REACH`): its first shoot is 0.7
+    of the leader, each later year adds 0.45 of the leader's growth. The crown then
+    reaches 0.55 to 0.6 of its depth one to three metres down, as photographed (0.65
+    three rings down, 0.47 lower). At 0.65 for every year it reached 0.8.
+  - The branches of the top `FAN_SHOOTS` rings are shoots too: one in the first year,
+    a leading shoot with a pair of side shoots in the second (the card's own fork).
+    From the third ring down a branch ends in a sprig, and its wood is the shorter
+    by the sprig's length.
+  - Young branches stand up beside the leader (`FAN_RISE`: 25 degrees more at the top
+    ring, 1/e of it eight rings down) and none stands higher over the tip than
+    `FAN_OVERTOP` of its length, which matters on the old tree.
+  - As the top goes flat the leader grows less (`FAN_SLOWS`): the rings crowd under
+    it, 7 cm apart at the top of the oldest tree where the young one's stand 40 cm
+    apart. The top branches then reach `nest² × FAN_FLAT` of the lowest ring's reach.
+  - The preset has 46 rings of five (it had 32 of six): 49 cm apart on the mature
+    tree and 28 cm on the 6 m one. The growth accounts give 40 to 63 cm of height a
+    year at the most; no source gave a leader's thickness, and the proportions of
+    the top are the photographs'.
+  - A bearing branch has up to three cones at a joint, in a row along it
+    (`FAN_CONE_GROUP`); half the branches of the cone zone bear none.
+  - The trunk has at least eight joints and a branch starts nearer its axis
+    (`FAN_TRUNK`). Wind bows a trunk joint by joint: at detail 0.4 the top joint was
+    6.5 m long, its middle stood 2 cm off the curve its branches follow, and the
+    trunk there is now 3 cm thick. A thick top hid that.
+- `FAN_BETWEEN` short shoots grow between two rings (a fir's weaker branches between
+  its whorls). They are spikes with sprigs along all their wood, of no cluster, and are left out where
+  cards or voxels draw the branches: drawn there, the voxel level kept three spikes
+  with nothing to hold them (`voxels_are_the_same_plant_with_less`). The leader bears
+  none, and between the two rings under it they are single shoots of a year.
+- A fir's branches are three-sided tubes: the plates hide them.
+- A side branch is a `spike` (`meshdata.rs`): three corners drawn to a point, three
+  triangles where a tube takes nine. There are about 2 400 of them on the mature tree,
+  and as tubes they were more than half its triangles. A spike is no tube: it has no
+  path, so it adds its volume and no wind drag to `Stature`.
+- `lift` raises the upper rings (by `tn^1.5`), `nest` keeps the top rings long and
+  raises them again over the top `NEST_SHARE`: the "stork's nest" of an old fir, whose
+  leader has slowed and whose side shoots have overtopped it. Age takes `nest` from 0
+  to 0.9, late (`curved(.., 3.0)`), and `crown_shape` from 0.78 to 0.5. A
+  young fir's branches are 1.4 times as long for its height as a mature one's: at 1.1
+  the top third was rings on a pole.
+- `young_bark` works as a tree's does: the trunk's bark is mixed with its young skin by
+  the trunk's radius, branches thinner than twice the setting are the part
+  `young bark`, and so is the trunk above the ring where it thins to that. The trunk
+  is then two tubes that share a ring, and `Stature::of` follows the second for the
+  stem's height. Measured on the lower tube alone, "a tenth of the way up" fell into
+  the foot and the stem read 82 cm where it is 65.
+- `BarkStyle::Checked` is `facets` on a net of 32 by 24, plates taller
+  than wide, with a crack of its own width round each plate and `CHECK_RED` inside the
+  open ones. Its young skin is `SKIN_SILVER` and its lenticels are drawn as resin
+  blisters, a little darker than the skin.
+- `ConeShape::Upright` stands a slim ellipsoid on the branch and takes only the rings
+  above `CONE_TOP` of the crown, from nearer the trunk than hanging cones (`s > 0.15`).
+  On a flat spray cones start at `FAN_CONES` of the branch, where it is needled, and
+  come twice as often there. They stay on the branch's own wood: on a side branch
+  they came off at the lower levels, which drop the spikes.
+- `LeafShape::Comb` is the end of a side branch from above, drawn stroke by stroke
+  (`comb_card` in `texture.rs`): a list of needles, twigs and buds built once from a
+  fixed seed and found for each texel through a grid. A leading shoot of four years
+  bears a pair of side shoots at each joint, and those grow on and fork every year
+  (`comb_grow`), each by its own share, so no two sides are alike. The first cards
+  were a ruled figure with three stubby pairs and read as an oak leaf from mid
+  distance.
+- Its figures are measured on a shoot photographed by a ruler, and the published
+  ones give the needle (15 to 30 mm long, blunt, glossy above; the twig pale
+  yellow-grey, the buds red-brown). Needles stand 70 degrees to their twig
+  (`COMB_ANGLE`; the first cards leaned them 63 and 39), one every 2.4 mm on either
+  side, up to 21 mm long and 1.4 mm wide, shorter at the foot and the end of a year's
+  growth, with a rank of short ones lying forward over the twig. The band is 3.2 cm
+  wide (3.4 on the photograph), and a line along the shoot is 0.65 needle 5 mm from
+  the twig and 0.43 at 14 mm (0.68 to 0.73 and 0.27 to 0.49). Side shoots are 0.52
+  to 0.66 of their year's growth and leave at 46 to 60 degrees. The twig is 2 mm of
+  yellow-grey that darkens with age. Needles of the year are lighter and one edge of
+  each needle is lit. A quarter of the card is needle. The first cards drew needles
+  2 mm wide every 3.3 mm on a twig 5 mm wide, all one green.
+- A needle 1.4 mm wide is under two texels of a 512 card of 55 cm, and the needles
+  ran together into a ribbon. `LeafShape::fine` marks a picture of such strokes:
+  `LeafShape::detail` draws it at twice the size asked for (1024 texels at the usual
+  512), and `TextureData::levels` holds it drawn again at every smaller size down to
+  32, where a shoot is the band its needles fill (`COMB_BAND`, three quarters of
+  their reach). The viewer uses those as mip levels (`mip_chain_from`). Levels
+  averaged from the picture turn needles and gaps into a grey that the cut-off makes
+  speckle, and with the alpha nudge a blot. glTF carries the full picture alone.
+- Far cards ask for a fine picture small, so they bake bands. Voxels read it at the
+  size that shows the needles: from the bands they counted half as much again
+  hidden, kept sparser cells and turned grey with the bark in them.
+- One picture serves both faces. `LeafShape::pale_below` says how much whiter the
+  viewer shows a face seen from behind (`WindUniform::look.w`, `underside` in
+  `wind.wesl`): the wax bands under a fir's needles. It is the face's winding that
+  tells, not its normal, which a crown rounds. glTF has no colour for a back face, so
+  exports, cards and voxels do not carry it.
+- `LeafShape::weight` scales `NEEDLE_KG_PER_M2` for the flat shoot (0.3): that figure
+  is for a card that stands for needles all round a twig, and counted the fir's
+  needles at 753 kg where one layer on a quarter of each card is 226.
+- The fir's age arm sets `dead` and `withered` to 0.06 at most: an old fir loses its
+  low branches whole and its top does not brown. With the general 0.15 and 0.2 its
+  leaf mass fell from 639 to 581 kg between ages 0.85 and 1.
+
+The European larch brought limp branchlets, the flaked bark and a small upright cone
+(`ConiferParams::weep`, 0 by default; `LeafShape::Rosettes`, `BarkStyle::Flaked`,
+`ConeShape::Egg`):
+
+- `weep` shares the fir's rings a year apart, its thin leader and its young top
+  (`yearly` in `build`), with strips and reaches of its own (`LIMP_*`). Every fir
+  expression stays as it was written: the fir's snapshot lines did not change.
+- The card (`LeafShape::Rosettes`, `rosette_card` in `texture.rs`) is a piece of the
+  curtain under a branch: six branchlets leave the card's foot edge, which lies
+  along the wood, and hang down the card with side twigs beside them. It reuses the
+  fir's stroke list (`CombCard`, `card_hit`, `card_cells`), which now carries its own
+  half width, needle width and band. The first card was one branchlet. A tree of
+  those took 32,000 triangles and read thin.
+- Its figures: needles of 28 mm by 1 mm (published 23 to 35 by 0.5 to 1), 28 to 38
+  to a rosette (30 to 40), a rosette on a knob of 4 mm every 17 mm of twig, a
+  branchlet that grows 8 to 11 cm a year, single needles at 50 degrees along the
+  year's shoot, which is straw yellow, where older wood is grey-brown. A rosette
+  seen from the side is a fan and one seen from in front a star
+  (`ROSETTE_CUP`). A quarter of the card is needle, and `ROSETTE_WEIGHT` (0.2)
+  counts it at 0.1 kg to the square metre of card.
+- The first branchlet (`ROSETTE_STRINGS[0]`) hangs straight, bears no side twigs and
+  has the card's first `ROSETTE_CLEAR` of the width to itself. `LIMP_WHIP` shows that
+  strip from foot to bud and `LIMP_STRIP` its last year: a whip, a young branch and
+  the leader are one more use of the same picture.
+  `a_larchs_card_is_branchlets_of_rosettes_hung_from_its_foot` keeps every other
+  stroke out of the strip.
+- A branch of the top `LIMP_YOUNG` rings is a whip: `shoot` strips along its wood and
+  a pair of side `whip`s at each joint. The trunk between those rings bears rosettes
+  too, and `LIMP_BETWEEN` weak shoots. With three weak shoots to a ring the top was
+  sticks beside a photographed one.
+- An older branch hangs two pieces of curtain at each place along it (`curtain` in
+  `build`), each `LIMP_BARB` degrees off the wood to one side, as the barbs of a
+  feather, so that the pieces show a face from any side. A place
+  lies between two joints and takes the sway of the wood there (`LIMP_JOINT` places
+  to a joint). A side branch (`spike`) leaves each place, to one side and the other
+  by turns, with pieces along it and a whip at its end.
+- A piece is never cropped. Cut from its tip, the shorter branchlets came off the
+  wood. A young branch hangs smaller pieces (`LIMP_GROWN`), needles and all, so
+  its needles are 0.6 of their size there. That is a known shortfall.
+- The wood between a branch's last curtain and its end bears rosettes (a `LIMP_WHIP`
+  strip), and the end is a crossed whip. Without the strip the upswept branches of an
+  old tree's flat top were bare wires with a tuft at the end.
+- The branches of a flat top stand in the youngest rings and are long. A branch
+  counts as old as its length makes it (`LIMP_YEAR`), so their curtains are full
+  size.
+- A branch is a three-sided tube as a fir's, a four-sided one from 1.5 cm at its
+  foot and a five-sided one from 3.5 cm (`LIMP_ROUND`): a larch's wood shows
+  between its curtains, and a thick three-sided branch was a prism at eye level.
+- `BarkStyle::Flaked` (last in `ALL`) draws fissures along the ridge line of a
+  stretched `fbm`, and the plate between two of them as `facets` at two sizes, long
+  flakes with smaller ones over about half of them. A flake lifts towards its lower
+  rim. `fresh` marks the flakes that have come off: `FLAKE_FRESH` there and
+  `FLAKE_RED` in the fissures. Its young skin is `SKIN_BROWN`.
+- `ConeShape::Egg` is an ellipsoid two thirds as wide as long, of three rings at
+  full detail: two make a diamond of it. It takes every ring of the crown, from
+  `s > 0.15` of the branch, and stands on the wood.
+- The age arm follows the yield tables: 1.9 m at age 0, 5.2 m at 0.1, 11.7 m at
+  0.3, 18.3 m at 0.5, 24 m at 0.7 and 32 m at 1. An old tree has a quarter more
+  rings, longer curtains (`sprig_size` 1.25 times) and fewer of them
+  (`sprig_density` 0.75 times), `dead` of 0.05 at most and nothing withered: a
+  larch drops its needles each autumn, and brown curtains in an old top read as
+  blocks. With the general old-age losses its needles fell from 83 to 58 kg
+  between ages 0.85 and 1.
+  `a_larch_grows_at_every_age_and_an_old_one_costs_little_more` holds height, reach
+  and needle mass to growing at every step.
+- Its trunk is 0.41 m at 24 m: at 0.38 it stood 2.9 times below buckling.
+
+The Douglas fir brought fringed shelves, the corky bark and the soft shoot (`hang`
+together with `fan`; `LeafShape::Brush`, `BarkStyle::Corky`):
+
+- Its code runs only where `fan` and `hang` are both set (`FRINGE_*` in
+  `conifer.rs`). The spruce's hanging combs take `hang > 0.0 && fan <= 0.0`. The fir
+  and the larch draw the random numbers they drew: their snapshot lines did not
+  change.
+- A sprig turns down about its own width (`FRINGE_FALL`, 80 degrees at `hang` 1), the
+  end one fully and the pairs behind it `FRINGE_SIDE` of that, the top of the crown
+  `FRINGE_TOP` less. Its face still looks up and out. 65 to 69% of the needle area
+  stands on edge, and 4 to 5% on the same tree without `hang`.
+- `FRINGE_PAIRS` (5) pairs of sprigs stand behind the end of a side branch, a fir
+  has three. With three the long side branches were bare sticks with a tuft.
+- Curtains as a larch hangs them (`weep`) with this card were tried and dropped:
+  23,390 triangles, and the tree read as a sparse larch.
+- The card (`brush_card` in `texture.rs`) is 60 cm, so its needles are their true
+  27 mm on the mature tree (`BRUSH_MM`). An earlier card was drawn at a smaller scale
+  and showed them enlarged. A rank of needles stands to each side of the twig at
+  `BRUSH_ANGLE` and a shorter rank lies over it (`BRUSH_OVER`). Buds are drawn to a
+  point (`CombCard::bud`, 0 for the fir and the larch). The last year of the leading
+  shoot stands alone in the middle of the card's end, inside `FAN_STRIP`, so the
+  young shoots of the top are cut from the same picture.
+- `BRUSH_WEIGHT` (0.35) counts 0.18 kg to the square metre of card: 0.3 of the card
+  is needle, a needle weighs about 0.4 kg fresh to the square metre, and half as
+  many again stand under those drawn. A mature tree bears 293 kg, where Gholz's
+  equation gives about 410 kg fresh for a stem of 115 cm.
+- `shoot` draws a shoot in pieces that meet edge to edge and no wood under them. A
+  fir's side shoots and its shoots between rings are one piece. A Douglas fir's are
+  two to four, since its young branches grow further in a year (`FRINGE_YOUNG_REACH`).
+  A coarser level then kept a piece and left out the one that joined it to the trunk,
+  and in wind the end of one piece and the foot of the next parted (their `limb`
+  differs). A twig runs through each such shoot (`FRINGE_TWIG`). The 15-seed run at
+  six levels found the first on seeds 2, 4, 8, 9, 11 and 12, and
+  `every_age_holds_together` the second at age 0.2.
+- Cones hang on the rings above `FRINGE_CONES` of the crown. They are the spruce's
+  hanging cone: no three-pointed bracts, a known shortfall.
+- `BarkStyle::Corky` (last in `ALL`) draws `RIDGES` ridges round the stem. A furrow
+  is the gap between two ridges, and it opens and shuts along the stem, so furrows
+  are long lenses and ridges run into each other. `CORK` colours the furrow walls.
+  With ten ridges round the stem a mature trunk had planks 38 cm wide. A photographed
+  trunk shows about a dozen ridges across its face.
+- `young_bark` is 0.09: a stem up to 18 cm through wears the ash-grey skin whole and
+  one of 54 cm none of it. At 0.045 a tree of 20 years, 22 cm through, wore cork. The sources give smooth grey bark
+  with resin blisters for young trees and cork for mature ones.
+- The age arm follows the third class of Bergel's yield table: 2.1 m at age 0, 6.8 m at
+  0.1, 16.3 m at 0.3, 25.7 m at 0.5, 33.8 m at 0.7 and 41.4 m at 1. A young tree has
+  two more branches to a ring, 3.3 times the sprigs along a branch and a fifth of
+  the `hang`: a dense broad cone, as young trees in the open are. The old tree's
+  branches are 1.08 times as long and droop 1.2 times as far. Without that it was
+  narrower at age 1 than at 0.85 and had lost a third of its needles.
+- `trunk_radius` grows on a curve of 1.1. With 1.5 the tree of 6.8 m needed a trunk
+  1.46 times thicker than asked to stand.
+- Its trunk is 0.62 m at 34 m: at 0.6 it stood 2.96 times below buckling. The
+  conifer's height slider goes to 45 m for it.
+
+The common juniper brought ascending limbs, the prickly shoot, stringy bark and
+berries of two years (`ConiferHabit::Ascending`, `stems`; `LeafShape::Whorls`,
+`BarkStyle::Stringy`, the part `unripe cones`):
+
+- `ascending()` in `conifer.rs` builds the whole plant (`ASCEND_*`). `build()` and
+  `pine()` run none of it, so the other conifers draw the random numbers they drew:
+  the snapshot differs in the juniper's three lines alone. The new entries are the
+  last of `ConiferHabit::ALL`, `LeafShape` and `BarkStyle::ALL`.
+- Limbs leave the stem singly, each round it from the last by the golden angle,
+  `whorls` times `branches_per_whorl` of them. A limb leaves at `droop` above level
+  and ends `ASCEND_END` (12) degrees off upright. The lowest leave nearer level and
+  are half as long (`ASCEND_SKIRT`), so the column is widest a quarter of the way up.
+- The card (`whorl_card` in `texture.rs`) is the end of a branch with its own twigs.
+  It stands as the end of a limb or of a twig, its foot on the wood. Several along a
+  stick, as a fir's sprigs lie, read as leaves on a stalk. Nine sprigs in ten have no
+  twig of their own and stand on the limb (`ASCEND_SESSILE`); the rest end a twig of
+  0.3 to 0.7 sprig lengths, and the berries hang on those twigs.
+- `shown` crops a sprig that is longer than `ASCEND_SMALL` of the plant, or than
+  `ASCEND_UNDER.1` of the room between its foot and the top, to the card's tip at the
+  card's own scale (`v_range`). A seedling's needles keep three quarters of a grown
+  plant's length, and no card stands over the leader.
+- The top: within `ASCEND_APEX.0` of the height the limbs and twigs steepen to 74
+  degrees, limb wood stops at `ASCEND_UNDER.0` of the way from its foot to the top,
+  and the stem thins to `ASCEND_TIP` over its last two sprig lengths. Before that
+  the stem ended 11.8 mm thick; it ends 6 mm thick now.
+- Short sprigs line the stem between the limbs (`ASCEND_LINING`, 40 to the metre).
+  Without them the stem showed through the column from top to foot.
+- The first `stems` limbs are stems of their own (`ASCEND_STEM`): upright after 0.3
+  of their length, 0.5 to 0.84 of the plant's height, with sprigs from the foot.
+- A berry is `MeshData::diamond`: six vertices, eight triangles. `MeshData::optimize`
+  reorders vertices by first use, so a test that reads a berry's size takes the
+  widest pair of its six corners. `ASCEND_UNRIPE` of the berries go to the part
+  `unripe cones`, which counts as fruit in the mass and in the glow groups.
+- An old plant loses limbs, and has dead and brown ones, a limb at a time anywhere
+  in the column, the skirt least (`spared`). Dieback from the foot up
+  (`conifer_dieback`) took the skirt, and the plant was narrower at age 1 than at
+  0.85. Dieback from the top down (`dieback`) browned half the top's sprigs at age 1.
+- A limb's end sprig draws its size and its turn before the limb's twigs draw
+  theirs. Drawn after them, the fall of `sprig_density` with age re-rolled every end
+  sprig, and seed 14 was narrower at age 1 than at 0.85.
+- The age arm: 0.16 m at age 0, 0.73 m at 0.1, 1.29 m at 0.2, 1.86 m at 0.3, 2.99 m
+  at 0.5, 3.97 m at 0.7 and 4.96 m at 1, for the published 15 cm at five years and
+  150 cm at twenty. `trunk_radius` is a straight range from a ninetieth of the
+  seedling's height: on a curve the young stems came out 1.3 to 1.6 times thicker
+  than asked. Old limbs are 1.25 times as long and lean out (`droop` times 0.75),
+  `gaps` rise by 0.15 and `sprig_density` falls to 0.6 of the preset's. With `gaps`
+  plus 0.25 the old plant lost reach. With `sprig_density` at 0.7, three seeds in
+  sixteen cost more triangles old than mature.
+- The card is 20 cm, so its needles are their true 13 mm on the grown plant
+  (`WHORL_MM`). Whorls of three stand `WHORL_PITCH` (5.75 mm) apart: old wood has
+  lost needles, and a test that divides the twigs' length by the whorls wants 5 to
+  10 mm. `CombCard::point` (0.3) narrows a needle to a spine from near its foot. The
+  needles that turn their upper face to the eye show a pale band of wax
+  (`WHORL_WAX`).
+- `BarkStyle::Stringy` (last in `ALL`) draws `STRIPS` (40) strips round the stem,
+  each a cell of a row, with a loose end and red-brown wood (`SKIN_RED`) where a
+  strip has gone. `young_bark` is 0.012: a stem up to 2.4 cm through wears the smooth
+  red-brown skin whole and one of 7.2 cm none of it.
+- Its stem is 0.04 m at 4 m and stands 4.9 times below buckling. The panel has a
+  slider for `stems` (0 to 6), sprig density goes to 48 and cone size down to 5 mm.
+
+The hawthorn (a bush preset) brought the cleft leaf, sinewy bark and thorns that old
+wood sheds (`LeafShape::Cleft`, `BarkStyle::Sinewy`, `Thorns::shed_at`):
+
+- `LeafShape::Cleft` (last in the list and in `BROAD`) is a hawthorn leaf. Its two
+  outlines are lists of points traced by hand from photographs: `CLEFT_LARGE`, a long
+  entire wedge with two pairs of lobes and an end lobe, and `CLEFT_SMALL` with one
+  pair. The notches stay open and reach two thirds of the way in and more. An earlier
+  leaf was built from a formula: it came out nearly round, with its notches shut.
+- The card (`cleft_card`) is a shoot of two years, `CLEFT_CARD` (0.6) as wide as it
+  is long. It runs nearly straight, 3 mm thick at its foot and 1 mm at its tip, as
+  thick as the twig that bears it. Last year's grey-brown wood (the lower `CLEFT_OLD`)
+  bears four spurs with tufts of three or four leaves. This year's growth, red-brown
+  and green at its tip, bears six single leaves with a toothed stipule at the foot of
+  each, and one leaf at the tip (`cleft_shares`). Two thorns stand on it. The preset
+  draws 22 leaves: 16 drew a sparser card for the same triangles. The card has no
+  side twigs, so it stands along a twig as the elm's and the poplar's do.
+- The leaves are set out once for each count (`cleft_leaves`) and lie over one
+  another, back to front, with a soft shade on what is beneath (`LaidAt`). `d` is how
+  deep a point lies in the whole picture and gives the alpha; `rim` is how deep it
+  lies in the leaf on top and gives the shading. With one number for both, leaves that
+  overlap ran together into one blob.
+- On the grown plant's card of 28 cm the blades are 3 to 6 cm long on stalks of up to
+  2.4 cm, within the sources' 1 to 6.2 cm blades and 0.5 to 3 cm stalks.
+- The card's height map is flat (`laid_texel`), and texels near a rim or a vein are
+  the mean of four samples. A step in height from leaf to leaf, or a vein a texel
+  wide, showed up close as a row of beads. `CLEFT_CARD` at 0.66 put seed 1's voxels
+  out of shape by 0.41, over the limit of 0.4.
+- Blossom (`flower_corymb`, "heads on domed cards") draws a whole flower head as one
+  picture (`corymb` in `texture.rs`, `florets` of `TextureSpec::Blossom`) on a dome of
+  four triangles (`MeshData::domed_card`). The elder's umbel costs over a hundred
+  triangles a head, and a hawthorn bears some 15 000 heads. The heads sit on the leaf
+  cards, so a level of detail builds only those whose card it keeps (`MeshData::leaf`
+  returns what it built), and a shoot that bears heads flutters little
+  (`LADEN_FLUTTER`): both came from heads that hung loose in `floating_parts`.
+- How many heads a shoot bears follows the light it gets (`Canopy::light_at`,
+  `BLOOM_LIGHT`) and which way it faces, so the top and the outside of the crown
+  bloom and the shaded foot hardly does. Heads draw from a generator of their own:
+  the plant has the same twigs and leaves in blossom and out of it.
+- The preset keeps blossom off, since it stands in September with its haws.
+  `--flowers 1` switches it on and the haws off. In the editor the two are separate.
+- `BarkStyle::Sinewy` (last in `ALL`) is five broad sinews round the stem
+  (`SINEWS`) that turn half a time round it per tile, under a skin of small scales:
+  the cells of a 42 by 18 net (`facets`), taller than wide, each with its own shade
+  and thickness and lifting at its lower rim. One cell in seven has fallen and shows
+  orange-brown bark (`HAW_ORANGE`), as the cracks do. Its young skin (`SKIN_HAW`) is
+  yellowish grey with narrow lenticels. `young_bark` is 0.015: a stem up to 3 cm
+  through wears the young skin whole and one of 9 cm none of it, for the sources'
+  smooth young stems and scaly bark after 12 to 15 years. `Checked`, `Plated` and
+  `Scaly` came first, and none of them looked like the bark photos side by side.
+- `Thorns::shed_at` (0 by default, "shed above radius (cm)" in the editor) is a
+  radius: thicker wood carries no thorns. The hawthorn sheds them at 2 cm. The test
+  comes after every draw (see Organs), so the thorns that stay stand where they did.
+  Without it seed 1 carried thorns on the foot of its trunk, which an old hawthorn
+  has lost.
+- The preset's `height` (2.6 m) is the trunk's. Its limbs, 3.4 times as long as the
+  default (`limbs`), rise over it and spread, so the grown plant stands 5.5 m tall
+  and 1.2 to 1.4 times as wide as it is tall, about what the sources give at fifty
+  years.
+- The age arm (`bush()` in `age.rs`) gives 0.73 m at age 0, 1.78 m at 0.1, 2.68 m at
+  0.2, 3.54 m at 0.3, 4.53 m at 0.5, 5.48 m at 0.7, 6.22 m at 0.85 and 6.78 m at 1
+  (seed 1). A sapling branches from near the ground (`branch_start` 0.02) on steeper
+  limbs, so a young plant is a shrub about as wide as it is tall, as young
+  plantation hawthorns are.
+- The bush defaults raise `shed` 1.5 times and `dead` to 0.25 with age. On the
+  hawthorn that left old trees with a bare lower trunk and white dead limbs across
+  the crown, so the arm holds `shed` at the preset's and `dead` at 0.06.
+- The old tree keeps the grown tree's `branches` and `ramify`. Child counts round to
+  whole numbers, so any change to either steps: with one limb fewer and `ramify`
+  rising to 1.12 times, seed 1 drew 79k triangles at 0.7, 95k at 0.78 and 57k at
+  0.85. With every limb kept, a `ramify` 1.04 times the grown tree's added about 20k
+  triangles; with one limb fewer it changed nothing. The old tree's limbs are 1.25 times as long instead,
+  with `leaf_density` at 0.65 of the preset's and `organs.thorns.density` at 0.8;
+  its cards carry 26 leaves, the most a zigzag shoot draws. It costs at most a tenth more than the grown tree
+  (0.98, 1.08 and 1.04 times on seeds 1, 7 and 23 at age 1). `leaf_density` bites
+  little: a twig carries at least two leaf places (`leaf_nodes`).
+- Its stem is 31 cm at 5.5 m and stands 7.6 times below buckling; it breaks in a
+  wind of 59 m/s.
+- `flexibility` is 0.7, about 13 GPa. No source gives a hawthorn's stiffness; its
+  wood is hard and heavy (0.8 to 0.9 g/cm³ for the genus), and stiffness rises with
+  density. At 1.0, once the card's leaves were their full size, seed 1's voxels
+  stretched by 0.46 in a wind of 2.5 (`voxels_are_the_same_plant_with_less` allows
+  0.4); at 0.8 by 0.42. At 0.7 the most on seeds 1 to 30 is 0.39 (seed 1), the most
+  of any bush: the others stay under 0.24. A change that moves the hawthorn's limbs
+  or cards may push seed 1 over.
+
+The dog rose (a bush preset) brought canes that arch, pinnate leaves, open blossoms on
+stalks, long fruits and hooked prickles (`WoodyParams::arch`, `LeafShape::Pinnate`,
+`flower_notch`, `fruit_length`, `Thorns::hook`). Each is 0, or what a berry was, by
+default, and draws random numbers only when it is on:
+
+- `arch` turns each stem over from its foot to its tip, up to `ARCH_TURN` (2.6 rad),
+  each by a share of its own. The turn grows with the square of the way along: the
+  sources say a strong cane rises for 1.5 to 2 m and then spreads, and an even turn
+  drew a fountain. Arching stems are 0.4 to 1 of `height` long, so short canes fill
+  the mound under the long ones, and they stay off the ground as hanging branches do.
+  Their side branches leave from the upper side where a cane lies over.
+- `LeafShape::Pinnate` (last in the list and in `BROAD`) is a shoot 27 cm long with
+  seven leaves (`rose_parts`), each of seven toothed leaflets with two stipules at its
+  foot. The leaflets stand clear of one another. Wider, closer ones looked right up
+  close, but from a few metres each leaf ran together into one lobed blob, and the bush
+  looked like a maple.
+- `flower_notch` above 0 draws a single blossom petal by petal (`open_rose`). With
+  `flower_corymb` and `flower_head` 1 it is a cup of four triangles on a stalk of its
+  own. The cup must stand clear of the card, or leaves show through its heart.
+- Only the full level has the stalk. A far leaf is one straight piece and swings
+  differently in its middle than at its ends, so there the blossom sits on the card
+  like a head, close to its tip. Shoots with a stalked blossom do not flutter, and a
+  withered shoot bears none. Each of these came from blossoms loose in
+  `floating_parts`.
+- A hooked prickle starts just under the bark, so its foot is as wide on thick wood as
+  on thin. The straight thorn's cone from the middle of the wood, with the hook's
+  profile, put plates 2 cm wide on old canes. Wood drawn with fewer sides has its faces
+  nearer the middle, so below full detail the hook starts deeper.
+- The preset has two orders of branches: cards at far levels (`cluster_level`) stand
+  for what grows from a side branch. (Since the bramble, a bush with `levels` 1 gets one
+  card cluster to a stem.)
+  `ramify` 0.35 keeps that to two or three twigs. Leaves grow on the last order alone,
+  hence `leaf_density` 45.
+- `flexibility` 0.6 and `trunk_radius` 0.022: at 1.0 and 0.018 the canes stood 2.3 times
+  below buckling (the test asks for 3) and were drawn out by 22% in the wind.
+- The preset stands in June. `--fruits 1` takes the blossom off and gives it hips.
+
+The box (a bush preset) brought shoots that stand up, leaves in pairs on a branch, and
+blocky bark (`WoodyParams::leaf_rise`, `LeafShape::Paired`, `BarkStyle::Cobbled`). The
+first is 0 by default and then changes no number drawn:
+
+- `leaf_rise` turns a shoot upright and its card's face outward. Cards that faced the sky
+  lay in shelves and showed their edges from the side, so a dense crown looked thin.
+  Facing straight out, every card in a sector caught the same light; the loose part of
+  the normal is 1.6 times as large for that reason.
+- `LeafShape::Paired` (last in the list and in `BROAD`) is laid leaf by leaf like the
+  hawthorn's card, but from a branch that `box_laid` grows: five pairs of leaves a year,
+  side shoots from the joints of earlier years. `spray` is the least number of leaves on
+  it, up to `BOX_MOST` (320). The branch is drafted once, measured, and scaled to fill
+  the card. `box_card` sorts its pieces into 24 bands, for a card of 300 leaves has 500
+  pieces and a texel need not look at them all.
+- Keep some buds asleep and let some shoots outrun the others. With even side shoots the
+  card filled a smooth oval, and the bush looked like a stand of feathers. 280 leaves to
+  a card looked so too; 130 leave the tips free.
+- A leaf is 2 to 3 cm long, so `leaf_size` and `leaf_spray` go together: a card of 10
+  leaves is 6 cm of branch, 130 are 14 cm, 205 are 16 cm. `age.rs` moves both.
+- `BarkStyle::Cobbled` (last in `ALL`) is a net of 17 by 13 cells with grooves that are
+  wide up the stem and often shut across it. `Sinewy` showed orange under its plates,
+  and box has none.
+- Flower heads of 1 cm came loose from far cards in a storm (a far leaf is one straight
+  piece). Heads narrower than `SMALL_HEAD` shoot lengths sit at the foot of the shoot on
+  lower levels. The tip swings as the card does but trembles along another axis, and a
+  head still parted there on seed 2.
+- Two orders of branches (`levels` 2) with `crown_taper` 0.55 fill the dome. Three orders
+  with short upper branches made each stem a plume of its own, for more triangles.
+- The stems come out at 4.5 to 4.8 cm, and a wild box of that height has 3.5 to 4 cm. Its
+  leaves ask for that much wood: at `trunk_radius` 0.018 the generator thickened it.
+
+The holly (a bush preset) brought a cone with a point, berries drawn in clusters, starry
+flowers and warty bark (`crown_taper` over 1, `WoodyParams::fruit_seat`,
+`TextureSpec::Berries`, `LeafShape::Spined`, `BarkStyle::Warted`). Every other preset
+keeps `crown_taper` at 1 or less and `fruit_seat` at 0, and draws the numbers it drew:
+
+- `crown_taper` from 1 to 2 shortens the branches near the top by the cube of the height
+  and stands them and their shoots closer to the leader. A linear factor gave the tree a
+  thin neck. Short branches alone still ended in a ball of leaves as wide as a card is
+  long; the steeper angles made the leader.
+- `fruit_seat` above 0 seats berry clusters along the leafy shoot, where a holly has
+  them, and draws a cluster as one domed card of four triangles. Berries modelled as
+  balls took 26 000 to 100 000 triangles and nobody could see them from where the tree
+  fits the picture. A shoot that withers drops them: its curled card left them in the air.
+- `LeafShape::Spined` (last in the list and in `BROAD`) grows its shoot from
+  `holly_laid`: leaves in a spiral, some behind the wood and some before it. Cards of up
+  to `HOLLY_ARMED` (18) leaves are all spiny, as a young holly is; on larger ones a
+  quarter of the leaves have no spine and a quarter one or two near the tip.
+- The gloss is drawn on the card and the material is rough (0.95). At the usual 0.62 the
+  cards that faced away from the eye mirrored the sky and turned half the crown blue
+  grey. The berries had the same fault, in pink.
+- A flower head with `flower_notch` above 0 has starry blossoms: narrow petals, one
+  stamen in each gap and pink buds. The hawthorn's round petals and dark anthers looked
+  wrong on a holly.
+- `age.rs` starts the holly with longer branches for its height (0.6) and less taper.
+  With the grown plant's values every branch near a sapling's tip was under 2 cm and was
+  left out, so its leader was a bare wire.
+- The stem comes out at 18 cm for 4.8 m. Park trees of 7 to 9 m have 15 to 35 cm, so it
+  is thick for its height: the generator asks for that much wood to carry the leaves.
+
+The redcurrant (a bush preset) brought single leaves that share out the light, berries and
+flowers in hanging strings, and peeling bark (`WoodyParams::leaf_stalk`, `mosaic.rs`,
+`relief.rs`, `MeshData::blade`, `TextureSpec::Strig`, `MeshData::hung_card`,
+`WoodyParams::flower_hang`, `LeafShape::Palmate`, `BarkStyle::Papery`). No other preset
+uses them, and each draws the numbers it drew:
+
+- `leaf_stalk` above 0 gives each leaf a card and a stalk of its own. The first version
+  had shoots of eight leaves on a flat card, like most presets here. On a plant whose
+  leaves are 8 cm wide you see through that: cards stood on edge at the top and their
+  leaves cut through each other.
+- `Mosaic::lay` places the leaves. It takes the buds from the brightest to the darkest.
+  Each tries nine turns, three slopes and five lengths of stalk, then a smaller blade,
+  and keeps the place with the least shade over it. A bud with no place left, or with
+  under 8% of the light, has no leaf: about half of them. Blades face the sky and the
+  open side, 40 degrees at most at the foot, and grow from 0.86 of `leaf_size` in the
+  sun to 1.25 in the shade.
+- No blade is flat (`relief.rs`). The first two versions had flat or once-folded cards and
+  looked like paper beside a photograph. A currant's five main veins run in valleys that
+  fan out from the end of the stalk, the blade rises to a ridge between two of them, and
+  the tips of the lobes bend down. `Relief` is that pattern in sixteen triangles, cut close
+  to the painted leaf, and `Pose` is one leaf's own heights: steeper and more cupped in the
+  sun, curled up when dry, each lobe a little off the others. Normals are smooth over a
+  ridge and break at a vein. The stalk ends at the joint of the veins, a quarter up the
+  card, and `Pose::clear` bends the two lobes beside it out of its way. `leaf_relief`
+  scales all of it. Other shapes get a fold about the midrib until one needs more.
+- A currant's underside is no whitened top (`TextureSpec::veined_below`). Photographs of
+  both faces of one leaf show a matt grey-green blade, main and side veins that stand out
+  pale, and a net of thin dark lines. Against the sun the blade is yellow-green and all its
+  veins are bright. The alpha of the normal map holds the veins (`currant_below`: a half is
+  blade, above it the raised veins, below it the net). `plant_fragment.wesl` turns the
+  normal of a back face, so that it is lit from below, and sums the light through the leaf
+  apart in a colour of its own, as Bevy has one colour for both. That is a second sum over
+  the lights on back faces, so only these leaves have that shader (`PLANT_UNDERSIDES`).
+  With normals turned and nothing more, undersides were near black: the scene has no light
+  off the ground, and the shader trebles the sky's for a face that looks down. Exports
+  carry an opaque normal map and no underside.
+  Stalks were wound inside out and nobody saw it until back faces looked different; then
+  every stalk was a white stick.
+- A leaf's stalk takes its colour from the main vein (`LeafShape::stalk_paint`). Painted on
+  the card below the blade, it showed as spikes on the edges of the two folded lobes beside
+  it.
+- No leaf cuts through wood, another leaf or a stalk. `Sheet` is the blade as the mesh
+  has it, the same `Relief` with the same `Pose` inside `LeafShape::outline`, and
+  `Sheet::free` refuses a place where the leaf would come within 2.5 mm of anything. The
+  version before took a blade for a flat disc and let wood through it at a price: a third
+  of the leaves cut something. `Sheet` and `MeshData::blade` read one `Relief`: change the
+  shape there and both follow. The edge and the creases are both tested against the other
+  leaf, for a ridge can poke through where no edge does. When a
+  contact slipped through, it was beside the notch between two lobes, where the blade is
+  narrow and the lobe next to it is not (`Sheet::covers`). The test
+  `a_redcurrants_leaves_cut_through_nothing` reads the finished mesh and knows nothing
+  of the planner.
+- `woody::build` grows such a plant once more, to know each bud's place before the first
+  leaf is laid. An export of four levels takes 1.0 s, against 0.4 s for the holly.
+- Far levels keep every leaf at its size (`Lod::sparing`): six triangles on the first, a
+  folded card and a stalk, and three on the others, a flat card at the mean height of the
+  blade. A flat card has no point where the stalk ends, so it moves as the stalk does and
+  doesn't flutter. Grown threefold to stand in for the missing ones, as elsewhere, they cut
+  through each other. The twigs pay for it: `straightened` drops their joints, and stalks
+  start on the twig as drawn and move with it (`seated`): with the sway of the branch
+  itself one came loose in a storm. A far blade is plainer than the near one, so a
+  handful of them touch a stalk there.
+- Strings of berries hang from the lower three quarters of the spurs. The chance of one
+  falls with height and is 0 above 0.82 of the bush. A spur without leaves bears none. A
+  string tries 36 ways to hang, and is left out if each meets a leaf, wood or the
+  ground. It is two crossed cards, four triangles, and one card on the far levels. A
+  berry seen from very near can show a cut edge where its card crosses the other.
+- `LeafShape::Palmate` (last in the list and in `BROAD`) is the union of five egg-shaped
+  lobes. Its side veins come from the lobe that wins at a texel: taken from all of them
+  they crossed each other. With `leaf_spray` over 1 its card still holds a shoot of the
+  year, and older wood with spurs from 7 leaves up. No preset uses that.
+- The redcurrant has `levels` 2 with a `ramify` of 0.4: two short side shoots to a branch.
+  A bush with one order of branches had no cluster cards on its far levels then
+  (`cards::cluster_level`). Since the bramble its stems are the clusters.
+- `LONGEST_LEAF` caps how long a far level may grow a currant's leaf card, as it does for
+  trees. The stems are upright and leafy to the tip, and without the cap the last level
+  stood a third taller than the bush.
+- `flexibility` is 0.6. At 1.2 a storm drew the leaves of the thin branches out by a
+  quarter. No source gives the stiffness or the strength of the wood.
+- `age.rs` starts it with side branches 0.75 of a stem long. At the grown bush's 0.28
+  they were too short to be built on a 20 cm cutting, which then had no leaves.
+
+The bramble (a bush preset) brought leaves of several leaflets, panicles and canes that come
+down to the ground (`WoodyParams::panicle`, `cane` and `Grower::panicle` in `woody.rs`,
+`LeafShape::Digitate`, `TextureSpec::Drupes`, `BarkStyle::Angled`). `panicle` above 0 makes
+a plant of canes. No other preset uses these:
+
+- `cane` lays the canes out in two sorts. Half are long, start on the far side and arch over
+  the middle; the others start further out, lie lower and differ in length. With all of them
+  leaning out from one foot the plant was an open vase with its bare canes in view, and with
+  random leans it had gaps at the rim. Each sort shares out the circle by itself.
+- Every other cane is one of this year: leaves of five leaflets, no side shoots. The rest are
+  last year's, with side shoots at 45 degrees on their upper side, leaves of three leaflets
+  and a panicle at the end of some shoots.
+- A leaf is one picture and one mesh for all its leaflets (`Relief::of_three` for the
+  smaller kind), 32 or 20 triangles and six for the stalk. It is placed as a currant's is. `MOUND`
+  lets a blade turn 60 degrees to the open side, where `BUSH` stops at 40: flat leaves on
+  the flank of a closed mound show a viewer nothing but their edges.
+- `Stance::step` is short for a mound. A stalk went in and out of a steep fold between two
+  steps of the longer one. `Near::leaf_in` follows lines through a berry for the same
+  reason: over a steep blade, the distance along its normal is longer than the true one.
+- `stand` gives each panicle a direction clear of wood before the leaves are laid, and the leaves keep
+  off it. A berry, a flower or a prickle that would still touch a leaf is left out.
+- Berries are solids, for crossed cards showed cuts from near. A picture of four stages
+  side by side holds green, red, dark and black ones, and the end of a panicle ripens first.
+- At far levels `straightened` keeps the joints of a side shoot within 15 cm of each other.
+  Without that, leaves and prickles half way along a straight stretch came off in a storm.
+- The canes are weak columns: an arching one is no column at all, so
+  `trunks_stand_well_below_their_buckling_height` asks for 2 times, not 3. `flexibility` 0.16
+  keeps the leaves from being drawn out in wind. No source gives the stiffness or the strength.
+
+The spindle (a bush preset) brought narrow single leaves, leaves in pairs and cymes
+(`WoodyParams::cyme` and `Grower::cyme` in `woody.rs`, `LeafShape::Crenate`,
+`TextureSpec::Capsules` and `Cross`, `BarkStyle::Winged`, `MeshData::capsule`). No other
+preset uses these:
+
+- A leaf shape with `joint()` 0 starts at the end of its stalk. The planner then takes it for
+  a capsule along its midrib instead of a disc (`Disc::half`), and the stalk may be as short
+  as the preset says. Currant and bramble leaves keep the disc, and their plants are bit for
+  bit what they were.
+- With `Phyllotaxis::Opposite` two buds of `single_leaves` share a place and the last two
+  share the tip. The lowest pair of a shoot is the smallest. The planner may still drop one
+  leaf of a pair for want of light or room.
+- `hung` in `mosaic.rs` finds each cyme a direction in which its capsules hang clear of wood
+  and of other cymes. The leaves are laid after that and keep off. A capsule that would
+  still touch a leaf is left out.
+- `cyme` asks the canopy for the light at the bud, so shoots in the sun bear most. With the
+  same number of capsules spread evenly, most of them were out of sight inside the crown.
+- A capsule is 34 triangles: four points round its shoulders, twelve round its rim, and a fan
+  at each end. 72 looked the same from a metre away and put most of the plant's
+  triangles in its fruit.
+- The stem is drawn in two parts, brown below and green above (`skin_youth`), and its last
+  joint runs out to a twig. Drawn in one, it ended in a brown stub in the middle of the crown.
+- The meshes are reordered for the vertex cache, so the faces of a leaf do not lie together.
+  The tests find them by their shared corners (`leaf_of`).
 
 Palms (`frond.rs`) plan the crown before the trunk, because the trunk bends under it:
 fronds and coconuts are drawn into `Frond` and `Nut` lists first, in the order the
@@ -710,6 +1574,14 @@ of it: `Builder::part()` sets `MeshData.form`, which `leaf()` reads.
   bush's lower levels changed: their leaves are a large share of their height), and a
   cap on the added length (the Rose bush changed, and a bent leaf can still rise by
   its whole length). Bushes have no cap.
+- **Flower heads** (`WoodyParams::flower_head`, 1 by default: the old single card).
+  Above 1 a blossom is an umbel (`Grower::umbel`): a stalk, rays and florets set by
+  the golden angle. It draws the same numbers as a single blossom (the head turns by
+  the card's spin) and asks `keeps_whole` per head, as fruits do. Its florets are the
+  part `umbels`, which a level only makes coarser: in `flowers` they were thinned a
+  second time and left heads of bare rays. A conifer's
+  `cone_shape` `Berry` draws a fruit-textured sphere in the part `cones` from the same
+  numbers as a cone.
 - **New bark styles** need what the old ones have: relief in the normal map and 5–40%
   of the surface as cracks for the glow (`every_skin_has_relief_and_cracks_to_light`).
 - **Export.** `KHR_materials_iridescence` with minimum and maximum thickness both set
@@ -751,6 +1623,8 @@ it ran before.
   wind 2.5 at 1.7 s, found by the wide check and by none of seeds 1, 7 and 23.
   Bristles and thorns are skipped where they would come out lower than 0.4 of the
   drawn radius.
+- **Not on wood that has shed them** (`Thorns::shed_at`). A thorn on wood thicker
+  than that is skipped after its numbers are drawn, so the rest stay where they were.
 - **Not ending inside thicker wood.** A bristle is as long as the drawn radius at its
   socket plus its own length. On a stout trunk one leaning down into the flared foot
   could end inside the wood there and stick out of nothing: Finger tree with its
@@ -956,6 +1830,232 @@ further in the wind, an old crown shades itself and sheds more.
   at maturity and not at all at 1. A file without `late` reads 1, a straight old
   half. A power below 1 (t^0.4) was tried for the height and dropped: it is
   infinitely steep at maturity, and the oak grew 8% between 0.70 and 0.71.
+- **`young`** (optional) is a third value, reached at `YOUNG` (0.3, scaled with the
+  seed's own maturity): the number runs from the sapling's value to it (bent by
+  `curve`) and from it straight to the plant's own. It is for a number that peaks or
+  dips on the way up. A file without it reads a straight sapling half and is written
+  without it (`a_range_can_pass_through_a_young_value`).
+- **The beech has ranges of its own.** A narrow oval of steep limbs when young
+  (angle 26°, upward 0.45), a dome wider than tall when old (angle 80°, branch
+  length 0.7, 1.3 times the preset's height). It gains no fifth order of twigs: with
+  the default `levels` + 1 and `ramify` 1.35 the old tree had 916,000 triangles. Its
+  trunk radius is 1.7 times the preset's when old (2.4 drew a cone under the
+  crown). A sapling's trunk is an 80th of its height in radius with `curve` 1.35,
+  not the whip's 120th with 2: the whip was a 1.8 cm wire under four square metres
+  of leaf. The measure is the pipe model's: trunk cross-section over leaf area
+  (leaf mass / `LEAF_KG_PER_M2`) is 1.6e-4 at the preset's age and stays between
+  0.76e-4 and 1.8e-4 from age 0 to 0.85; with the whip it fell to 0.56e-4 at 0.3.
+  McMahon's buckling height (0.792 (E/ρg)^⅓ d^⅔) is 5.6 to 7 times the tree's at
+  every age. `generate` now holds every trunk to both (see "Stems that can stand"
+  below); with the whip the beech comes out at the least pipe ratio from age 0 to
+  0.45, so its own range only makes the youngest trunk about a quarter thicker than
+  the limits would. Leaf length is 1.2 times the preset's at `YOUNG` and 0.7 times when old,
+  with a sapling's shoots capped at an eighth of its height (the usual fifth left
+  each leaf twice as wide as the stem); a sapling at 1.2 times was a heap of leaves.
+  Leaf density doubles by age 1 to make up for the smaller leaves; at 1.2 times
+  the old crown was half bare. Its leaves are life-size (a 0.36 m shoot of nine,
+  each about 8 cm), so the crown takes many twigs to fill: 134,000 triangles at the
+  preset's age and 350,000 at age 1, most of them twig wood.
+- **The hornbeam has ranges of its own**, on the beech's pattern. A narrow cone of
+  steep limbs when young (angle 28°, upward 0.4, taper 0.8), an open-grown dome
+  wider than tall at the preset's age (angle 62°, taper 0.7, limbs from 0.08 of the
+  trunk) that only spreads when old (angle 66°, 1.25 times the preset's height).
+  No fifth order of twigs and `ramify` 1.05 times when old: at 1.12 the tree of age
+  0.85 had 387,000 triangles for 261,000 now. The crown's leaf mass must still
+  grow with age (217 kg at the preset's age, 281 kg at 0.85, 334 kg at 1). With
+  the beech's numbers (leaf size 0.7 times, density 1.6 times) the oldest tree
+  carried less leaf than the one of 0.85 and looked thinned. So an old shoot has
+  two more leaves (`leaf_spray` 9 to 11, a whole number, rounded on the way) on a
+  card 0.8 times as long: each leaf is 0.7 of its mature length (7.3 cm at the
+  preset's age, 8.8 cm young, 5.1 cm old) and the card keeps two thirds of its
+  area instead of half. `toothed_shoot` holds a leaf at a fifth of the card from
+  ten leaves to eleven; above eleven the leaves shrink with the gap again. The
+  texture draws up to fifteen leaves on a zigzag shoot
+  (`spray_count`) and nine on every other spray; the editor's slider follows the
+  shape. Until `spray_count` the texture capped every
+  spray at nine, and the range drew nothing: check a leaf count on the card
+  itself, not in the saved parameters. `dead` and `withered`
+  reach 0.1 at age 1, not the default 0.25: veteran hornbeams in the reference
+  photographs keep full crowns. The wood is stiffer than the first preset's
+  (`flexibility` 0.5 from 0.7): with 0.7 the trunk limits thickened the preset at
+  its own age, which a preset must not need. Triangles: 172,000 at the preset's
+  age, 412,000 at age 1.
+- **The linden has ranges of its own.** A narrow egg on steep limbs when young
+  (angle 30°, upward 0.4, taper 0.8), a tall dense egg at the preset's age
+  (11.3 m by 8.5 m, limbs from a tenth of the trunk up), and when old a dome as
+  wide as tall whose lowest limbs reach the ground (angle 74°, upward -0.1, limbs
+  0.57 of their parent, from 0.05 of the trunk, taper 0.4; 15.4 m by 16.7 m at
+  age 1). Three
+  things in the preset make the crown even and full. `light` and `shed` are 0:
+  with the default light competition the two lowest limbs grew long alone and
+  hung apart under a gap. The shoot cards stand all round the twig (`Spiral`):
+  two-ranked cards lay in flat plates and the crown read as shelves from the
+  side, like a cedar's when old. Real lindens do branch in two rows; the model
+  keeps the two rows on the card. And the cards hang
+  (`leaf_droop` 0.9). An old shoot is as long as a mature one and carries
+  twelve leaves for its eight (`leaf_spray` 8 to 12), each 0.7 of the mature
+  length (6.2 cm at the preset's age, 7.4 cm young, 4.3 cm old): the card keeps
+  its whole area, so leaf density only rises 1.8 times and `ramify` not at all.
+  The card is 34.5 cm long. Its eight leaves cover what the first card's eleven
+  overlapping ones did, so the crown is as full. A card weighs by its area, and
+  this one is mostly air: the leaf weight is overstated by about a quarter
+  against the first card, and the young trunk grows a little faster
+  (`trunk_radius` curve 1.15) so that the limits thicken none.
+  With the hornbeam's recipe (shorter card, density doubled) the old linden had
+  1.3 million triangles and still looked thin; with wider limbs and more twigs
+  it had 3.2 million. Blossom is small and sparse (`flower_size` 0.05, density
+  0.1, 0.6 of that when old): at 0.25 the blossom cards were a sixth of the
+  triangles, and are a tenth now. Triangles: 306,000 at the preset's age, 559,000 at 0.85, 700,000 at
+  age 1 (294,000, 1.5 million and 1.77 million before). The old crown is still
+  more open than a veteran's in the photographs: wood is 58% of its triangles,
+  and a solid dome would take two or three times as many twigs. The
+  preset's `leaf_spray` of 11 is past the nine the editor offered, so its slider
+  now runs to fifteen for zigzag shapes (`presets_stay_within_their_sliders`).
+- **The alder has ranges of its own, and a straight leader.** `WoodyParams::leader`
+  (0 by default, 0.9 on the alder; "straight leader" in the editor) takes the
+  trunk's lean and wander out without touching its limbs' `gnarl`. With gnarl
+  alone the trunk was as crooked as the limbs, and an alder's trunk runs straight
+  to the top like a conifer's. At 0 the trunk is bit for bit what it was. A
+  young alder is an open, broadly conical pole: eleven thin limbs at 58° that
+  stand out from the stem with air between them, as long as 0.34 of it (taper
+  1.0); at the preset's age the limbs are level and shorten towards the top
+  (70°, taper 0.75; 9.7 m by 5.9 m); an old one is broad and blunt on crooked
+  limbs that turn up at their ends (gnarl 1.5, upward 0.1, limbs 0.46 of their
+  parent, taper 0.35; 12.4 m by 9.8 m at age 1). With gnarl 0.8 and limbs that
+  sagged, the old tree was a larch: straight spokes hung with feathers. Leaves:
+  seven on a card 32.5 cm long at the preset's age (7.5 cm each, 9 cm young),
+  thirteen on an old card 1.2 as long (39 cm, 5.3 cm each). Cones are few (`fruit_density`
+  0.017, clusters of three, 1.6 cm). Heights are about half a real alder's,
+  like every tree here. Its twenty limbs are past the fourteen the editor
+  offered, so the "branches" slider runs to 24
+  (`presets_stay_within_their_sliders`).
+- **Check a young tree against forestry figures, not only against its
+  elders.** The alder's first young trees were scaled-down mature ones: a
+  dense column on a stem as stout for its height as the old tree's. Published
+  growth says otherwise. Top height is 10 m at 10 years and 20 m at 30, with
+  half the final height by 20 (Utschig, LWF Wissen 42). A planted alder is
+  11.2 m tall and 13.7 cm thick at 9 years, 82 times as tall as thick, and
+  12.3 m and 20.1 cm at 14, 61 times (USDA Silvics); a mature one is about 55
+  times (50 cm at 80 years). Its branches are thin and it sheds the shaded
+  ones early (Claessens et al. 2008); young trees are "broadly conical" (RHS).
+  So the young trunk is now 0.36 of the preset's radius at age 0.3 where it
+  was 0.48 (16.7 cm at 5.1 m, was 21.3 cm; 7.7 cm at 2.5 m, was 9.1 cm), and
+  the limbs number 11 on the sapling and 20 at the preset's age
+  (`range("branches", ..)`: a whole number steps, and each step lays the
+  limbs out anew, so look at the ages between). Trunks here are life-size on
+  trees half as tall, so the model's stems stay about twice as stout for
+  their height as the figures: a young alder 32 times as tall as thick, a
+  mature one 23 times. Height, stem and leaf mass rise over 21 ages for
+  seeds 1 to 5, but for one seed that loses 3 kg of its 173 kg of leaves
+  between 0.95 and 1, and the limits thicken no trunk.
+- **The alder has two orders of branches, and count the triangles by part.**
+  Its first version had three orders and 258,000 triangles at the preset's age
+  (433,000 at age 1). By part: 129,000 in some 4,500 last twigs, 44,000 in bark,
+  42,000 in cones (plus their stalks, a fifth of the tree in all) and 42,000 in
+  leaves. A last twig was 15 to 20 cm long, shorter than the 32 cm shoot card,
+  so `leaf_nodes` sat at its floor of two: every twig was a stub with one card
+  at its end and one at its side, and `leaf_density` did nothing. The crown was
+  clumps of such stubs, 37 layers of card over its ground (a leaf area index of
+  9, twice a real alder's). With two orders (`ramify` 2.8, `leaf_density` 18)
+  the shoot cards stand along side branches up to a metre long, a card every
+  5 cm, all round. That is how an alder carries its shoots, the crown is the
+  airy cone of the photographs, and the tree has 74,000 triangles (108,000 at
+  0.85, 117,000 at age 1): 41,000 twigs, 23,000 leaves, 5,000 cones, 5,000
+  bark. Check the parts of an export before trusting a total
+  (`accessors[indices].count / 3` by material).
+- **An old tree's triangles follow its count of shoot cards, so give it
+  fewer, bigger cards.** A card is four triangles whatever it draws, and a
+  last twig has a joint for every two cards on it, ten triangles a joint: a
+  card costs nine triangles in all, and cards with their twigs are four
+  fifths of an old tree. The old alder had ten leaves on a card 31 cm long
+  at 21.6 cards a metre: 180,000 triangles. It now has thirteen leaves on a
+  card 39 cm long at 13.5 a metre: the same leaf area (159 kg, was 160 kg),
+  leaves of the same 5.3 cm, and 117,000 triangles. `toothed_shoot` gives
+  the leaf's length for a count of leaves, so pick the count that keeps the
+  leaf life-size on the longer card (a zigzag shoot draws up to twenty-six).
+  The crown reads a little more open from afar, since fewer twig joints
+  mean fewer places for a card to start. Triangles no longer rise at every
+  step: on two seeds in five they fall by 2 to 6% over the last tenth, where
+  the cards thin out faster than the twigs lengthen. At age 1 the beech has 350,000
+  triangles, the hornbeam 412,000 and the linden 700,000, on the old
+  recipe of smaller cards at 1.2 of the density.
+- **The Lombardy poplar is a spindle of upright limbs, not a pole with a
+  ruff.** Until its own PR it had three orders of branches, fourteen limbs at
+  18° and a `crown_taper` of 0.4: a column 1 to 5.8 with a lighter clump low on
+  the trunk, 77,000 triangles at the preset's age and 618,000 at age 1 (448,000
+  at 0.85, a jump of six times in a seventh of its life), on a trunk 168 cm
+  thick. Winter photographs show the build: a short trunk, then thirty or more
+  limbs that leave it at a third of a right angle, bend up and run beside it,
+  the lowest the longest, so the crown is widest a third of the way up and
+  ends in a point. That is two orders: 32 limbs from 0.03 of the height at 34°
+  with `upward` 1.4, `crown_taper` 0.8 (longest at the bottom), `branch_length`
+  0.55, a `leader` of 0.8 and `ramify` 1.2 for the leafy shoots along each
+  limb. It is 14.7 m by 4.0 m at the preset's age (1 to 3.7; published pairs
+  give 1 to 4 up to 1 to 6) and 18.5 m by 6.0 m at age 1, on a stem of 56 cm
+  and then 104 cm (the largest measured are about 107 cm). Its ranges: 12
+  limbs on a sapling to 32, `ramify` 0.4 to 1.2, limbs at 30° to 36°, card 1.2
+  of the preset's on the young tree and 1.18 on the old one with twenty leaves
+  for eleven (each 0.7 of the size) at 0.9 of the cards a metre. Triangles:
+  103,000 at the preset's age (58,000 twigs, 40,000 leaves), 124,000 at 0.85,
+  130,000 at age 1. `broken` stays 0: a limb that breaks out of the top took
+  28 cm off the tree's height between 0.95 and 1 on one seed in five, and a
+  tree does not shrink. The dead top stands instead (`dead` to 0.12 on a
+  `late` of 2: at 0.2 on 2.5 the dying limbs took more leaf over the last
+  twentieth than the tree grew, on four seeds in five). Its
+  `young_bark` is 0.035. The mature crown is still more open at its edge than
+  the solid mass of the photographs, and the old tree more so.
+- **The wych elm parts low into long limbs under a broad dome.** Until its
+  own PR it was a leader with twelve side branches in flat two-ranked sprays:
+  18.5 m by 16.0 m at the preset's age with 105 kg of leaf on a 71 cm stem and
+  32,000 triangles, an open crown you could see through, in the beech's leaf
+  and furrowed bark. Winter photographs and the floras agree on the build: a
+  short bole that divides low into long ascending limbs (78% of trees fork low
+  in one survey, 6% keep a single stem), which arch out under a dense dome
+  0.6 to 0.7 as wide as it is tall (15 to 20 m across at 25 to 35 m; one
+  measured in the open was 15.1 m by 10.8 m). That is a 7 m trunk with seven
+  limbs from 0.28 of its height at 26°, each 2.8 times a side branch's length
+  (`limbs`), four orders with `ramify` 3.4, an `upward` of 0.25 and a spiral
+  arrangement. At `upward` 0.1 the crown was as wide as tall. Two-ranked limbs gave
+  pagoda trays, a negative `upward` a weeping willow, long `branch_length`
+  whips of 4 m, and three orders with `limbs` a bare tree. It is 18.2 m by
+  15.4 m at the preset's age on an 86 cm stem with 383 kg of leaf, and 27.2 m
+  by 29.8 m at age 1 on 166 cm (open-grown veterans measure about 25 m on 160
+  to 230 cm). Its ranges: a sapling is one slender stem 1.5 m tall and 5 cm
+  thick with `limbs` 1, the limbs reach 1.8 on the young tree and 2.7 on the
+  old one, they leave the stem at 45° on a sapling and 25° on an old tree,
+  and the trunk thickens on a curve of 2.6 so a young tree stays slim (6.6 m
+  on 17 cm at 0.3, 10.6 m on 36 cm at 0.45; a planted one reached 20 m and
+  60 cm in forty years). The card is 0.8 of the preset's on the young tree
+  with about eleven leaves (each 1.2 of the size) and 1.13 on the old one with
+  twenty-six for sixteen (each 0.7) at 0.9 of the cards a metre. Triangles:
+  156,000 at the preset's age (74,000 twigs, 59,000 leaves, 23,000 young
+  bark), 239,000 at 0.85, 262,000 at age 1. `broken` stays 0 and `dead` ends
+  at 0.06 on a `late` of 2.5: with 0.12 on 2 and `broken` 0.06 the tree lost
+  height on two seeds in five and leaves on all five over the last tenth.
+  `ramify` is the strong lever and steps: 3.4 to 3.9 on an even pace took the
+  old tree from 827 kg of leaf to 1.1 t in its last twentieth, so it ends at
+  1.08 of the preset's and slows with the crown. Height, leaf mass and stem rise at
+  every one of 21 ages for seeds 1 to 5, triangles too but for one step of
+  0.5% on one seed at 0.4, and the limits thicken no trunk. Shortfalls: the mature stem is stouter than a tree of that
+  height measures in a wood (the leaf it carries sets it); the flakes are
+  smoother than the photographs' and there is no stage of red-brown flaking
+  between the grey skin and the ridges; strong shoots' three-pointed leaves
+  are not drawn; the old crown is wider than it is tall; the crown's edge
+  is feathery where the photographs show a solid mass.
+- **Leaves jump where a branch order comes out.** Leaves sit only on the last
+  order, twigs under 2% of the trunk are skipped, and a new order starts as
+  short shoots with at least two cards each. So when `levels` steps, the leaves
+  move from long twigs to short new ones and the leaf mass can fall or leap. On
+  the alder a fourth order dropped the leaves from 50 kg to 34 kg at age 0.45,
+  a fourth order in youth left the crown bare (29 g of leaf), and three orders
+  with the full `ramify` leapt from 15 kg to 119 kg at age 0.32. The alder
+  goes round it: both its orders are out by age 0.3 (`through(levels, 2)`) and
+  `ramify` is ranged from 0.4 to 2.8, so side branches come in over the tree's
+  whole life. Its height, leaf mass, stem and triangle count rise at every one
+  of nine ages for seeds 1 to 5, and the limits thicken no trunk. An old alder
+  wants a third order and cannot have it for this step. The generator still
+  has the step; a fix would bring a new order's leaves in as its parent's go,
+  and would change every tree between its preset ages.
 - **A tree never stops growing.** Height (old 1.15 times the preset's) slows with
   `SLOWING` (0.5): it goes on at about the pace it grew up at (0.8 of it, held by
   `height_grows_on_past_maturity_ever_more_slowly`) and adds little near 1. The
@@ -1098,6 +2198,14 @@ first rule is the stems'. A rule may name itself.
   (`MeshData::lathe` draws no triangles between two equal rows). The cap's rim was
   smoothed over, and its sides' normals pointed down the stalk
   (`solid_parts_face_outwards`). No organ of an old preset has a repeated point.
+- **Random recipes pick from the first nine skins** (`RANDOM_SKINS`): a skin added
+  to `BarkStyle::ALL` later (`Fluted`, the hornbeam's; `Wrinkled`, the beech's) would change how many numbers
+  a random recipe draws and with it every random recipe. Add new skins at the end of
+  `ALL` and leave the count alone.
+- **Random recipes pick from the first five broad leaf shapes** (`RANDOM_LEAVES`),
+  for the same reason: `BROAD` grew from five to nine with the toothed (beech),
+  the pleated (hornbeam), the heart and the notched leaf, and a pick over its whole length gave
+  every random recipe another leaf. Add new shapes at the end of `BROAD`.
 - **Random recipes** (`RecipeParams::random`, also the panel's "random recipe" button)
   are drawn from the panel's ranges. `random_recipes_hold_together` grows 20 of them
   (about 40 s) at two details, four levels, still air and two moments of wind.

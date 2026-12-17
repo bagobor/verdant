@@ -184,6 +184,7 @@ pub(crate) fn build(
             wind: Wind::new(0.0, 0.5, phase),
             sway_gain: 0.3,
             u_range,
+            v_range: (1.0, 0.0),
             puff: None,
             taper: Some(blade_taper),
             floor: Some(0.005),

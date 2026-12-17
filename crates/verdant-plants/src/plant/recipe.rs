@@ -35,6 +35,11 @@ use crate::{
     texture::{BarkStyle, GlowPattern, LeafShape, Rgb, leaf_card_aspect},
 };
 
+/// How many of [`BarkStyle::ALL`], from the first, a random recipe picks its skins from.
+const RANDOM_SKINS: u32 = 9;
+/// The same for [`LeafShape::BROAD`] and its leaves.
+const RANDOM_LEAVES: u32 = 5;
+
 const GOLDEN_ANGLE: f32 = 2.399_963;
 
 /// The most rules a recipe has; any past these are left out.
@@ -945,6 +950,7 @@ impl Grower<'_> {
                 self.out,
                 length,
                 &along_axis,
+                &|_, _| true,
                 seed,
                 p.wood.density,
             ));
@@ -1211,7 +1217,9 @@ impl RecipeParams {
                 curve: r.range(-6.0, 6.0),
                 twist: r.range(-3.0, 3.0),
                 wander: r.range(0.0, 2.0),
-                bark: BarkStyle::ALL[r.below(BarkStyle::ALL.len() as u32) as usize],
+                // The skins there were when random recipes came: a skin added later
+                // would change what every random recipe draws.
+                bark: BarkStyle::ALL[r.below(RANDOM_SKINS) as usize],
                 color: color(r),
                 ..AxisRule::default()
             };
@@ -1238,6 +1246,8 @@ impl RecipeParams {
                     width: r.range(0.003, 0.08),
                     levels: 0,
                     color: color(r),
+                    hook: 0.0,
+                    shed_at: 0.0,
                 };
             }
             if r.chance(0.2) {
@@ -1285,7 +1295,9 @@ impl RecipeParams {
                         share: 1.0,
                     }),
                     _ => Grows::Leaf(LeafRule {
-                        shape: LeafShape::BROAD[r.below(LeafShape::BROAD.len() as u32) as usize],
+                        // The shapes there were when random recipes came, as for
+                        // the skins: the species' own leaves came later.
+                        shape: LeafShape::BROAD[r.below(RANDOM_LEAVES) as usize],
                         spray: 1 + r.below(3),
                         size: r.range(0.02, 1.5),
                         color: color(r),
