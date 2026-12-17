@@ -38,6 +38,22 @@ pub(super) struct Site {
     pub down: f32,
     /// Whether its leaf has dried up: it hangs, curled about its midrib.
     pub dry: bool,
+    /// Whether its leaf goes without the pair of leaflets at the foot, see
+    /// [`Relief::of_three`].
+    pub three: bool,
+}
+
+/// The end of a side shoot that bears a panicle.
+#[derive(Clone, Copy)]
+pub(super) struct Bearer {
+    /// The branch, as in [`Site::twig`].
+    pub twig: usize,
+    pub pos: Vec3,
+    /// Which way the panicle would like to point.
+    pub dir: Vec3,
+    /// Its length, and how far its berries or flowers reach from its axis.
+    pub length: f32,
+    pub reach: f32,
 }
 
 /// A leaf that found its place.
@@ -51,6 +67,8 @@ pub(super) struct Blade {
     /// The length of its card.
     pub length: f32,
     pub pose: Pose,
+    /// As [`Site::three`].
+    pub three: bool,
 }
 
 /// A stretch of wood: its two ends and its radius.
@@ -61,8 +79,10 @@ pub(super) struct Habit {
     /// The length of a leaf's card and of its stalk.
     pub leaf: f32,
     pub stalk: f32,
-    /// The pattern of a blade, and how much of its relief the leaves have.
+    /// The pattern of a blade, that of a leaf of three, and how much of their relief the
+    /// leaves have.
     pub relief: Rc<Relief>,
+    pub three: Rc<Relief>,
     pub amount: f32,
     /// The width of the card, as a share of its length.
     pub aspect: f32,
@@ -70,16 +90,46 @@ pub(super) struct Habit {
     pub droop: f32,
     /// Half the width of the blade on its card at heights from 0, the foot, to 1.
     pub outline: &'static [(f32, f32)],
+    /// That of a leaf of three.
+    pub outline_three: &'static [(f32, f32)],
     /// Its blade's area, as a share of the square of the card's length.
     pub area: f32,
+    /// How far a blade may turn from the sky to the open side, see [`BUSH`] and [`MOUND`].
+    pub stance: Stance,
     pub seed: u32,
 }
+
+/// The most the side counts next to the sky for a blade, and the steepest one stands at its
+/// foot, as the rise of its normal.
+#[derive(Clone, Copy)]
+pub(super) struct Stance {
+    side: f32,
+    steepest: f32,
+    /// The steps in which a line is followed over a blade, metres: short ones where blades
+    /// are steep, for a line could go in and out of a fold between two long ones.
+    step: f32,
+}
+
+/// On a bush that light gets into from all sides: 40 degrees.
+pub(super) const BUSH: Stance = Stance {
+    side: 0.6,
+    steepest: 0.766,
+    step: 0.007,
+};
+/// On a closed mound, whose flanks see only half of the sky: 60 degrees.
+pub(super) const MOUND: Stance = Stance {
+    side: 1.5,
+    steepest: 0.5,
+    step: 0.0035,
+};
 
 pub(super) struct Mosaic {
     blades: HashMap<(usize, u32), Blade>,
     discs: Vec<Disc>,
     sheets: Vec<Sheet>,
     wood: Vec<Stretch>,
+    /// Where the panicles point and how long they are, by their branch.
+    panicles: HashMap<usize, (Vec3, f32)>,
     /// The most buds on one branch.
     most: u32,
     /// The highest bud.
@@ -108,8 +158,6 @@ const SUN_LEAF: f32 = 0.86;
 const SHADE_LEAF: f32 = 1.25;
 /// Below this share of the open sky's light a leaf costs more than it earns.
 const DARKEST: f32 = 0.08;
-/// The steepest a blade stands at its foot, as the rise of its normal: 40 degrees.
-const STEEPEST: f32 = 0.766;
 /// How far a blade's outline may reach over its neighbour's, as a share of the smaller
 /// radius: the notches between the lobes leave that much room.
 const TOUCH: f32 = 0.12;
@@ -126,8 +174,11 @@ const RISES: [f32; 3] = [0.15, 0.7, -0.25];
 const SMALLER: [f32; 3] = [1.0, 0.82, 0.66];
 
 impl Mosaic {
-    /// Places the leaves of all `sites`, clear of the `wood`.
-    pub fn lay(habit: &Habit, sites: &[Site], wood: &[Stretch]) -> Self {
+    /// Places the panicles of all `bearers` clear of the `wood` and of each other, then the
+    /// leaves of all `sites`, clear of both.
+    pub fn lay(habit: &Habit, sites: &[Site], wood: &[Stretch], bearers: &[Bearer]) -> Self {
+        let (panicles, room) = stand(bearers, wood);
+        let wood: Vec<Stretch> = wood.iter().copied().chain(room).collect();
         let foliage: Vec<Foliage> = sites
             .iter()
             .map(|s| Foliage {
@@ -147,7 +198,8 @@ impl Mosaic {
             blades: HashMap::with_capacity(sites.len()),
             discs: Vec::with_capacity(sites.len()),
             sheets: Vec::with_capacity(sites.len()),
-            wood: wood.to_vec(),
+            wood: wood.clone(),
+            panicles,
             most: sites.iter().map(|s| s.node + 1).max().unwrap_or(0),
             top: sites.iter().map(|s| s.pos.y).fold(0.0, f32::max),
         };
@@ -165,7 +217,7 @@ impl Mosaic {
             // The brighter side: up, and out of the crown on its flanks.
             let side = canopy.brighter(site.pos);
             let side = Vec3::new(side.x, 0.0, side.z) * SIDE_LIGHT;
-            let sky = (Vec3::Y + side.clamp_length_max(0.6)).normalize();
+            let sky = (Vec3::Y + side.clamp_length_max(habit.stance.side)).normalize();
             let shade = (1.0 - light).clamp(0.0, 1.0);
             let length = habit.leaf
                 * site.size
@@ -173,11 +225,14 @@ impl Mosaic {
                 * r.range(0.9, 1.1);
             let stalk = habit.stalk * site.size.sqrt() * (0.7 + 0.6 * site.down);
             let loose = r.unit_vec3() * 0.12;
-            let pose = if site.dry {
+            let mut pose = if site.dry {
                 Pose::dry(&mut r)
             } else {
                 Pose::of(habit.amount, habit.droop, light, &mut r)
             };
+            for lobe in &mut pose.lobes {
+                *lobe *= habit.relief.loose;
+            }
             // The centre of its blade comes no further than this from the bud.
             let span = stalk * LENGTHS[LENGTHS.len() - 1] + 0.6 * length;
             let mut near: Vec<Roof> = mosaic
@@ -226,7 +281,7 @@ impl Mosaic {
                             continue;
                         }
                         let blade = held(
-                            (site, pose),
+                            (site, pose, habit),
                             sky,
                             loose,
                             (turn.to_radians(), rise),
@@ -267,6 +322,12 @@ impl Mosaic {
         self.blades.get(&(twig, node)).copied()
     }
 
+    /// Which way the panicle at the end of branch `twig` points and how long it is, if there
+    /// is room for it.
+    pub fn panicle(&self, twig: usize) -> Option<(Vec3, f32)> {
+        self.panicles.get(&twig).copied()
+    }
+
     /// Whether branch `twig` carries any leaf.
     pub fn feeds(&self, twig: usize) -> bool {
         (0..self.most).any(|node| self.blades.contains_key(&(twig, node)))
@@ -290,6 +351,45 @@ impl Mosaic {
     }
 }
 
+/// The directions a panicle tries about the one it would like, and how far it turns aside.
+const ASIDE: u32 = 12;
+const ASIDE_MOST: f32 = 0.8;
+/// The share of a panicle, from its foot, that is bare stalk.
+pub(super) const BARE_STALK: f32 = 0.2;
+
+/// Finds each of the `bearers` a direction in which its panicle touches neither `wood` nor
+/// another panicle, and tells what room they take.
+fn stand(bearers: &[Bearer], wood: &[Stretch]) -> (HashMap<usize, (Vec3, f32)>, Vec<Stretch>) {
+    let mut panicles = HashMap::with_capacity(bearers.len());
+    let mut room: Vec<Stretch> = Vec::with_capacity(bearers.len());
+    for (number, bearer) in bearers.iter().enumerate() {
+        let spin = number as f32 * 2.399_963;
+        let found = [1.0, 0.75].into_iter().find_map(|share| {
+            let length = bearer.length * share;
+            (0..ASIDE).find_map(|k| {
+                let a = spin + k as f32 * 2.399_963;
+                let aside = Vec3::new(a.cos(), 0.0, a.sin()) * ASIDE_MOST * k as f32 / ASIDE as f32;
+                let dir = (bearer.dir + aside).normalize_or(Vec3::Y);
+                let from = bearer.pos + dir * length * (BARE_STALK + 0.1);
+                let to = bearer.pos + dir * length;
+                let clear = |&(a, b, r): &Stretch| apart(from, to, a, b) > bearer.reach + r;
+                (from.y.min(to.y) > bearer.reach
+                    && wood.iter().all(clear)
+                    && room.iter().all(clear))
+                .then_some((dir, length, (from, to, bearer.reach)))
+            })
+        });
+        if let Some((dir, length, taken)) = found {
+            panicles.insert(bearer.twig, (dir, length));
+            room.push(taken);
+            // Leaves keep off its bare stalk too, which bends a little.
+            let foot = bearer.pos + dir * length * 0.1;
+            room.push((foot, taken.0, 0.04 * length));
+        }
+    }
+    (panicles, room)
+}
+
 /// What is around a place, see [`Mosaic::near`].
 pub(super) struct Near<'a> {
     sheets: Vec<&'a Sheet>,
@@ -297,6 +397,23 @@ pub(super) struct Near<'a> {
 }
 
 impl Near<'_> {
+    /// Whether a leaf or its stalk comes within `radius` of the line from `a` to `b`.
+    pub fn leaf_at(&self, a: Vec3, b: Vec3, radius: f32) -> bool {
+        self.sheets
+            .iter()
+            .any(|s| s.touches(a, b, radius) || s.stalk_near(a, b, radius))
+    }
+
+    /// Whether a leaf or its stalk goes into the ball of `radius` about `p`. A steep part of
+    /// a blade is nearer than it looks along the way the leaf faces, so lines through the
+    /// ball are followed too.
+    pub fn leaf_in(&self, p: Vec3, radius: f32) -> bool {
+        self.leaf_at(p, p, radius)
+            || Vec3::AXES
+                .iter()
+                .any(|&way| self.leaf_at(p - way * radius, p + way * radius, 0.0))
+    }
+
     /// Whether a string of berries `width` across, hanging from `a` to `b`, touches a leaf
     /// or wood. Its topmost part is next to its own twig, and its berries leave room there.
     pub fn touched(&self, a: Vec3, b: Vec3, width: f32) -> bool {
@@ -324,7 +441,7 @@ const MOSAIC_SEED: u64 = 0x4D4F_5341_4943_0001;
 /// The leaf of `site` on a stalk of `stalk` metres, turned `turn` about the branch and up
 /// by `rise`.
 fn held(
-    (site, mut pose): (&Site, Pose),
+    (site, mut pose, habit): (&Site, Pose, &Habit),
     sky: Vec3,
     loose: Vec3,
     (turn, rise): (f32, f32),
@@ -341,9 +458,10 @@ fn held(
     let level = Vec3::new(stem.x, 0.0, stem.z);
     let level = level.normalize_or(Vec3::new(site.out.x, 0.0, site.out.z).normalize_or(Vec3::X));
     let mut normal = (sky + level * DIP + loose).normalize_or(Vec3::Y);
-    if normal.y < STEEPEST {
+    let steepest = habit.stance.steepest;
+    if normal.y < steepest {
         let flat = Vec3::new(normal.x, 0.0, normal.z).normalize_or(level);
-        normal = flat * (1.0 - STEEPEST * STEEPEST).sqrt() + Vec3::Y * STEEPEST;
+        normal = flat * (1.0 - steepest * steepest).sqrt() + Vec3::Y * steepest;
     }
     let dir = (level - normal * level.dot(normal)).normalize_or(level);
     // A dried leaf hangs from the end of its stalk, shrunk.
@@ -358,14 +476,15 @@ fn held(
         stem.dot(dir.cross(normal)),
         -stem.dot(normal),
     );
-    pose.clear(back.z / back.x.hypot(back.y).max(0.1));
+    pose.clear(back.z / back.x.hypot(back.y).max(0.1), habit.relief.foot);
     Blade {
         // The lobes at the foot reach back beside the stalk and need room there.
-        stalk: stem * stalk.max(0.4 * length),
+        stalk: stem * stalk.max(if site.three { 0.2 } else { 0.4 } * length),
         dir,
         normal,
         length,
         pose,
+        three: site.three,
     }
 }
 
@@ -429,6 +548,8 @@ struct Sheet {
     /// The length of the card and half its width.
     length: f32,
     wide: f32,
+    /// As [`Stance::step`].
+    step: f32,
     /// The edge of the blade, all the way round, and its valleys and ridges.
     lines: Vec<(Vec3, Vec3)>,
     /// From the bud to the end of the stalk.
@@ -443,12 +564,14 @@ const ROUGH: f32 = 0.003;
 const STALK: f32 = 0.0015;
 /// The first stretch of a stalk sits on its own twig.
 const SEATED: f32 = 0.008;
-/// The steps in which a line is followed over a blade.
-const STEP: f32 = 0.007;
 
 impl Sheet {
     fn of(habit: &Habit, blade: &Blade, bud: Vec3) -> Self {
-        let relief = Rc::clone(&habit.relief);
+        let relief = if blade.three {
+            Rc::clone(&habit.three)
+        } else {
+            Rc::clone(&habit.relief)
+        };
         let heights = relief.heights(&blade.pose);
         let joint = bud + blade.stalk;
         let reach = relief
@@ -460,7 +583,11 @@ impl Sheet {
         let low = used.iter().copied().fold(f32::MAX, f32::min);
         let high = used.iter().copied().fold(f32::MIN, f32::max);
         Self {
-            outline: habit.outline,
+            outline: if blade.three {
+                habit.outline_three
+            } else {
+                habit.outline
+            },
             heights,
             // A little more for what is beside the pattern.
             span: ((low - 0.03) * blade.length, (high + 0.03) * blade.length),
@@ -473,6 +600,7 @@ impl Sheet {
             length: blade.length,
             wide: blade.length * habit.aspect * 0.5,
             lines: Vec::new(),
+            step: habit.stance.step,
             stalk: (bud, joint),
             relief,
         }
@@ -578,7 +706,7 @@ impl Sheet {
         if first.min(last) > self.span.1 + room || first.max(last) < self.span.0 - room {
             return false;
         }
-        let steps = (((end - start) * square.sqrt() / STEP).ceil() as u32).max(1);
+        let steps = (((end - start) * square.sqrt() / self.step).ceil() as u32).max(1);
         let mut before: Option<Vec3> = None;
         for k in 0..=steps {
             let t = start + (end - start) * k as f32 / steps as f32;
@@ -683,6 +811,7 @@ mod tests {
                     size: 1.0,
                     down: 1.0 - node as f32 / 19.0,
                     dry: false,
+                    three: false,
                 });
             }
         }
@@ -695,11 +824,14 @@ mod tests {
             leaf: 0.08,
             stalk: 0.045,
             relief: Rc::new(Relief::of(shape, shape.aspect(), Cut::Full)),
+            three: Rc::new(Relief::of(shape, shape.aspect(), Cut::Full)),
             amount: 1.0,
             aspect: shape.aspect(),
             droop: 0.3,
             outline: shape.outline(),
+            outline_three: shape.outline(),
             area: 0.6,
+            stance: BUSH,
             seed: 3,
         }
     }
@@ -707,12 +839,12 @@ mod tests {
     #[test]
     fn blades_lie_side_by_side_in_the_light() {
         let sites = shoots();
-        let mosaic = Mosaic::lay(&habit(), &sites, &[]);
+        let mosaic = Mosaic::lay(&habit(), &sites, &[], &[]);
         let (kept, all) = (mosaic.discs.len(), sites.len());
         assert!(kept > 15 && kept < all, "{kept} of {all} buds have a leaf");
         for (i, a) in mosaic.discs.iter().enumerate() {
             assert!(
-                a.normal.y >= STEEPEST - 1e-3,
+                a.normal.y >= BUSH.steepest - 1e-3,
                 "a blade stands: {}",
                 a.normal
             );
@@ -728,7 +860,7 @@ mod tests {
             }
         }
         // The same buds carry the same leaves every time.
-        let again = Mosaic::lay(&habit(), &sites, &[]);
+        let again = Mosaic::lay(&habit(), &sites, &[], &[]);
         assert_eq!(again.discs.len(), kept);
     }
 
@@ -747,7 +879,7 @@ mod tests {
                 ..sites[0]
             });
         }
-        let mosaic = Mosaic::lay(&habit(), &sites, &[]);
+        let mosaic = Mosaic::lay(&habit(), &sites, &[], &[]);
         let under = mosaic.blade(0, 0).expect("a leaf in the half shade").length;
         let over: Vec<f32> = (0..400)
             .filter_map(|k| mosaic.blade(1, k))

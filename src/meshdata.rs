@@ -1530,6 +1530,22 @@ impl MeshData {
         sectors: u32,
         wind: Wind,
     ) {
+        self.ellipsoid_in(centre, radii, axis, rings, sectors, (0.0, 1.0), wind);
+    }
+
+    /// [`MeshData::ellipsoid`] round which only the part `u_range` of the picture's width is
+    /// wrapped.
+    #[allow(clippy::too_many_arguments)]
+    pub fn ellipsoid_in(
+        &mut self,
+        centre: Vec3,
+        radii: Vec3,
+        axis: Vec3,
+        rings: u32,
+        sectors: u32,
+        u_range: (f32, f32),
+        wind: Wind,
+    ) {
         let rings = self.thinning.scaled(rings.max(2), 3);
         let sectors = self.thinning.scaled(sectors.max(3), 4);
         self.volume += 4.0 / 3.0 * std::f32::consts::PI * radii.x * radii.y * radii.z;
@@ -1552,16 +1568,27 @@ impl MeshData {
                 self.vertex(
                     centre + rot * (unit * radii),
                     normal,
-                    Vec2::new(s as f32 / sectors as f32, r as f32 / rings as f32),
+                    Vec2::new(
+                        u_range.0 + (u_range.1 - u_range.0) * (s as f32 / sectors as f32),
+                        r as f32 / rings as f32,
+                    ),
                     wind,
                 );
             }
         }
         let ring = sectors + 1;
+        // Its ends are points: of the squares round them only one half is there.
+        let whole = u_range == (0.0, 1.0);
         for r in 0..rings {
             for s in 0..sectors {
                 let a = first + r * ring + s;
-                self.quad(a, a + 1, a + ring + 1, a + ring);
+                if whole || r > 0 && r + 1 < rings {
+                    self.quad(a, a + 1, a + ring + 1, a + ring);
+                } else if r == 0 {
+                    self.triangle(a, a + ring + 1, a + ring);
+                } else {
+                    self.triangle(a, a + 1, a + ring);
+                }
             }
         }
     }
@@ -1570,6 +1597,19 @@ impl MeshData {
     /// end of `axis` and four round its middle. A berry a few millimetres across is
     /// one. It is not simplified.
     pub fn diamond(&mut self, centre: Vec3, radius: f32, axis: Vec3, wind: Wind) {
+        self.diamond_in(centre, radius, axis, (0.0, 1.0), wind);
+    }
+
+    /// [`MeshData::diamond`] round which only the part `u_range` of the picture's width is
+    /// wrapped.
+    pub fn diamond_in(
+        &mut self,
+        centre: Vec3,
+        radius: f32,
+        axis: Vec3,
+        u_range: (f32, f32),
+        wind: Wind,
+    ) {
         self.volume += 4.0 / 3.0 * std::f32::consts::PI * radius.powi(3);
         let up = axis.normalize_or(Vec3::Y);
         let side = perpendicular(up);
@@ -1587,6 +1627,7 @@ impl MeshData {
                 5 => Vec2::new(0.5, 1.0),
                 _ => Vec2::new((n - 1) as f32 / 4.0, 0.5),
             };
+            let uv = Vec2::new(u_range.0 + (u_range.1 - u_range.0) * uv.x, uv.y);
             self.vertex(centre + unit * radius, unit, uv, wind);
         }
         for k in 0..4 {

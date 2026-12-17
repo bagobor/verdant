@@ -1027,8 +1027,9 @@ default, and draws random numbers only when it is on:
   on thin. The straight thorn's cone from the middle of the wood, with the hook's
   profile, put plates 2 cm wide on old canes. Wood drawn with fewer sides has its faces
   nearer the middle, so below full detail the hook starts deeper.
-- The preset needs two orders of branches: cards at far levels (`cluster_level`) stand
-  for what grows from a side branch, and with `levels` 1 there is nothing to draw.
+- The preset has two orders of branches: cards at far levels (`cluster_level`) stand
+  for what grows from a side branch. (Since the bramble, a bush with `levels` 1 gets one
+  card cluster to a stem.)
   `ramify` 0.35 keeps that to two or three twigs. Leaves grow on the last order alone,
   hence `leaf_density` 45.
 - `flexibility` 0.6 and `trunk_radius` 0.022: at 1.0 and 0.018 the canes stood 2.3 times
@@ -1166,9 +1167,9 @@ uses them, and each draws the numbers it drew:
   lobes. Its side veins come from the lobe that wins at a texel: taken from all of them
   they crossed each other. With `leaf_spray` over 1 its card still holds a shoot of the
   year, and older wood with spurs from 7 leaves up. No preset uses that.
-- A bush needs `levels` 2 to get cluster cards on its far levels (`cards::cluster_level`).
-  One order of branches looked as good and left the far levels without any, so the
-  redcurrant has two, with a `ramify` of 0.4: two short side shoots to a branch.
+- The redcurrant has `levels` 2 with a `ramify` of 0.4: two short side shoots to a branch.
+  A bush with one order of branches had no cluster cards on its far levels then
+  (`cards::cluster_level`). Since the bramble its stems are the clusters.
 - `LONGEST_LEAF` caps how long a far level may grow a currant's leaf card, as it does for
   trees. The stems are upright and leafy to the tip, and without the cap the last level
   stood a third taller than the bush.
@@ -1176,6 +1177,35 @@ uses them, and each draws the numbers it drew:
   quarter. No source gives the stiffness or the strength of the wood.
 - `age.rs` starts it with side branches 0.75 of a stem long. At the grown bush's 0.28
   they were too short to be built on a 20 cm cutting, which then had no leaves.
+
+The bramble (a bush preset) brought leaves of several leaflets, panicles and canes that come
+down to the ground (`WoodyParams::panicle`, `cane` and `Grower::panicle` in `woody.rs`,
+`LeafShape::Digitate`, `TextureSpec::Drupes`, `BarkStyle::Angled`). `panicle` above 0 makes
+a plant of canes. No other preset uses these:
+
+- `cane` lays the canes out in two sorts. Half are long, start on the far side and arch over
+  the middle; the others start further out, lie lower and differ in length. With all of them
+  leaning out from one foot the plant was an open vase with its bare canes in view, and with
+  random leans it had gaps at the rim. Each sort shares out the circle by itself.
+- Every other cane is one of this year: leaves of five leaflets, no side shoots. The rest are
+  last year's, with side shoots at 45 degrees on their upper side, leaves of three leaflets
+  and a panicle at the end of some shoots.
+- A leaf is one picture and one mesh for all its leaflets (`Relief::of_three` for the
+  smaller kind), 32 or 20 triangles and six for the stalk. It is placed as a currant's is. `MOUND`
+  lets a blade turn 60 degrees to the open side, where `BUSH` stops at 40: flat leaves on
+  the flank of a closed mound show a viewer nothing but their edges.
+- `Stance::step` is short for a mound. A stalk went in and out of a steep fold between two
+  steps of the longer one. `Near::leaf_in` follows lines through a berry for the same
+  reason: over a steep blade, the distance along its normal is longer than the true one.
+- `stand` gives each panicle a direction clear of wood before the leaves are laid, and the leaves keep
+  off it. A berry, a flower or a prickle that would still touch a leaf is left out.
+- Berries are solids, for crossed cards showed cuts from near. A picture of four stages
+  side by side holds green, red, dark and black ones, and the end of a panicle ripens first.
+- At far levels `straightened` keeps the joints of a side shoot within 15 cm of each other.
+  Without that, leaves and prickles half way along a straight stretch came off in a storm.
+- The canes are weak columns: an arching one is no column at all, so
+  `trunks_stand_well_below_their_buckling_height` asks for 2 times, not 3. `flexibility` 0.16
+  keeps the leaves from being drawn out in wind. No source gives the stiffness or the strength.
 
 Palms (`frond.rs`) plan the crown before the trunk, because the trunk bends under it:
 fronds and coconuts are drawn into `Frond` and `Nut` lists first, in the order the

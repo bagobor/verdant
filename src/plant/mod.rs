@@ -1312,6 +1312,15 @@ pub struct WoodyParams {
     /// from the buds of its older wood in strings as long as `fruit_hang`, as a currant's.
     #[serde(default)]
     pub fruit_seat: f32,
+    /// On a plant with `leaf_stalk`: the length, metres, of the panicles of berries or
+    /// flowers that end its side shoots, as a bramble's. Its stems are then canes that live
+    /// for two years. Every other one is of this year and carries leaves all along; the rest
+    /// carry side shoots, which rise at 45 degrees from the upper side of the cane.
+    /// `fruit_density` and `flower_density` are the share of the side shoots that bear, and
+    /// `fruit_cluster` and `flower_head` count the berries and the flowers of a panicle.
+    /// 0: none.
+    #[serde(default)]
+    pub panicle: f32,
     pub fruit_color: Rgb,
     pub fruit_blush: Rgb,
 
@@ -1403,6 +1412,7 @@ impl Default for WoodyParams {
             fruit_cluster: 1,
             fruit_hang: 0.06,
             fruit_seat: 0.0,
+            panicle: 0.0,
             fruit_color: [0.8, 0.1, 0.08],
             fruit_blush: [0.75, 0.75, 0.2],
         }
@@ -2700,34 +2710,67 @@ impl WoodyParams {
                 fruit_blush: [1.0, 0.22, 0.1],
                 ..base
             },
-            // Bramble: thorny canes arching over to the ground, with blackberries.
+            // Bramble (Rubus fruticosus agg., after R. ulmifolius) in August: a mound of canes
+            // that rise, arch over and come down to the ground again. Those of this year carry a leaf of
+            // five leaflets every ten centimetres, each on a stalk of its own that holds it to
+            // the light (see `leaf_stalk`). Those of last year carry side shoots on their upper
+            // side, with leaves of three leaflets and a panicle of berries at the end.
             17 => Self {
-                height: 1.3,
-                trunk_radius: 0.016,
-                stems: 9,
-                stem_spread: 55.0,
-                branches: 4,
-                branch_length: 0.8,
+                wood: Wood {
+                    density: 900.0,
+                    flexibility: 0.16,
+                    strength: 90.0,
+                    ..base.wood
+                },
+                height: 2.5,
+                trunk_radius: 0.0064,
+                stems: 44,
+                stem_spread: 40.0,
+                arch: 1.3,
+                levels: 1,
+                branches: 13,
+                branch_start: 0.14,
+                branch_length: 0.2,
+                crown_taper: 0.3,
                 gnarl: 0.5,
-                upward: -0.7,
-                bark_color: [0.36, 0.18, 0.2],
-                leaf_size: 0.2,
-                leaf_density: 13.0,
-                leaf_color: [0.1, 0.28, 0.08],
+                upward: 0.0,
+                light: 0.0,
+                shed: 0.0,
+                bark: BarkStyle::Angled,
+                bark_color: [0.42, 0.22, 0.22],
+                leaf_shape: LeafShape::Digitate,
+                leaf_spray: 1,
+                leaf_size: 0.165,
+                leaf_stalk: 0.05,
+                leaf_density: 30.0,
+                leaf_droop: 0.3,
+                leaf_color: [0.235, 0.4, 0.115],
+                leaf_accent: [0.34, 0.46, 0.14],
+                // Flowers are off: in June the same panicles carry them.
+                flowers: false,
+                flower_density: 0.4,
+                flower_size: 0.026,
+                flower_petals: 5,
+                flower_head: 14,
+                flower_notch: 0.1,
+                flower_color: [0.87, 0.5, 0.66],
+                flower_centre: [0.62, 0.6, 0.42],
                 fruits: true,
-                fruit_density: 0.18,
-                fruit_size: 0.014,
-                fruit_cluster: 3,
-                fruit_color: [0.06, 0.04, 0.08],
-                fruit_blush: [0.45, 0.08, 0.12],
+                fruit_density: 0.36,
+                fruit_size: 0.015,
+                fruit_length: 0.95,
+                fruit_cluster: 15,
+                fruit_color: [0.06, 0.035, 0.07],
+                fruit_blush: [0.62, 0.05, 0.07],
+                panicle: 0.105,
                 organs: Organs {
                     thorns: Thorns {
-                        density: 14.0,
-                        length: 0.01,
-                        width: 0.004,
-                        levels: 2,
-                        color: [0.5, 0.25, 0.25],
-                        hook: 0.0,
+                        density: 26.0,
+                        length: 0.0085,
+                        width: 0.0075,
+                        levels: 1,
+                        color: [0.55, 0.25, 0.22],
+                        hook: 0.8,
                         shed_at: 0.0,
                     },
                     ..Organs::default()
@@ -4881,7 +4924,10 @@ pub(crate) fn leaf_material(shape: LeafShape, color: Rgb, accent: Rgb, spray: u3
         },
         // A holly's card has what its leaves mirror drawn on it. A card turned from the eye
         // would mirror the sky all over, and a crown of them look grey. So would a currant's.
-        roughness: if matches!(shape, LeafShape::Spined | LeafShape::Palmate) {
+        roughness: if matches!(
+            shape,
+            LeafShape::Spined | LeafShape::Palmate | LeafShape::Digitate
+        ) {
             0.95
         } else {
             0.62
@@ -5197,7 +5243,7 @@ fn grow_with(
             (PlantParams::Tree(_) | PlantParams::Recipe(_), Some(height)) => {
                 Some(height * LONGEST_LEAF)
             }
-            (PlantParams::Bush(p), Some(height)) if p.leaf_shape == LeafShape::Palmate => {
+            (PlantParams::Bush(p), Some(height)) if p.leaf_stalk > 0.0 => {
                 Some(height * LONGEST_LEAF)
             }
             _ => None,
@@ -5362,9 +5408,10 @@ fn grow_with(
             | TextureSpec::Centre { .. } => {
                 mass.flowers += area * FLOWER_KG_PER_M2 + volume * GREEN_KG_PER_M3 * 0.5
             }
-            TextureSpec::Fruit { .. } | TextureSpec::Berries { .. } | TextureSpec::Strig { .. } => {
-                mass.fruits += volume * FRUIT_KG_PER_M3
-            }
+            TextureSpec::Fruit { .. }
+            | TextureSpec::Berries { .. }
+            | TextureSpec::Strig { .. }
+            | TextureSpec::Drupes { .. } => mass.fruits += volume * FRUIT_KG_PER_M3,
             // What cards show is weighed with the full plant, see `Plant::at_lod`.
             TextureSpec::Cards(_) | TextureSpec::Voxels(_) => {}
             // A cut face is the end of wood that is weighed already.

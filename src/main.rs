@@ -2169,7 +2169,7 @@ fn weight_summary(mass: &Mass, separator: &str) -> String {
 fn wood_controls(e: &mut Editor, wood: &mut Wood) {
     e.section("Wood properties", |e| {
         e.f("density (kg/m³)", &mut wood.density, 100.0..=1300.0);
-        e.f("flexibility", &mut wood.flexibility, 0.2..=10.0);
+        e.f("flexibility", &mut wood.flexibility, 0.1..=10.0);
         e.f("strength (MPa)", &mut wood.strength, 5.0..=150.0);
         e.f("posture control (MPa)", &mut wood.reaction, 0.0..=30.0);
         e.cm("bark at the ground (cm)", &mut wood.bark_base, 0.0..=12.0);
@@ -2197,9 +2197,9 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
             0.3..=if bush { 10.0 } else { 20.0 },
         );
         e.f("trunk radius (m)", &mut p.trunk_radius, 0.005..=0.8);
-        e.u("stems", &mut p.stems, 1..=30);
+        e.u("stems", &mut p.stems, 1..=60);
         e.f("stem spread (°)", &mut p.stem_spread, 0.0..=70.0);
-        e.f("arching stems", &mut p.arch, 0.0..=1.0);
+        e.f("arching stems", &mut p.arch, 0.0..=1.5);
         e.u("branching levels", &mut p.levels, 1..=4);
         e.u("branches", &mut p.branches, 2..=60);
         e.f("bare trunk", &mut p.branch_start, 0.02..=0.8);
@@ -2240,6 +2240,7 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
             LeafShape::Paired => verdant::texture::BOX_MOST,
             LeafShape::Spined => verdant::texture::HOLLY_MOST,
             LeafShape::Palmate => verdant::texture::CURRANT_MOST,
+            LeafShape::Digitate => 1,
             shape if shape.zigzag() => 26,
             _ => 9,
         };
@@ -2280,6 +2281,7 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
         e.u("per cluster", &mut p.fruit_cluster, 1..=cluster);
         e.f("hang (m)", &mut p.fruit_hang, 0.0..=0.4);
         e.f("along the shoot", &mut p.fruit_seat, 0.0..=1.0);
+        e.f("panicle (m)", &mut p.panicle, 0.0..=0.4);
         e.color("colour", &mut p.fruit_color);
         e.color("blush", &mut p.fruit_blush);
     });

@@ -26,7 +26,8 @@ struct WindUniform {
     gust: vec4<f32>,
     // x: 1 for a plant whose branches swing about the limbs they grow from;
     // y: 1 for branch cards, which fade out as they turn edge-on to the eye;
-    // z: 1 while the wind runs with the clock, 0 while it is held at one moment.
+    // z: 1 while the wind runs with the clock, 0 while it is held at one moment;
+    // w: 1 for leaves with an underside of their own, up to 2 the whiter it is with down.
     shape: vec4<f32>,
     // x: how much brighter or dimmer than set the viewer shows every glow.
     glow: vec4<f32>,
@@ -106,10 +107,13 @@ fn underside(base: vec3<f32>) -> vec3<f32> {
 // map, `veins`): above a half the main veins, pale and downy, below it the fine net, dark
 // green lines on the matt grey-green blade.
 fn veined_underside(base: vec3<f32>, veins: f32) -> vec3<f32> {
-    let blade = mix(base, vec3<f32>(0.25, 0.34, 0.2), wind.look.w);
+    let felt = clamp(wind.shape.w - 1.0, 0.0, 1.0);
+    let matt = mix(vec3<f32>(0.25, 0.34, 0.2), vec3<f32>(0.64, 0.68, 0.54), felt);
+    let blade = mix(base, matt, wind.look.w);
     let raised = clamp(veins * 2.0 - 1.0, 0.0, 1.0);
     let net = clamp(1.0 - veins * 2.0, 0.0, 1.0);
-    let ridge = blade * vec3<f32>(1.5, 1.45, 1.35);
+    // On white down the veins are the darker, yellower lines.
+    let ridge = blade * mix(vec3<f32>(1.5, 1.45, 1.35), vec3<f32>(0.82, 0.86, 0.55), felt);
     let line = blade * vec3<f32>(0.5, 0.62, 0.42);
     return mix(mix(blade, line, net), ridge, raised);
 }
@@ -118,7 +122,9 @@ fn veined_underside(base: vec3<f32>, veins: f32) -> vec3<f32> {
 // off it, and brightest in the veins, which have the least green in them.
 fn through_leaf(base: vec3<f32>, veins: f32) -> vec3<f32> {
     let vein = clamp(abs(veins * 2.0 - 1.0), 0.0, 1.0);
-    return base * mix(vec3<f32>(2.1, 1.5, 1.6), vec3<f32>(3.9, 2.5, 2.8), vein);
+    // Down holds back part of it.
+    let felt = clamp(wind.shape.w - 1.0, 0.0, 1.0);
+    return base * mix(vec3<f32>(2.1, 1.5, 1.6), vec3<f32>(3.9, 2.5, 2.8), vein) * (1.0 - 0.4 * felt);
 }
 
 // How strong the plant's iridescence is, 0 to 1.

@@ -80,12 +80,14 @@ const MOST_VIEWS: usize = 2;
 
 /// The order of branch whose branches and foliage a level with `depth` cards draws as
 /// cards, on a plant with `levels` orders of branches: `depth` orders up from the
-/// twigs, never the stems themselves. `None` where there are no cards.
+/// twigs, never the stems themselves. Where the stems carry the twigs, as a bramble's
+/// canes do, it is the stems. `None` where there are no cards.
 pub(crate) fn cluster_level(depth: u32, levels: u32) -> Option<u32> {
-    if depth == 0 || levels < 2 {
-        return None;
+    match (depth, levels) {
+        (0, _) | (_, 0) => None,
+        (_, 1) => Some(0),
+        _ => Some(levels.saturating_sub(depth).max(1)),
     }
-    Some(levels.saturating_sub(depth).max(1))
 }
 
 /// What the recording pass noted about one cluster.

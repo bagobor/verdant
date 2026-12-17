@@ -1436,8 +1436,14 @@ fn trunks_stand_well_below_their_buckling_height() {
     for kind in PlantKind::ALL {
         for (i, name) in kind.presets().iter().enumerate() {
             let spec = PlantSpec::preset(kind, i, 1);
+            let mut least = 3.0;
             let (wood, radius, height) = match &spec.params {
                 PlantParams::Bush(p) | PlantParams::Tree(p) => {
+                    // A bramble's canes are no columns: they are too thin for their length
+                    // to stand up straight, and arch over.
+                    if p.panicle > 0.0 {
+                        least = 2.0;
+                    }
                     // The thinnest stems of a bush are 0.7 times as thick as the thickest.
                     let thinnest = if p.stems > 1 { 0.7 } else { 1.0 };
                     (p.wood, p.trunk_radius * thinnest, p.height)
@@ -1448,7 +1454,7 @@ fn trunks_stand_well_below_their_buckling_height() {
             };
             let margin = wood.buckling_height(radius) / height;
             assert!(
-                margin >= 3.0,
+                margin >= least,
                 "{name}: only {margin:.1} times below buckling"
             );
         }
@@ -7142,6 +7148,227 @@ fn a_redcurrant_grows_from_a_cutting_to_a_bush() {
             "seed {seed}: berries hang down to {lowest:.2} m"
         );
         assert!(grown[3].mass.fruits > 5.0 * grown[1].mass.fruits);
+        let (mature, old) = (grown[3].triangle_count(), grown[4].triangle_count());
+        assert!(
+            old * 4 < mature * 7,
+            "seed {seed}: {old} triangles when old, {mature} when grown"
+        );
+    }
+}
+
+/// The bramble among the bush presets.
+const BRAMBLE: usize = 17;
+
+/// A bramble as its preset stands, changed by `change`.
+fn bramble(seed: u32, change: impl Fn(&mut verdant::plant::WoodyParams)) -> Plant {
+    let mut spec = PlantSpec::preset(PlantKind::Bush, BRAMBLE, seed);
+    let PlantParams::Bush(p) = &mut spec.params else {
+        panic!("a bush")
+    };
+    change(p);
+    generate(&spec)
+}
+
+/// The stalks and the blades of a plant whose leaves each have a stalk of their own. All of
+/// a stalk takes its colour from the midline of the picture.
+fn stalks_and_blades(plant: &Plant) -> (Vec<Patch>, Vec<Patch>) {
+    plant
+        .parts
+        .iter()
+        .filter(|p| p.name.ends_with("leaves"))
+        .flat_map(|p| faces(&p.mesh))
+        .partition(|(_, uv)| uv.iter().all(|at| (at[0] - 0.5).abs() < 1e-4))
+}
+
+/// A bramble is a mound of canes that arch over and come down again: wider than it is high,
+/// with leaves down to the ground all round it. Every cane starts in the ground.
+#[test]
+fn a_bramble_is_a_mound_of_arching_canes() {
+    for seed in seeds() {
+        let plant = bramble(seed, |_| ());
+        let leaves = &part(&plant, "leaves").positions;
+        let mut reach: Vec<f32> = leaves.iter().map(|p| p[0].hypot(p[2])).collect();
+        reach.sort_by(f32::total_cmp);
+        let width = 2.0 * reach[reach.len() * 95 / 100];
+        // Leaf corners below a quarter of its height, by the quarter of the circle.
+        let mut skirt = [0; 4];
+        for p in leaves.iter().filter(|p| p[1] < 0.25 * plant.height) {
+            let turn = (p[2].atan2(p[0]) / std::f32::consts::TAU).rem_euclid(1.0);
+            skirt[(turn * 4.0) as usize % 4] += 1;
+        }
+        assert!(
+            (1.3..2.1).contains(&plant.height) && (1.5..2.6).contains(&(width / plant.height)),
+            "seed {seed}: {:.2} m tall, {width:.2} m wide",
+            plant.height
+        );
+        assert!(
+            skirt.iter().all(|n| n * 200 > leaves.len()),
+            "seed {seed}: {skirt:?} of {} leaf corners are in the lowest quarter",
+            leaves.len()
+        );
+        assert!(
+            (0.4..3.0).contains(&plant.mass.fruits),
+            "seed {seed}: {:.1} kg of berries",
+            plant.mass.fruits
+        );
+    }
+}
+
+/// The leaves on this year's canes have five leaflets, those on the side shoots of last
+/// year's have three. Their blades turn their upper faces to the sky.
+#[test]
+fn a_brambles_leaves_have_five_leaflets_or_three() {
+    for seed in seeds() {
+        let plant = bramble(seed, |_| ());
+        let (stalks, blades) = stalks_and_blades(&plant);
+        let leaves = stalks.len() / 6;
+        // A leaf of three is built of 20 triangles, one of five of 32.
+        assert!(stalks.len() % 6 == 0 && (blades.len() - 20 * leaves) % 12 == 0);
+        let five = (blades.len() - 20 * leaves) / 12;
+        assert!(
+            leaves > 1000 && five > 150 && five < leaves / 2,
+            "seed {seed}: {five} of {leaves} leaves have five leaflets"
+        );
+        let up = blades
+            .iter()
+            .filter(|(at, _)| cross(sub(at[1], at[0]), sub(at[2], at[0]))[1] > 0.0);
+        let share = up.count() as f32 / blades.len() as f32;
+        assert!(
+            share > 0.95,
+            "seed {seed}: {share:.2} of the blades face up"
+        );
+    }
+}
+
+/// No leaflet of a bramble goes through a cane, a shoot, a berry, another leaf or a stalk, at
+/// any age. What is a leaflet is read off the picture: its card is empty between them.
+#[test]
+fn a_brambles_leaves_cut_through_nothing() {
+    for seed in seeds() {
+        for age in [0.1, 0.35, 0.7, 1.0] {
+            let plant = bramble(seed, |p| p.growth.age = age);
+            let leaf = plant.parts.iter().find(|p| p.name == "leaves");
+            let size = 512;
+            let picture = verdant::texture::render(&leaf.expect("leaves").material.texture, size);
+            let size = picture.size;
+            let on_leaflet = |(at, uv): &Patch, p: V3| {
+                let (a, b, c) = (sub(at[1], at[0]), sub(at[2], at[0]), sub(p, at[0]));
+                let (aa, ab, bb) = (dot(a, a), dot(a, b), dot(b, b));
+                let (ca, cb, det) = (dot(c, a), dot(c, b), aa * bb - ab * ab);
+                let (v, w) = ((bb * ca - ab * cb) / det, (aa * cb - ab * ca) / det);
+                let [x, y] = [0, 1].map(|k| {
+                    let at = uv[0][k] * (1.0 - v - w) + uv[1][k] * v + uv[2][k] * w;
+                    ((at * size as f32) as u32).min(size - 1)
+                });
+                picture.rgba[((y * size + x) * 4 + 3) as usize] > 127
+            };
+            let others: Vec<Patch> = plant
+                .parts
+                .iter()
+                .filter(|p| !p.material.thin)
+                .flat_map(|p| faces(&p.mesh))
+                .collect();
+            let (stalks, blades) = stalks_and_blades(&plant);
+            let place = format!("seed {seed}, age {age}");
+            let hits = cuts(&blades, &others, |i, _, p| on_leaflet(&blades[i], p));
+            assert!(
+                hits.is_empty(),
+                "{place}: {} through leaves, {:?}",
+                hits.len(),
+                hits[0]
+            );
+            let touch = |i: usize, j: usize| {
+                let (a, b) = (&blades[i].0, &blades[j].0);
+                a.iter()
+                    .any(|p| b.iter().any(|q| dot(sub(*p, *q), sub(*p, *q)) < 1e-10))
+            };
+            let hits = cuts(&blades, &blades, |i, j, p| {
+                i < j && !touch(i, j) && on_leaflet(&blades[i], p) && on_leaflet(&blades[j], p)
+            });
+            assert!(
+                hits.is_empty(),
+                "{place}: {} leaves cross, {:?}",
+                hits.len(),
+                hits[0]
+            );
+            // A stalk ends where the leaflets' own short ones meet, within a centimetre.
+            let joint = 1.0 - verdant::texture::LeafShape::Digitate.joint();
+            let hits = cuts(&blades, &stalks, |i, _, p| {
+                let near = (0..3)
+                    .filter(|&k| {
+                        let [u, v] = blades[i].1[k];
+                        (u - 0.5).abs() < 0.01 && (v - joint).abs() < 0.01
+                    })
+                    .map(|k| sub(blades[i].0[k], p))
+                    .any(|d| dot(d, d) < 0.01f32.powi(2));
+                !near && on_leaflet(&blades[i], p)
+            });
+            assert!(
+                hits.is_empty(),
+                "{place}: {} stalks in leaves, {:?}",
+                hits.len(),
+                hits[0]
+            );
+        }
+    }
+}
+
+/// A bramble's berries stand in panicles at the ends of its side shoots, and so do its
+/// flowers when they are switched on. Both stay on, near and far, in a storm. A plant with
+/// both bears them on different shoots.
+#[test]
+fn a_bramble_bears_panicles() {
+    for seed in seeds() {
+        let berry = bramble(seed, |_| ());
+        assert!(berry.mass.fruits > 0.0 && berry.mass.flowers == 0.0);
+        let bloom = bramble(seed, |p| (p.flowers, p.fruits) = (true, false));
+        // Its buds are as small as berries that have just set, and built the same way.
+        assert!(bloom.mass.flowers > 0.0 && bloom.mass.fruits < 0.2 * berry.mass.fruits);
+        let both = bramble(seed, |p| p.flowers = true);
+        assert!(both.mass.flowers > 0.0 && both.mass.fruits > 0.0);
+        let lowest = |p: &Plant, name: &str| {
+            let at = part(p, name).positions.iter().map(|p| p[1]);
+            at.fold(1.0, f32::min)
+        };
+        let low = (lowest(&berry, "fruits"), lowest(&bloom, "flowers"));
+        assert!(
+            low.0 > 0.0 && low.1 > 0.0,
+            "seed {seed}: berries and flowers hang down to {low:.2?} m"
+        );
+        for (level, lod) in Lod::levels(lod_count()).iter().enumerate() {
+            for plant in [berry.at_lod(lod), bloom.at_lod(lod)] {
+                for (strength, time) in [(0.0, 0.0), (2.5, 1.7)] {
+                    let floating = floating_parts(&plant, strength, time);
+                    assert!(
+                        floating.is_empty(),
+                        "seed {seed}, level {level}, wind {strength}: {floating:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// A bramble starts as two short canes without berries, bears from its third year or so and
+/// closes into a mound.
+#[test]
+fn a_bramble_grows_from_two_canes_to_a_thicket() {
+    for seed in [1, 7, 23] {
+        let grown: Vec<Plant> = [0.0, 0.2, 0.45, 0.7, 1.0]
+            .map(|age| generate(&aged(PlantKind::Bush, BRAMBLE, seed, age)))
+            .into();
+        let heights: Vec<f32> = grown.iter().map(|p| p.height).collect();
+        assert!(
+            heights.windows(2).all(|w| w[1] > w[0])
+                && (0.3..0.7).contains(&heights[0])
+                && (1.6..2.4).contains(&heights[4]),
+            "seed {seed}: heights {heights:.2?}"
+        );
+        assert_eq!(
+            grown[0].mass.fruits, 0.0,
+            "seed {seed}: a seedling's berries"
+        );
+        assert!(grown[3].mass.fruits > 3.0 * grown[1].mass.fruits);
         let (mature, old) = (grown[3].triangle_count(), grown[4].triangle_count());
         assert!(
             old * 4 < mature * 7,

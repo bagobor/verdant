@@ -851,7 +851,7 @@ fn count(density: f32, length: f32, detail: f32) -> u32 {
 }
 
 /// Thorns along a branch `length` long; `at` gives the socket at a share of the way
-/// along it.
+/// along it, and `clear` tells whether a thorn from one point to another meets no leaf.
 pub(crate) fn thorns(
     o: &Thorns,
     detail: f32,
@@ -859,6 +859,7 @@ pub(crate) fn thorns(
     out: &mut Builder,
     length: f32,
     at: &dyn Fn(f32) -> Socket,
+    clear: &dyn Fn(Vec3, Vec3) -> bool,
     seed: u32,
     wood: f32,
 ) -> Carried {
@@ -888,6 +889,9 @@ pub(crate) fn thorns(
         if long < 1e-4 || width < 1e-5 {
             continue;
         }
+        if !clear(s.pos, s.pos + axis * (s.radius + long)) {
+            continue;
+        }
         carried.add(
             FRAC_PI_3 * 0.25 * width * width * long * wood,
             0.5 * width * long * STRING_DRAG,
@@ -911,14 +915,11 @@ pub(crate) fn thorns(
             (hidden + 0.32 * (1.0 - hidden), 0.46),
             (1.0, 0.0),
         ];
+        // On the thin shoots of a bramble they are specks.
+        let speck = hooked && o.length < 0.01 && long < o.length * 0.8;
+        let claw = if speck { &cone[..] } else { &claw[..] };
         let (from, length, radius, profile, toward) = if hooked {
-            (
-                under,
-                s.radius - under + long,
-                width * 0.5,
-                &claw[..],
-                -s.dir,
-            )
+            (under, s.radius - under + long, width * 0.5, claw, -s.dir)
         } else {
             (0.0, whole, width * 0.5 * whole / long, &cone[..], s.dir)
         };
@@ -933,7 +934,12 @@ pub(crate) fn thorns(
                 toward,
                 ribs: 0,
                 rib_depth: 0.0,
-                sectors: if hooked { 4 } else { detailed(5.0, detail, 4) },
+                // A hook of a few millimetres is as round with three.
+                sectors: match hooked {
+                    true if o.length < 0.01 => 3,
+                    true => 4,
+                    false => detailed(5.0, detail, 4),
+                },
                 wind: s.wind(),
             });
     }

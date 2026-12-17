@@ -124,10 +124,14 @@ pub enum LeafShape {
     /// joins. Its card is a shoot of the year on a piece of older wood, whose spurs carry
     /// leaves in tufts. See `currant_card`.
     Palmate,
+    /// A bramble's compound leaf, one to a card: five toothed leaflets on stalks of their
+    /// own, spread from the end of the leaf's stalk like the fingers of a hand, with gaps
+    /// between them. See `bramble_single`.
+    Digitate,
 }
 
 impl LeafShape {
-    pub const BROAD: [LeafShape; 16] = [
+    pub const BROAD: [LeafShape; 17] = [
         LeafShape::Ovate,
         LeafShape::Lanceolate,
         LeafShape::Round,
@@ -144,6 +148,7 @@ impl LeafShape {
         LeafShape::Paired,
         LeafShape::Spined,
         LeafShape::Palmate,
+        LeafShape::Digitate,
     ];
 
     /// Whether a spray of these leaves is a zigzag shoot with the leaves set apart on
@@ -193,6 +198,7 @@ impl LeafShape {
             LeafShape::Paired => "Paired (box)",
             LeafShape::Spined => "Spined (holly)",
             LeafShape::Palmate => "Palmate (currant)",
+            LeafShape::Digitate => "Digitate (bramble)",
         }
     }
 
@@ -212,7 +218,17 @@ impl LeafShape {
                 (0.87, 0.2),
                 (0.96, 0.02),
             ],
+            LeafShape::Digitate => &BRAMBLE_OUTLINE,
             _ => &[(0.0, 1.0), (1.0, 1.0)],
+        }
+    }
+
+    /// [`LeafShape::outline`] of a leaf without the leaflets at its foot, see
+    /// [`crate::relief::Relief::of_three`].
+    pub fn outline_three(self) -> &'static [(f32, f32)] {
+        match self {
+            LeafShape::Digitate => &BRAMBLE_OUTLINE_THREE,
+            _ => self.outline(),
         }
     }
 
@@ -220,6 +236,7 @@ impl LeafShape {
     pub fn joint(self) -> f32 {
         match self {
             LeafShape::Palmate => CURRANT_FOOT,
+            LeafShape::Digitate => BRAMBLE_FOOT,
             _ => 0.05,
         }
     }
@@ -231,6 +248,8 @@ impl LeafShape {
     pub fn stalk_paint(self) -> (f32, f32) {
         match self {
             LeafShape::Palmate => (0.42, 1.0 - CURRANT_FOOT - 0.05),
+            // A bramble's from the stalk of its end leaflet.
+            LeafShape::Digitate => (0.85 - BRAMBLE_FOOT, 0.95 - BRAMBLE_FOOT),
             _ => (1.0, 1.0 - 0.5 * self.joint()),
         }
     }
@@ -264,6 +283,7 @@ impl LeafShape {
             LeafShape::Paired => 0.5,
             LeafShape::Spined => 0.68,
             LeafShape::Palmate => 1.04,
+            LeafShape::Digitate => 1.0,
         }
     }
 
@@ -322,7 +342,7 @@ impl LeafShape {
             // A holly's is light green and matt beneath.
             LeafShape::Spined => 0.14,
             // A currant's is a matt grey-green beneath.
-            LeafShape::Palmate => 0.9,
+            LeafShape::Palmate | LeafShape::Digitate => 0.9,
             _ => 0.0,
         }
     }
@@ -401,10 +421,14 @@ pub enum BarkStyle {
     /// slits and peels: between its curled rims the smooth dark brown bark shows
     /// (currants).
     Papery,
+    /// The skin of a cane with five blunt edges up it and a shallow furrow between each two:
+    /// `bark_color` along the edges, where the sun reddens it first, and greener in the
+    /// furrows (bramble).
+    Angled,
 }
 
 impl BarkStyle {
-    pub const ALL: [BarkStyle; 22] = [
+    pub const ALL: [BarkStyle; 23] = [
         BarkStyle::Furrowed,
         BarkStyle::Smooth,
         BarkStyle::Birch,
@@ -427,6 +451,7 @@ impl BarkStyle {
         BarkStyle::Cobbled,
         BarkStyle::Warted,
         BarkStyle::Papery,
+        BarkStyle::Angled,
     ];
 
     pub fn label(self) -> &'static str {
@@ -453,6 +478,7 @@ impl BarkStyle {
             BarkStyle::Cobbled => "Cobbled (box)",
             BarkStyle::Warted => "Warted (holly)",
             BarkStyle::Papery => "Papery (currant)",
+            BarkStyle::Angled => "Angled (bramble)",
         }
     }
 
@@ -533,6 +559,14 @@ pub enum TextureSpec {
         color: Rgb,
         blush: Rgb,
     },
+    /// The skin of a blackberry, wrapped round it from its stalk (the top of the picture) to
+    /// its far end, a ball of drupelets. The picture holds [`RIPENESS`] berries side by
+    /// side, from a hard green one to a ripe one: `blush` is the colour on the way, `color`
+    /// that of the ripe berry.
+    Drupes {
+        color: Rgb,
+        blush: Rgb,
+    },
     Centre {
         color: Rgb,
     },
@@ -599,8 +633,23 @@ impl TextureSpec {
                 shape: LeafShape::Palmate,
                 spray: 0..=1,
                 ..
+            } | TextureSpec::Leaf {
+                shape: LeafShape::Digitate,
+                ..
             }
         )
+    }
+
+    /// How white the down on the underside is, 0 (next to none) to 1: a bramble's leaf is
+    /// covered with a felt of short hairs below.
+    pub fn felted_below(&self) -> f32 {
+        match self {
+            TextureSpec::Leaf {
+                shape: LeafShape::Digitate,
+                ..
+            } => 1.0,
+            _ => 0.0,
+        }
     }
 
     /// How pale the leaf is from below, see [`LeafShape::pale_below`].
@@ -628,6 +677,7 @@ impl TextureSpec {
             | TextureSpec::Berries { color, .. }
             | TextureSpec::Strig { color, .. }
             | TextureSpec::Fruit { color, .. }
+            | TextureSpec::Drupes { color, .. }
             | TextureSpec::Centre { color } => color,
             TextureSpec::EndGrain { wood, .. } => wood,
             TextureSpec::Deadwood { color, years, .. } => weathered(color, years),
@@ -655,6 +705,7 @@ impl TextureSpec {
             TextureSpec::Fruit { .. } => "fruit",
             TextureSpec::Berries { .. } => "berries",
             TextureSpec::Strig { .. } => "strig",
+            TextureSpec::Drupes { .. } => "drupes",
             TextureSpec::Centre { .. } => "centre",
             TextureSpec::EndGrain { .. } => "end-grain",
             TextureSpec::Deadwood { .. } => "deadwood",
@@ -817,14 +868,22 @@ fn draw(spec: &TextureSpec, paint: &Paint, size: u32) -> (Vec<u8>, Vec<u8>) {
     let strength = match spec {
         TextureSpec::Bark { .. } | TextureSpec::Deadwood { .. } => 5.0,
         TextureSpec::Centre { .. } => 3.0,
+        TextureSpec::Drupes { .. } => 1.2,
         _ => 1.6,
     };
     let mut normal = normal_map(&heights, size, tiles, strength);
     if spec.veined_below() {
+        let below = match spec {
+            TextureSpec::Leaf {
+                shape: LeafShape::Digitate,
+                ..
+            } => bramble_below,
+            _ => currant_below,
+        };
         for (i, alpha) in normal.iter_mut().skip(3).step_by(4).enumerate() {
             let (x, y) = (i as u32 % size, i as u32 / size);
             let uv = Vec2::new((x as f32 + 0.5) * inv, (y as f32 + 0.5) * inv);
-            *alpha = (currant_below(uv).clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+            *alpha = (below(uv).clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
         }
     }
     (rgba, normal)
@@ -899,7 +958,9 @@ fn far_end(spec: &TextureSpec, uv: Vec2) -> Option<(f32, Rgb)> {
         TextureSpec::Blossom { color, .. } | TextureSpec::Berries { color, .. } => {
             Some((rim(0.47), color))
         }
-        TextureSpec::Fruit { color, .. } | TextureSpec::Strig { color, .. } => Some((uv.y, color)),
+        TextureSpec::Fruit { color, .. }
+        | TextureSpec::Strig { color, .. }
+        | TextureSpec::Drupes { color, .. } => Some((uv.y, color)),
         TextureSpec::Centre { color } => Some((rim(0.5), color)),
     }
 }
@@ -999,6 +1060,7 @@ fn shade_plain(spec: &TextureSpec, cells: f32, uv: Vec2, texel: f32) -> Texel {
             ..
         } => blossom(color, centre, petals, uv, texel),
         TextureSpec::Fruit { color, blush } => fruit(color, blush, uv),
+        TextureSpec::Drupes { color, blush } => drupes(color, blush, uv),
         TextureSpec::Berries {
             color,
             blush,
@@ -1222,6 +1284,8 @@ fn bark(style: BarkStyle, color: Rgb, seed: u32, youth: f32, uv: Vec2) -> Texel 
     let mut fresh = 0.0;
     // How far it is the wall of a furrow in cork (`BarkStyle::Corky`).
     let mut cork = 0.0;
+    // How green it has stayed, in a furrow of a cane (`BarkStyle::Angled`).
+    let mut green = 0.0;
     let (height, shade) = match style {
         BarkStyle::Furrowed => {
             let n = fbm(uv, (7, 2), 4, seed);
@@ -1298,6 +1362,16 @@ fn bark(style: BarkStyle, color: Rgb, seed: u32, youth: f32, uv: Vec2) -> Texel 
             (
                 band * 0.6 + fibre * 0.25 + fine * 0.15,
                 mix(0.38, 1.08, band) * (0.9 + 0.2 * fibre),
+            )
+        }
+        BarkStyle::Angled => {
+            let edge = 0.5 + 0.5 * (std::f32::consts::TAU * uv.x * 5.0).cos();
+            let fibre = fbm(uv, (40, 2), 2, seed + 3);
+            let cloud = fbm(uv, (5, 3), 3, seed + 9);
+            green = (1.0 - smoothstep(0.1, 0.75, edge)) * smoothstep(0.35, 0.65, cloud);
+            (
+                edge * 0.7 + fibre * 0.2 + fine * 0.05,
+                mix(0.72, 1.08, edge) * (0.88 + 0.24 * fibre) * (0.9 + 0.2 * cloud),
             )
         }
         BarkStyle::Crystal => {
@@ -1755,6 +1829,8 @@ fn bark(style: BarkStyle, color: Rgb, seed: u32, youth: f32, uv: Vec2) -> Texel 
         mix3(c, scale3(HAW_ORANGE, 0.55 + 0.6 * shade), 0.75 * fresh)
     } else if style == BarkStyle::Papery {
         mix3(c, scale3(PAPER_BROWN, shade), 0.9 * fresh)
+    } else if style == BarkStyle::Angled {
+        mix3(c, scale3(CANE_GREEN, shade), 0.75 * green)
     } else {
         c
     };
@@ -2122,6 +2198,10 @@ fn leaf_outline(shape: LeafShape, p: Vec2) -> (f32, f32) {
             let at = currant_blade(Vec2::new(q.x, p.y - CURRANT_FOOT) / CURRANT_BLADE);
             let stalk = 0.012 - q.distance(Vec2::new(0.0, CURRANT_FOOT));
             ((at.d * CURRANT_BLADE).max(stalk), at.vein * CURRANT_BLADE)
+        }
+        LeafShape::Digitate => {
+            let at = bramble_single(Vec2::new(q.x, p.y));
+            (at.d, at.vein)
         }
         LeafShape::Tuft => tuft(q, aspect),
         // The whole strip, rounded at the base and drawn to a point over the last fifth.
@@ -3841,6 +3921,7 @@ fn spray_aspect(shape: LeafShape) -> f32 {
         LeafShape::Paired => BOX_CARD,
         LeafShape::Spined => HOLLY_CARD,
         LeafShape::Palmate => CURRANT_CARD,
+        LeafShape::Digitate => 1.0,
         _ => SPRAY_ASPECT,
     }
 }
@@ -3932,6 +4013,7 @@ fn spray_count(shape: LeafShape, spray: u32) -> u32 {
         LeafShape::Paired => BOX_MOST,
         LeafShape::Spined => HOLLY_MOST,
         LeafShape::Palmate => CURRANT_MOST,
+        LeafShape::Digitate => 1,
         _ if shape.zigzag() => 26,
         _ => 9,
     })
@@ -4252,6 +4334,8 @@ struct LaidAt {
     beside: f32,
     /// How brightly its place in the leaf is lit: 1 for a flat blade.
     lit: f32,
+    /// How far the blade bulges there, 0 to 1. Only a bramble's leaf tells it.
+    bulge: f32,
 }
 
 /// A leaf on a hawthorn's card.
@@ -4382,6 +4466,7 @@ impl LaidAt {
             self.gloss = 0.0;
             self.beside = f32::MAX;
             self.lit = 1.0;
+            self.bulge = 0.0;
         }
         d > 0.0
     }
@@ -4696,6 +4781,7 @@ impl LaidAt {
         gloss: 0.0,
         beside: f32::MAX,
         lit: 1.0,
+        bulge: 0.0,
     };
 
     /// Lays a piece of a dog rose's card over what is there.
@@ -5855,6 +5941,194 @@ fn currant_below(uv: Vec2) -> f32 {
     0.5 + 0.5 * raised - (0.42 * net - 0.12 * grain) * (1.0 - raised)
 }
 
+/// On the card of a bramble's leaf: where its stalk ends and the leaflets start.
+const BRAMBLE_FOOT: f32 = 0.3;
+/// The leaflets of one half of a leaf, the one at the end first: which way each points
+/// from the end of the leaf's stalk in degrees, then the length of its own stalk, that of
+/// its blade, and half the width of that, all in card lengths.
+pub(crate) const BRAMBLE_LEAFLETS: [(f32, f32, f32, f32); 3] = [
+    (0.0, 0.2, 0.48, 0.18),
+    (70.0, 0.08, 0.44, 0.155),
+    (142.0, 0.03, 0.33, 0.103),
+];
+/// See [`LeafShape::outline`].
+const BRAMBLE_OUTLINE: [(f32, f32); 12] = [
+    (0.01, 0.44),
+    (0.13, 0.47),
+    (0.2, 0.47),
+    (0.25, 0.74),
+    (0.35, 0.89),
+    (0.47, 0.98),
+    (0.55, 0.75),
+    (0.59, 0.34),
+    (0.7, 0.38),
+    (0.8, 0.36),
+    (0.9, 0.21),
+    (0.98, 0.02),
+];
+const BRAMBLE_OUTLINE_THREE: [(f32, f32); 10] = [
+    (0.21, 0.5),
+    (0.25, 0.74),
+    (0.35, 0.89),
+    (0.47, 0.98),
+    (0.55, 0.75),
+    (0.59, 0.34),
+    (0.7, 0.38),
+    (0.8, 0.36),
+    (0.9, 0.21),
+    (0.98, 0.02),
+];
+/// Half the width of the stalks painted on the card, in card lengths.
+const BRAMBLE_STALK_WIDE: f32 = 0.0062;
+/// How many side veins a leaflet has in one half, and how steeply they rise.
+const BRAMBLE_VEINS: f32 = 7.5;
+const BRAMBLE_SLANT: f32 = 0.75;
+/// The veins as they show from above, and the stalks of a leaf and its leaflets: red where
+/// the sun gets to them.
+const BRAMBLE_VEIN: Rgb = [0.48, 0.58, 0.24];
+const BRAMBLE_STALK: Rgb = [0.4, 0.22, 0.19];
+
+/// What a bramble's leaflet shows at a point, see [`bramble_leaflet`].
+struct LeafletAt {
+    /// How far inside the outline, from a side vein and from the midrib, in blade lengths.
+    d: f32,
+    side: f32,
+    main: f32,
+    /// Where between two side veins it lies: 0 on one to 1 on the next.
+    between: f32,
+}
+
+/// A leaflet `wide` from its midrib to its edge at `q`, across and along from its foot, in
+/// lengths of its blade. It is an egg that ends in a short point. A straight side vein runs
+/// out to every large tooth, with smaller teeth between them.
+fn bramble_leaflet(q: Vec2, wide: f32, number: usize) -> LeafletAt {
+    // No two leaflets are cut alike: one is fuller at its foot, the next bends aside.
+    let own = |k: usize| noise(Vec2::new((number * 7 + k) as f32, 0.0), (64, 64), 97) - 0.5;
+    let q = Vec2::new(q.x + 0.12 * own(0) * q.y * (1.0 - q.y), q.y);
+    let (x, t) = (q.x.abs(), q.y.clamp(0.0, 1.0));
+    // The blade is an egg as far as here, and a drawn-out point beyond.
+    let full = (t / 0.93).min(1.0);
+    let egg = (std::f32::consts::PI * full.powf(0.93 + 0.16 * own(1)))
+        .sin()
+        .max(0.0);
+    let half = wide * egg.powf(mix(0.6, 0.74, smoothstep(0.5, 0.9, t)));
+    let half = half.max(0.5 * (1.0 - t) * smoothstep(0.76, 0.93, t));
+    // The two halves are not quite alike.
+    let aside = 0.3 * q.x.signum() + own(2);
+    let rung = |x: f32| (t - BRAMBLE_SLANT * x * (1.0 + 0.7 * x)) * BRAMBLE_VEINS + aside;
+    // A tooth swells towards the tip and drops behind its point.
+    let tooth = |at: f32| {
+        let f = at - at.floor();
+        if f < 0.72 { f / 0.72 } else { (1.0 - f) / 0.28 }
+    };
+    // Round the foot of the blade no side veins meet the edge, and the teeth follow the
+    // way round it.
+    let round = smoothstep(0.32, 0.12, t);
+    let edge = mix(rung(half), -3.4 * half.atan2(t), round);
+    let cut = 0.036 * (tooth(edge + 0.28) - 0.6) + 0.026 * (tooth(edge * 3.0 + 0.1) - 0.5);
+    let cut = cut * (1.0 + 0.35 * round);
+    let half = half + cut * smoothstep(0.0, 0.06, t) * smoothstep(1.0, 0.9, t);
+    let d = ((half - x) * 0.8).min(q.y + 0.004).min(1.0 - q.y);
+    let at = rung(x);
+    let off = (at - at.round()).abs();
+    LeafletAt {
+        d,
+        side: if q.y > 0.04 {
+            off / BRAMBLE_VEINS * 0.8
+        } else {
+            f32::MAX
+        },
+        main: if q.y > 0.0 { x } else { q.length() },
+        between: at - at.floor(),
+    }
+}
+
+/// The leaflet of a bramble's leaf that the point `q` belongs to, in card lengths from the
+/// end of the leaf's stalk: where it lies on that, its length, and its number.
+fn bramble_at(q: Vec2) -> (LeafletAt, Vec2, f32, usize) {
+    let side = Vec2::new(q.x.abs(), q.y);
+    let mut best: Option<(LeafletAt, Vec2, f32, usize)> = None;
+    for (k, (angle, stalk, long, wide)) in BRAMBLE_LEAFLETS.into_iter().enumerate() {
+        let dir = Vec2::from_angle((90.0 - angle).to_radians());
+        // To the right of the leaflet's own midrib is towards the foot of the leaf.
+        let mut local = Vec2::new(side.perp_dot(dir), side.dot(dir) - stalk) / long;
+        if k == 0 {
+            local.x *= q.x.signum();
+        }
+        let number = if k == 0 {
+            0
+        } else {
+            2 * k - usize::from(q.x > 0.0)
+        };
+        let at = bramble_leaflet(local, wide / long, number);
+        if best.as_ref().is_none_or(|b| at.d * long > b.0.d * b.2) {
+            best = Some((at, local, long, number));
+        }
+    }
+    best.expect("a leaf has leaflets")
+}
+
+/// How far `q` is from the stalks of the leaflets, in card lengths.
+fn bramble_stalks(q: Vec2) -> f32 {
+    let side = Vec2::new(q.x.abs(), q.y);
+    BRAMBLE_LEAFLETS
+        .into_iter()
+        .map(|(angle, stalk, ..)| {
+            let dir = Vec2::from_angle((90.0 - angle).to_radians());
+            segment(side, Vec2::ZERO, dir * (stalk + 0.01)).0
+        })
+        .fold(f32::MAX, f32::min)
+}
+
+/// A bramble's leaf at `q`, in card lengths from the foot of its card.
+fn bramble_single(q: Vec2) -> LaidAt {
+    let q = q - Vec2::new(0.0, BRAMBLE_FOOT);
+    let mut laid = LaidAt::NOTHING;
+    if laid.cover(BRAMBLE_STALK_WIDE - bramble_stalks(q)) {
+        laid.wood = Some(BRAMBLE_STALK);
+    }
+    let (at, local, long, number) = bramble_at(q);
+    if !laid.cover(at.d * long) {
+        return laid;
+    }
+    // The blade is folded between its side veins: one flank of each fold rises to the
+    // light and the next falls from it. Fine veins join the side veins like rungs.
+    let fold = (std::f32::consts::TAU * at.between).sin();
+    let arch = (std::f32::consts::PI * at.between).sin();
+    let (wall, own) = membrane(q, 34.0);
+    let rim = smoothstep(0.0, 0.05, at.d) * smoothstep(0.0, 0.04, at.main);
+    laid.vein = (at.side * long * 2.2 + 0.0015)
+        .min(at.main * long * 1.5)
+        .min(wall * 3.0 + 0.011);
+    laid.within = Vec2::new(local.x, local.y.clamp(0.0, 1.0));
+    laid.up = 0.3;
+    laid.lit = 0.95 + 0.02 * number as f32 + 0.04 * own + 0.045 * fold * rim;
+    laid.gloss = 0.06 * smoothstep(0.2, 0.9, fold) * rim;
+    laid.bulge = arch * (0.55 + 0.45 * rim) * smoothstep(0.0, 0.05, at.main)
+        + 0.24 * smoothstep(0.0, 0.006, wall);
+    laid
+}
+
+/// The underside of a bramble's leaf at `uv` of its card, as [`currant_below`]: white felt
+/// on which every vein stands out, the main ones most.
+fn bramble_below(uv: Vec2) -> f32 {
+    let q = Vec2::new(uv.x - 0.5, 1.0 - uv.y - BRAMBLE_FOOT);
+    if bramble_stalks(q) < BRAMBLE_STALK_WIDE {
+        return 1.0;
+    }
+    let (at, local, long, _) = bramble_at(q);
+    let width = mix(0.03, 0.006, local.y.clamp(0.0, 1.0));
+    let main = 1.0 - smoothstep(width * 0.45, width, at.main);
+    let side = 0.75 * (1.0 - smoothstep(0.005, 0.014, at.side));
+    let (wall, _) = membrane(q, 34.0);
+    let net = 0.28 * (1.0 - smoothstep(0.001, 0.004, wall));
+    let grain = noise(q * 0.8, (256, 256), 89) - 0.5;
+    // In the folds between the side veins the felt is in shade.
+    let hollow = 0.1 * (std::f32::consts::PI * at.between).sin() * smoothstep(0.0, 0.1, at.d);
+    let raised = main.max(side).max(net) * smoothstep(-0.01, 0.0, at.d * long);
+    0.5 + 0.5 * raised - (hollow + 0.1 * grain.max(0.0)) * (1.0 - raised)
+}
+
 impl LaidAt {
     /// Lays a piece of a currant's card over what is there.
     fn currant(&mut self, q: Vec2, part: &CurrantPart) {
@@ -5908,6 +6182,7 @@ fn laid_spray(shape: LeafShape, count: u32, p: Vec2) -> Option<LaidAt> {
             p.x * LeafShape::Palmate.aspect() * 0.5,
             p.y,
         ))),
+        LeafShape::Digitate => Some(bramble_single(Vec2::new(p.x * 0.5, p.y))),
         LeafShape::Palmate => Some(currant_card(
             count,
             Vec2::new(p.x * CURRANT_CARD * 0.5, p.y),
@@ -6117,6 +6392,8 @@ fn laid_texel(
         c = if shape == LeafShape::Spined {
             let rim = 1.0 - smoothstep(0.0008, 0.003, at.rim);
             mix3(c, HOLLY_RIM, (vein * 0.75).max(rim * 0.8))
+        } else if shape == LeafShape::Digitate {
+            mix3(c, BRAMBLE_VEIN, vein * 0.42)
         } else {
             mix3(c, pale, vein * 0.4)
         };
@@ -6149,6 +6426,8 @@ fn laid_texel(
         // A leaf alone on its card is wrinkled: the blade bulges between sunken veins.
         height: if shape == LeafShape::Palmate && count <= 1 {
             mottle * 0.25 + 0.28 * smoothstep(0.0, 0.05, middle.vein)
+        } else if shape == LeafShape::Digitate {
+            mottle * 0.1 + 0.27 * middle.bulge
         } else {
             mottle * 0.25
         },
@@ -6168,7 +6447,8 @@ fn leaf(
         shape,
         LeafShape::Cleft | LeafShape::Pinnate | LeafShape::Paired | LeafShape::Spined
     );
-    if laid && spray > 1 || shape == LeafShape::Palmate && cells <= 0.0 {
+    let alone = matches!(shape, LeafShape::Palmate | LeafShape::Digitate);
+    if laid && spray > 1 || alone && cells <= 0.0 {
         return laid_texel(shape, color, accent, spray_count(shape, spray), uv, texel);
     }
     let (d, vein, cell) = leaf_lines(shape, spray, cells, uv);
@@ -6657,6 +6937,77 @@ fn fruit(color: Rgb, blush: Rgb, uv: Vec2) -> Texel {
     }
 }
 
+/// How many berries of different ripeness a picture of [`TextureSpec::Drupes`] holds.
+pub const RIPENESS: u32 = 4;
+/// The drupelets in each ring round a berry, from its stalk to its far end.
+const DRUPELETS: [u32; 6] = [5, 8, 9, 8, 6, 2];
+/// A berry that has only just set.
+const DRUPE_GREEN: Rgb = [0.36, 0.44, 0.16];
+/// What is left of the sepals, bent back at the stalk: grey-green felt, dry at the tips.
+const SEPAL: Rgb = [0.46, 0.46, 0.33];
+/// A bramble's cane where it is in the shade.
+const CANE_GREEN: Rgb = [0.36, 0.4, 0.16];
+const SEPAL_DRY: Rgb = [0.4, 0.27, 0.16];
+
+/// Blackberries of every ripeness side by side, see [`TextureSpec::Drupes`].
+fn drupes(color: Rgb, blush: Rgb, uv: Vec2) -> Texel {
+    use std::f32::consts::{PI, TAU};
+    let many = RIPENESS as f32;
+    let ripe = (uv.x * many).floor().clamp(0.0, many - 1.0);
+    let (around, down) = (uv.x * many - ripe, uv.y.clamp(0.0, 1.0));
+    // The point on a ball, and the nearest drupelet on it.
+    let on = |around: f32, down: f32| {
+        let (sin, cos) = (down * PI).sin_cos();
+        let (y, x) = (around * TAU).sin_cos();
+        bevy::math::Vec3::new(sin * x, cos, sin * y)
+    };
+    let here = on(around, down);
+    let rings = DRUPELETS.len() as f32;
+    let (mut near, mut next, mut which) = (f32::MAX, f32::MAX, 0.0);
+    for (ring, count) in DRUPELETS.into_iter().enumerate() {
+        for k in 0..count {
+            let own = noise(
+                Vec2::new((ring * 10) as f32 + k as f32, ripe),
+                (64, 64),
+                1201,
+            );
+            let turn = (k as f32 + 0.5 * (ring % 2) as f32 + 0.25 * (own - 0.5)) / count as f32;
+            let d = here.distance(on(turn, (ring as f32 + 0.55) / rings));
+            if d < near {
+                (near, next, which) = (d, near, own);
+            } else {
+                next = next.min(d);
+            }
+        }
+    }
+    // Each is a small ball pressed against its neighbours.
+    let seam = smoothstep(0.0, 0.16, next - near);
+    let ball = (1.0 - (near / 0.46).powi(2)).max(0.0).sqrt();
+    let dark = mix3(blush, color, 0.6);
+    let own = match ripe as u32 {
+        0 => mix3(DRUPE_GREEN, blush, 0.25 * which),
+        1 => mix3(blush, dark, 0.35 * which),
+        // Half way, some drupelets are ahead of the others.
+        2 => mix3(blush, color, 0.35 + 0.6 * which),
+        _ => mix3(color, dark, 0.2 * which),
+    };
+    let mut c = scale3(own, mix(0.45, 1.0, seam) * (0.8 + 0.3 * ball));
+    // The stub of the style.
+    c = mix3(c, SEPAL_DRY, 0.6 * (1.0 - smoothstep(0.025, 0.045, near)));
+    let star = 0.15 + 0.09 * (around * TAU * 5.0).cos();
+    let sepal = 1.0 - smoothstep(star - 0.012, star, down);
+    c = mix3(
+        c,
+        mix3(SEPAL, SEPAL_DRY, smoothstep(0.08, 0.22, down)),
+        sepal,
+    );
+    Texel {
+        color: c,
+        alpha: 1.0,
+        height: mix(ball * mix(0.5, 1.0, seam), 1.0, sepal),
+    }
+}
+
 /// The width of a cluster of `count` berries, in berries: they lie in two layers, close
 /// together.
 pub(crate) fn berry_cluster(count: u32) -> f32 {
@@ -7062,6 +7413,7 @@ fn glow_at(spec: &TextureSpec, cells: f32, pattern: GlowPattern, uv: Vec2, texel
                     BarkStyle::Cobbled => (0.1, 0.45),
                     BarkStyle::Warted => (0.4, 0.56),
                     BarkStyle::Papery => (0.26, 0.42),
+                    BarkStyle::Angled => (0.12, 0.3),
                 };
                 1.0 - smoothstep(low, high, bark(style, color, seed, 0.0, uv).height)
             }
@@ -7176,6 +7528,7 @@ fn glow_at(spec: &TextureSpec, cells: f32, pattern: GlowPattern, uv: Vec2, texel
             let at = strig(color, blush, (count, long, petals), uv, texel);
             at.alpha * at.height
         }
+        TextureSpec::Drupes { color, blush } => drupes(color, blush, uv).height,
         TextureSpec::Fruit { .. } => match pattern {
             Spots | Veins | Cracks => dots(uv, 6, 109),
             // A fruit has no outline; its far end glows instead.

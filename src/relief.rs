@@ -12,10 +12,10 @@
 use bevy::math::{Vec2, Vec3};
 
 use crate::rng::Rng;
-use crate::texture::LeafShape;
+use crate::texture::{BRAMBLE_LEAFLETS, LeafShape};
 
 /// The most points a pattern has.
-pub const MOST: usize = 16;
+pub const MOST: usize = 32;
 /// How many parts of a blade lie on their own: the middle, then right and left by turns.
 const LOBES: usize = 5;
 
@@ -76,11 +76,11 @@ impl Pose {
 
     /// Bends the two lobes at the foot away from the stalk, which passes between them and
     /// rises by `slope` over the plane of the blade as it goes back from the joint.
-    pub fn clear(&mut self, slope: f32) {
-        // How far their edges beside the stalk run, how steep a pleat is along them, and
-        // the least slope that keeps them off it: the twig is drawn straighter than it was
+    /// `foot` is how far their edges beside it run, and how steep a pleat is along them.
+    pub fn clear(&mut self, slope: f32, foot: (f32, f32)) {
+        // The least slope that keeps them off it: the twig is drawn straighter than it was
         // planned, so the stalk may start a little off its bud.
-        let (far, rise, least) = (0.25, 0.78, 0.4);
+        let ((far, rise), least) = (foot, 0.4);
         for lobe in &mut self.lobes[3..] {
             let own = self.pleat * rise + self.cup + *lobe - self.droop * far;
             let over = own - slope;
@@ -123,6 +123,11 @@ pub struct Relief {
     /// The valleys and ridges: the edges that two faces share, by the numbers of their
     /// points.
     pub creases: Vec<(usize, usize)>,
+    /// What [`Pose::clear`] needs to know of the lobes at the foot.
+    pub foot: (f32, f32),
+    /// How much freer the parts of the blade move than a currant's lobes: the leaflets of a
+    /// bramble's leaf have stalks of their own.
+    pub loose: f32,
     /// For each face what gives the shares its corners have in a point.
     shares: Vec<[Vec3; 3]>,
 }
@@ -140,12 +145,22 @@ const PALMATE: [(f32, f32, f32, (usize, usize)); 6] = [
     (0.014, -0.25, 126.0, (2, 2)),
 ];
 
+/// Where along a leaflet of a bramble's leaf its blade bends, and where its card ends, in
+/// lengths of the blade.
+const LEAFLET_BEND: f32 = 0.5;
+const LEAFLET_TIP: f32 = 1.01;
+/// Two points of its edge: how far along the blade, and how far from the midrib next to
+/// half its width.
+const LEAFLET_EDGE: [(f32, f32); 2] = [(0.33, 1.04), (0.74, 0.97)];
+
 impl Relief {
     /// The pattern of `shape` on a card `aspect` times as wide as it is long.
     pub fn of(shape: LeafShape, aspect: f32, cut: Cut) -> Self {
         let half = aspect * 0.5;
         let palmate = shape == LeafShape::Palmate;
-        let joint = if palmate { shape.joint() } else { 0.0 };
+        let digitate = shape == LeafShape::Digitate;
+        let hand = palmate || digitate;
+        let joint = if hand { shape.joint() } else { 0.0 };
         let top = 1.0 - joint;
         // Every point off the midrib has its like on the other side.
         let mut knots = vec![Knot {
@@ -212,6 +227,52 @@ impl Relief {
                     3,
                 );
             }
+            Cut::Full if digitate => {
+                let [(_, stalk, long, wide), others @ ..] = BRAMBLE_LEAFLETS;
+                for share in [0.0, LEAFLET_BEND, LEAFLET_TIP] {
+                    middle(&mut knots, stalk + share * long);
+                }
+                for (share, out) in LEAFLET_EDGE {
+                    let x = out * wide;
+                    pair(&mut knots, x, stalk + share * long, x, (0, 0));
+                }
+                for (k, (angle, stalk, long, wide)) in others.into_iter().enumerate() {
+                    let dir = Vec2::from_angle((90.0 - angle).to_radians());
+                    let mut put = |share: f32, x: f32| {
+                        let at = dir * (stalk + share * long) - dir.perp() * x;
+                        pair(&mut knots, at.x, at.y, x.abs(), (k + 1, k + 1));
+                    };
+                    put(LEAFLET_BEND, 0.0);
+                    for (share, out) in LEAFLET_EDGE {
+                        put(share, -out * wide);
+                        put(share, out * wide);
+                    }
+                    put(LEAFLET_TIP, 0.0);
+                }
+                // 0 the end of the stalk; 1 to 3 the foot, the bend and the tip of the end
+                // leaflet, 4 and 6 its edge. Then for each of the others its bend, its
+                // edge before and behind the midrib, twice, and its tip.
+                let mut right = vec![
+                    ([0, 4, 1], 0),
+                    ([1, 4, 2], 0),
+                    ([2, 4, 6], 0),
+                    ([2, 6, 3], 0),
+                ];
+                for k in 0..2 {
+                    let [bend, before, behind, up, down, tip] =
+                        std::array::from_fn(|i| 8 + 12 * k + 2 * i);
+                    let part = 1 + 2 * k;
+                    right.extend([
+                        ([0, bend, before], part),
+                        ([bend, up, before], part),
+                        ([bend, tip, up], part),
+                        ([0, behind, bend], part + 1),
+                        ([bend, behind, down], part + 1),
+                        ([bend, down, tip], part + 1),
+                    ]);
+                }
+                both(&right, 4);
+            }
             Cut::Full => {
                 middle(&mut knots, 0.5 * top);
                 middle(&mut knots, top);
@@ -233,7 +294,7 @@ impl Relief {
                 pair(&mut knots, half, top, 0.5 * half, (0, 1));
                 pair(&mut knots, half, -joint, 0.3 * half, (1, 2));
                 both(&[([0, 2, 1], 0), ([0, 4, 2], 0)], 2);
-                if palmate {
+                if hand {
                     faces.push([0, 5, 4]);
                     parts.push(2);
                 }
@@ -246,6 +307,39 @@ impl Relief {
                 parts = vec![0, 0];
             }
         }
+        Self::with(
+            (knots, faces, parts),
+            (joint, aspect),
+            if digitate { (0.2, 0.55) } else { (0.25, 0.78) },
+            if digitate { 2.2 } else { 1.0 },
+        )
+    }
+
+    /// The same leaf without the pair of leaflets at its foot, where it has one: the leaves
+    /// of a bramble's side shoots have three. A leaf that isn't cut into leaflets stays whole.
+    pub fn of_three(&self) -> Self {
+        let mut three = self.clone();
+        if self.loose > 1.0 && self.knots.len() == MOST {
+            let kept = |face: &[usize; 3]| face.iter().all(|&k| k < 20);
+            let parts = self.faces().filter(|(face, _)| kept(face));
+            let (faces, parts) = parts.unzip();
+            let knots = self.knots[..20].to_vec();
+            three = Self::with(
+                (knots, faces, parts),
+                (self.joint, self.aspect),
+                self.foot,
+                self.loose,
+            );
+        }
+        three
+    }
+
+    fn with(
+        (knots, faces, parts): (Vec<Knot>, Vec<[usize; 3]>, Vec<usize>),
+        (joint, aspect): (f32, f32),
+        foot: (f32, f32),
+        loose: f32,
+    ) -> Self {
         let creases = creases(&faces);
         let shares = faces
             .iter()
@@ -266,6 +360,8 @@ impl Relief {
             joint,
             aspect,
             creases,
+            foot,
+            loose,
             shares,
         }
     }
@@ -373,8 +469,11 @@ mod tests {
     #[test]
     fn faces_look_up_and_do_not_overlap() {
         for cut in [Cut::Full, Cut::Folded, Cut::Flat] {
-            for shape in [LeafShape::Palmate, LeafShape::Ovate] {
-                let relief = Relief::of(shape, shape.aspect(), cut);
+            let shapes = [LeafShape::Palmate, LeafShape::Ovate, LeafShape::Digitate];
+            let whole = shapes.map(|s| (s, Relief::of(s, s.aspect(), cut)));
+            let three = Relief::of(LeafShape::Digitate, LeafShape::Digitate.aspect(), cut);
+            let three = (LeafShape::Digitate, three.of_three());
+            for (shape, relief) in whole.into_iter().chain([three]) {
                 let at: Vec<Vec2> = relief.points().collect();
                 let areas: Vec<f32> = relief
                     .faces

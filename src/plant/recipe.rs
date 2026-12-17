@@ -950,6 +950,7 @@ impl Grower<'_> {
                 self.out,
                 length,
                 &along_axis,
+                &|_, _| true,
                 seed,
                 p.wood.density,
             ));

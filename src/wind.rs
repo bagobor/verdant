@@ -33,7 +33,8 @@ pub struct WindUniform {
     /// branch cards, which fade out as they turn edge-on to the eye; z: 1 while the
     /// wind runs with the clock (`globals.time` in the shaders), 0 while it is held; w: 1
     /// for leaves whose underside has a look of its own, see
-    /// [`TextureSpec::veined_below`].
+    /// [`TextureSpec::veined_below`], and up to 2 the whiter it is with down, see
+    /// [`TextureSpec::felted_below`].
     pub shape: Vec4,
     /// x: how much brighter or dimmer than set every glow is shown, see [`GlowView`].
     pub glow: Vec4,
@@ -119,7 +120,7 @@ impl WindExtension {
             spec.texture.pale_below(),
         );
         self.wind.shape.w = if spec.texture.veined_below() {
-            1.0
+            1.0 + spec.texture.felted_below()
         } else {
             0.0
         };
