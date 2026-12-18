@@ -25,13 +25,13 @@ use bevy_egui::{
     input::egui_wants_any_pointer_input,
 };
 use verdant_plants::{
-    export::{ExportOptions, write_glb},
+    export::{ExportOptions, write_glb, write_seasons},
     plant::{
         Along, Attach, AxisRule, Collision, CollisionOptions, ConeShape, ConiferHabit,
         ConiferParams, Face, FernParams, FlowerParams, GlowGroup, GlowPlace, GrassFlower,
-        GrassParams, Grows, LeafRule, Lod, Mass, OrganKind, Organs, PalmParams, Phyllotaxis, Place,
-        Plant, PlantGlow, PlantKind, PlantLook, PlantParams, PlantSpec, RecipeParams, Remains,
-        SeedHead, TipOrgan, Wood, WoodyParams, generate,
+        GrassParams, Grows, LeafHabit, LeafRule, Lod, Mass, OrganKind, Organs, PalmParams,
+        Phyllotaxis, Place, Plant, PlantGlow, PlantKind, PlantLook, PlantParams, PlantSpec,
+        RecipeParams, Remains, Season, Seasons, SeedHead, TipOrgan, Wood, WoodyParams, generate,
     },
     rng::Rng,
     texture::{self, BarkStyle, GlowPattern, LeafShape, Paint, Rgb, TextureSpec},
@@ -111,6 +111,13 @@ OPTIONS
   --age <f>              0 a sapling, 1 a very old plant; the preset is 0.7.
                          Applies to --params too
 
+  every plant
+  --season <name>        summer (the plant as it grows), autumn (leaves turned,
+                         blossoms over) or winter (deciduous plants bare, herbs
+                         withered, evergreens as they are). Only colours change and
+                         parts go: what stays is the same mesh in every season.
+                         Applies to --params too
+
   grass (the preset's values by default)
   --seed-head <type>     spike, bearded, panicle, oat, cattail or plume
   --seed-heads <f>       share of the stalks that carry a seed head, 0 to 1
@@ -147,6 +154,10 @@ OPTIONS
   --wind-as-color        store wind weights in COLOR_0 instead of _WIND
   --lod-files            write each level to its own file (name_lod1.glb, ...)
                          instead of all levels into one
+  --seasons              write name_summer.gltf, name_autumn.gltf and
+                         name_winter.gltf, which share one buffer name.bin, with
+                         the textures as PNG files beside them; every level is in
+                         each file (not with --lod-files). --season is ignored
   --save-params          also write the parameters next to the model (name.json)
   --collision            add collision shapes: capsules along the trunk and limbs
   --collision-leaves     add spheres over the foliage as well (implies --collision)
@@ -204,6 +215,10 @@ struct Args {
     withered: Option<f32>,
     /// The plant's age, if given.
     age: Option<f32>,
+    /// The season it is shown in, if given.
+    season: Option<Season>,
+    /// Export a summer, an autumn and a winter file sharing one buffer.
+    seasons: bool,
     seed_head: Option<SeedHead>,
     seed_heads: Option<f32>,
     grass_flower: Option<GrassFlower>,
@@ -222,9 +237,13 @@ struct Args {
 }
 
 impl Args {
+    /// Applies `--age` and `--season`.
     fn set_age(&self, spec: &mut PlantSpec) {
         if let (Some(age), Some(growth)) = (self.age, spec.params.growth_mut()) {
             growth.age = age.clamp(0.0, 1.0);
+        }
+        if let Some(season) = self.season {
+            spec.params.seasons_mut().season = season;
         }
     }
 
@@ -344,6 +363,8 @@ fn parse_args() -> Result<Args, String> {
         dead: None,
         withered: None,
         age: None,
+        season: None,
+        seasons: false,
         seed_head: None,
         seed_heads: None,
         grass_flower: None,
@@ -422,6 +443,14 @@ fn parse_args() -> Result<Args, String> {
             "--dead" => args.dead = Some(number(&arg, value(&arg)?)?),
             "--withered" => args.withered = Some(number(&arg, value(&arg)?)?),
             "--age" => args.age = Some(number(&arg, value(&arg)?)?),
+            "--season" => {
+                let v = value(&arg)?;
+                args.season = Some(
+                    Season::from_slug(&v)
+                        .ok_or(format!("unknown season '{v}': summer, autumn or winter"))?,
+                );
+            }
+            "--seasons" => args.seasons = true,
             "--seed-head" => {
                 let v = value(&arg)?;
                 args.seed_head =
@@ -626,7 +655,12 @@ fn export(args: &Args) -> std::io::Result<()> {
     let many = jobs.len() > 1 || (args.all && args.loaded.is_none());
     let mut report = Vec::new();
     for (kind, preset) in jobs {
-        let spec = args.spec(kind, preset);
+        let mut spec = args.spec(kind, preset);
+        // The files of the seasons share the summer plant's geometry: it is the one
+        // told of, and the one a parameter file holds.
+        if args.seasons {
+            spec.params.seasons_mut().season = Season::Summer;
+        }
         let plant = generate(&spec);
         // A parameter file gives its name to the model.
         let name = match &args.params {
@@ -641,7 +675,17 @@ fn export(args: &Args) -> std::io::Result<()> {
             Some(dir) => dir.join(name),
             None => PathBuf::from("exports").join(name),
         };
-        let written = match write_glb(&plant, &path, &options) {
+        let written = if args.seasons {
+            let dir = path
+                .parent()
+                .unwrap_or(std::path::Path::new(""))
+                .to_path_buf();
+            let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+            write_seasons(&spec, &dir, &stem, &options)
+        } else {
+            write_glb(&plant, &path, &options)
+        };
+        let written = match written {
             Ok(written) => written,
             Err(error) => {
                 // The files written before this one are still told.
@@ -683,7 +727,7 @@ fn export(args: &Args) -> std::io::Result<()> {
         }
         println!(
             "{}  {} parts, {:.2} m tall, {}",
-            path.display(),
+            written.first().unwrap_or(&path).display(),
             plant.parts.len(),
             plant.height,
             weight_summary(&plant.mass, ", ")
@@ -2091,7 +2135,7 @@ fn flower_controls(e: &mut Editor, p: &mut FlowerParams) {
         e.pick(
             "leaf shape",
             &mut p.leaf_shape,
-            &LeafShape::BROAD,
+            &LeafShape::LEAVES,
             LeafShape::label,
         );
         e.color("leaf", &mut p.leaf_color);
@@ -2238,7 +2282,7 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
         e.pick(
             "leaf shape",
             &mut p.leaf_shape,
-            &LeafShape::BROAD,
+            &LeafShape::LEAVES,
             LeafShape::label,
         );
         // A zigzag shoot holds more leaves than the other sprays, see `spray_count`.
@@ -2608,7 +2652,7 @@ fn attach_controls(e: &mut Editor, a: &mut Attach, rules: usize) {
             e.pick(
                 "leaf shape",
                 &mut leaf.shape,
-                &LeafShape::BROAD,
+                &LeafShape::LEAVES,
                 LeafShape::label,
             );
             e.u("leaves per card", &mut leaf.spray, 1..=9);
@@ -2783,6 +2827,24 @@ fn glow_controls(e: &mut Editor, glow: &mut PlantGlow, groups: &[GlowGroup]) {
     });
 }
 
+/// The season shown and how the plant goes through the year.
+fn season_controls(e: &mut Editor, seasons: &mut Seasons) {
+    e.section("Season", |e| {
+        e.pick("season", &mut seasons.season, &Season::ALL, Season::label);
+        e.pick(
+            "leaves over the year",
+            &mut seasons.habit,
+            &LeafHabit::ALL,
+            LeafHabit::label,
+        );
+        e.f("turned in autumn", &mut seasons.turned, 0.0..=1.0);
+        e.color("autumn leaves", &mut seasons.autumn);
+        e.color("autumn edges", &mut seasons.autumn_edge);
+        e.color("withered in winter", &mut seasons.winter);
+        e.check("fruit stays in winter", &mut seasons.fruit_stays);
+    });
+}
+
 /// Colour gradients, sheen, translucency and leaf shaping of each group of parts; only
 /// the groups the plant has are shown.
 fn look_controls(e: &mut Editor, look: &mut PlantLook, groups: &[GlowGroup]) {
@@ -2888,6 +2950,7 @@ fn plant_controls(ui: &mut egui::Ui, params: &mut PlantParams, groups: &[GlowGro
         PlantParams::Fern(p) => fern_controls(&mut editor, p),
         PlantParams::Recipe(p) => recipe_controls(&mut editor, p),
     }
+    season_controls(&mut editor, params.seasons_mut());
     look_controls(&mut editor, params.look_mut(), groups);
     glow_controls(&mut editor, params.glow_mut(), groups);
     editor.changed
@@ -2972,11 +3035,14 @@ fn controls(
     let groups: Vec<GlowGroup> = GlowGroup::ALL
         .into_iter()
         .filter(|group| {
+            // What the season took off is still the plant's: its controls stay.
             viewer.plant.as_ref().is_none_or(|plant| {
                 plant
                     .parts
                     .iter()
-                    .any(|part| GlowGroup::of(part.name) == Some(*group))
+                    .map(|part| part.name)
+                    .chain(plant.season_took.iter().copied())
+                    .any(|name| GlowGroup::of(name) == Some(*group))
             })
         })
         .collect();
