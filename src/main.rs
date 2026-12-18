@@ -24,7 +24,7 @@ use bevy_egui::{
     EguiContexts, EguiInput, EguiPlugin, EguiPreUpdateSet, EguiPrimaryContextPass, egui,
     input::egui_wants_any_pointer_input,
 };
-use verdant::{
+use verdant_plants::{
     export::{ExportOptions, write_glb},
     plant::{
         Along, Attach, AxisRule, Collision, CollisionOptions, ConeShape, ConiferHabit,
@@ -33,9 +33,11 @@ use verdant::{
         Plant, PlantGlow, PlantKind, PlantLook, PlantParams, PlantSpec, RecipeParams, Remains,
         SeedHead, TipOrgan, Wood, WoodyParams, generate,
     },
-    render,
     rng::Rng,
     texture::{self, BarkStyle, GlowPattern, LeafShape, Paint, Rgb, TextureSpec},
+};
+use verdant_plants_bevy::{
+    render,
     wind::{GlowView, PlantMaterial, Wind, WindExtension, WindPlugin},
 };
 
@@ -101,6 +103,9 @@ OPTIONS
                          bare wood, more of them high in the crown
   --withered <f>         share of the leaves withered, yellowing then brown (a
                          conifer's sprigs rusty; a palm's extra yellowing fronds)
+  --flowers <f>          trees and bushes in blossom: 0 takes it off, 1 gives all the
+                         preset's blossom and takes its fruits off
+  --fruits <f>           the same with fruits, which take its blossom off
 
   trees, bushes, conifers and palms
   --age <f>              0 a sapling, 1 a very old plant; the preset is 0.7.
@@ -203,6 +208,7 @@ struct Args {
     seed_heads: Option<f32>,
     grass_flower: Option<GrassFlower>,
     flowers: Option<f32>,
+    fruits: Option<f32>,
     params: Option<PathBuf>,
     /// The plant of `params`.
     loaded: Option<PlantSpec>,
@@ -253,6 +259,17 @@ impl Args {
             p.flowers = self.flowers.unwrap_or(p.flowers).clamp(0.0, 1.0);
         }
         if let PlantParams::Bush(p) | PlantParams::Tree(p) = &mut spec.params {
+            // A plant in blossom has no ripe fruit yet.
+            if let Some(share) = self.flowers {
+                p.flowers = share > 0.0;
+                p.fruits &= !p.flowers || self.fruits.is_some();
+                p.flower_density *= share.max(0.0);
+            }
+            if let Some(share) = self.fruits {
+                p.fruits = share > 0.0;
+                p.flowers &= !p.fruits || self.flowers.is_some();
+                p.fruit_density *= share.max(0.0);
+            }
             p.light = self.light.unwrap_or(p.light).max(0.0);
             p.shed = self.shed.unwrap_or(p.shed).clamp(0.0, 1.0);
             p.broken = self.broken.unwrap_or(p.broken).clamp(0.0, 1.0);
@@ -331,6 +348,7 @@ fn parse_args() -> Result<Args, String> {
         seed_heads: None,
         grass_flower: None,
         flowers: None,
+        fruits: None,
         command: "view".into(),
         kind: None,
         preset: 0,
@@ -416,6 +434,7 @@ fn parse_args() -> Result<Args, String> {
                     Some(GrassFlower::from_slug(&v).ok_or(format!("unknown flower '{v}'"))?);
             }
             "--flowers" => args.flowers = Some(number(&arg, value(&arg)?)?),
+            "--fruits" => args.fruits = Some(number(&arg, value(&arg)?)?),
             "--remains" => {
                 let v = value(&arg)?;
                 args.remains = Some(Remains::from_slug(&v).ok_or(format!(
@@ -640,7 +659,7 @@ fn export(args: &Args) -> std::io::Result<()> {
                     serde_json::json!({
                         "triangles": level.triangle_count(),
                         "vertices": level.vertex_count(),
-                        "leaves_kept": plain(&lod.keep),
+                        "leaves_kept": plain(&if plant.spec.params.single_leaves() { 1.0 } else { lod.keep }),
                         "screen_height": plain(&lod.screen_height),
                     })
                 })
@@ -681,7 +700,11 @@ fn export(args: &Args) -> std::io::Result<()> {
                 "  LOD{i}  {:>6} triangles  {:>6} vertices  {:>3.0}% of the leaves  shown down to {:.0}% of the screen height",
                 level.triangle_count(),
                 level.vertex_count(),
-                lod.keep * 100.0,
+                if plant.spec.params.single_leaves() {
+                    100.0
+                } else {
+                    lod.keep * 100.0
+                },
                 lod.screen_height * 100.0
             );
         }
@@ -814,7 +837,11 @@ fn changes(path: &str, a: &serde_json::Value, b: &serde_json::Value, out: &mut V
 /// below it: in the panel a move made, only the controls below the moved one are moved,
 /// and a pair is tried in one order. And a control that brings out in this panel just
 /// what it brought out in another has nothing new behind it here.
-fn label_fields(ui: &mut egui::Ui, spec: &PlantSpec, fields: &mut [verdant::describe::Field]) {
+fn label_fields(
+    ui: &mut egui::Ui,
+    spec: &PlantSpec,
+    fields: &mut [verdant_plants::describe::Field],
+) {
     const DEPTH: usize = 2;
     // The parameters, the moves that made them, and the first control still to move.
     let mut states = std::collections::VecDeque::from([(spec.params.clone(), 0, 0)]);
@@ -882,7 +909,7 @@ fn label_fields(ui: &mut egui::Ui, spec: &PlantSpec, fields: &mut [verdant::desc
 fn describe(args: &Args) -> serde_json::Value {
     let kind = args.kind.unwrap_or(PlantKind::Tree);
     let spec = args.spec(kind, args.preset);
-    let (mut fields, lost) = verdant::describe::fields(&spec);
+    let (mut fields, lost) = verdant_plants::describe::fields(&spec);
     let mut labelled = false;
     let _ = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
         // egui may ask for the pass again; the panel is gone through once.
@@ -2148,7 +2175,7 @@ fn weight_summary(mass: &Mass, separator: &str) -> String {
 fn wood_controls(e: &mut Editor, wood: &mut Wood) {
     e.section("Wood properties", |e| {
         e.f("density (kg/m³)", &mut wood.density, 100.0..=1300.0);
-        e.f("flexibility", &mut wood.flexibility, 0.2..=10.0);
+        e.f("flexibility", &mut wood.flexibility, 0.1..=10.0);
         e.f("strength (MPa)", &mut wood.strength, 5.0..=150.0);
         e.f("posture control (MPa)", &mut wood.reaction, 0.0..=30.0);
         e.cm("bark at the ground (cm)", &mut wood.bark_base, 0.0..=12.0);
@@ -2173,13 +2200,14 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
         e.f(
             "height (m)",
             &mut p.height,
-            0.3..=if bush { 4.0 } else { 20.0 },
+            0.3..=if bush { 10.0 } else { 20.0 },
         );
         e.f("trunk radius (m)", &mut p.trunk_radius, 0.005..=0.8);
-        e.u("stems", &mut p.stems, 1..=14);
+        e.u("stems", &mut p.stems, 1..=60);
         e.f("stem spread (°)", &mut p.stem_spread, 0.0..=70.0);
+        e.f("arching stems", &mut p.arch, 0.0..=1.5);
         e.u("branching levels", &mut p.levels, 1..=4);
-        e.u("branches", &mut p.branches, 2..=40);
+        e.u("branches", &mut p.branches, 2..=60);
         e.f("bare trunk", &mut p.branch_start, 0.02..=0.8);
         e.f("branch angle (°)", &mut p.branch_angle, 10.0..=90.0);
         e.pick(
@@ -2196,7 +2224,7 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
         e.f("side branches", &mut p.ramify, 0.3..=4.0);
         e.f("broken limbs", &mut p.broken, 0.0..=0.6);
         e.f("dead limbs", &mut p.dead, 0.0..=0.6);
-        e.f("crown taper", &mut p.crown_taper, 0.0..=1.0);
+        e.f("crown taper", &mut p.crown_taper, 0.0..=2.0);
         e.pick("bark", &mut p.bark, &BarkStyle::ALL, BarkStyle::label);
         e.color("bark colour", &mut p.bark_color);
         e.f("young twigs", &mut p.young_wood, 0.0..=1.0);
@@ -2214,30 +2242,53 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
             LeafShape::label,
         );
         // A zigzag shoot holds more leaves than the other sprays, see `spray_count`.
-        let most = if p.leaf_shape.zigzag() { 26 } else { 9 };
+        let most = match p.leaf_shape {
+            LeafShape::Paired => verdant_plants::texture::BOX_MOST,
+            LeafShape::Spined => verdant_plants::texture::HOLLY_MOST,
+            LeafShape::Palmate => verdant_plants::texture::CURRANT_MOST,
+            LeafShape::Digitate | LeafShape::Crenate => 1,
+            shape if shape.zigzag() => 26,
+            _ => 9,
+        };
         e.u("leaves per card", &mut p.leaf_spray, 1..=most);
         e.f("card size (m)", &mut p.leaf_size, 0.04..=1.2);
-        e.f("density (per m)", &mut p.leaf_density, 1.0..=24.0);
+        e.f("density (per m)", &mut p.leaf_density, 1.0..=60.0);
         e.f("droop", &mut p.leaf_droop, 0.0..=2.0);
+        e.f("rise", &mut p.leaf_rise, 0.0..=1.0);
+        e.f("stalk (m)", &mut p.leaf_stalk, 0.0..=0.2);
+        e.f("relief", &mut p.leaf_relief, 0.0..=2.0);
         e.color("leaf", &mut p.leaf_color);
         e.color("leaf edge", &mut p.leaf_accent);
         e.f("withered leaves", &mut p.withered, 0.0..=1.0);
     });
     e.section("Flowers", |e| {
         e.check("flowers", &mut p.flowers);
-        e.f("density", &mut p.flower_density, 0.0..=4.0);
-        e.f("size (m)", &mut p.flower_size, 0.01..=0.4);
+        e.f("density", &mut p.flower_density, 0.0..=12.0);
+        e.f("size (m)", &mut p.flower_size, 0.005..=0.4);
         e.u("petals", &mut p.flower_petals, 3..=12);
         e.u("blossoms per head", &mut p.flower_head, 1..=40);
+        e.check("heads on domed cards", &mut p.flower_corymb);
+        e.f("petal notch", &mut p.flower_notch, 0.0..=1.0);
+        e.f("hang (m)", &mut p.flower_hang, 0.0..=0.4);
         e.color("petal", &mut p.flower_color);
         e.color("centre", &mut p.flower_centre);
     });
     e.section(if bush { "Berries" } else { "Fruits" }, |e| {
         e.check(if bush { "berries" } else { "fruits" }, &mut p.fruits);
-        e.f("density", &mut p.fruit_density, 0.0..=1.0);
+        // Single fruits to a joint, or clusters to a leafy shoot.
+        let (most, cluster) = if p.fruit_seat > 0.0 || p.leaf_stalk > 0.0 {
+            (12.0, 40)
+        } else {
+            (1.0, 12)
+        };
+        e.f("density", &mut p.fruit_density, 0.0..=most);
         e.f("size (m)", &mut p.fruit_size, 0.004..=0.25);
-        e.u("per cluster", &mut p.fruit_cluster, 1..=12);
+        e.f("length / width", &mut p.fruit_length, 0.5..=2.5);
+        e.u("per cluster", &mut p.fruit_cluster, 1..=cluster);
         e.f("hang (m)", &mut p.fruit_hang, 0.0..=0.4);
+        e.f("along the shoot", &mut p.fruit_seat, 0.0..=1.0);
+        e.f("panicle (m)", &mut p.panicle, 0.0..=0.4);
+        e.f("cyme (m)", &mut p.cyme, 0.0..=0.1);
         e.color("colour", &mut p.fruit_color);
         e.color("blush", &mut p.fruit_blush);
     });
@@ -2302,9 +2353,11 @@ fn organ_controls(e: &mut Editor, o: &mut Organs) {
                 return;
             }
             e.under(|e| {
-                e.cm("length (cm)", &mut thorns.length, 1.0..=40.0);
-                e.cm("width (cm)", &mut thorns.width, 0.3..=8.0);
+                e.cm("length (cm)", &mut thorns.length, 0.3..=40.0);
+                e.cm("width (cm)", &mut thorns.width, 0.1..=8.0);
                 e.u("out to branch level", &mut thorns.levels, 0..=4);
+                e.f("hooked back (rad)", &mut thorns.hook, 0.0..=1.5);
+                e.cm("shed above radius (cm)", &mut thorns.shed_at, 0.0..=20.0);
                 e.color("thorn", &mut thorns.color);
             });
         });
@@ -2408,7 +2461,7 @@ fn recipe_controls(e: &mut Editor, p: &mut RecipeParams) {
         }
         e.changed = true;
     }
-    if p.rules.len() < verdant::plant::recipe::MOST_RULES && e.button("add an axis rule") {
+    if p.rules.len() < verdant_plants::plant::recipe::MOST_RULES && e.button("add an axis rule") {
         p.rules.push(added_rule());
         e.changed = true;
     }
@@ -2467,8 +2520,10 @@ fn axis_controls(e: &mut Editor, rule: &mut AxisRule, rules: usize) {
         e.f("thorns (per m)", &mut thorns.density, 0.0..=40.0);
         if thorns.density > 0.0 {
             e.under(|e| {
-                e.cm("length (cm)", &mut thorns.length, 1.0..=40.0);
-                e.cm("width (cm)", &mut thorns.width, 0.3..=8.0);
+                e.cm("length (cm)", &mut thorns.length, 0.3..=40.0);
+                e.cm("width (cm)", &mut thorns.width, 0.1..=8.0);
+                e.f("hooked back (rad)", &mut thorns.hook, 0.0..=1.5);
+                e.cm("shed above radius (cm)", &mut thorns.shed_at, 0.0..=20.0);
                 e.color("thorn", &mut thorns.color);
             });
         }
@@ -2517,7 +2572,9 @@ fn axis_controls(e: &mut Editor, rule: &mut AxisRule, rules: usize) {
         rule.grows.remove(j);
         e.changed = true;
     }
-    if rule.grows.len() < verdant::plant::recipe::MOST_ATTACHMENTS && e.button("add what grows") {
+    if rule.grows.len() < verdant_plants::plant::recipe::MOST_ATTACHMENTS
+        && e.button("add what grows")
+    {
         rule.grows.push(Attach::default());
         e.changed = true;
     }
@@ -2592,30 +2649,44 @@ fn conifer_controls(e: &mut Editor, p: &mut ConiferParams) {
             &ConiferHabit::ALL,
             ConiferHabit::label,
         );
-        e.f("height (m)", &mut p.height, 1.0..=30.0);
+        e.f("height (m)", &mut p.height, 1.0..=45.0);
         e.f("trunk radius (m)", &mut p.trunk_radius, 0.03..=0.8);
         e.f("bare trunk", &mut p.crown_start, 0.0..=0.8);
-        e.u("rings of branches", &mut p.whorls, 3..=36);
+        e.u("rings of branches", &mut p.whorls, 3..=60);
         e.u("branches per ring", &mut p.branches_per_whorl, 3..=10);
         e.f("branch length", &mut p.branch_length, 0.04..=0.5);
         e.f("droop (°)", &mut p.droop, -75.0..=45.0);
         e.f("crown shape", &mut p.crown_shape, 0.2..=2.0);
+        e.f("upper branches rise (°)", &mut p.lift, 0.0..=60.0);
+        e.f("flat top", &mut p.nest, 0.0..=1.0);
+        e.u("stems of its own (juniper)", &mut p.stems, 0..=6);
         e.f("lost and dead branches", &mut p.gaps, 0.0..=1.0);
         e.u("stubs on the trunk", &mut p.stubs, 0..=30);
         e.f("dead branches", &mut p.dead, 0.0..=0.6);
         e.f("withered sprigs", &mut p.withered, 0.0..=1.0);
         e.pick("bark", &mut p.bark, &BarkStyle::ALL, BarkStyle::label);
         e.color("bark colour", &mut p.bark_color);
+        e.f("young skin below (m)", &mut p.young_bark, 0.0..=0.3);
     });
     wood_controls(e, &mut p.wood);
     e.section("Needles", |e| {
         e.f("sprig size (m)", &mut p.sprig_size, 0.1..=1.5);
-        e.f("density (per m)", &mut p.sprig_density, 0.5..=8.0);
+        e.f("density (per m)", &mut p.sprig_density, 0.5..=48.0);
         e.f("hanging", &mut p.hang, 0.0..=1.0);
+        e.f("flat sprays", &mut p.fan, 0.0..=1.0);
+        e.f("limp branchlets", &mut p.weep, 0.0..=1.0);
         e.pick(
             "picture",
             &mut p.needle_shape,
-            &[LeafShape::Needles, LeafShape::Shoot, LeafShape::Tuft],
+            &[
+                LeafShape::Needles,
+                LeafShape::Shoot,
+                LeafShape::Comb,
+                LeafShape::Rosettes,
+                LeafShape::Brush,
+                LeafShape::Whorls,
+                LeafShape::Tuft,
+            ],
             LeafShape::label,
         );
         e.check("single needles up close (pines)", &mut p.real_needles);
@@ -2625,7 +2696,7 @@ fn conifer_controls(e: &mut Editor, p: &mut ConiferParams) {
     e.section("Cones", |e| {
         e.check("cones", &mut p.cones);
         e.f("density", &mut p.cone_density, 0.0..=1.0);
-        e.f("size (m)", &mut p.cone_size, 0.02..=0.3);
+        e.f("size (m)", &mut p.cone_size, 0.005..=0.3);
         e.pick(
             "shape",
             &mut p.cone_shape,
@@ -2823,11 +2894,11 @@ fn plant_controls(ui: &mut egui::Ui, params: &mut PlantParams, groups: &[GlowGro
 }
 
 /// The age slider: the other controls are the plant at the age its preset describes.
-fn growth_controls(e: &mut Editor, growth: &mut verdant::plant::Growth) {
+fn growth_controls(e: &mut Editor, growth: &mut verdant_plants::plant::Growth) {
     e.f("age", &mut growth.age, 0.0..=1.0);
     e.note(&format!(
         "{}; the controls below are the plant at {:.2}",
-        verdant::plant::age::stage(growth.age),
+        verdant_plants::plant::age::stage(growth.age),
         growth.mature
     ));
     e.separator();
@@ -3203,7 +3274,7 @@ mod tests {
     fn describe_tells_the_ranges_of_the_panel() {
         // A palm: its panel is gone through in a fraction of the time a tree's takes.
         let spec = PlantSpec::preset(PlantKind::Palm, 0, 1);
-        let (mut fields, lost) = verdant::describe::fields(&spec);
+        let (mut fields, lost) = verdant_plants::describe::fields(&spec);
         assert_eq!(lost, Vec::<String>::new());
         let _ = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
             label_fields(ui, &spec, &mut fields);
@@ -3211,7 +3282,8 @@ mod tests {
         let field = |path: &str| fields.iter().find(|f| f.path == path).expect(path);
         let height = field("params.Palm.height");
         assert_eq!(height.label.as_deref(), Some("height (m)"));
-        let ends = |f: &verdant::describe::Field| (f.min.clone().unwrap(), f.max.clone().unwrap());
+        let ends =
+            |f: &verdant_plants::describe::Field| (f.min.clone().unwrap(), f.max.clone().unwrap());
         assert_eq!(ends(height), (json!(0.2), json!(20.0)));
         // A slider in centimetres is told in the metres of the file.
         let bark = field("params.Palm.wood.bark_base");
@@ -3237,7 +3309,7 @@ mod tests {
     /// The numbers of a spec that lie beyond the ends of their sliders, as
     /// `path: value is not in min..max`.
     fn beyond_sliders(spec: &PlantSpec) -> Vec<String> {
-        let (mut fields, _) = verdant::describe::fields(spec);
+        let (mut fields, _) = verdant_plants::describe::fields(spec);
         let _ = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
             label_fields(ui, spec, &mut fields);
         });
@@ -3256,7 +3328,7 @@ mod tests {
     /// to bring out more. That takes a few milliseconds where `beyond_sliders` takes a
     /// fifth of a second, so it is the one for many plants.
     fn shown_beyond_sliders(spec: &PlantSpec) -> Vec<String> {
-        let (fields, _) = verdant::describe::fields(spec);
+        let (fields, _) = verdant_plants::describe::fields(spec);
         let mut beyond = Vec::new();
         let _ = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
             let mut shown = spec.params.clone();
@@ -3358,7 +3430,7 @@ mod tests {
             unreachable!("a recipe was asked for");
         };
         recipe.rules.clear();
-        let (mut fields, _) = verdant::describe::fields(&spec);
+        let (mut fields, _) = verdant_plants::describe::fields(&spec);
         let _ = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
             label_fields(ui, &spec, &mut fields);
         });

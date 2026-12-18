@@ -1,0 +1,3101 @@
+//! Trees and bushes: stems that branch recursively. The last level of twigs carries
+//! the leaves and, if enabled, blossoms and fruits or berries.
+
+use std::f32::consts::TAU;
+use std::rc::Rc;
+
+use glam::{Quat, Vec2, Vec3};
+
+use super::{
+    Builder, FLOWER_KG_PER_M2, FRUIT_KG_PER_M3, GRAVITY, GREEN_KG_PER_M3, Glow, LEAF_KG_PER_M2,
+    Look, MaterialSpec, Phyllotaxis, Taper, WindResponse, WoodyParams, add_bark, bark_material,
+    detailed, leaf_material,
+    light::{Canopy, Foliage},
+    mosaic::{self, Bearer, Blade, Habit, Mosaic, Near, Site},
+    organs, skin_material,
+};
+use crate::{
+    meshdata::{Leaf, Limb, ReliefLeaf, TubePoint, Wind, perpendicular},
+    relief::{Cut, Relief},
+    rng::Rng,
+    texture::{
+        BarkStyle, CAPSULES, RIPENESS, Rgb, SHOOT_BROWN, TextureSpec, leaf_card_aspect, mix3,
+    },
+};
+
+const GOLDEN_ANGLE: f32 = 2.399_963;
+/// The share of a branch's cross-section that is left at its very tip, past everything
+/// that grows from it.
+const TIP_SHARE: f32 = 0.03;
+
+#[derive(Clone, Default)]
+pub(super) struct Load {
+    /// Weight, kg.
+    pub(super) mass: f32,
+    /// Distance from the foot of the branch to the centre of that weight, metres.
+    pub(super) arm: f32,
+    /// The horizontal part of `arm`: the lever the weight pulls on.
+    pub(super) reach: f32,
+    /// The length of leafy twig the branch feeds, metres. The pipe model takes the
+    /// cross-section of a branch to be in proportion to the foliage it supplies.
+    pub(super) pipes: f32,
+    /// Where along the branch (0 at the foot, 1 at the tip) its child branches leave it,
+    /// and the `pipes` of each.
+    pub(super) forks: Vec<(f32, f32)>,
+    /// What the wind gets hold of: the area of everything carried, each part times its
+    /// drag coefficient, m².
+    pub(super) drag: f32,
+    /// Distance from the foot of the branch to where the wind pushes on all that.
+    pub(super) lever: f32,
+}
+
+/// The part of a twig, from its foot, that carries no leaves.
+const TWIG_BARE: f32 = 0.25;
+/// Share of a leaf card that is leaf: the rest of it is see-through.
+pub(super) const LEAF_COVER: f32 = 0.6;
+/// How far a branch in half shade turns towards the light with every joint.
+const PHOTOTROPISM: f32 = 1.0;
+/// The shortest and the longest a branch grows for the light it gets, next to one that
+/// gets as much as its siblings.
+const VIGOUR: (f32, f32) = (0.6, 1.2);
+/// The largest share of its twigs a plant sheds for want of light.
+const MOST_SHED: f32 = 0.4;
+/// The fewest leaves a spur carries where leaves stand singly.
+const TUFT: u32 = 4;
+/// The leaves to a metre of a bramble's cane, against those to a metre of its side shoots.
+const CANE_LEAVES: f32 = 0.5;
+/// How high a bramble stands at least, as a share of the length of its longest canes.
+const ARCHED: f32 = 0.6;
+/// How long the stalk of a berry in a panicle is at the panicle's foot and at its end, in
+/// lengths of the panicle.
+const PEDICEL: (f32, f32) = (0.14, 0.07);
+/// What a stem or limb grew this year, as a share of the plant's height.
+const NEW_SHOOT: f32 = 0.24;
+/// The ways a string of berries tries to hang clear of the leaves.
+const WAYS: u32 = 36;
+/// How high in the bush strings of berries and flowers start to thin out, and above what
+/// height there are none: a currant bears on wood of two and three years.
+const FRUITING: (f32, f32) = (0.55, 0.82);
+/// Broken branches draw from a generator of their own, seeded by this and the seed,
+/// so that a plant without them draws exactly what it did.
+const BROKEN_SEED: u64 = 0x4252_4f4b_454e;
+/// What is left of a broken branch: a share of its length, from and to.
+const BROKEN_LEFT: (f32, f32) = (0.15, 0.45);
+/// How far a broken branch hangs down, radians, at most.
+const BROKEN_DROOP: f32 = 0.5;
+/// Dead limbs and withered leaves draw from generators of their own, seeded by these
+/// and the seed, so that a plant without them draws exactly what it did.
+const DEAD_SEED: u64 = 0x4445_4144_4c49;
+const WITHERED_SEED: u64 = 0x5749_5448_4552;
+/// How much more often than on average a limb dies or a leaf withers at `top` of the
+/// crown (0 its foot, 1 its top). An old tree's roots fail first, and what is furthest
+/// from them dies back first: the top of the crown thins and the lower limbs stay
+/// green. 2.5 t^1.5 averages 1 over the crown.
+pub(super) fn dieback(top: f32) -> f32 {
+    2.5 * top.clamp(0.0, 1.0).powf(1.5)
+}
+
+/// How often a main limb dies, against a smaller one.
+const MAIN_LIMB_DEATHS: f32 = 0.4;
+/// What dead wood weathers to once its bark has gone.
+pub(super) const WEATHERED: Rgb = [0.66, 0.64, 0.6];
+/// A dead leaf, brown, and darker at its curled edges; each species' own a little,
+/// `DEAD_LEAF_OWN` of the way to its green.
+const DEAD_LEAF: Rgb = [0.45, 0.31, 0.15];
+const DEAD_LEAF_EDGE: Rgb = [0.3, 0.19, 0.09];
+const DEAD_LEAF_OWN: f32 = 0.2;
+/// What a withering leaf yellows towards before it browns, `YELLOWING_OWN` of the way
+/// from its own green: a birch goes a clear yellow, an oak a duller one, a red maple
+/// orange.
+const YELLOWING_LEAF: Rgb = [0.8, 0.64, 0.14];
+const YELLOWING_EDGE: Rgb = [0.62, 0.4, 0.1];
+const YELLOWING_OWN: f32 = 0.75;
+/// The share of withered leaves still yellow at the foot of the crown, and at its top:
+/// higher up they have gone further.
+const STILL_YELLOW: (f32, f32) = (0.6, 0.3);
+/// How far a cane turns from its foot to its tip where `WoodyParams::arch` is 1.
+const ARCH_TURN: f32 = 2.6;
+/// The shortest a young shoot is drawn, as a share of its full length: shorter ones
+/// would be leaves on a point.
+const SHORTEST_SHOOT: f32 = 0.1;
+/// A new order of shoots has all the crown's leaves once the shoots are this far
+/// out (see `WoodyParams::shoots`). Until then the order comes out: its shoots start
+/// one after another and the branches they leave still hold leaves.
+const HANDED_OVER: f32 = 0.3;
+/// The last shoot of a branch starts this far through the handing over.
+const SHOOT_STAGGER: f32 = 0.7;
+const SHOOT_SEED: u64 = 0x5348_4f4f_5453;
+
+/// Whether the plant's last order of branches is coming out (see `HANDED_OVER`). A
+/// plant with single leaves on stalks is left as it was: every branch of it bears
+/// leaves of its own, one piece of foliage to a leaf, and brings out an order in
+/// one step.
+fn handing_over(p: &WoodyParams) -> bool {
+    p.shoots < HANDED_OVER && p.leaf_stalk <= 0.0
+}
+const LENT_SEED: u64 = 0x4c45_4e54;
+
+/// The push of a fresh breeze (wind of strength 1, about 10 m/s) on what stands square
+/// to it: ½ ρ v² with air at 1.2 kg/m³, N/m².
+pub(crate) const WIND_PRESSURE: f32 = 60.0;
+/// Drag coefficient of leaves and petals, on their area. A flat plate alone has more
+/// than 1. Leaves turn, fold and stream out of the wind (Vogel), and stand behind one
+/// another: a whole crown has about 0.3 on its outline at this speed (Mayhead), with
+/// several layers of leaf behind every part of that outline.
+pub(crate) const LEAF_DRAG: f32 = 0.1;
+/// Drag coefficient of wood, on length × thickness: a cylinder, at all angles to the wind.
+pub(crate) const WOOD_DRAG: f32 = 0.7;
+/// Drag coefficient of a fruit, on its outline: a sphere.
+pub(crate) const FRUIT_DRAG: f32 = 0.5;
+/// The furthest the wind turns a branch out of its place, radians.
+pub(crate) const FURTHEST: f32 = 0.25;
+/// How far the tip of a leaf swings on its stalk, as a share of its length.
+pub(super) const LEAF_SWING: f32 = 0.15;
+/// How fast the wind itself rises and falls where plants stand, Hz. A plant whose own
+/// frequency is higher follows the wind; one that is slower swings at its own pace.
+pub(crate) const WIND_HZ: f32 = 0.3;
+
+/// What is known about the plant from earlier passes over it.
+struct Known<'a> {
+    /// The loads of all branches, in the order they are grown. With them, branches sag
+    /// and thicken under what they carry and give way to the wind.
+    plan: Option<Vec<Load>>,
+    /// The shade in the crown: branches turn towards the light.
+    canopy: Option<&'a Canopy>,
+    /// What becomes of each branch, in the order they are grown.
+    fates: Option<&'a [Fate]>,
+    /// The furthest any part of the plant swings in wind of strength 1, metres. The
+    /// sway weights of the mesh are shares of it. Infinite while it is being found out.
+    swing: f32,
+    /// Where single leaves on stalks go, once that is known.
+    mosaic: Option<&'a Mosaic>,
+}
+
+/// What the light a branch gets makes of it.
+#[derive(Clone, Copy)]
+struct Fate {
+    /// Its length, next to what it would be without competition for light.
+    vigour: f32,
+    /// The branch died for want of light and fell off.
+    shed: bool,
+}
+
+/// What one pass over the plant found out.
+struct Grown {
+    loads: Vec<Load>,
+    /// The foliage of every twig, shed or not.
+    foliage: Vec<Foliage>,
+    /// The buds that can carry a single leaf, and the ends of every stretch of wood: what
+    /// a [`Mosaic`] is laid from.
+    sites: Vec<Site>,
+    wood: Vec<mosaic::Stretch>,
+    /// The side shoots that end in a panicle.
+    bearers: Vec<Bearer>,
+    /// For every branch, the branch it grows from; the stems have none.
+    parents: Vec<Option<usize>>,
+    /// The furthest any part swings in wind of strength 1, metres.
+    swing: f32,
+    /// How far the wind pushes the tops of the stems over, metres, on average.
+    lean: f32,
+    /// The lowest frequency at which a stem swings by itself, Hz.
+    hz: f32,
+}
+
+/// A weight and the sum of weight × position, from which the centre of mass follows.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Weight(pub(super) f32, pub(super) Vec3);
+
+impl Weight {
+    pub(super) fn add(&mut self, mass: f32, pos: Vec3) {
+        self.0 += mass;
+        self.1 += pos * mass;
+    }
+    pub(super) fn merge(&mut self, other: Weight) {
+        self.0 += other.0;
+        self.1 += other.1;
+    }
+}
+
+/// The part a leaf is drawn in and its colours: green, yellowing, or dead and brown.
+fn leaf_look(p: &WoodyParams, withered: bool, yellow: bool) -> (&'static str, Rgb, Rgb) {
+    match (withered, yellow) {
+        (true, true) => (
+            "yellowing leaves",
+            mix3(p.leaf_color, YELLOWING_LEAF, YELLOWING_OWN),
+            mix3(p.leaf_accent, YELLOWING_EDGE, YELLOWING_OWN),
+        ),
+        (true, false) => (
+            "dead leaves",
+            mix3(DEAD_LEAF, p.leaf_color, DEAD_LEAF_OWN),
+            mix3(DEAD_LEAF_EDGE, p.leaf_accent, DEAD_LEAF_OWN),
+        ),
+        _ => ("leaves", p.leaf_color, p.leaf_accent),
+    }
+}
+
+/// How much of its smooth young skin a stem of this radius still wears, see
+/// [`WoodyParams::young_bark`]: 1 all of it, 0 none.
+fn skin_youth(p: &WoodyParams, radius: f32) -> f32 {
+    let skin = p.young_bark;
+    if skin <= 0.0 {
+        return 0.0;
+    }
+    let t = ((radius - skin) / (2.0 * skin)).clamp(0.0, 1.0);
+    1.0 - t * t * (3.0 - 2.0 * t)
+}
+
+/// The bark of the trunk and of all that is drawn with it: as young as the trunk is
+/// thin.
+fn trunk_bark(p: &WoodyParams, seed: u32) -> MaterialSpec {
+    skin_material(p.bark, p.bark_color, seed, skin_youth(p, p.trunk_radius))
+}
+
+fn fruit_material(p: &WoodyParams) -> MaterialSpec {
+    MaterialSpec {
+        texture: TextureSpec::Fruit {
+            color: p.fruit_color,
+            blush: p.fruit_blush,
+        },
+        roughness: 0.35,
+        thin: false,
+        glow: Glow::default(),
+        look: Look::default(),
+    }
+}
+
+struct Grower<'a> {
+    p: &'a WoodyParams,
+    detail: f32,
+    seed: u32,
+    out: &'a mut Builder,
+    /// Leaves are shaded as if they faced away from here, which rounds the crown.
+    crown_centre: Vec3,
+    /// Bark texture repeats per metre along a branch.
+    bark_v: f32,
+    known: Known<'a>,
+    /// The loads measured in this pass.
+    loads: Vec<Load>,
+    foliage: Vec<Foliage>,
+    sites: Vec<Site>,
+    wood: Vec<mosaic::Stretch>,
+    bearers: Vec<Bearer>,
+    /// How the blades of single leaves are cut at this level of detail, and those of three
+    /// leaflets.
+    relief: Relief,
+    three: Relief,
+    /// The furthest any part swings, metres.
+    swing: f32,
+    /// How far the top of each stem is pushed over, metres, and how fast it swings, Hz.
+    stems: Vec<(f32, f32)>,
+    parents: Vec<Option<usize>>,
+    /// How many of the branches being grown right now are left out of the plant.
+    muted: u32,
+    /// How many of those it was from the start: a pass that only measures builds nothing.
+    unseen: u32,
+    /// How many of them are left out because they grew from a broken branch: their
+    /// leaves shade nothing.
+    broken: u32,
+}
+
+struct Branch {
+    start: Vec3,
+    dir: Vec3,
+    length: f32,
+    /// Radius of the wood at the foot, without bark.
+    radius: f32,
+    /// The thickest the branch may grow to carry its load: a little thinner than what
+    /// it grows from.
+    max_radius: f32,
+    level: u32,
+    /// How far the place it grows from swings in wind of strength 1, metres.
+    sway: f32,
+    /// How far that place turns, radians.
+    tilt: f32,
+    /// The limbs between that place and the ground, see [`Limb`].
+    limb: Limb,
+    /// Wind phase, shared by everything that grows from the same limb.
+    phase: f32,
+    v_start: f32,
+    /// The branch this one grows from.
+    parent: Option<usize>,
+    /// How thick that branch is where this one leaves it, bark included; a stem grows
+    /// from nothing and has no such limit.
+    collar: f32,
+    /// The length it would have if no branch answered to light. Which branches there
+    /// are is decided by it, so that every pass grows the same ones.
+    nominal: f32,
+    /// Broken off: a stub with nothing growing from it.
+    broken: bool,
+    /// Dead, or growing from a dead limb: grey wood with nothing green on it.
+    dead: bool,
+    /// How high in the crown it grows, 0 at the lowest limb and 1 at the top, by where
+    /// its limb leaves the stem; the same in every pass, bent or not.
+    top: f32,
+    /// How far a young twig has grown, 0 to 1 (see `WoodyParams::shoots`).
+    shoot: f32,
+    /// The axis a stem arches over about, as long as the turn it makes from its foot to
+    /// its tip, radians (see `WoodyParams::arch`). Zero for all but an arching bush's.
+    arch: Vec3,
+    /// A cane of this year: leaves all along it and no side shoots.
+    cane: bool,
+    /// The share of its leaves a shoot bears while its order comes out, 0 to 1: the
+    /// branch it grows from holds the rest (see `HANDED_OVER`).
+    leaves: f32,
+    /// What decides whether a share of the leaves is rounded up or down, 0 to 1, the
+    /// twig's own: the twigs of a crown then gain their leaves one after another.
+    dither: f32,
+}
+
+pub(crate) fn build(
+    p: &WoodyParams,
+    detail: f32,
+    seed: u32,
+    rng: &mut Rng,
+    out: &mut Builder,
+) -> WindResponse {
+    // Light first. Grow the plant once to see where its foliage would be and how it
+    // shades itself; branches then grow by the light they get and turn towards it.
+    // Grow it again that way to see which twigs are still left in the dark: those are
+    // shed. Every pass draws the same random numbers, so it is the same plant each time.
+    let throwaway = |known: Known| {
+        let mut scrap = Builder::default();
+        scrap.mute(true);
+        pass(p, detail, seed, &mut rng.clone(), &mut scrap, known, 1)
+    };
+    let mut canopy = None;
+    let mut fates = None;
+    if p.light > 0.0 || p.shed > 0.0 {
+        let first = throwaway(Known {
+            plan: None,
+            canopy: None,
+            fates: None,
+            swing: f32::INFINITY,
+            mosaic: None,
+        });
+        let shade = Canopy::new(&first.foliage, |_| false);
+        let mut decided = vigour(p, &first, &shade);
+        let second = throwaway(Known {
+            plan: None,
+            canopy: Some(&shade),
+            fates: Some(&decided),
+            swing: f32::INFINITY,
+            mosaic: None,
+        });
+        shed(p, &second, &mut decided);
+        canopy = Some(shade);
+        fates = Some(decided);
+    }
+    let known = |plan: Option<Vec<Load>>, swing: f32| Known {
+        plan,
+        canopy: canopy.as_ref(),
+        fates: fates.as_deref(),
+        swing,
+        mosaic: None,
+    };
+
+    // Then weight. Grow the plant three more times: once to see how it forks, which
+    // decides how thick every branch is; once more to weigh every branch with what it
+    // carries, and to see how far the wind moves it; and a last time with the branches
+    // answering to that weight.
+    let forks = throwaway(known(None, f32::INFINITY));
+    let weighed = throwaway(known(Some(forks.loads), f32::INFINITY));
+    // Sway weights are shares of the widest swing; a little room is left, since the
+    // branches of the last pass hang a little differently.
+    let swing = (weighed.swing * 1.25).max(1e-4);
+    // Single leaves look for their light among all the others, so every bud has to be
+    // where it will be first: the last pass is grown once before, for the buds alone.
+    let panicles = p.panicle > 0.0;
+    let mosaic = (p.leaf_stalk > 0.0 && (p.leaves || panicles)).then(|| {
+        let grown = throwaway(known(Some(weighed.loads.clone()), swing));
+        let relief = relief_of(p, Cut::Full);
+        let habit = Habit {
+            leaf: p.leaf_size,
+            stalk: p.leaf_stalk,
+            three: Rc::new(relief.of_three()),
+            relief: Rc::new(relief),
+            amount: p.leaf_relief,
+            aspect: leaf_card_aspect(p.leaf_shape, 1),
+            droop: p.leaf_droop,
+            outline: p.leaf_shape.outline(),
+            outline_three: p.leaf_shape.outline_three(),
+            area: leaf_card_aspect(p.leaf_shape, 1) * LEAF_COVER,
+            stance: if p.panicle > 0.0 {
+                mosaic::MOUND
+            } else {
+                mosaic::BUSH
+            },
+            seed,
+        };
+        let sites = if p.leaves { &grown.sites[..] } else { &[] };
+        Mosaic::lay(&habit, sites, &grown.wood, &grown.bearers)
+    });
+    let grown = pass(
+        p,
+        detail,
+        seed,
+        rng,
+        out,
+        Known {
+            mosaic: mosaic.as_ref(),
+            ..known(Some(weighed.loads), swing)
+        },
+        0,
+    );
+
+    // In metres here; `grow` turns both into shares of the plant's height.
+    WindResponse {
+        bend: grown.lean,
+        sway: swing,
+        flutter: if p.stems > 1 { 0.008 } else { 0.012 },
+        rate: (grown.hz / WIND_HZ).clamp(0.3, 1.0),
+        limbs: true,
+    }
+}
+
+fn pass(
+    p: &WoodyParams,
+    detail: f32,
+    seed: u32,
+    rng: &mut Rng,
+    out: &mut Builder,
+    known: Known,
+    muted: u32,
+) -> Grown {
+    let stems = p.stems.max(1);
+    let bushy = stems > 1;
+    let crown_centre = Vec3::Y
+        * p.height
+        * if bushy {
+            0.5
+        } else {
+            (p.branch_start + 1.0) * 0.5
+        };
+    // A whole blade is thirty pixels long where the first of the lower levels takes over,
+    // and a few pixels where the next one does.
+    let cut = if out.is_full() {
+        Cut::Full
+    } else if out.smallest() > 0.15 {
+        Cut::Folded
+    } else {
+        Cut::Flat
+    };
+    let relief = relief_of(p, cut);
+    let mut grower = Grower {
+        p,
+        three: relief.of_three(),
+        relief,
+        detail,
+        seed,
+        out,
+        crown_centre,
+        // One tile of bark is about as tall as the trunk is around.
+        bark_v: 1.0 / (TAU * p.trunk_radius).max(0.05),
+        known,
+        loads: Vec::new(),
+        foliage: Vec::new(),
+        sites: Vec::new(),
+        wood: Vec::new(),
+        bearers: Vec::new(),
+        swing: 0.0,
+        stems: Vec::new(),
+        parents: Vec::new(),
+        muted,
+        unseen: muted,
+        broken: 0,
+    };
+    for s in 0..stems {
+        let mut r = rng.fork();
+        let (start, dir, length) = if bushy && p.panicle > 0.0 {
+            cane(p, s, stems, &mut r)
+        } else if bushy {
+            let a = s as f32 * GOLDEN_ANGLE + r.signed() * 0.3;
+            let outward = Vec3::new(a.cos(), 0.0, a.sin());
+            // The first stem stands in the middle; the others lean apart.
+            let lean = if s == 0 {
+                0.0
+            } else {
+                p.stem_spread.to_radians() * r.range(0.45, 1.0)
+            };
+            let dir = Vec3::Y * lean.cos() + outward * lean.sin();
+            (
+                outward * p.trunk_radius * 2.0 * (s.min(1) as f32),
+                dir,
+                // An arching bush is canes of every age, short ones under long ones.
+                p.height * r.range(if p.arch > 0.0 { 0.4 } else { 0.7 }, 1.0),
+            )
+        } else {
+            let lean = r.unit_vec3() * 0.04 * p.gnarl * (1.0 - p.leader.clamp(0.0, 1.0));
+            (Vec3::ZERO, (Vec3::Y + lean).normalize(), p.height * 0.92)
+        };
+        // A cane arches over the way it leans, some further than others.
+        let arch = if bushy && p.arch > 0.0 {
+            let a = s as f32 * GOLDEN_ANGLE;
+            let over = Vec3::new(dir.x, 0.0, dir.z).normalize_or(Vec3::new(a.cos(), 0.0, a.sin()));
+            Vec3::Y.cross(over) * p.arch * ARCH_TURN * r.range(0.6, 1.1)
+        } else {
+            Vec3::ZERO
+        };
+        let branch = Branch {
+            start,
+            dir,
+            length,
+            arch,
+            radius: p.trunk_radius * if bushy { r.range(0.7, 1.0) } else { 1.0 },
+            max_radius: f32::INFINITY,
+            level: 0,
+            sway: 0.0,
+            tilt: 0.0,
+            limb: Limb::ZERO,
+            phase: r.f32(),
+            v_start: 0.0,
+            parent: None,
+            collar: f32::INFINITY,
+            nominal: length,
+            broken: false,
+            dead: false,
+            top: 1.0,
+            shoot: 1.0,
+            cane: p.panicle > 0.0 && s % 2 == 0,
+            leaves: 1.0,
+            dither: 0.0,
+        };
+        grower.grow(&branch, &mut r);
+    }
+    let count = grower.stems.len().max(1) as f32;
+    Grown {
+        loads: grower.loads,
+        foliage: grower.foliage,
+        sites: grower.sites,
+        wood: grower.wood,
+        bearers: grower.bearers,
+        parents: grower.parents,
+        swing: grower.swing,
+        lean: grower.stems.iter().map(|s| s.0).sum::<f32>() / count,
+        hz: grower
+            .stems
+            .iter()
+            .map(|s| s.1)
+            .fold(f32::INFINITY, f32::min),
+    }
+}
+
+/// Where cane `s` of a thicket of `stems` starts, which way and how long it is. A thicket has
+/// many roots, for canes strike where their tips touch down. Two canes in four are long,
+/// rise on the far side and arch over its middle. The others start further out and lie
+/// lower, long and short, and hide the feet of all.
+fn cane(p: &WoodyParams, s: u32, stems: u32, r: &mut Rng) -> (Vec3, Vec3, f32) {
+    let over = (s / 2).is_multiple_of(2);
+    // The canes of each kind share out the circle.
+    let number = (s / 4 * 2 + s % 2) as f32 + if over { 0.0 } else { 0.5 };
+    let a = number * GOLDEN_ANGLE + r.signed() * 0.25;
+    let outward = Vec3::new(a.cos(), 0.0, a.sin());
+    let out = s as f32 / stems as f32;
+    // The foot and the length are shares of `height`, the lean is one of `stem_spread`.
+    let (foot, lean, long) = if over {
+        let long = r.range(0.85, 1.05);
+        (-0.22 * r.range(0.4, 1.3), 0.3 + 0.8 * out, long)
+    } else {
+        let long = (0.85 - 0.3 * out) * r.range(0.4, 1.0);
+        (0.3 * out.sqrt(), 0.45 + 0.8 * out, long)
+    };
+    let lean = p.stem_spread.to_radians() * lean * r.range(0.8, 1.2);
+    let dir = Vec3::Y * lean.cos() + outward * lean.sin();
+    // Cut off below the ground, or a leaning cane would show its end.
+    let start = outward * p.height * foot - dir * p.trunk_radius * 3.0;
+    (start, dir, p.height * long)
+}
+
+impl Grower<'_> {
+    /// The sway weight of a part that swings `metres` far in wind of strength 1.
+    fn sway(&self, metres: f32) -> f32 {
+        (metres / self.known.swing.max(1e-6)).clamp(0.0, 1.0)
+    }
+
+    /// Grows a branch and everything on it, and returns what it all weighs and what
+    /// the wind gets hold of: drag area in place of weight.
+    fn grow(&mut self, b: &Branch, r: &mut Rng) -> (Weight, Weight) {
+        let p = self.p;
+        let index = self.loads.len();
+        self.loads.push(Load::default());
+        self.parents.push(b.parent);
+        // What the branch carries besides leaves draws from generators of its own, so
+        // that a plant with none of it is grown from the same numbers as ever.
+        let mut dice = p.organs.any().then(|| organs::Dice::new(self.seed, index));
+        let load = self
+            .known
+            .plan
+            .as_ref()
+            .and_then(|plan| plan.get(index).cloned());
+        // Strength: the bending stress at the foot of a round branch is 4M / (π r³).
+        // The branch is at least thick enough to keep that below what the wood
+        // withstands.
+        let foot = match &load {
+            Some(load) => {
+                let needed = p.wood.radius_for(GRAVITY * load.mass * load.reach);
+                b.radius.max(needed.min(b.max_radius))
+            }
+            None => b.radius,
+        };
+        let taper = load.as_ref().and_then(|load| {
+            if load.forks.is_empty() {
+                // A twig loses its leaves evenly from where they start to its tip.
+                (load.pipes > 0.0).then(|| Taper::even(TWIG_BARE, TIP_SHARE))
+            } else {
+                Taper::forked(&load.forks, TIP_SHARE)
+            }
+        });
+        let last_level = b.level >= p.levels;
+        let arched = b.arch != Vec3::ZERO;
+        let caned = p.panicle > 0.0;
+        let mut segments = if arched {
+            let joints = if caned { 16.0 } else { 12.0 };
+            detailed(joints, self.detail, if caned { 10 } else { 6 })
+        } else {
+            let stretch = match p.leaf_stalk > 0.0 {
+                true if p.cyme > 0.0 => 2.5,
+                true => 2.0,
+                false => 1.5,
+            };
+            detailed((8.0 - stretch * b.level as f32).max(3.0), self.detail, 2)
+        };
+        if last_level && p.leaf_stalk <= 0.0 {
+            // Leaves, blossoms and fruits sit in pairs at the joints of their twig: wind
+            // bends a twig joint by joint, and anything fixed between two joints would
+            // come off it.
+            segments = segments.max(self.leaf_nodes(b).div_ceil(2));
+        }
+        let sides = (10.0 - 2.5 * b.level as f32).max(3.0);
+        // Where every leaf is built the thin wood between them has to cost less.
+        let sides = if p.leaf_stalk > 0.0 && b.level > 0 {
+            if self.out.is_full() && p.bark == BarkStyle::Winged {
+                // Its twigs are square.
+                4.0
+            } else if self.out.is_full() {
+                5.0 - (b.level as f32).min(2.0)
+            } else {
+                3.0
+            }
+        } else {
+            sides
+        };
+        // A cane has five edges.
+        let sides = if caned && b.level == 0 && self.out.is_full() {
+            5.0
+        } else {
+            sides
+        };
+        let sides = detailed(sides, self.detail, 3);
+        let bushy = p.stems > 1;
+
+        // Walk the branch: it wanders, and turns towards (or away from) the sky.
+        let mut dir = b.dir;
+        let mut pos = b.start;
+        let mut path = Vec::with_capacity(segments as usize + 1);
+        let mut dirs = Vec::with_capacity(segments as usize + 1);
+        let mut wood = Vec::with_capacity(segments as usize + 1);
+        let step = b.length / segments as f32;
+        let floor = p.height * 0.03
+            + if p.leaves {
+                p.leaf_size * (0.3 + p.leaf_droop * 0.6).min(1.0)
+            } else {
+                0.0
+            };
+        for i in 0..=segments {
+            let t = i as f32 / segments as f32;
+            let mut radius = foot
+                * match &taper {
+                    // A broken branch ends where it broke, nearly as thick as it was.
+                    _ if b.broken => 1.0 - 0.3 * t,
+                    Some(taper) => taper.radius(t),
+                    None => (1.0 - t).powf(0.75).max(0.08),
+                };
+            if b.level == 0 && !bushy {
+                // Root flare.
+                radius *= 1.0 + 0.7 * (-t * 14.0).exp();
+            }
+            path.push(TubePoint {
+                pos,
+                radius,
+                sway: 0.0,
+                limb: Limb::ZERO,
+            });
+            dirs.push(dir);
+            wood.push(radius);
+            let wander = r.unit_vec3()
+                * p.gnarl
+                * if b.level == 0 {
+                    0.12 * (1.0 - p.leader.clamp(0.0, 1.0))
+                } else {
+                    0.3
+                };
+            let tropism = if arched {
+                Vec3::ZERO
+            } else if b.level == 0 {
+                Vec3::Y * 0.12
+            } else {
+                // Weeping trees hold their limbs up and let the twigs hang.
+                let weep = if p.upward < 0.0 {
+                    (b.level as f32 / p.levels.max(1) as f32).powi(2)
+                } else {
+                    1.0
+                };
+                Vec3::Y * p.upward * (0.22 + 0.1 * b.level as f32) * weep
+            };
+            // Towards the light: away from the shade of the rest of the crown.
+            let light = match self.known.canopy {
+                Some(canopy) if b.level > 0 => canopy.brighter(pos) * p.light * PHOTOTROPISM,
+                _ => Vec3::ZERO,
+            };
+            dir = (dir + wander + tropism + light).normalize_or(dir);
+            if arched {
+                // Stiff at its foot, a cane stands nearly straight and then bends more and
+                // more towards its thin tip. A bramble's is limp and bends from the foot on.
+                let bend = if caned { 2.0 * t } else { 3.0 * t * t };
+                let turn = b.arch * (bend / segments as f32);
+                dir = Quat::from_scaled_axis(turn) * dir;
+            }
+            // Sag: the weight further out bends the branch down. The curvature of a
+            // beam is M / (E I), with I = π r⁴ / 4 for a round one; a branch that
+            // already hangs straight down is not bent any further.
+            if let Some(load) = &load {
+                let level_part = Vec2::new(dir.x, dir.z).length();
+                let moment = GRAVITY * load.mass * load.arm * level_part * (1.0 - t).powi(3);
+                dir = p.wood.sag(dir, moment, radius, step);
+            }
+            // Hanging branches trail above the ground instead of diving into it.
+            if (b.level > 0 || arched) && dir.y < 0.0 && pos.y + dir.y * step < floor {
+                dir.y = ((floor - pos.y) / step).clamp(dir.y, 0.0);
+                dir = dir.normalize_or(Vec3::X);
+            }
+            pos += dir * step;
+        }
+        let around = (b.radius / p.trunk_radius.max(1e-4) * 3.0)
+            .round()
+            .clamp(1.0, if caned { 1.0 } else { 3.0 });
+        // Wind: what the branch carries is pushed sideways with a force that bends the
+        // branch as a beam fixed at its foot. The bending moment falls off towards
+        // where the force acts; the curvature it causes, M / (E I), adds up to a turn,
+        // and the turn to a deflection. That deflection, on top of what the place the
+        // branch grows from does, is how far each joint swings.
+        let mut swing = vec![b.sway; segments as usize + 1];
+        let mut tilts = vec![b.tilt; segments as usize + 1];
+        if let Some(load) = &load {
+            let force = WIND_PRESSURE * load.drag;
+            let (mut turn, mut moved) = (0.0f32, 0.0f32);
+            // What the force does to the place it acts on, and so how stiff the branch is.
+            let mut given = 0.0f32;
+            for i in 0..segments as usize {
+                let s = (i as f32 + 0.5) * step;
+                let moment = force * (load.lever - s).max(0.0);
+                let bent = p.wood.curvature(moment, (wood[i] + wood[i + 1]) * 0.5) * step;
+                moved += (turn + bent * 0.5) * step;
+                turn += bent;
+                let along = (i + 1) as f32 * step;
+                // Beam theory holds for small turns. A branch that is turned far lies
+                // along the wind and is not pushed much further: no stretch of it turns
+                // by more than `FURTHEST`. Each joint moves by the turn of the stretch
+                // before it, so that no stretch is drawn out by more than that either.
+                tilts[i + 1] = FURTHEST * ((b.tilt + turn) / FURTHEST).tanh();
+                swing[i + 1] = swing[i] + (tilts[i] + tilts[i + 1]) * 0.5 * step;
+                if along <= load.lever + step * 0.5 {
+                    given = moved;
+                }
+            }
+            if b.level == 0 {
+                // Its own frequency: that of the load on a spring as stiff as the stem.
+                let stiffness = force / given.max(1e-9);
+                let hz = (stiffness / load.mass.max(1e-6)).sqrt() / TAU;
+                self.stems.push((swing[segments as usize], hz));
+                // A stem does not swing against itself: the whole plant leans with it,
+                // which is the bend of the plant. The stems of a bush all lean with
+                // the wind together, by as much as they do on average; if they swung
+                // as well, they would move twice as far.
+                swing.fill(0.0);
+                tilts.fill(0.0);
+            }
+        }
+        for (point, metres) in path.iter_mut().zip(&mut swing) {
+            // What hangs from a broken branch is gone and sets no scale.
+            if self.broken == 0 {
+                self.swing = self.swing.max(*metres);
+            }
+            // Nothing swings further than the scale of the sway weights reaches. Cut
+            // off here, at the joints, so that whatever grows between two joints gets
+            // the same share as the wood it sits on.
+            *metres = metres.min(self.known.swing);
+            point.sway = self.sway(*metres);
+        }
+        // The swing turns the branch about its foot rather than pushing it along itself.
+        Limb::fill(&mut path, b.limb);
+        // Bark goes on top of the wood: thick near the ground, thin towards the top.
+        let rough = add_bark(&p.wood, &mut path, p.height);
+        let mut weight = Weight::default();
+        let mut drag = Weight::default();
+        for pair in path.windows(2) {
+            let (a, c) = (pair[0], pair[1]);
+            let length = (c.pos - a.pos).length();
+            let volume = std::f32::consts::FRAC_PI_3
+                * length
+                * (a.radius * a.radius + a.radius * c.radius + c.radius * c.radius);
+            weight.add(volume * p.wood.density, (a.pos + c.pos) * 0.5);
+            drag.add(
+                length * (a.radius + c.radius) * WOOD_DRAG,
+                (a.pos + c.pos) * 0.5,
+            );
+        }
+        if p.leaf_stalk > 0.0 && self.muted == self.unseen {
+            self.wood.extend(
+                path.windows(2)
+                    .map(|w| (w[0].pos, w[1].pos, w[0].radius.max(w[1].radius))),
+            );
+        }
+        // A branch is drawn no thicker at its foot than the wood it leaves. One that
+        // leaves the last stretch of its parent, which narrows to the tip, would
+        // otherwise be a sleeve around that tip without touching it. Only the mesh:
+        // the weight above is that of the whole branch.
+        path[0].radius = path[0].radius.min(b.collar);
+        // A stem goes on into the ground if the wood says so.
+        let sink = if b.level == 0 { p.wood.sink } else { 0.0 };
+        // Swollen wood and strand trunks are drawn in place of the one tube.
+        let drawn = match &mut dice {
+            Some(dice) => organs::wood(
+                &p.organs,
+                &mut dice.wood,
+                b.level == 0,
+                last_level,
+                &path,
+                &rough,
+            ),
+            None => None,
+        };
+        // The twigs between single leaves are most of the wood. Further away they lose the
+        // joints that nobody can tell from a straight line there.
+        // Canes that arch over stand lower than they are long.
+        let stands = if caned { ARCHED } else { 1.0 };
+        let error = self.out.coarseness() * p.height * stands;
+        let straight = (p.leaf_stalk > 0.0 && last_level && error > 0.0).then(|| {
+            // The wind bends the limp shoots of a bramble: what sits half way along a
+            // long straight stretch would come off it.
+            let longest = if caned { 0.15 } else { f32::MAX };
+            straightened(&path, error, longest)
+        });
+        let (bark, bark_of) = self.bark_of(b);
+        // The top of a spindle's stem is as green as the limbs beside it.
+        let green = (p.cyme > 0.0 && b.level == 0 && bark == "bark")
+            .then(|| path.iter().position(|q| skin_youth(p, q.radius) > 0.5))
+            .flatten()
+            .filter(|&i| i > 0 && i + 1 < path.len());
+        match &drawn {
+            None if green.is_some() => {
+                let cut = green.unwrap_or(0);
+                let (low, mut high) = (&path[..=cut], path[cut..].to_vec());
+                // Past its last limb it is a twig.
+                if let Some(tip) = high.last_mut() {
+                    tip.radius = tip.radius.min(0.0011);
+                }
+                let long: f32 = low.windows(2).map(|w| w[0].pos.distance(w[1].pos)).sum();
+                let round = Vec2::new(around, self.bark_v);
+                let (below, above) = match rough.len() == path.len() {
+                    true => (&rough[..=cut], &rough[cut..]),
+                    false => (&rough[..0], &rough[..0]),
+                };
+                let mesh = self.out.part(bark, bark_of);
+                mesh.tube_sunk(low, below, sides, round, b.phase, b.v_start, sink);
+                let (style, color, seed) = (p.bark, p.bark_color, self.seed);
+                let skin = move || skin_material(style, color, seed, 1.0);
+                let start = b.v_start + long * self.bark_v;
+                let mesh = self.out.part("young bark", skin);
+                mesh.tube_sunk(&high, above, sides, round, b.phase, start, 0.0);
+            }
+            None => {
+                self.out.part(bark, bark_of).tube_sunk(
+                    straight.as_deref().unwrap_or(&path),
+                    if straight.is_some() { &[] } else { &rough },
+                    sides,
+                    Vec2::new(around, self.bark_v),
+                    b.phase,
+                    b.v_start,
+                    sink,
+                );
+            }
+            Some(drawn) => {
+                // The wood inside is what it was; the flesh around it weighs on it.
+                weight.add(drawn.flesh * p.organs.flesh.density, drawn.centre);
+                drag.add(drawn.area * WOOD_DRAG, drawn.centre);
+                let mesh = self.out.part(bark, bark_of);
+                let before = mesh.volume;
+                for (i, (tube, rough)) in drawn.tubes.iter().enumerate() {
+                    // Strands are thinner than the stem they wind about.
+                    let sides = if i == 0 {
+                        sides
+                    } else {
+                        (sides * 2 / 3).max(4)
+                    };
+                    mesh.tube_sunk(
+                        tube,
+                        rough,
+                        sides,
+                        Vec2::new(around, self.bark_v),
+                        b.phase,
+                        b.v_start,
+                        sink,
+                    );
+                }
+                // The mass of the plant counts the wood as wood and the flesh as flesh,
+                // whatever tubes they are drawn as.
+                mesh.volume = before
+                    + drawn.plain
+                    + drawn.flesh * p.organs.flesh.density / p.wood.density.max(1.0);
+            }
+        }
+
+        // Where the branch is at `t`, where it points, how thick its wood is, how far it
+        // swings there, metres, and its limbs down to the ground.
+        let at = |t: f32| -> (Vec3, Vec3, f32, f32, Limb) {
+            let f = t.clamp(0.0, 1.0) * segments as f32;
+            let f = if last_level { f.round() } else { f };
+            let i = (f as usize).min(segments as usize - 1);
+            let k = f - i as f32;
+            (
+                path[i].pos.lerp(path[i + 1].pos, k),
+                dirs[i].lerp(dirs[i + 1], k).normalize_or(b.dir),
+                wood[i] + (wood[i + 1] - wood[i]) * k,
+                swing[i] + (swing[i + 1] - swing[i]) * k,
+                path[i].limb.lerp(path[i + 1].limb, k),
+            )
+        };
+
+        // Where the branch is drawn to at `t`: its wood, bark and flesh.
+        let outer = |t: f32| -> f32 {
+            let f = t.clamp(0.0, 1.0) * segments as f32;
+            let f = if last_level { f.round() } else { f };
+            let i = (f as usize).min(segments as usize - 1);
+            let k = f - i as f32;
+            let (a, c) = match &drawn {
+                Some(drawn) => (drawn.outline[i], drawn.outline[i + 1]),
+                None => (path[i].radius, path[i + 1].radius),
+            };
+            a + (c - a) * k
+        };
+        let scale = self.known.swing;
+        let socket = |t: f32| -> organs::Socket {
+            let (pos, dir, _, swing, limb) = at(t);
+            let (pos, swing, limb) = match straight.as_deref() {
+                // Its prickles sit on the wood as it is drawn.
+                Some(path) => {
+                    let wind = Wind::new(swing / scale.max(1e-6), 0.0, b.phase);
+                    let (pos, held) = seated(path, pos, wind);
+                    (pos, held.sway * scale, held.limb)
+                }
+                None => (pos, swing, limb),
+            };
+            organs::Socket {
+                pos,
+                dir,
+                radius: outer(t),
+                step,
+                swing,
+                scale,
+                limb,
+                phase: b.phase,
+            }
+        };
+
+        let mosaic = self.known.mosaic;
+        let clear =
+            |a: Vec3, b: Vec3| mosaic.is_none_or(|m| !m.near(a, a.distance(b)).leaf_at(a, b, 0.0));
+        if let Some(dice) = &mut dice {
+            let seed = self.seed;
+            let o = &p.organs;
+            let mut carried = Vec::with_capacity(3);
+            if o.fringe.density > 0.0 && b.level <= o.fringe.levels {
+                carried.push(organs::fringe(
+                    &o.fringe,
+                    self.detail,
+                    &mut dice.fringe,
+                    self.out,
+                    b.length,
+                    &socket,
+                ));
+            }
+            if o.thorns.density > 0.0 && b.level <= o.thorns.levels {
+                carried.push(organs::thorns(
+                    &o.thorns,
+                    self.detail,
+                    &mut dice.thorns,
+                    self.out,
+                    b.length,
+                    &socket,
+                    &clear,
+                    seed,
+                    p.wood.density,
+                ));
+            }
+            // Strings hang from the limbs, not from the stems.
+            if o.beard.density > 0.0 && b.level >= 1 {
+                carried.push(organs::beards(
+                    &o.beard,
+                    self.detail,
+                    &mut dice.beards,
+                    self.out,
+                    b.length,
+                    &socket,
+                    floor,
+                    seed,
+                    p.wood.density,
+                ));
+            }
+            for carried in carried {
+                self.carry(&mut weight, &mut drag, carried);
+            }
+        }
+
+        if last_level && p.leaf_stalk > 0.0 {
+            if !b.dead {
+                let drawn = straight.as_deref();
+                let (leaves, catch) = self.single_leaves(b, index, &at, drawn, r);
+                weight.merge(leaves);
+                drag.merge(catch);
+                if p.panicle > 0.0 {
+                    self.panicle(b, index, &at, drawn, (&mut weight, &mut drag));
+                }
+            }
+            self.loads[index] = Load {
+                pipes: b.length,
+                ..load_of(weight, drag, b.start)
+            };
+            return (weight, drag);
+        }
+        if last_level {
+            // What the twig holds up to the light, whether or not the plant is in leaf.
+            let nodes = self.leaf_nodes(b);
+            let area = nodes as f32
+                * p.leaf_size
+                * p.leaf_size
+                * leaf_card_aspect(p.leaf_shape, p.leaf_spray)
+                * LEAF_COVER;
+            // What grows from a broken branch is not there to shade anything. A dead
+            // twig still counts as it was when its limb grew: the crown took its shape
+            // while it was alive, and dying takes only its leaves. While its order
+            // comes out, a shoot's foliage counts as the branch's it grows from: the
+            // light pass sheds that branch as the one twig it was, or keeps it.
+            let twig = match b.parent {
+                Some(parent) if b.leaves < 1.0 => parent,
+                _ => index,
+            };
+            if self.broken == 0 && (b.leaves >= 1.0 || nodes > 0) {
+                for t in [0.4, 0.7, 1.0] {
+                    self.foliage.push(Foliage {
+                        pos: at(t).0,
+                        area: area / 3.0,
+                        twig,
+                    });
+                }
+            }
+            // A dead twig bears nothing.
+            if !b.dead {
+                let (leaves, catch) = self.foliage(b, index, nodes, &at, r);
+                weight.merge(leaves);
+                drag.merge(catch);
+            }
+            if let (Some(dice), false) = (&mut dice, b.dead) {
+                let seed = self.seed;
+                let carried = organs::tip(
+                    &p.organs.tip,
+                    self.detail,
+                    &mut dice.tip,
+                    self.out,
+                    &socket(1.0),
+                    &|| trunk_bark(p, seed),
+                    self.bark_v,
+                    p.wood.density,
+                );
+                self.carry(&mut weight, &mut drag, carried);
+            }
+            self.loads[index] = Load {
+                pipes: b.length,
+                ..load_of(weight, drag, b.start)
+            };
+            return (weight, drag);
+        }
+
+        // A branch of the order drawn as cards keeps its own wood; what grows from it is
+        // shown by its cards, and grown muted so that the rest stays as it was.
+        let cluster = self.out.cluster_level(p.levels) == Some(b.level);
+        let carded = cluster && self.out.begin_cluster(&path, b.phase, self.crown_centre);
+        if carded {
+            self.muted += 1;
+            self.out.mute(true);
+        }
+
+        // Child branches.
+        let count = ((p.branches as f32)
+            * 0.62f32.powi(b.level as i32)
+            * if b.level == 0 { 1.0 } else { p.ramify.max(0.0) })
+        .round()
+        .max(2.0) as u32;
+        let count = if b.cane { 0 } else { count };
+        let start = if b.level == 0 {
+            p.branch_start.clamp(0.02, 0.9)
+        } else {
+            0.22
+        };
+        // A new order of shoots is coming out of this branch. Until they have come
+        // out it keeps the leaves it bore as a twig, fewer as they lengthen, so the
+        // crown's leaves pass from one order to the next and never leap to a crowd
+        // of stubs. They draw from a generator of their own: the branch and its
+        // shoots are grown from the same numbers at every stage. To the light pass
+        // the branch and its shoots are the one twig it was, shed or kept together.
+        let coming = b.level + 1 >= p.levels && handing_over(p);
+        let mut lent = 0.0;
+        if coming && !b.broken {
+            let out = (0..count).map(|k| self.shoot_out(index, k).0).sum::<f32>() / count as f32;
+            let whole = self.whole_nodes(b.length);
+            let mut dice = Rng::new(
+                (u64::from(self.seed) << 32)
+                    ^ (index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                    ^ LENT_SEED,
+            );
+            let nodes = (whole as f32 * (1.0 - out) + dice.f32()).floor() as u32;
+            if nodes > 0 && self.broken == 0 {
+                let area = nodes as f32
+                    * p.leaf_size
+                    * p.leaf_size
+                    * leaf_card_aspect(p.leaf_shape, p.leaf_spray)
+                    * LEAF_COVER;
+                for t in [0.4, 0.7, 1.0] {
+                    self.foliage.push(Foliage {
+                        pos: at(t).0,
+                        area: area / 3.0,
+                        twig: index,
+                    });
+                }
+            }
+            if nodes > 0 && !b.dead {
+                lent = nodes as f32 / whole as f32;
+                let (leaves, catch) = self.foliage(b, index, nodes, &at, &mut dice);
+                weight.merge(leaves);
+                drag.merge(catch);
+            }
+        }
+        let spin = r.f32() * TAU;
+        let mut forks = Vec::with_capacity(count as usize);
+        let mut shift = 0.0;
+        for k in 0..count {
+            let mut cr = r.fork();
+            let (slot, turn, level) = p.arrangement.place(k, b.dir.y.abs() > 0.8);
+            // The branches of a pair leave at the same height.
+            let own = cr.f32();
+            if slot == k {
+                shift = own;
+            }
+            let tn = (slot as f32 + shift * 0.8) / count as f32;
+            let t = (start + (1.0 - start) * tn).min(0.97);
+            let (pos, parent_dir, radius, sway, limb) = at(t);
+            let (spin, base) = turn_base(parent_dir, spin, level);
+            let azimuth = spin + turn + cr.signed() * 0.35;
+            let angle = (p.branch_angle * cr.range(0.75, 1.2)).to_radians()
+                // Branches near the top point more steeply upwards.
+                * (1.0 - 0.45 * tn * tn)
+                // Where the cone runs out to a point they stand about the leader.
+                * (1.0 - 0.6 * (p.crown_taper - 1.0).clamp(0.0, 1.0) * tn.powi(4));
+            let hinge = Quat::from_axis_angle(parent_dir, azimuth) * base;
+            let mut dir = Quat::from_axis_angle(hinge, angle) * parent_dir;
+            if arched {
+                // The buds on the upper side of an arch grow out.
+                let up = Vec3::Y - parent_dir * parent_dir.y;
+                let under = dir.dot(up.normalize_or_zero()).min(0.0);
+                if up.length() > 0.35 {
+                    dir -= 2.0 * under * up.normalize();
+                }
+            }
+            if b.level == 0 && p.panicle > 0.0 {
+                // A fruiting shoot rises at 45 degrees whichever way its cane leans there.
+                let level = Vec3::new(dir.x, 0.0, dir.z).normalize_or(Vec3::X);
+                let rise = (45.0 + 14.0 * cr.signed()).to_radians();
+                dir = level * rise.cos() + Vec3::Y * rise.sin();
+            }
+            // Crown outline: round (longest in the middle) or conical (longest at the bottom).
+            let round = 0.5 + 0.5 * (std::f32::consts::PI * tn.powf(0.8)).sin();
+            let cone = 1.0 - 0.72 * tn;
+            // Past 1 the cone runs out to a point.
+            let point = 1.0 - (p.crown_taper - 1.0).clamp(0.0, 1.0) * tn * tn * tn;
+            let profile = (round + (cone - round) * p.crown_taper.clamp(0.0, 1.0)) * point;
+            let grown = p.branch_length * profile * cr.range(0.8, 1.15);
+            // The limbs of a trunk that parts into them are longer than it is.
+            let grown = if b.level == 0 {
+                grown * p.limbs.max(0.0)
+            } else {
+                grown
+            };
+            let nominal = b.nominal * grown;
+            if nominal < 0.02 {
+                continue;
+            }
+            // A young plant's newest shoots are still short. Which twigs there are is
+            // still decided on their full length, so they lengthen as the plant ages.
+            // While the order comes out, a shoot that has not started is grown like
+            // one that was shed, so that the rest is grown from the same numbers, and
+            // one on its way bears its leaves in step with its length.
+            let (shoot, leaves, dither) = if coming {
+                let (out, dither) = self.shoot_out(index, k);
+                let full = p.shoots.max(SHORTEST_SHOOT);
+                (SHORTEST_SHOOT + (full - SHORTEST_SHOOT) * out, out, dither)
+            } else if b.level + 1 >= p.levels && p.shoots < 1.0 {
+                (p.shoots.max(SHORTEST_SHOOT), 1.0, 0.0)
+            } else {
+                (1.0, 1.0, 0.0)
+            };
+            let length = b.length * grown * shoot;
+            let child_index = self.loads.len();
+            // How thick this branch is where the child leaves it, bark included.
+            let collar = {
+                let f = (t * segments as f32).min(segments as f32 - 0.001);
+                let i = f as usize;
+                path[i].radius + (path[i + 1].radius - path[i].radius) * (f - i as f32)
+            };
+            // The core of a strand trunk is thinner than the trunk.
+            let collar = match &drawn {
+                Some(drawn) => collar * drawn.collar,
+                None => collar,
+            };
+            let fate = self
+                .known
+                .fates
+                .and_then(|fates| fates.get(child_index).copied());
+            // Everything on a broken branch is gone with what broke off.
+            let shed = fate.is_some_and(|fate| fate.shed) || b.broken || leaves <= 0.0;
+            // A branch in good light grows longer than its siblings in the shade.
+            let length = length * fate.map_or(1.0, |fate| fate.vigour);
+            // Limbs, not twigs, break; by the branch's number alone, so every pass and
+            // level of detail breaks the same ones. Shedding still wins over it.
+            let broken = (p.broken > 0.0 && b.level + 1 < p.levels).then(|| {
+                let mut dice = Rng::new(
+                    (u64::from(self.seed) << 32)
+                        ^ (child_index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                        ^ BROKEN_SEED,
+                );
+                let breaks = dice.f32() < p.broken.min(1.0);
+                let left = dice.range(BROKEN_LEFT.0, BROKEN_LEFT.1);
+                let droop = dice.f32() * BROKEN_DROOP;
+                breaks.then_some((left, droop))
+            });
+            let broken = broken.flatten();
+            // How high in the crown the child grows: a limb by where it leaves the
+            // stem, what grows from it a little above or below that.
+            let top = if b.level == 0 {
+                tn
+            } else {
+                (b.top + (tn - 0.5) * 0.15).clamp(0.0, 1.0)
+            };
+            // Limbs die the same way, by number; a broken one is gone already. `dead`
+            // is about the share of the crown that dies, so each order of limbs that
+            // can die takes its root of it; a main limb dies less often than that and
+            // takes a large piece of the crown with it when it does.
+            let dies = !b.dead
+                && broken.is_none()
+                && p.dead > 0.0
+                && b.level + 1 < p.levels
+                && Rng::new(
+                    (u64::from(self.seed) << 32)
+                        ^ (child_index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                        ^ DEAD_SEED,
+                )
+                .f32()
+                    < (1.0 - (1.0 - p.dead.min(1.0)).powf(1.0 / (p.levels - 1).max(1) as f32))
+                        * if b.level == 0 { MAIN_LIMB_DEATHS } else { 1.0 }
+                        * dieback(top);
+            let (length, dir) = match broken {
+                Some((left, droop)) => {
+                    // It hangs a little lower than it grew, about where it leaves.
+                    let level = Vec3::new(dir.x, 0.0, dir.z).normalize_or(Vec3::X);
+                    let axis = Vec3::Y.cross(level).normalize_or(Vec3::Z);
+                    // Long enough to come out of the wood it leaves.
+                    let left = (length * left).max(collar * 3.0).min(length);
+                    (left, Quat::from_axis_angle(axis, droop) * dir)
+                }
+                None => (length, dir),
+            };
+            let child = Branch {
+                start: pos,
+                dir,
+                length,
+                radius: match &taper {
+                    _ if shed => 0.0,
+                    _ if broken.is_some() => (radius * 0.62).min(foot * 0.55),
+                    Some(taper) => foot * taper.child(forks.len()),
+                    None => (radius * 0.62).min(foot * 0.55),
+                }
+                .max(p.trunk_radius * 0.02),
+                max_radius: radius * 0.9,
+                level: b.level + 1,
+                sway,
+                limb,
+                tilt: {
+                    let f = (t.clamp(0.0, 1.0) * segments as f32).min(segments as f32 - 0.001);
+                    let i = f as usize;
+                    tilts[i] + (tilts[i + 1] - tilts[i]) * (f - i as f32)
+                },
+                // A limb gets its own rhythm only where it leaves a part that doesn't sway
+                // (a stem); anything else would tear it off its parent.
+                phase: if b.level > 0 { b.phase } else { cr.f32() },
+                v_start: cr.f32(),
+                parent: Some(index),
+                collar,
+                nominal,
+                broken: broken.is_some(),
+                dead: b.dead || dies,
+                top,
+                shoot,
+                cane: false,
+                arch: Vec3::ZERO,
+                leaves,
+                dither,
+            };
+            // A lower level of detail leaves out some twigs with all they carry.
+            let bare = !p.leaves && !p.flowers && !p.organs.dress_twigs();
+            let left_out = child.level >= p.levels && !self.out.keeps_twig(bare);
+            // A branch that is left out or was shed is still grown, so that the random
+            // numbers stay the same, but nothing of it is built. A dead limb keeps its
+            // twigs, bare: an old oak's dead top stands above its living crown.
+            let muted = left_out || shed;
+            if muted {
+                self.muted += 1;
+                self.out.mute(true);
+            }
+            if b.broken {
+                self.broken += 1;
+            }
+            let carried = self.grow(&child, &mut cr);
+            if b.broken {
+                self.broken -= 1;
+            }
+            if muted {
+                self.muted -= 1;
+                if self.muted == 0 {
+                    self.out.mute(false);
+                }
+            }
+            // What was shed weighs nothing and takes no share of the wood. A broken
+            // branch weighs what is left of it, and feeds no leaves.
+            if !shed {
+                weight.merge(carried.0);
+                drag.merge(carried.1);
+            }
+            if !shed && !child.broken {
+                forks.push((t, self.loads[child_index].pipes));
+            }
+        }
+        // What a stem or a limb grew this year carries leaves of its own.
+        // A cane that bears has lost its own by then.
+        let leafy = p.panicle <= 0.0 || b.cane;
+        if p.leaf_stalk > 0.0 && !b.dead && !b.broken && leafy {
+            let (leaves, catch) = self.single_leaves(b, index, &at, None, r);
+            weight.merge(leaves);
+            drag.merge(catch);
+        }
+        if carded {
+            self.muted -= 1;
+            if self.muted == 0 {
+                self.out.mute(false);
+            }
+        }
+        if cluster {
+            self.out.end_cluster();
+        }
+        self.loads[index] = Load {
+            // The leaves the branch still holds for its shoots count as its own twig.
+            pipes: if b.cane {
+                b.length
+            } else {
+                forks.iter().map(|f| f.1).sum::<f32>() + b.length * lent
+            },
+            forks,
+            ..load_of(weight, drag, b.start)
+        };
+        (weight, drag)
+    }
+
+    /// The part a branch's wood is drawn in, and its material: dead wood is grey and
+    /// smooth, its bark gone; the youngest twigs may still be smooth brown shoots.
+    fn bark_of(&self, b: &Branch) -> (&'static str, impl FnOnce() -> MaterialSpec + use<>) {
+        let (p, seed) = (self.p, self.seed);
+        let (style, color, dead) = (p.bark, p.bark_color, b.dead);
+        let young = (!dead && b.level >= p.levels).then_some(p.young_wood.clamp(0.0, 1.0));
+        let young = young.filter(|&young| young > 0.0);
+        // A limb much thinner than the trunk still wears its skin where the trunk has
+        // bark. On a tree whose trunk is all skin, limb and trunk are one part.
+        let youth = skin_youth(p, p.trunk_radius);
+        let skin = b.level > 0 && youth < 1.0 && skin_youth(p, b.radius) > 0.5;
+        let name = match (dead, young, skin) {
+            (true, ..) => "dead wood",
+            (false, Some(_), _) => "twigs",
+            (false, None, true) => "young bark",
+            (false, None, false) => "bark",
+        };
+        (name, move || {
+            if dead {
+                let grey = [0, 1, 2].map(|i| color[i] + (WEATHERED[i] - color[i]) * 0.85);
+                bark_material(BarkStyle::Smooth, grey, seed)
+            } else if let Some(young) = young {
+                bark_material(BarkStyle::Smooth, mix3(color, SHOOT_BROWN, young), seed)
+            } else if skin {
+                skin_material(style, color, seed, 1.0)
+            } else {
+                skin_material(style, color, seed, youth)
+            }
+        })
+    }
+
+    /// Adds what organs weigh and catch of the wind to the branch they sit on.
+    fn carry(&mut self, weight: &mut Weight, drag: &mut Weight, carried: organs::Carried) {
+        weight.0 += carried.mass;
+        weight.1 += carried.moment;
+        drag.0 += carried.drag;
+        drag.1 += carried.drag_moment;
+        if self.broken == 0 {
+            self.swing = self.swing.max(carried.swing);
+        }
+    }
+
+    /// How many places along a twig carry leaves, blossoms and fruits.
+    fn leaf_nodes(&self, b: &Branch) -> u32 {
+        // A spur is short and carries its leaves in a tuft.
+        // A young shoot has most of its leaves already, crowded on it before it
+        // lengthens.
+        let length = if b.shoot < 1.0 {
+            b.length / b.shoot * b.shoot.powf(0.25)
+        } else {
+            b.length
+        };
+        let whole = self.whole_nodes(length);
+        if b.leaves >= 1.0 {
+            whole
+        } else {
+            (whole as f32 * b.leaves + b.dither).floor() as u32
+        }
+    }
+
+    /// [`Grower::leaf_nodes`] of a twig `length` long that bears all its leaves.
+    fn whole_nodes(&self, length: f32) -> u32 {
+        let least = if self.p.leaf_stalk > 0.0 { TUFT } else { 2 };
+        ((self.p.leaf_density * length * self.detail.clamp(0.5, 1.5)).round() as u32).max(least)
+    }
+
+    /// Single leaves on stalks of their own along a branch, where the [`Mosaic`] has
+    /// placed them, and the strings of berries or flowers that hang from its older wood.
+    /// A twig carries leaves all along, a stem or a limb on what it grew this year.
+    /// `drawn` is the path the branch is drawn along where that is not its own.
+    fn single_leaves(
+        &mut self,
+        b: &Branch,
+        index: usize,
+        at: &dyn Fn(f32) -> (Vec3, Vec3, f32, f32, Limb),
+        drawn: Option<&[TubePoint]>,
+        r: &mut Rng,
+    ) -> (Weight, Weight) {
+        let p = self.p;
+        let mut weight = Weight::default();
+        let mut drag = Weight::default();
+        let spur = b.level >= p.levels;
+        let (first, nodes) = if spur {
+            (TWIG_BARE, self.leaf_nodes(b))
+        } else if b.cane {
+            let nodes = p.leaf_density * CANE_LEAVES * b.length * self.detail.clamp(0.5, 1.5);
+            (0.08, (nodes.round() as u32).max(TUFT))
+        } else {
+            let grown = (p.height * NEW_SHOOT).min(b.length * 0.6);
+            let nodes = (p.leaf_density * grown * self.detail.clamp(0.5, 1.5)).round() as u32;
+            (1.0 - grown / b.length.max(1e-4), nodes.max(2))
+        };
+        let aspect = leaf_card_aspect(p.leaf_shape, 1);
+        let spin = r.f32() * TAU;
+        // Leaves in pairs: two buds share a place, and the last two the tip.
+        let paired = p.arrangement == Phyllotaxis::Opposite;
+        let nodes = if paired { nodes.div_ceil(2) * 2 } else { nodes };
+        let mut shift = 0.0;
+        for i in 0..nodes {
+            let (slot, turn, level) = p.arrangement.place(i, false);
+            let own = r.f32();
+            let own = if slot == i {
+                shift = own;
+                own
+            } else {
+                shift + 0.12 * own
+            };
+            let t = if i + if paired { 2 } else { 1 } >= nodes {
+                1.0
+            } else {
+                first + (1.0 - first) * (slot as f32 + own) / nodes as f32
+            };
+            let (pos, along, _, swing, limb) = at(t);
+            let (spin, base) = turn_base(along, spin, level);
+            let out = Quat::from_axis_angle(along, spin + turn + r.signed() * 0.25) * base;
+            let left = nodes - 1 - i;
+            let size = if spur && paired {
+                // The lowest pair of a shoot is the smallest, the last the largest.
+                r.range(0.85, 1.0) * (0.62 + 0.38 * (i / 2) as f32 / (nodes / 2 - 1).max(1) as f32)
+            } else if spur && p.panicle > 0.0 {
+                // Smaller than a cane's, and smaller still up to the panicle.
+                r.range(0.8, 1.0) * (1.0 - 0.4 * i as f32 / nodes as f32)
+            } else if spur {
+                // The first leaf of a spur stays small.
+                r.range(0.75, 1.0) * if i == 0 { 0.8 } else { 1.0 }
+            } else {
+                // The last ones of a shoot are still unfolding.
+                [0.45, 0.65, 0.85]
+                    .get(left as usize)
+                    .copied()
+                    .unwrap_or(1.0)
+            };
+            let number = (u64::from(self.seed) << 32)
+                ^ (index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                ^ u64::from(i).wrapping_mul(0xC2B2_AE3D_27D4_EB4F);
+            let (withered, yellow) = self.withering(number, b.top);
+            let seen = self.muted == self.unseen;
+            if seen && self.known.mosaic.is_none() {
+                self.sites.push(Site {
+                    twig: index,
+                    node: i,
+                    pos,
+                    along,
+                    out,
+                    size,
+                    down: left as f32 / (nodes - 1).max(1) as f32,
+                    dry: withered && !yellow,
+                    three: spur && p.panicle > 0.0,
+                });
+            }
+            let sway = self.sway(swing);
+            let wind = Wind::new(sway, LEAF_FLUTTER, b.phase).with_limb(limb);
+            // Where the bud is on the branch as drawn, and how that moves.
+            let seat = drawn.map_or((pos, wind), |path| seated(path, pos, wind));
+            if p.leaves {
+                let full = p.leaf_size * size;
+                if self.broken == 0 {
+                    self.foliage.push(Foliage {
+                        pos,
+                        area: full * full * aspect * LEAF_COVER * mosaic::KEPT,
+                        twig: index,
+                    });
+                    self.swing = self.swing.max(swing + LEAF_SWING * full * 1.3);
+                }
+                // Until the leaves have their places, a share of the buds stands in.
+                let (blade, share) = match self.known.mosaic {
+                    Some(mosaic) => (mosaic.blade(index, i), 1.0),
+                    None => (None, mosaic::KEPT),
+                };
+                if blade.is_some() || self.known.mosaic.is_none() {
+                    let length = blade.map_or(full, |blade| blade.length);
+                    let middle = blade.map_or(pos, |blade| {
+                        pos + blade.stalk + blade.dir * blade.length * 0.25
+                    });
+                    let area = length * length * aspect * share;
+                    weight.add(area * LEAF_KG_PER_M2, middle);
+                    drag.add(area * LEAF_COVER * LEAF_DRAG, middle);
+                }
+                if let Some(blade) = blade {
+                    self.single_leaf(&blade, (pos, seat), (withered, yellow), wind, swing);
+                }
+            }
+            // Berries and flowers hang from wood of the years before: from spurs, not from
+            // this year's shoots, and hardly any at the top of the bush, which is young.
+            // A spur too dark to keep a leaf does not bear.
+            let fed = self.known.mosaic.is_none_or(|mosaic| mosaic.feeds(index));
+            if spur && fed && p.cyme > 0.0 && 5 * i < 3 * nodes {
+                let mut own = Rng::new(number ^ CYME_SEED);
+                let bud = (index, i, pos, along, out);
+                self.cyme(b, bud, seat, &mut own, (&mut weight, &mut drag));
+            }
+            if spur && fed && 4 * i < 3 * nodes && p.panicle <= 0.0 && p.cyme <= 0.0 {
+                let mut own = Rng::new(number ^ BERRY_SEED);
+                self.strings(b, (pos, seat), &mut own, (&mut weight, &mut drag));
+            }
+        }
+        (weight, drag)
+    }
+
+    /// Builds one leaf of a [`Mosaic`]: its stalk from the bud at `pos`, which is
+    /// drawn at `seat`, and its blade.
+    fn single_leaf(
+        &mut self,
+        blade: &Blade,
+        (pos, seat): (Vec3, (Vec3, Wind)),
+        (withered, yellow): (bool, bool),
+        wind: Wind,
+        swing: f32,
+    ) {
+        let p = self.p;
+        let length = blade.length;
+        let (part, color, accent) = leaf_look(p, withered, yellow);
+        let tip = self.sway(swing + LEAF_SWING * length);
+        let full = self.out.is_full();
+        let relief = if blade.three {
+            &self.three
+        } else {
+            &self.relief
+        };
+        let leaf = ReliefLeaf {
+            relief,
+            pose: &blade.pose,
+            joint: pos + blade.stalk,
+            dir: blade.dir,
+            normal: blade.normal,
+            length,
+            wind,
+            // The steeper its parts stand, the more a push aside draws them out.
+            sway_gain: (tip - wind.sway) / relief.loose,
+            puff: Some((self.crown_centre, 0.3)),
+            floor: 0.01,
+        };
+        let sides = if full { 3 } else { 1 };
+        let mesh = self
+            .out
+            .part(part, || leaf_material(p.leaf_shape, color, accent, 1));
+        mesh.blade(&leaf, seat, p.leaf_shape.stalk_paint(), sides);
+        // Leaves are weighed by the area of their cards, of which the blade leaves out
+        // the corners.
+        let card = length * length * leaf_card_aspect(p.leaf_shape, 1);
+        mesh.volume += (1.0 - relief.cover()) * card * LEAF_KG_PER_M2 / GREEN_KG_PER_M3;
+    }
+
+    /// Whether the leaf with the random `number` withers at `top` of the crown, and
+    /// whether it is still yellow. Both come from its own generator, drawn whether it
+    /// withers or not.
+    fn withering(&self, number: u64, top: f32) -> (bool, bool) {
+        let p = self.p;
+        if p.withered <= 0.0 {
+            return (false, false);
+        }
+        let mut dice = Rng::new(number ^ WITHERED_SEED);
+        let withers = dice.f32() < p.withered.min(1.0) * dieback(top);
+        let still = STILL_YELLOW.0 + (STILL_YELLOW.1 - STILL_YELLOW.0) * top.clamp(0.0, 1.0);
+        (withers, dice.f32() < still)
+    }
+
+    /// How far shoot `k` of branch `index` has come out while its order comes out, 0
+    /// (not started) to 1, and the shoot's own number for rounding. The shoots start
+    /// one after another, the last `SHOOT_STAGGER` of the way through, and all are
+    /// out together when `shoots` reaches `HANDED_OVER`. By the branch's number
+    /// alone, so every pass grows the same ones.
+    fn shoot_out(&self, index: usize, k: u32) -> (f32, f32) {
+        let through =
+            ((self.p.shoots - SHORTEST_SHOOT) / (HANDED_OVER - SHORTEST_SHOOT)).clamp(0.0, 1.0);
+        let mut dice = Rng::new(
+            (u64::from(self.seed) << 32)
+                ^ (index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                ^ u64::from(k).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
+                ^ SHOOT_SEED,
+        );
+        let late = dice.f32() * SHOOT_STAGGER;
+        (((through - late) / (1.0 - late)).max(0.0), dice.f32())
+    }
+
+    /// Leaves, blossoms and fruits along one twig.
+    fn foliage(
+        &mut self,
+        b: &Branch,
+        index: usize,
+        nodes: u32,
+        at: &dyn Fn(f32) -> (Vec3, Vec3, f32, f32, Limb),
+        r: &mut Rng,
+    ) -> (Weight, Weight) {
+        let p = self.p;
+        let mut weight = Weight::default();
+        let mut drag = Weight::default();
+        let leaf_aspect = leaf_card_aspect(p.leaf_shape, p.leaf_spray);
+        let segments = detailed(2.0, self.detail, 1);
+        let mut shift = 0.0;
+        for i in 0..nodes {
+            let terminal = i + 1 == nodes;
+            let (slot, turn, level) = p.arrangement.place(i, false);
+            let t = if terminal {
+                1.0
+            } else {
+                // The leaves of a pair sit at the same joint.
+                let own = r.f32();
+                if slot == i {
+                    shift = own;
+                }
+                TWIG_BARE + (1.0 - TWIG_BARE) * (slot as f32 + shift) / nodes as f32
+            };
+            let (pos, twig, _, swing, limb) = at(t);
+            let sway = self.sway(swing);
+            let phase = b.phase;
+            let (spin, base) = turn_base(twig, 0.0, level);
+            let azimuth = spin + turn + r.signed() * if level { 0.25 } else { 0.5 };
+            let hinge = Quat::from_axis_angle(twig, azimuth) * base;
+            let spread = if terminal {
+                r.range(0.0, 0.3)
+            } else {
+                r.range(0.7, 1.2)
+            };
+            // Where the crown runs out to a point its shoots stand close about the leader.
+            let spread =
+                spread * (1.0 - 0.6 * (p.crown_taper - 1.0).clamp(0.0, 1.0) * b.top.powi(4));
+            let mut dir = Quat::from_axis_angle(hinge, spread) * twig;
+            // Hanging foliage follows gravity rather than the twig.
+            dir = (dir - Vec3::Y * p.leaf_droop * 0.6).normalize_or(dir);
+            let outward = (pos - self.crown_centre).normalize_or(Vec3::Y);
+            let side = Vec3::new(outward.x, 0.0, outward.z);
+            if p.leaf_rise > 0.0 {
+                let stand = (Vec3::Y + side * STANDING_LEAN).normalize();
+                dir = dir.lerp(stand, p.leaf_rise * STANDING).normalize_or(stand);
+            }
+            // The leafy shoot that starts here, which flower heads sit on.
+            let mut shoot = Shoot {
+                foot: pos,
+                dir,
+                normal: Vec3::Y,
+                length: p.leaf_size,
+                segments: 1,
+                bend: 0.0,
+                wind: Wind::new(sway, LEAF_FLUTTER, phase).with_limb(limb),
+                sway_gain: 0.0,
+            };
+            // Heads have a generator of their own, so that a plant in blossom has the
+            // twigs and the leaves it has without.
+            let shoot_seed = (u64::from(self.seed) << 32)
+                ^ (index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                ^ u64::from(i).wrapping_mul(0xC2B2_AE3D_27D4_EB4F);
+            let mut own = Rng::new(shoot_seed ^ CORYMB_SEED);
+            let mut heads = if p.flowers && p.flower_corymb {
+                self.lit_share(p.flower_density, &shoot, outward, &mut own)
+            } else {
+                0
+            };
+            if heads > 0 {
+                // Wood does not flutter, so a shoot with a stalk on it keeps still too.
+                let single = p.flower_head <= 1;
+                shoot.wind.flutter *= if single { 0.0 } else { LADEN_FLUTTER };
+            }
+
+            // So does a shoot with berries on it, which are counted here for that.
+            let mut own_berries = Rng::new(shoot_seed ^ BERRY_SEED);
+            let mut berries = if p.fruits && p.fruit_seat > 0.0 {
+                self.lit_share(p.fruit_density, &shoot, outward, &mut own_berries)
+            } else {
+                0
+            };
+            if berries > 0 && heads == 0 {
+                shoot.wind.flutter *= LADEN_FLUTTER;
+            }
+
+            if p.leaves {
+                let length = p.leaf_size * r.range(0.75, 1.2);
+                weight.add(
+                    length * length * leaf_aspect * LEAF_KG_PER_M2,
+                    pos + dir * length * 0.5,
+                );
+                drag.add(
+                    length * length * leaf_aspect * LEAF_COVER * LEAF_DRAG,
+                    pos + dir * length * 0.5,
+                );
+                if self.broken == 0 {
+                    self.swing = self.swing.max(swing + LEAF_SWING * length);
+                }
+                let tip = self.sway(swing + LEAF_SWING * length);
+                let loose = r.unit_vec3() * 0.35;
+                let sky = Vec3::Y * 0.8 + outward * 0.6;
+                let facing = if p.leaf_rise > 0.0 {
+                    let out = side.normalize_or(outward) + Vec3::Y * 0.35;
+                    (sky.lerp(out, p.leaf_rise) + loose * 1.6).normalize_or(out)
+                } else {
+                    (sky + loose).normalize()
+                };
+                let bend = -p.leaf_droop * r.range(0.4, 1.0);
+                shoot = Shoot {
+                    normal: facing,
+                    length,
+                    sway_gain: tip - sway,
+                    ..shoot
+                };
+                // A withering leaf yellows on the twig, then hangs on, brown, curled
+                // about its midrib and drooping. Both numbers come from the leaf's own
+                // generator, drawn whether it withers or not.
+                let (withered, yellow) = self.withering(shoot_seed, b.top);
+                let dry = withered && !yellow;
+                // Berries have dropped from a shoot that is dying, and no blossom opens on
+                // one that has withered.
+                if withered {
+                    berries = 0;
+                }
+                if withered && p.flower_head <= 1 {
+                    heads = 0;
+                }
+                let (part, color, accent) = leaf_look(p, withered, yellow);
+                let built = self
+                    .out
+                    .part(part, || {
+                        leaf_material(p.leaf_shape, color, accent, p.leaf_spray)
+                    })
+                    .leaf(&Leaf {
+                        base: pos,
+                        dir,
+                        normal: facing,
+                        // A yellowing leaf has only begun to curl.
+                        length: if dry { length * 0.85 } else { length },
+                        width: length * leaf_aspect * if dry { 0.8 } else { 1.0 },
+                        bend: match (withered, dry) {
+                            (_, true) => bend - 0.6,
+                            (true, false) => bend - 0.2,
+                            _ => bend,
+                        },
+                        fold: match (withered, dry) {
+                            (_, true) => 0.7,
+                            (true, false) => 0.25,
+                            _ => 0.0,
+                        },
+                        segments,
+                        wind: shoot.wind,
+                        sway_gain: tip - sway,
+                        puff: Some((self.crown_centre, 0.65)),
+                        floor: Some(0.02),
+                        ..Leaf::default()
+                    });
+                let (length, segments) = built.unwrap_or((0.0, 1));
+                shoot.length = length;
+                shoot.segments = segments;
+                shoot.bend = bend / segments as f32;
+            }
+
+            if heads > 0 {
+                let load = (&mut weight, &mut drag);
+                self.corymbs(p, &shoot, heads, outward, &mut own, load);
+            }
+
+            // Densities above 1 put several blossoms at a node.
+            let mut blossoms = p.flower_density.max(0.0);
+            while p.flowers && !p.flower_corymb && r.chance(blossoms.min(1.0)) {
+                blossoms -= 1.0;
+                let size = p.flower_size * r.range(0.75, 1.15);
+                let facing = (outward + Vec3::Y * 0.5 + r.unit_vec3() * 0.7).normalize_or(Vec3::Y);
+                // The blossom sits on the twig: the twig meets the card inside its outline.
+                let slide = r.unit_vec3();
+                let slide =
+                    (slide - facing * slide.dot(facing)).normalize_or(perpendicular(facing));
+                let centre = pos + slide * size * r.range(0.0, 0.3);
+                weight.add(size * size * FLOWER_KG_PER_M2, centre);
+                drag.add(size * size * LEAF_COVER * LEAF_DRAG, centre);
+                let blossom = || MaterialSpec {
+                    texture: TextureSpec::Blossom {
+                        color: p.flower_color,
+                        centre: p.flower_centre,
+                        petals: p.flower_petals,
+                        florets: 1,
+                        notch: p.flower_notch,
+                    },
+                    roughness: 0.6,
+                    thin: true,
+                    glow: Glow::default(),
+                    look: Look::default(),
+                };
+                // The head turns by the number a single blossom turns its card by.
+                let spin = r.f32() * TAU;
+                if p.flower_head > 1 {
+                    if self.out.keeps_whole() {
+                        self.umbel(p, pos, facing, size, spin, (sway, limb, phase), &blossom);
+                    }
+                } else {
+                    self.out.part("flowers", blossom).card(
+                        pos,
+                        centre,
+                        facing,
+                        size,
+                        spin,
+                        Wind::new(sway, 0.6, phase).with_limb(limb),
+                    );
+                }
+                if blossoms <= 0.0 {
+                    break;
+                }
+            }
+
+            if p.fruits && p.fruit_seat > 0.0 {
+                let load = (&mut weight, &mut drag);
+                self.berries(p, &shoot, berries, &mut own_berries, load);
+            } else if p.fruits && r.chance(p.fruit_density) {
+                let cluster = p.fruit_cluster.max(1);
+                let hang =
+                    pos - Vec3::Y * (p.fruit_hang + p.fruit_size * 0.5 * p.fruit_length.max(1.0));
+                for c in 0..cluster {
+                    let size = p.fruit_size * r.range(0.8, 1.1);
+                    let jitter = if cluster == 1 {
+                        Vec3::ZERO
+                    } else {
+                        let a = c as f32 * GOLDEN_ANGLE;
+                        Vec3::new(a.cos(), -0.6 * (c as f32 / cluster as f32), a.sin()) * size * 1.5
+                    };
+                    // Each fruit hangs from the twig on its own stalk.
+                    let stalk = (size * 0.05).max(0.0008);
+                    weight.add(
+                        4.0 / 3.0
+                            * std::f32::consts::PI
+                            * size.powi(3)
+                            * 0.5
+                            * (0.5 * p.fruit_length)
+                            * 0.5
+                            * FRUIT_KG_PER_M3,
+                        hang + jitter,
+                    );
+                    drag.add(
+                        std::f32::consts::FRAC_PI_4 * size * size * FRUIT_DRAG,
+                        hang + jitter,
+                    );
+                    if !self.out.keeps_whole() {
+                        continue;
+                    }
+                    self.out.part("bark", || trunk_bark(p, self.seed)).tube(
+                        &[
+                            TubePoint {
+                                pos,
+                                radius: stalk,
+                                sway,
+                                limb,
+                            },
+                            TubePoint {
+                                pos: hang + jitter,
+                                radius: stalk * 0.8,
+                                sway,
+                                limb,
+                            },
+                        ],
+                        3,
+                        Vec2::new(1.0, self.bark_v),
+                        phase,
+                        0.0,
+                    );
+                    self.out.part("fruits", || fruit_material(p)).ellipsoid(
+                        hang + jitter,
+                        Vec3::new(size * 0.5, size * 0.5 * p.fruit_length, size * 0.5),
+                        Vec3::Y,
+                        // Berries are too small to need a round outline.
+                        detailed(if p.fruit_size < 0.03 { 2.0 } else { 4.0 }, self.detail, 2),
+                        detailed(if p.fruit_size < 0.03 { 5.0 } else { 7.0 }, self.detail, 4),
+                        Wind::new(sway, 0.0, phase).with_limb(limb),
+                    );
+                }
+            }
+        }
+        (weight, drag)
+    }
+
+    /// How many flower heads or clusters of berries a leafy shoot bears: `density` of
+    /// them on average where the crown faces the open sky, and hardly any in its shade
+    /// and on its underside.
+    fn lit_share(&self, density: f32, shoot: &Shoot, outward: Vec3, r: &mut Rng) -> u32 {
+        // Without a picture of the crown's shade, which way the shoot faces stands in.
+        let light = match self.known.canopy {
+            Some(canopy) => canopy.light_at(shoot.foot + shoot.dir * shoot.length * 0.5),
+            None => 0.5 + 0.5 * outward.y,
+        };
+        let sun = ((light - BLOOM_LIGHT.0) / (BLOOM_LIGHT.1 - BLOOM_LIGHT.0)).clamp(0.0, 1.0);
+        let sun = sun * (0.15 + 0.85 * (outward.y + 0.9).clamp(0.0, 1.0));
+        let heads = density.max(0.0) * (0.02 + 0.98 * sun);
+        heads.floor() as u32 + u32::from(r.chance(heads.fract()))
+    }
+
+    /// The `count` flower heads of one leafy shoot, each drawn whole on a low dome. They
+    /// sit along it to the left and the right in turn, over its leaves, and face the
+    /// light. A level of detail that leaves the shoot out, with a length of 0, leaves
+    /// them out too.
+    fn corymbs(
+        &mut self,
+        p: &WoodyParams,
+        shoot: &Shoot,
+        count: u32,
+        outward: Vec3,
+        r: &mut Rng,
+        (weight, drag): (&mut Weight, &mut Weight),
+    ) {
+        let normal = (shoot.normal - shoot.dir * shoot.normal.dot(shoot.dir))
+            .normalize_or(perpendicular(shoot.dir));
+        let across = shoot.dir.cross(normal).normalize();
+        let mut side = if r.chance(0.5) { 1.0 } else { -1.0 };
+        let single = p.flower_head <= 1;
+        for k in 0..count {
+            let size = p.flower_size * r.range(0.75, 1.15);
+            // A single blossom opens near the end of its shoot, heads all along it.
+            let (first, along) = if single { (0.55, 0.4) } else { (0.08, 0.72) };
+            let t = first + along * (k as f32 + r.f32()) / count as f32;
+            // A far leaf is one straight piece, whose middle swings unlike its ends: there
+            // a blossom keeps close to the tip, so that a storm does not part them. A
+            // head too small to bridge the gap keeps close to the foot, which is still.
+            let stalked = single && self.out.is_full();
+            let small = !self.out.is_full() && size < SMALL_HEAD * shoot.length;
+            let t = if small && !single {
+                0.1 * t
+            } else if single && !stalked {
+                1.0 - 0.25 * (1.0 - t)
+            } else {
+                t
+            };
+            let (pos, up, limb) = shoot.at(t, across, normal);
+            let axis =
+                (up + across * side * 0.15 + outward * 0.2 + r.unit_vec3() * 0.15).normalize_or(up);
+            // Beside the shoot, where its spurs end. The card passes through the dome, however the head is tilted: so it never hangs loose over the leaves,
+            // even when they flutter.
+            let shoot_at = pos;
+            let pos = pos + across * side * size * r.range(0.2, 0.5);
+            // A head is a dome, a single blossom a cup on a stalk of its own, clear of
+            // the leaves. Lower levels of detail leave the stalk out and draw the
+            // blossom as they draw a head.
+            let (centre, rise) = if stalked {
+                (pos + axis * size * 0.42, -size * 0.2)
+            } else {
+                let sunk = if single { 0.12 } else { 0.04 };
+                (pos - axis * size * sunk, size * 0.35)
+            };
+            weight.add(size * size * FLOWER_KG_PER_M2, centre);
+            drag.add(size * size * LEAF_COVER * LEAF_DRAG, centre);
+            let wind = Wind::new(
+                shoot.wind.sway + shoot.sway_gain * t,
+                shoot.wind.flutter * t,
+                shoot.wind.phase,
+            )
+            .with_limb(limb);
+            side = -side;
+            if shoot.length <= 0.0 {
+                continue;
+            }
+            if stalked {
+                // From just behind the card, so that it stays on it in the wind.
+                let foot = shoot_at - up * size * 0.12;
+                let stalk = [(foot, 0.0009), (centre + axis * rise, 0.0012)];
+                self.out.part("bark", || trunk_bark(p, self.seed)).tube(
+                    &stalk.map(|(pos, radius)| TubePoint {
+                        pos,
+                        radius,
+                        sway: wind.sway,
+                        limb,
+                    }),
+                    3,
+                    Vec2::new(1.0, self.bark_v),
+                    shoot.wind.phase,
+                    0.0,
+                );
+            }
+            self.out
+                .part("flowers", || MaterialSpec {
+                    texture: TextureSpec::Blossom {
+                        color: p.flower_color,
+                        centre: p.flower_centre,
+                        petals: p.flower_petals,
+                        florets: p.flower_head,
+                        notch: p.flower_notch,
+                    },
+                    roughness: 0.6,
+                    thin: true,
+                    glow: Glow::default(),
+                    look: Look::default(),
+                })
+                .domed_card(pos, centre, axis, size, rise, r.f32() * TAU, wind);
+        }
+    }
+
+    /// The `count` clusters of berries of a leafy shoot, see [`WoodyParams::fruit_seat`]:
+    /// each `p.fruit_cluster` berries drawn on one domed card, which the card of the
+    /// shoot passes through.
+    fn berries(
+        &mut self,
+        p: &WoodyParams,
+        shoot: &Shoot,
+        count: u32,
+        r: &mut Rng,
+        (weight, drag): (&mut Weight, &mut Weight),
+    ) {
+        let normal = (shoot.normal - shoot.dir * shoot.normal.dot(shoot.dir))
+            .normalize_or(perpendicular(shoot.dir));
+        let across = shoot.dir.cross(normal).normalize();
+        let berries = p.fruit_cluster.max(1);
+        let width = crate::texture::berry_cluster(berries) * p.fruit_size;
+        let mut side = if r.chance(0.5) { 1.0 } else { -1.0 };
+        for k in 0..count {
+            let size = width * r.range(0.8, 1.15);
+            let t = p.fruit_seat.min(1.0) * (0.12 + 0.88 * (k as f32 + r.f32()) / count as f32);
+            // A far shoot is one straight piece whose middle swings unlike its foot.
+            let t = if self.out.is_full() { t } else { 0.1 * t };
+            let (pos, up, limb) = shoot.at(t, across, normal);
+            let axis = (up + across * side * 0.3 + r.unit_vec3() * 0.25).normalize_or(up);
+            // The card of the shoot passes through the dome.
+            let pos = pos + across * side * size * r.range(0.0, 0.2);
+            side = -side;
+            let volume = std::f32::consts::FRAC_PI_6
+                * p.fruit_size.powi(3)
+                * p.fruit_length
+                * berries as f32;
+            weight.add(volume * FRUIT_KG_PER_M3, pos);
+            drag.add(size * size * FRUIT_DRAG * 0.5, pos);
+            if shoot.length <= 0.0 {
+                continue;
+            }
+            let wind = Wind::new(
+                shoot.wind.sway + shoot.sway_gain * t,
+                shoot.wind.flutter * t,
+                shoot.wind.phase,
+            )
+            .with_limb(limb);
+            let mesh = self.out.part("fruits", || MaterialSpec {
+                texture: TextureSpec::Berries {
+                    color: p.fruit_color,
+                    blush: p.fruit_blush,
+                    count: berries,
+                },
+                // The berries have their light spots drawn on.
+                roughness: 0.95,
+                thin: true,
+                glow: Glow::default(),
+                look: Look::default(),
+            });
+            mesh.domed_card(
+                pos,
+                pos - axis * size * 0.05,
+                axis,
+                size,
+                size * 0.4,
+                r.f32() * TAU,
+                wind,
+            );
+            mesh.volume += volume;
+        }
+    }
+
+    /// The panicle at the end of side shoot `b` (see [`WoodyParams::panicle`]): an axis that
+    /// goes on from the shoot, with a berry or a flower on a stalk at every turn, the lower
+    /// stalks longer. The one at the end ripens first. The [`Mosaic`] has found it a place.
+    fn panicle(
+        &mut self,
+        b: &Branch,
+        index: usize,
+        at: &dyn Fn(f32) -> (Vec3, Vec3, f32, f32, Limb),
+        drawn: Option<&[TubePoint]>,
+        (weight, drag): (&mut Weight, &mut Weight),
+    ) {
+        let p = self.p;
+        let number = (u64::from(self.seed) << 32)
+            ^ (index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            ^ PANICLE_SEED;
+        let mut r = Rng::new(number);
+        let (own, which) = (r.f32(), r.f32());
+        let fruits = p.fruits && own < p.fruit_density;
+        let flowers = p.flowers && own < p.flower_density;
+        // Flowers open as the first berries ripen: a plant with both bears them apart.
+        let (berries, count, size) = match (fruits, flowers) {
+            (false, false) => return,
+            (true, false) => (true, p.fruit_cluster, p.fruit_size),
+            (false, true) => (false, p.flower_head, p.flower_size),
+            (true, true) if which < 0.5 => (true, p.fruit_cluster, p.fruit_size),
+            (true, true) => (false, p.flower_head, p.flower_size),
+        };
+        let (pos, along, _, swing, limb) = at(1.0);
+        let full = p.panicle * r.range(0.75, 1.2);
+        let count = ((count.max(2) as f32 * r.range(0.6, 1.25)).round() as u32).max(2);
+        let mass = if berries {
+            FRUIT_KG_PER_M3
+                * std::f32::consts::FRAC_PI_6
+                * size.powi(3)
+                * p.fruit_length
+                * count as f32
+        } else {
+            size * size * FLOWER_KG_PER_M2 * count as f32
+        };
+        let placed = match self.known.mosaic {
+            None => {
+                let dir = (along + Vec3::Y * 0.6).normalize_or(along);
+                if self.muted == self.unseen {
+                    self.bearers.push(Bearer {
+                        twig: index,
+                        node: 0,
+                        pos,
+                        dir,
+                        length: full,
+                        reach: full * 0.7 * PEDICEL.0 + size * 0.6,
+                        hang: None,
+                    });
+                }
+                Some((dir, full))
+            }
+            Some(mosaic) => mosaic.panicle(index, 0).filter(|&(dir, length)| {
+                let (from, to) = (pos + dir * length * 0.1, pos + dir * length);
+                !mosaic.near(from, length).leaf_at(from, to, 0.001)
+            }),
+        };
+        let Some((dir, length)) = placed else { return };
+        let middle = pos + dir * length * 0.6;
+        weight.add(mass, middle);
+        drag.add(
+            size * size * count as f32 * FRUIT_DRAG * std::f32::consts::FRAC_PI_4,
+            middle,
+        );
+        let Some(mosaic) = self.known.mosaic else {
+            return;
+        };
+        let wind = Wind::new(self.sway(swing), 0.0, b.phase).with_limb(limb);
+        let (seat, held) = drawn.map_or((pos, wind), |path| seated(path, pos, wind));
+        let side = perpendicular(dir);
+        let other = dir.cross(side);
+        let spin = r.f32() * TAU;
+        // The axis bends a little at its middle.
+        let bow = (side * r.signed() + other * r.signed()) * length * 0.04;
+        // Further away it is drawn straight.
+        let bow = if self.out.is_full() { bow } else { Vec3::ZERO };
+        let axis = |t: f32| seat + dir * length * 0.92 * t + bow * (4.0 * t * (1.0 - t));
+        let whole = self.out.is_full();
+        let far = self.relief.is_flat();
+        let (bark, bark_of) = self.bark_of(b);
+        let joints: &[f32] = if whole { &[0.0, 0.5, 1.0] } else { &[0.0, 1.0] };
+        let wood = |pos: Vec3, radius: f32, wind: Wind| TubePoint {
+            pos,
+            radius,
+            sway: wind.sway,
+            limb: wind.limb,
+        };
+        let path: Vec<TubePoint> = joints
+            .iter()
+            .map(|&t| {
+                let wind = if t == 0.0 { held } else { wind };
+                wood(axis(t), 0.0013 - 0.0005 * t, wind)
+            })
+            .collect();
+        let mesh = self.out.part(bark, bark_of);
+        let round = Vec2::new(1.0, self.bark_v);
+        mesh.tube(&path, 3, round, b.phase, 0.0);
+        let mut heads = Vec::with_capacity(count as usize);
+        for k in 0..count {
+            let last = k + 1 == count;
+            let up = k as f32 / (count - 1) as f32;
+            let t = mosaic::BARE_STALK + (1.0 - mosaic::BARE_STALK) * up;
+            let (turn, jitter, chance) = (r.signed() * 0.4, r.range(0.8, 1.2), r.f32());
+            let a = spin + k as f32 * GOLDEN_ANGLE + turn;
+            let out = side * a.cos() + other * a.sin();
+            // The lower stalks stand out, the upper ones close up round the end.
+            let lean = if last {
+                0.0
+            } else {
+                (72.0 - 34.0 * up).to_radians()
+            };
+            let way = out * lean.sin() + dir * lean.cos() - Vec3::Y * 0.12;
+            let way = way.normalize_or(dir);
+            let from = axis(t);
+            let stalk = length * (PEDICEL.0 + (PEDICEL.1 - PEDICEL.0) * up) * jitter;
+            let to = from + way * if last { length * 0.06 } else { stalk };
+            // One that would stand in a leaf has dropped.
+            let radius = size * if berries { 0.58 } else { 0.5 };
+            let centre = to + way * if berries { size * 0.47 } else { 0.0 };
+            let near = mosaic.near(centre, radius + from.distance(centre));
+            if near.leaf_in(centre, radius) || near.leaf_at(from, to, 0.0) {
+                continue;
+            }
+            // Where the stalks are too thin to draw, the berries sit on the axis.
+            let to = if far { from } else { to };
+            heads.push((from, to, way, up, chance));
+        }
+        if !far {
+            for &(from, to, way, ..) in &heads {
+                // It runs to a point inside the berry.
+                let end = to + way * size * 0.25;
+                mesh.spike(
+                    wood(from, 0.0009, wind),
+                    wood(end, 0.0, wind),
+                    3,
+                    round,
+                    b.phase,
+                );
+            }
+        }
+        for (k, &(_, to, way, up, chance)) in heads.iter().enumerate() {
+            // Far away every other one, larger, has to do.
+            if far && k % 2 == 1 {
+                continue;
+            }
+            let grow = if far { 1.35 } else { 1.0 };
+            let open = berries || chance < 0.62;
+            let ripe = if berries {
+                let ahead = 0.1 + 0.42 * up + 0.48 * chance;
+                [0.2, 0.56, 0.64].iter().filter(|&&at| ahead > at).count()
+            } else {
+                0
+            };
+            if open && !berries {
+                let facing = (way + Vec3::Y * 0.35).normalize_or(way);
+                let size = size * grow * (0.85 + 0.3 * up);
+                self.out
+                    .part("flowers", || MaterialSpec {
+                        texture: TextureSpec::Blossom {
+                            color: p.flower_color,
+                            centre: p.flower_centre,
+                            petals: p.flower_petals,
+                            florets: 1,
+                            notch: p.flower_notch,
+                        },
+                        roughness: 0.6,
+                        thin: true,
+                        glow: Glow::default(),
+                        look: Look::default(),
+                    })
+                    .domed_card(
+                        to,
+                        to + facing * size * 0.16,
+                        facing,
+                        size,
+                        -size * 0.16,
+                        chance * 40.0,
+                        wind,
+                    );
+                continue;
+            }
+            // A bud is as large as a berry that has just set.
+            let size = if berries { size } else { p.fruit_size };
+            let size = size * grow * [0.58, 0.82, 0.95, 1.0][ripe] * (0.9 + 0.2 * chance);
+            let radii = Vec3::new(0.5, 0.5 * p.fruit_length, 0.5) * size;
+            let column = ripe as f32 / RIPENESS as f32;
+            let u_range = (column, column + 1.0 / RIPENESS as f32);
+            let centre = to + way * radii.y * 0.9;
+            let mesh = self.out.part("fruits", || MaterialSpec {
+                texture: TextureSpec::Drupes {
+                    color: p.fruit_color,
+                    blush: p.fruit_blush,
+                },
+                roughness: 0.32,
+                thin: false,
+                glow: Glow::default(),
+                look: Look::default(),
+            });
+            if whole {
+                mesh.ellipsoid_in(centre, radii, -way, 3, 6, u_range, wind);
+            } else {
+                mesh.diamond_in(centre, radii.x, -way, u_range, wind);
+            }
+        }
+    }
+
+    /// The cyme of bud `node` on branch `index` (see [`WoodyParams::cyme`]): a stiff stalk from
+    /// the axil of a leaf that forks at its end. Flowers stand on the forks, and capsules hang
+    /// from them. The [`Mosaic`] has found it a place.
+    fn cyme(
+        &mut self,
+        b: &Branch,
+        (index, node, pos, along, out): (usize, u32, Vec3, Vec3, Vec3),
+        (seat, wind): (Vec3, Wind),
+        r: &mut Rng,
+        (weight, drag): (&mut Weight, &mut Weight),
+    ) {
+        let p = self.p;
+        // Shoots in the sun bear most.
+        let light = self.known.canopy.map_or(0.6, |c| c.light_at(pos));
+        let sun = ((light - BLOOM_LIGHT.0) / (BLOOM_LIGHT.1 - BLOOM_LIGHT.0)).clamp(0.05, 1.0);
+        let (own, which) = (r.f32() / sun, r.f32());
+        let fruits = p.fruits && own < p.fruit_density;
+        let flowers = p.flowers && own < p.flower_density;
+        let capsules = match (fruits, flowers) {
+            (false, false) => return,
+            (true, true) => which < 0.5,
+            (fruits, _) => fruits,
+        };
+        let (most, size) = if capsules {
+            (p.fruit_cluster, p.fruit_size)
+        } else {
+            (p.flower_head, p.flower_size)
+        };
+        // Not every flower sets fruit.
+        let share = r.range(if capsules { 0.3 } else { 0.5 }, 1.0);
+        let count = ((most.max(1) as f32 * share).ceil() as u32).max(1);
+        let length = p.cyme * r.range(0.75, 1.2);
+        let spin = r.f32() * TAU;
+        // Four at most stand round the fork, and the others under its middle.
+        let ring = count.min(4);
+        let wide = size
+            * match ring {
+                1 => 0.0,
+                2 => 0.56,
+                3 => 0.66,
+                _ => 0.8,
+            };
+        let ring_of = |k: u32| k < ring;
+        let long = size * p.fruit_length;
+        // From the fork to the stalk of a capsule, up its ring, and down.
+        let drop = size * 0.5;
+        let hang = (
+            drop + 0.35 * long,
+            drop + 0.75 * long + (count - ring) as f32 * long * 1.15,
+        );
+        let mass = if capsules {
+            FRUIT_KG_PER_M3 * 0.5 * size * size * long * count as f32
+        } else {
+            size * size * FLOWER_KG_PER_M2 * count as f32
+        };
+        let like = (out + Vec3::Y * 0.25 + along * 0.35).normalize_or(out);
+        let placed = match self.known.mosaic {
+            None => {
+                if self.muted == self.unseen {
+                    self.bearers.push(Bearer {
+                        twig: index,
+                        node,
+                        pos,
+                        dir: like,
+                        length,
+                        reach: wide + size * 0.62,
+                        hang: Some(if capsules { hang } else { (0.0, 0.0) }),
+                    });
+                }
+                Some((like, length))
+            }
+            Some(mosaic) => mosaic.panicle(index, node).filter(|&(dir, length)| {
+                let (from, to) = (pos + dir * length * 0.3, pos + dir * length);
+                !mosaic.near(from, length).leaf_at(from, to, 0.001)
+            }),
+        };
+        let Some((dir, length)) = placed else { return };
+        let fork = pos + dir * length;
+        weight.add(mass, fork);
+        drag.add(
+            size * size * count as f32 * FRUIT_DRAG * std::f32::consts::FRAC_PI_4,
+            fork,
+        );
+        let Some(mosaic) = self.known.mosaic else {
+            return;
+        };
+        let wind = Wind {
+            flutter: 0.0,
+            ..wind
+        };
+        let fork = seat + dir * length;
+        let whole = self.out.is_full();
+        let far = self.relief.is_flat();
+        let wood = |pos: Vec3, radius: f32| TubePoint {
+            pos,
+            radius,
+            sway: wind.sway,
+            limb: wind.limb,
+        };
+        // Where each head is fixed, which way it points and how it differs.
+        let mut heads = Vec::with_capacity(count as usize);
+        for k in 0..count {
+            let (tilt, jitter, chance) = (r.unit_vec3() * 0.22, r.f32(), r.f32());
+            let a = spin + k as f32 * TAU / ring as f32;
+            let aside = Vec3::new(a.cos(), 0.0, a.sin());
+            let (at, way) = if capsules {
+                let (aside, down) = if ring_of(k) {
+                    (aside * wide, drop * (0.8 + 0.35 * jitter))
+                } else {
+                    let under = long * 1.15 * (k + 1 - ring) as f32;
+                    (Vec3::ZERO, drop + under)
+                };
+                let lean = aside * (0.35 / size.max(1e-4));
+                (
+                    fork + aside - Vec3::Y * down,
+                    (lean + tilt - Vec3::Y).normalize(),
+                )
+            } else if k == 0 {
+                (fork + dir * size * 0.5, (dir + Vec3::Y + tilt).normalize())
+            } else {
+                let a = spin + k as f32 * TAU / (count - 1) as f32;
+                let aside = Vec3::new(a.cos(), 0.0, a.sin());
+                let way = (aside + dir * 0.5 + Vec3::Y * 0.45).normalize();
+                (
+                    fork + way * size * 0.95,
+                    (way + Vec3::Y * 0.6 + tilt).normalize(),
+                )
+            };
+            // One that would stand in a leaf has dropped.
+            let (centre, radius) = if capsules {
+                (at + way * long * 0.5, size * 0.56)
+            } else {
+                (at, size * 0.5)
+            };
+            let near = mosaic.near(centre, radius + size);
+            if !near.leaf_in(centre, radius) && !near.leaf_at(fork, at, 0.0) {
+                heads.push((at, way, jitter, chance));
+            }
+        }
+        if heads.is_empty() {
+            return;
+        }
+        let (bark, bark_of) = self.bark_of(b);
+        let mesh = self.out.part(bark, bark_of);
+        let round = Vec2::new(1.0, self.bark_v);
+        if whole {
+            let path = [wood(seat, 0.0011), wood(fork, 0.0009)];
+            mesh.tube(&path, 3, round, b.phase, 0.0);
+        } else {
+            mesh.spike(wood(seat, 0.0012), wood(fork, 0.0), 3, round, b.phase);
+        }
+        if !far {
+            for &(at, way, ..) in &heads {
+                let end = at + way * size * if capsules { 0.12 } else { 0.0 };
+                mesh.spike(wood(fork, 0.0008), wood(end, 0.0), 3, round, b.phase);
+            }
+        }
+        // Where the forks are too thin to draw, one head stands for all.
+        let (kept, grow) = if far {
+            (1, (heads.len() as f32).powf(0.4) * 1.1)
+        } else {
+            (heads.len(), 1.0)
+        };
+        for &(at, way, jitter, chance) in &heads[..kept] {
+            let at = if far { fork } else { at };
+            if !capsules {
+                let size = size * grow * (0.85 + 0.3 * jitter);
+                self.out
+                    .part("flowers", || MaterialSpec {
+                        texture: TextureSpec::Cross {
+                            color: p.flower_color,
+                            centre: p.flower_centre,
+                        },
+                        roughness: 0.6,
+                        thin: true,
+                        glow: Glow::default(),
+                        look: Look::default(),
+                    })
+                    .domed_card(
+                        at,
+                        at + way * size * 0.1,
+                        way,
+                        size,
+                        -size * 0.1,
+                        chance * 40.0,
+                        wind,
+                    );
+                continue;
+            }
+            let ripe = [0.12, 0.4, 0.6].iter().filter(|&&at| chance > at).count();
+            let size = size * grow * (0.9 + 0.2 * jitter) * [0.9, 1.0, 1.0, 0.98][ripe];
+            let long = size * p.fruit_length;
+            let column = ripe as f32 / CAPSULES as f32;
+            let u_range = (column, column + 1.0 / CAPSULES as f32);
+            let mesh = self.out.part("fruits", || MaterialSpec {
+                texture: TextureSpec::Capsules {
+                    color: p.fruit_color,
+                    blush: p.fruit_blush,
+                },
+                roughness: 0.55,
+                thin: false,
+                glow: Glow::default(),
+                look: Look::default(),
+            });
+            if whole {
+                let open = [0.0, 0.0, 0.35, 1.0][ripe];
+                mesh.capsule((at, way), (size, long), open, jitter * TAU, u_range, wind);
+                // Seeds hang out of an open one.
+                let coat = (4.0 / CAPSULES as f32, 1.0);
+                for k in 0..if ripe == 3 {
+                    1 + (jitter * 2.0) as u32
+                } else {
+                    0
+                } {
+                    let a = jitter * 40.0 + k as f32 * 2.4;
+                    let aside = Vec3::new(a.cos(), 0.0, a.sin()) * size * 0.2;
+                    let down = long * (0.84 + 0.24 * k as f32 * jitter);
+                    let radii = Vec3::new(0.23, 0.29, 0.23) * size;
+                    mesh.ellipsoid_in(at + way * down + aside, radii, -way, 3, 5, coat, wind);
+                }
+            } else {
+                mesh.diamond_in(at + way * size * 0.4, size * 0.48, -way, u_range, wind);
+            }
+        }
+    }
+
+    /// The strings of berries or flowers of one bud on a spur of branch `b`, which sits at
+    /// `pos` and is drawn at `seat` (see [`WoodyParams::fruit_hang`] and [`WoodyParams::flower_hang`]).
+    fn strings(
+        &mut self,
+        b: &Branch,
+        (pos, (seat, wind)): (Vec3, (Vec3, Wind)),
+        r: &mut Rng,
+        (weight, drag): (&mut Weight, &mut Weight),
+    ) {
+        let p = self.p;
+        // The top of the bush is this year's growth. A stem that leans out has its own top.
+        let top = self
+            .known
+            .mosaic
+            .map_or(p.height * 1.15, |mosaic| mosaic.top);
+        let high = (pos.y / top.max(0.01)).max(b.top);
+        let old = 1.0 - ((high - FRUITING.0) / (FRUITING.1 - FRUITING.0)).clamp(0.0, 1.0);
+        let kinds = [
+            (
+                p.fruits,
+                "fruits",
+                p.fruit_density,
+                p.fruit_hang,
+                p.fruit_size,
+            ),
+            (
+                p.flowers,
+                "flowers",
+                p.flower_density,
+                p.flower_hang,
+                p.flower_size,
+            ),
+        ];
+        for (on, part, density, hang, size) in kinds {
+            if !on || hang <= 0.0 {
+                continue;
+            }
+            let count = density.max(0.0) * old;
+            let count = count.floor() as u32 + u32::from(r.chance(count.fract()));
+            let spin = r.f32() * TAU;
+            let berries = part == "fruits";
+            let (mass, texture) = if berries {
+                (
+                    FRUIT_KG_PER_M3
+                        * std::f32::consts::FRAC_PI_6
+                        * size.powi(3)
+                        * p.fruit_cluster as f32,
+                    TextureSpec::Strig {
+                        color: p.fruit_color,
+                        blush: p.fruit_blush,
+                        count: p.fruit_cluster.max(1),
+                        long: hang / size,
+                        petals: 0,
+                    },
+                )
+            } else {
+                (
+                    size * size * p.flower_head as f32 * FLOWER_KG_PER_M2,
+                    TextureSpec::Strig {
+                        color: p.flower_color,
+                        blush: p.flower_centre,
+                        count: p.flower_head.max(1),
+                        long: hang / size,
+                        petals: p.flower_petals.max(1),
+                    },
+                )
+            };
+            for k in 0..count {
+                let long = hang * r.range(0.75, 1.15);
+                let turn = spin + k as f32 * GOLDEN_ANGLE;
+                // Of a few ways to hang it takes the first that touches no leaf
+                // and no wood.
+                let width = crate::texture::STRIG_WIDE * size * long / hang;
+                let near = self
+                    .known
+                    .mosaic
+                    .map(|mosaic| mosaic.near(pos, long + width));
+                let mut free: Option<Vec3> = None;
+                for way in 0..WAYS {
+                    let a = turn + way as f32 * (TAU / 12.0 + 0.05);
+                    let lean = Vec3::new(a.cos(), 0.0, a.sin()) * r.range(0.1, 0.6);
+                    let down = (lean - Vec3::Y).normalize();
+                    let clear = |near: &Near| !near.touched(pos, pos + down * long, width);
+                    if free.is_none() && near.as_ref().is_none_or(clear) {
+                        free = Some(down);
+                    }
+                }
+                let Some(down) = free else { continue };
+                // None where it would hang to the ground or close over it.
+                if pos.y < 2.0 * long {
+                    continue;
+                }
+                weight.add(mass, pos);
+                drag.add(width * long * FRUIT_DRAG * 0.5, pos);
+                let sides = if self.out.is_full() { 2 } else { 1 };
+                let texture = texture.clone();
+                let mesh = self.out.part(part, || MaterialSpec {
+                    texture,
+                    // The berries have their light spots drawn on.
+                    roughness: 0.95,
+                    thin: true,
+                    glow: Glow::default(),
+                    look: Look::default(),
+                });
+                let wind = Wind {
+                    flutter: 0.0,
+                    ..wind
+                };
+                mesh.hung_card(seat, down, (width, long), turn, sides, wind);
+                if berries {
+                    mesh.volume += mass / FRUIT_KG_PER_M3;
+                }
+            }
+        }
+    }
+
+    /// A flat-topped head of `p.flower_head` florets, `width` across, on a stalk from
+    /// the twig at `pos` (an umbel): rays fan out from the top of the stalk to the
+    /// florets, set by the golden angle, so the head draws no random numbers. All of it
+    /// is fixed to the joint it grows from and takes its wind.
+    #[allow(clippy::too_many_arguments)]
+    fn umbel(
+        &mut self,
+        p: &WoodyParams,
+        pos: Vec3,
+        facing: Vec3,
+        width: f32,
+        spin: f32,
+        (sway, limb, phase): (f32, Limb, f32),
+        blossom: &dyn Fn() -> MaterialSpec,
+    ) {
+        let n = p.flower_head;
+        // Heads face the sky, leaning the way the blossom would have faced.
+        let axis = (facing + Vec3::Y * 1.5).normalize_or(Vec3::Y);
+        let (u, v) = {
+            let u = perpendicular(axis);
+            (u, axis.cross(u))
+        };
+        let stalk = (width * 0.025).max(0.0008);
+        let base = pos + axis * width * 0.35;
+        let floret = width * 0.85 / (n as f32).sqrt();
+        let point = |at: Vec3, radius: f32| TubePoint {
+            pos: at,
+            radius,
+            sway,
+            limb,
+        };
+        let mut stalks = vec![[point(pos, stalk), point(base, stalk * 0.8)]];
+        let mut florets = Vec::with_capacity(n as usize);
+        for k in 0..n {
+            let t = ((k as f32 + 0.5) / n as f32).sqrt();
+            let a = k as f32 * GOLDEN_ANGLE + spin;
+            let out = u * a.cos() + v * a.sin();
+            // The rays reach a nearly flat top: the outer florets a little lower.
+            let tip = base + axis * width * (0.25 - 0.1 * t * t) + out * t * width * 0.5;
+            stalks.push([point(base, stalk * 0.45), point(tip, stalk * 0.3)]);
+            florets.push((tip, (axis + out * t * 0.35).normalize(), a));
+        }
+        for ray in &stalks {
+            self.out.part("bark", || trunk_bark(p, self.seed)).tube(
+                ray,
+                3,
+                Vec2::new(1.0, self.bark_v),
+                phase,
+                0.0,
+            );
+        }
+        // The florets are a part of their own, which a level of detail does not thin
+        // out: whether a head is drawn at all is `keeps_whole`'s to say, and a head
+        // thinned again floret by floret left rays bare.
+        for (tip, normal, a) in florets {
+            self.out.part("umbels", blossom).card(
+                tip,
+                tip,
+                normal,
+                floret,
+                a,
+                Wind::new(sway, 0.6, phase).with_limb(limb),
+            );
+        }
+    }
+}
+
+/// A standing shoot, see [`WoodyParams::leaf_rise`]: how far it leans out of the crown,
+/// and how much of the way it turns from where its twig sends it.
+const STANDING_LEAN: f32 = 0.5;
+const STANDING: f32 = 0.7;
+
+/// How much a leaf trembles in the wind, and the share of that left to a shoot that
+/// flower heads weigh down: they tremble on their own, and would part from it.
+const LEAF_FLUTTER: f32 = 0.8;
+const LADEN_FLUTTER: f32 = 0.06;
+
+/// The width of a flower head, in lengths of its shoot, below which it is small: the
+/// middle of a far shoot swings clear of it in a storm.
+const SMALL_HEAD: f32 = 0.1;
+
+/// What the generator of a shoot's flower heads is told apart by.
+const CORYMB_SEED: u64 = 0x5BD1_E995_0C0B_1A5E;
+/// And that of its berries.
+const CYME_SEED: u64 = 0x4359_4D45;
+const BERRY_SEED: u64 = 0x3C6E_F372_FE94_F82B;
+/// And that of a side shoot's panicle.
+const PANICLE_SEED: u64 = 0x50414E_49434C45;
+
+/// The share of the open sky's light below which a shoot hardly flowers, and the share
+/// from which it flowers in full.
+const BLOOM_LIGHT: (f32, f32) = (0.3, 0.75);
+
+/// A leafy shoot drawn on one card, for what grows on it.
+#[derive(Clone, Copy)]
+struct Shoot {
+    foot: Vec3,
+    dir: Vec3,
+    normal: Vec3,
+    length: f32,
+    /// The card is this many straight stretches, each turned by `bend` radians from the
+    /// one before it, the first from `dir`.
+    segments: u32,
+    bend: f32,
+    /// The wind at its tip, and how much more it sways there than at its foot.
+    wind: Wind,
+    sway_gain: f32,
+}
+
+impl Shoot {
+    /// The point `t` (0 to 1) of the way along the card's middle, the way the card faces
+    /// there and the limb that point swings with, as `MeshData::leaf` bends it.
+    fn at(&self, t: f32, across: Vec3, normal: Vec3) -> (Vec3, Vec3, Limb) {
+        let turn = Quat::from_axis_angle(across, self.bend);
+        let (mut pos, mut dir, mut normal) = (self.foot, self.dir, normal);
+        let mut limb = self.wind.limb;
+        let step = 1.0 / self.segments as f32;
+        let mut left = t;
+        while left > 0.0 {
+            (dir, normal) = (turn * dir, turn * normal);
+            let part = left.min(step);
+            limb = limb.and(dir, self.sway_gain * part);
+            pos += dir * part * self.length;
+            left -= step;
+        }
+        (pos, normal, limb)
+    }
+}
+
+/// The angle and the axis that the turns of the shoots around `parent` start from. In
+/// `level` rows the shoots leave to the left and right of the parent rather than
+/// starting from the random `spin`, unless the parent stands upright.
+fn turn_base(parent: Vec3, spin: f32, level: bool) -> (f32, Vec3) {
+    let side = parent.cross(Vec3::Y);
+    if level && side.length_squared() > 0.01 {
+        (0.0, parent.cross(side).normalize())
+    } else {
+        (spin, perpendicular(parent))
+    }
+}
+
+/// The load a branch that starts at `foot` carries, from the weight on it and from what
+/// the wind gets hold of.
+pub(super) fn load_of(weight: Weight, drag: Weight, foot: Vec3) -> Load {
+    if weight.0 <= 0.0 {
+        return Load::default();
+    }
+    let offset = weight.1 / weight.0 - foot;
+    Load {
+        mass: weight.0,
+        arm: offset.length(),
+        reach: Vec2::new(offset.x, offset.z).length(),
+        drag: drag.0,
+        lever: if drag.0 > 0.0 {
+            (drag.1 / drag.0 - foot).length()
+        } else {
+            0.0
+        },
+        ..Load::default()
+    }
+}
+
+/// The light each branch gets, as a share of the open sky: the mean over the foliage of
+/// all its twigs. Branches that carry none get `None`.
+fn light_of(grown: &Grown, canopy: &Canopy, skip: impl Fn(usize) -> bool) -> Vec<Option<f32>> {
+    let mut sums = vec![(0.0f32, 0.0f32); grown.loads.len()];
+    for f in &grown.foliage {
+        if !skip(f.twig) {
+            sums[f.twig].0 += f.area;
+            sums[f.twig].1 += f.area * canopy.light_on(f);
+        }
+    }
+    // Branches are numbered in the order they are grown, so every branch comes after
+    // the one it grows from.
+    for i in (0..sums.len()).rev() {
+        if let Some(parent) = grown.parents[i] {
+            sums[parent].0 += sums[i].0;
+            sums[parent].1 += sums[i].1;
+        }
+    }
+    sums.iter()
+        .map(|&(area, light)| (area > 0.0).then(|| light / area))
+        .collect()
+}
+
+/// How long each branch grows: in proportion to the light it gets next to the light the
+/// branch it grows from gets on the whole, as in Borchert and Honda's model, where a
+/// fork shares what it has to give by what each side earns.
+fn vigour(p: &WoodyParams, grown: &Grown, canopy: &Canopy) -> Vec<Fate> {
+    let light = light_of(grown, canopy, |_| false);
+    (0..grown.loads.len())
+        .map(|i| {
+            let own = light[i];
+            let parents = grown.parents[i].and_then(|parent| light[parent]);
+            let vigour = match (own, parents) {
+                (Some(own), Some(parents)) if parents > 0.0 => (own / parents)
+                    .powf(p.light.max(0.0))
+                    .clamp(VIGOUR.0, VIGOUR.1),
+                _ => 1.0,
+            };
+            Fate {
+                vigour,
+                shed: false,
+            }
+        })
+        .collect()
+}
+
+/// `path` without the joints that lie within `error` of a straight line between those
+/// that stay, which are no further apart than `longest` where the path has joints enough.
+fn straightened(path: &[TubePoint], error: f32, longest: f32) -> Vec<TubePoint> {
+    let mut kept = vec![path[0]];
+    let mut from = 0;
+    while from + 1 < path.len() {
+        let to = (from + 2..path.len())
+            .take_while(|&to| {
+                let (a, b) = (path[from].pos, path[to].pos);
+                let near = a.distance(b) <= longest;
+                near && path[from + 1..to].iter().all(|p| {
+                    let along = b - a;
+                    let t = (p.pos - a).dot(along) / along.length_squared().max(1e-12);
+                    p.pos.distance(a + along * t.clamp(0.0, 1.0)) <= error
+                })
+            })
+            .last()
+            .unwrap_or(from + 1);
+        kept.push(path[to]);
+        from = to;
+    }
+    kept
+}
+
+/// The place on the drawn `path` nearest to `pos`, with the sway the path has there: a
+/// path with fewer joints moves in straighter lines than the branch.
+fn seated(path: &[TubePoint], pos: Vec3, wind: Wind) -> (Vec3, Wind) {
+    path.windows(2)
+        .map(|w| {
+            let along = w[1].pos - w[0].pos;
+            let k = (pos - w[0].pos).dot(along) / along.length_squared().max(1e-12);
+            let k = k.clamp(0.0, 1.0);
+            let held = Wind {
+                sway: w[0].sway + (w[1].sway - w[0].sway) * k,
+                limb: w[0].limb.lerp(w[1].limb, k),
+                ..wind
+            };
+            (w[0].pos + along * k, held)
+        })
+        .min_by(|a, b| a.0.distance(pos).total_cmp(&b.0.distance(pos)))
+        .unwrap_or((pos, wind))
+}
+
+/// The pattern of the blades of `p`.
+fn relief_of(p: &WoodyParams, cut: Cut) -> Relief {
+    Relief::of(p.leaf_shape, leaf_card_aspect(p.leaf_shape, 1), cut)
+}
+
+/// Marks the branches that are shed: twigs that get less than `p.shed` of the light,
+/// and branches that have lost everything they carried. The darkest go first, and the
+/// light is worked out again without them, since what is gone no longer shades the rest.
+fn shed(p: &WoodyParams, grown: &Grown, fates: &mut [Fate]) {
+    if p.shed <= 0.0 {
+        return;
+    }
+    // A branch handing its leaves over to its shoots is one twig with them, however
+    // many pieces of foliage that makes.
+    let handing = handing_over(p);
+    let mut twigs = grown.foliage.len() / 3;
+    if handing {
+        twigs = 0;
+        let mut seen = vec![false; fates.len()];
+        for f in grown.foliage.iter().step_by(3) {
+            twigs += usize::from(!std::mem::replace(&mut seen[f.twig], true));
+        }
+    }
+    let mut gone = 0;
+    for round in 0..4 {
+        let canopy = Canopy::new(&grown.foliage, |f| fates[f.twig].shed);
+        let light = light_of(grown, &canopy, |twig| fates[twig].shed);
+        let mut dark: Vec<(f32, usize)> = grown
+            .foliage
+            .iter()
+            .step_by(3)
+            .filter(|f| !fates[f.twig].shed)
+            .filter_map(|f| light[f.twig].map(|light| (light, f.twig)))
+            .filter(|&(light, _)| light < p.shed)
+            .collect();
+        dark.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        if handing {
+            dark.dedup_by_key(|d| d.1);
+        }
+        // Half of them each round, and all that are left in the last.
+        let take = if round == 3 {
+            dark.len()
+        } else {
+            dark.len().div_ceil(2)
+        };
+        for &(_, twig) in dark.iter().take(take) {
+            if (gone + 1) as f32 > twigs as f32 * MOST_SHED {
+                break;
+            }
+            fates[twig].shed = true;
+            gone += 1;
+        }
+    }
+    shed_bare_branches(&grown.parents, &grown.foliage, fates, handing);
+}
+
+/// Sheds every branch all of whose twigs were shed. A branch that never had a twig
+/// was not shaded out and stays, and so does what it grows from; the stems always stay.
+fn shed_bare_branches(
+    parents: &[Option<usize>],
+    foliage: &[Foliage],
+    fates: &mut [Fate],
+    handing: bool,
+) {
+    let mut alive = vec![false; fates.len()];
+    let mut twiggy = vec![false; fates.len()];
+    // A branch handing its leaves over to its shoots (see the grower) holds their
+    // foliage with its own and was shed, or not, as one twig: its shoots, which hold
+    // none, are no reason to keep it.
+    let mut own = vec![false; fates.len()];
+    for f in foliage {
+        alive[f.twig] = !fates[f.twig].shed;
+        twiggy[f.twig] = true;
+        own[f.twig] = handing;
+    }
+    // Branches grow after the branch they grow from, so going backwards every branch
+    // is reached after all of its own.
+    for i in (0..fates.len()).rev() {
+        match parents[i] {
+            Some(parent) => {
+                alive[i] |= !twiggy[i];
+                fates[i].shed = !alive[i];
+                if twiggy[i] || !own[parent] {
+                    alive[parent] |= alive[i];
+                }
+                twiggy[parent] |= twiggy[i];
+            }
+            None => fates[i].shed = false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_branches_whose_twigs_all_fell_are_shed() {
+        // 0 is the stem. Branch 1 carries twigs 2 and 3; branch 4 carries a bare branch
+        // 5 (it never grew a twig) and twig 6.
+        let parents = [None, Some(0), Some(1), Some(1), Some(0), Some(4), Some(4)];
+        let leaf = |twig: usize| Foliage {
+            pos: Vec3::ZERO,
+            area: 0.01,
+            twig,
+        };
+        let foliage: Vec<Foliage> = [2, 3, 6].into_iter().flat_map(|t| [leaf(t); 3]).collect();
+        let fates = |shed: &[usize]| -> Vec<Fate> {
+            (0..parents.len())
+                .map(|i| Fate {
+                    vigour: 1.0,
+                    shed: shed.contains(&i),
+                })
+                .collect()
+        };
+        let shed = |fates: &[Fate]| -> Vec<usize> {
+            (0..fates.len()).filter(|&i| fates[i].shed).collect()
+        };
+
+        // Nothing in the dark: nothing falls, the bare branch included.
+        let mut none = fates(&[]);
+        shed_bare_branches(&parents, &foliage, &mut none, false);
+        assert_eq!(shed(&none), Vec::<usize>::new());
+        // Both twigs of branch 1 fell: it falls with them.
+        let mut first = fates(&[2, 3]);
+        shed_bare_branches(&parents, &foliage, &mut first, false);
+        assert_eq!(shed(&first), vec![1, 2, 3]);
+        // The twig of branch 4 fell, but its bare branch holds it on the plant.
+        let mut second = fates(&[6]);
+        shed_bare_branches(&parents, &foliage, &mut second, false);
+        assert_eq!(shed(&second), vec![6]);
+        // The stem stays even when every twig fell.
+        let mut all = fates(&[2, 3, 6]);
+        shed_bare_branches(&parents, &foliage, &mut all, false);
+        assert!(!all[0].shed && !all[4].shed && !all[5].shed && all[1].shed);
+    }
+}

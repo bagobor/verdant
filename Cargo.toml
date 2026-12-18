@@ -1,33 +1,71 @@
-[package]
-name = "verdant"
+[workspace]
+members = ["crates/verdant-plants", "crates/verdant-plants-bevy"]
+# `cargo build`, `cargo test` and `cargo clippy` at the root cover every crate.
+default-members = [".", "crates/verdant-plants", "crates/verdant-plants-bevy"]
+resolver = "3"
+
+[workspace.package]
 version = "0.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
-description = "Procedural plant generator for games (Bevy): grass, flowers, bushes, trees, conifers, palms, ferns with textures, materials and wind"
 repository = "https://github.com/bagobor/verdant"
-readme = "README.md"
-keywords = ["procedural", "plants", "vegetation", "bevy", "gamedev"]
-categories = ["game-development", "graphics", "rendering::data-formats"]
 
-[dependencies]
-bevy = { version = "0.20.1", default-features = false, features = ["3d", "ui"] }
-bevy_egui = "0.43.1"
+[workspace.dependencies]
+verdant-plants = { path = "crates/verdant-plants", version = "0.1.0" }
+verdant-plants-bevy = { path = "crates/verdant-plants-bevy", version = "0.1.0" }
+bevy = { version = "0.20.1", default-features = false, features = ["3d"] }
+# The same glam Bevy 0.20 uses, so the generator's vectors are Bevy's vectors.
+glam = "0.33.2"
+image = { version = "0.25", default-features = false, features = ["png"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-image = { version = "0.25", default-features = false, features = ["png"] }
-meshopt = "0.7.0"
 
-[dev-dependencies]
-gltf = "1.4"
+# The viewer and editor with its egui panel, the command line (export, describe, list), the
+# MCP server and the forest example.
+[package]
+name = "verdant-plants-editor"
+description = "Viewer, editor, command line and MCP server for verdant-plants"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["procedural", "plants", "vegetation", "bevy", "gamedev"]
+# The program's sources and its tests; the README's pictures stay on GitHub.
+include = [
+    "/src",
+    "/examples",
+    "/tests",
+    "/README.md",
+    "/LICENSE-MIT",
+    "/LICENSE-APACHE",
+]
+categories = ["game-development", "graphics", "rendering::data-formats"]
 
-# Dependencies get full optimisation even in dev builds; our own crate stays quick to compile
-# but fast enough to regenerate plants while dragging a slider.
+[[bin]]
+name = "verdant"
+path = "src/main.rs"
+
+[dependencies]
+verdant-plants.workspace = true
+verdant-plants-bevy.workspace = true
+bevy = { workspace = true, features = ["ui"] }
+bevy_egui = "0.43.1"
+image.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true
+
+# Dependencies get full optimisation even in dev builds; our own crates stay quick to
+# compile but fast enough to regenerate plants while dragging a slider.
 [profile.dev]
 opt-level = 2
 
 [profile.dev.package."*"]
 opt-level = 3
 
-[lints.clippy]
+[workspace.lints.clippy]
 too_many_arguments = "allow"
 type_complexity = "allow"
