@@ -250,6 +250,8 @@ impl Mosaic {
             let loose = r.unit_vec3() * 0.12;
             let mut pose = if site.dry {
                 Pose::dry(&mut r)
+            } else if habit.relief.feather {
+                Pose::feather(habit.amount, habit.droop, light, &mut r)
             } else {
                 Pose::of(habit.amount, habit.droop, light, &mut r)
             };
@@ -543,7 +545,10 @@ fn held(
         stem.dot(dir.cross(normal)),
         -stem.dot(normal),
     );
-    pose.clear(back.z / back.x.hypot(back.y).max(0.1), habit.relief.foot);
+    // A feather has no lobes at its foot, and the corners of its stretches are its own.
+    if !habit.relief.feather {
+        pose.clear(back.z / back.x.hypot(back.y).max(0.1), habit.relief.foot);
+    }
     // Out of a stout twig on the side the stalk leaves to.
     let sunk = (site.radius - THIN).max(0.0);
     let bark = if sunk > 0.0 {

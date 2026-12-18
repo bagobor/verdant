@@ -2134,8 +2134,9 @@ impl WoodyParams {
             // stout, and the leaves stand at the outside of the crown, where the light is:
             // an ash sheds what is shaded (`shed` is also the least light a leaf is laid
             // in), and its inside is bare wood. A leaf is a stalk
-            // with eleven lance-shaped leaflets that arches out and hangs, a card of its
-            // own that finds its place in the light (see `leaf_stalk`). Old bark is a net
+            // with eleven lance-shaped leaflets that arches out, its leaflets in a V in
+            // the sun and hanging in the shade, a card of its own that finds its place
+            // in the light (see `leaf_stalk`). Old bark is a net
             // of grey ridges; young stems and the twigs are smooth and grey-green.
             17 => Self {
                 arrangement: Phyllotaxis::Opposite,

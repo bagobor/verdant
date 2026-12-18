@@ -1293,18 +1293,37 @@ bushes are bit for bit what they were:
   it has leaves down to its lowest limbs.
 - A last-order twig that got no leaf is shed (`sheds_bare`, for plants with `leaf_stalk`
   and `shed` above `DARKEST`). Bare twigs inside the crown were a third of the wood.
-- The leaf is 6 triangles: a strip of three across the stalk, bent once along it, the
-  two sides hanging (`Relief::of`, `Cut::Full` for `PinnatePointed`). Its stalk is one
-  triangle, for the picture carries the stalk on (`LeafShape::stalk_drawn`). A grown
-  tree has 27 500 leaves, so every triangle of a leaf costs 27 500.
+- The leaf is 8 triangles (`Relief::of`, `Cut::Full` for `PinnatePointed`): to each
+  side of the stalk a lower stretch of three leaflets and an upper one of two with half
+  the end leaflet. Its stalk is one triangle, for the picture carries the stalk on
+  (`LeafShape::stalk_drawn`). A grown tree has 27 500 leaves, so every triangle of a
+  leaf costs 27 500.
+- The first mesh was a strip bent once along the stalk with both sides hanging, 6
+  triangles, and each side read as a flat sheet. In photos the stalk arches, the
+  leaflets stand in a V in the sun and hang in the shade, and no two pairs lie alike.
+  `Pose::feather` gives that: `pleat` is the keel and has a sign by the light (never
+  under 0.3 either way, or a leaf between sun and shade lay flat), `droop` arches the
+  stalk, `lobes` turn each stretch about its own length.
+- The two stretches of a side meet along a line between two leaflets (`FEATHER_SWEEP`
+  follows the 58 degrees of `ASH`), and each has its own corners at the card's edge.
+  A line straight across the stalk would tear the leaflets that cross it.
+- Both stretches of a side are one part. As two parts they shared the point at the
+  bend with two normals, wind fluttered the two copies apart, and `nothing_floats`
+  found the upper stretch loose (wind 2.5, full detail).
+- `Pose::clear` is skipped for a feather: it tilts lobes 3 and 4 off the stalk, which
+  are a hand's lobes at the foot and here the corners of the upper stretch. Skipping
+  it for every shape without a joint changed the spindle's folded levels, which use
+  those lobes too.
+- A leaflet's side veins are two texels wide and faint (`veil` in `leaflet()`). At a
+  third of a texel they broke up into rows of dots from near.
 - Bud density matters twice. More buds per twig shade each other in the canopy's
   estimate, and the planner tries 405 places for each bud it cannot seat. `leaf_density`
   16 gave fewer leaves than 8 and took three times as long.
 - Tried and dropped: a longer stalk to clear the twig (leaves stood off the wood on
   wires), `shed` over 0.4 (`MOST_SHED` caps what goes at 40% of the twigs, so 0.5 and
   0.65 gave the same tree), `ramify` 1.8 (1.3 million triangles at density 16).
-- Counts at seed 1: age 0.25 6.2 m, 22 000 triangles; 0.7 17.5 m, 272 000; 1 26.1 m,
-  355 000 (10 s to build). Lower levels keep every leaf, see "Known gaps".
+- Counts at seed 1: age 0.25 6.2 m, 25 000 triangles; 0.7 17.5 m, 328 000; 1 26.1 m,
+  435 000 (11 s to build). Lower levels keep every leaf, see "Known gaps".
 
 Palms (`frond.rs`) plan the crown before the trunk, because the trunk bends under it:
 fronds and coconuts are drawn into `Frond` and `Nut` lists first, in the order the
@@ -2653,8 +2672,8 @@ that isn't obvious:
   proxies" above, measured on a busy machine). `NANITE_PLAN.md` is the plan (opaque
   needles, shared parts, bone wind).
 - **A tree of single leaves keeps every leaf at lower levels.** The ash's levels at
-  age 0.7 are 272 000, 212 000, 147 000 and 133 000 triangles (the elm's 156 000 to
-  56 000): the wood thins out, and a leaf goes from 7 triangles to 5 and 3, but none is
+  age 0.7 are 328 000, 213 000, 147 000 and 133 000 triangles (the elm's 156 000 to
+  56 000): the wood thins out, and a leaf goes from 9 triangles to 5 and 3, but none is
   left out. Its card and voxel levels are as cheap as any tree's.
 - **Grass, flowers, ferns and recipes don't age.** `PlantParams::growth` is `None`
   for them. Enums don't age either: a birch is white from its first year, and no

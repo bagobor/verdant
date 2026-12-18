@@ -2535,17 +2535,15 @@ fn leaflet(q: Vec2, base: Vec2, dir: Vec2, length: f32, width: f32, edge: Edge) 
     let inside = half - across - beyond;
     // A midrib, and side veins running out and forward from it. An ash's midrib is a
     // thin line on so small a blade, and its side veins are many and fine: they show
-    // far less.
-    let (count, faint, thin) = match blade {
-        Blade::Pointed => (9.0, 6.0, 2.5),
-        _ => (7.0, 1.0, 1.0),
+    // far less (`veil`), but stay two texels wide. Thinner, they broke up into rows of
+    // dots.
+    let (count, faint, thin, veil) = match blade {
+        Blade::Pointed => (9.0, 2.0, 2.5, 0.008),
+        _ => (7.0, 1.0, 1.0, 0.0),
     };
     let k = (a - across / length * 0.9) * count;
     let side = (k - k.round()).abs() / count * length;
-    (
-        inside,
-        (across * thin).min(side * faint + (faint - 1.0) * 0.0015),
-    )
+    (inside, (across * thin).min(side * faint + veil))
 }
 
 /// A pinnate leaf: a stalk, pairs of leaflets along it and one at its end.
@@ -8364,6 +8362,11 @@ mod tests {
     #[test]
     fn a_single_ash_leaf_lies_within_its_outline() {
         let outline = LeafShape::PinnatePointed.outline();
+        let relief = Relief::of(
+            LeafShape::PinnatePointed,
+            LeafShape::PinnatePointed.aspect(),
+            Cut::Full,
+        );
         let width = |up: f32| {
             outline
                 .windows(2)
@@ -8386,6 +8389,12 @@ mod tests {
                 assert!(
                     side <= width(up) + 0.03,
                     "the leaf shows at {side:.2} of the card's half width, {up:.2} up"
+                );
+                // The card's foot is a point, where the stalk of the mesh ends.
+                let off = Vec2::new((u - 0.5) * aspect, up);
+                assert!(
+                    up < 0.03 || relief.within(off, 0.013),
+                    "the leaf shows at {off}, beside its mesh"
                 );
             }
         }
