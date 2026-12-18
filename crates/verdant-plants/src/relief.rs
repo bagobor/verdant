@@ -164,6 +164,9 @@ impl Relief {
         let palmate = shape == LeafShape::Palmate;
         let digitate = shape == LeafShape::Digitate;
         let hand = palmate || digitate;
+        // A pinnate leaf's leaflets hang to both sides of its stalk, which is the ridge.
+        let pinnate = shape == LeafShape::PinnatePointed;
+        let sides = if pinnate { -1.4 } else { 1.0 };
         let joint = if hand { shape.joint() } else { 0.0 };
         let top = 1.0 - joint;
         // Every point off the midrib has its like on the other side.
@@ -286,6 +289,17 @@ impl Relief {
                 }
                 both(&[([0, 3, 1], 0), ([1, 3, 5], 0), ([1, 5, 2], 0)], 3);
             }
+            Cut::Full if pinnate => {
+                // The stalk bends once, where the leaflets start to reach the card's
+                // edge, and the foot of the card is a point: below the first leaflets
+                // there is the stalk alone. A tree carries tens of thousands of these.
+                let bend = 0.42 * top;
+                middle(&mut knots, bend);
+                middle(&mut knots, top);
+                pair(&mut knots, half, bend, sides * half, (1, 1));
+                pair(&mut knots, half, top, sides * half, (2, 2));
+                both(&[([0, 3, 1], 0), ([1, 3, 5], 0), ([1, 5, 2], 0)], 3);
+            }
             Cut::Full => {
                 middle(&mut knots, 0.5 * top);
                 middle(&mut knots, top);
@@ -304,8 +318,8 @@ impl Relief {
             }
             Cut::Folded => {
                 middle(&mut knots, top);
-                pair(&mut knots, half, top, 0.5 * half, (0, 1));
-                pair(&mut knots, half, -joint, 0.3 * half, (1, 2));
+                pair(&mut knots, half, top, sides * 0.5 * half, (0, 1));
+                pair(&mut knots, half, -joint, sides * 0.3 * half, (1, 2));
                 both(&[([0, 2, 1], 0), ([0, 4, 2], 0)], 2);
                 if hand {
                     faces.push([0, 5, 4]);

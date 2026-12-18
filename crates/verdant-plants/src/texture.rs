@@ -277,6 +277,7 @@ impl LeafShape {
             ],
             LeafShape::Digitate => &BRAMBLE_OUTLINE,
             LeafShape::Crenate => &SPINDLE_OUTLINE,
+            LeafShape::PinnatePointed => &ASH_OUTLINE,
             _ => &[(0.0, 1.0), (1.0, 1.0)],
         }
     }
@@ -288,6 +289,13 @@ impl LeafShape {
             LeafShape::Digitate => &BRAMBLE_OUTLINE_THREE,
             _ => self.outline(),
         }
+    }
+
+    /// Whether the card of a single leaf shows most of its stalk: that of a pinnate leaf
+    /// runs on between the leaflets, and what stands between the card and the twig is
+    /// short next to it.
+    pub fn stalk_drawn(self) -> bool {
+        self == LeafShape::PinnatePointed
     }
 
     /// How far up a single leaf's card its stalk ends and its veins start.
@@ -408,6 +416,8 @@ impl LeafShape {
             LeafShape::Spined => 0.14,
             // A currant's is a matt grey-green beneath.
             LeafShape::Palmate | LeafShape::Digitate | LeafShape::Crenate => 0.9,
+            // An ash's is a whitish green beneath, matt, its midribs pale.
+            LeafShape::PinnatePointed => 0.9,
             _ => 0.0,
         }
     }
@@ -716,7 +726,7 @@ impl TextureSpec {
         matches!(
             self,
             TextureSpec::Leaf {
-                shape: LeafShape::Palmate,
+                shape: LeafShape::Palmate | LeafShape::PinnatePointed,
                 spray: 0..=1,
                 ..
             } | TextureSpec::Leaf {
@@ -744,7 +754,7 @@ impl TextureSpec {
             // Cards of many currant leaves show no veins of an underside, and white alone
             // would make them look frosted.
             TextureSpec::Leaf {
-                shape: LeafShape::Palmate,
+                shape: LeafShape::Palmate | LeafShape::PinnatePointed,
                 spray: 2..,
                 ..
             } => 0.16,
@@ -972,6 +982,10 @@ fn draw(spec: &TextureSpec, paint: &Paint, size: u32) -> (Vec<u8>, Vec<u8>) {
                 shape: LeafShape::Crenate,
                 ..
             } => spindle_below,
+            TextureSpec::Leaf {
+                shape: LeafShape::PinnatePointed,
+                ..
+            } => ash_below,
             _ => currant_below,
         };
         for (i, alpha) in normal.iter_mut().skip(3).step_by(4).enumerate() {
@@ -2409,20 +2423,36 @@ struct Leaflets {
     edge: Edge,
 }
 
-/// An ash leaf: four pairs and one, pointed and finely toothed.
+/// The room a single ash leaf takes on its card, see [`LeafShape::outline`]: a bare stalk,
+/// then the leaflets, which stop short of the card's edge, and the one at the end.
+const ASH_OUTLINE: [(f32, f32); 8] = [
+    (0.0, 0.06),
+    (0.25, 0.06),
+    (0.26, 0.32),
+    (0.3, 0.54),
+    (0.38, 0.8),
+    (0.86, 0.88),
+    (0.88, 0.2),
+    (1.0, 0.03),
+];
+
+/// An ash leaf: five pairs and one on a stalk a quarter of its length. The pairs stand
+/// more than a leaflet's width apart and point forward; a leaflet is lance-shaped, with
+/// a wedge for a foot, drawn out to a long point and finely toothed. Of a leaf 30 cm
+/// long the side leaflets are 8 cm by 2.5 and the pairs 3.5 cm apart.
 const ASH: Leaflets = Leaflets {
-    pairs: 4,
-    first: 0.2,
-    last: 0.66,
+    pairs: 5,
+    first: 0.26,
+    last: 0.73,
     angle: 58.0,
     length: 0.27,
-    end: 0.3,
-    width: 0.34,
-    smaller_below: 0.2,
+    end: 0.24,
+    width: 0.36,
+    smaller_below: 0.22,
     edge: Edge {
         blade: Blade::Pointed,
-        teeth: 16.0,
-        depth: 0.12,
+        teeth: 22.0,
+        depth: 0.07,
     },
 };
 
@@ -2474,10 +2504,15 @@ fn leaflet(q: Vec2, base: Vec2, dir: Vec2, length: f32, width: f32, edge: Edge) 
     let across = rel.perp_dot(dir).abs();
     let a = (along / length).clamp(0.0, 1.0);
     let shape = match blade {
-        Blade::Pointed => (std::f32::consts::PI * a.powf(0.72))
-            .sin()
-            .max(0.0)
-            .powf(0.8),
+        // A wedge at the foot, widest a little below the middle, then drawn out to a
+        // long point.
+        Blade::Pointed => {
+            (std::f32::consts::PI * a.powf(0.88))
+                .sin()
+                .max(0.0)
+                .powf(1.15)
+                * (1.0 - 0.25 * smoothstep(0.6, 1.0, a))
+        }
         Blade::Oblong => (std::f32::consts::PI * a.powf(0.85))
             .sin()
             .max(0.0)
@@ -2498,11 +2533,19 @@ fn leaflet(q: Vec2, base: Vec2, dir: Vec2, length: f32, width: f32, edge: Edge) 
     let half = width * 0.5 * length * shape * (1.0 - depth * saw * toothed);
     let beyond = (-along).max(along - length).max(0.0);
     let inside = half - across - beyond;
-    // A midrib, and side veins running out and forward from it.
-    let count = 7.0;
+    // A midrib, and side veins running out and forward from it. An ash's midrib is a
+    // thin line on so small a blade, and its side veins are many and fine: they show
+    // far less.
+    let (count, faint, thin) = match blade {
+        Blade::Pointed => (9.0, 6.0, 2.5),
+        _ => (7.0, 1.0, 1.0),
+    };
     let k = (a - across / length * 0.9) * count;
     let side = (k - k.round()).abs() / count * length;
-    (inside, across.min(side))
+    (
+        inside,
+        (across * thin).min(side * faint + (faint - 1.0) * 0.0015),
+    )
 }
 
 /// A pinnate leaf: a stalk, pairs of leaflets along it and one at its end.
@@ -7434,6 +7477,17 @@ fn spindle_below(uv: Vec2) -> f32 {
     0.5 + 0.5 * raised - (0.2 * net - 0.08 * grain) * (1.0 - raised)
 }
 
+/// The underside of an ash's leaf, see [`currant_below`]: the stalk and the midrib of
+/// every leaflet stand out pale, the side veins faintly.
+fn ash_below(uv: Vec2) -> f32 {
+    let aspect = LeafShape::PinnatePointed.aspect();
+    let q = Vec2::new((uv.x - 0.5) * aspect, 1.0 - uv.y);
+    let (d, vein) = compound(q, aspect, &ASH);
+    let raised = (1.0 - smoothstep(0.0015, 0.006, vein)) * smoothstep(-0.006, 0.0, d);
+    let grain = noise(q * 0.8, (256, 256), 97) - 0.5;
+    0.5 + 0.5 * raised + 0.08 * grain * (1.0 - raised)
+}
+
 /// How many skins a picture of [`TextureSpec::Capsules`] holds: of a pale capsule that is
 /// still closed, a ripe one, one that has begun to split and an open one, and of a seed.
 pub const CAPSULES: u32 = 5;
@@ -8305,6 +8359,37 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_single_ash_leaf_lies_within_its_outline() {
+        let outline = LeafShape::PinnatePointed.outline();
+        let width = |up: f32| {
+            outline
+                .windows(2)
+                .find(|w| (w[0].0..=w[1].0).contains(&up))
+                .map_or(0.0, |w| {
+                    w[0].1 + (w[1].1 - w[0].1) * (up - w[0].0) / (w[1].0 - w[0].0)
+                })
+        };
+        let mut shown = 0;
+        for i in 0..200 {
+            for j in 0..200 {
+                let (u, up) = ((i as f32 + 0.5) / 200.0, (j as f32 + 0.5) / 200.0);
+                let side = (u * 2.0 - 1.0).abs();
+                let aspect = LeafShape::PinnatePointed.aspect();
+                let (d, _) = compound(Vec2::new((u - 0.5) * aspect, up), aspect, &ASH);
+                if d < 0.0 {
+                    continue;
+                }
+                shown += 1;
+                assert!(
+                    side <= width(up) + 0.03,
+                    "the leaf shows at {side:.2} of the card's half width, {up:.2} up"
+                );
+            }
+        }
+        assert!(shown > 4000, "the leaf covers {shown} of 40 000 points");
     }
 
     /// The colour of a tuft texel halfway along needle `i`.

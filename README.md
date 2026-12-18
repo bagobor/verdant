@@ -196,7 +196,7 @@ drawn on it:
 
 | Leaf shape | What it draws | Preset |
 |---|---|---|
-| `PinnatePointed` | four pairs of pointed, finely toothed leaflets and one at the end | Ash |
+| `PinnatePointed` | five pairs of lance-shaped, finely toothed leaflets and one at the end | Ash |
 | `PinnateNarrow` | six pairs of narrow leaflets, toothed towards their ends, and one | Rowan |
 | `PinnateRound` | five pairs of oval, smooth-edged leaflets and one | Black locust |
 | `PalmateCompound` | seven toothed leaflets spreading from the end of a long stalk | Horse chestnut |

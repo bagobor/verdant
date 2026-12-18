@@ -1271,6 +1271,41 @@ preset uses these:
 - The meshes are reordered for the vertex cache, so the faces of a leaf do not lie together.
   The tests find them by their shared corners (`leaf_of`).
 
+The ash (a tree preset) is the first tree with a card per leaf (`leaf_stalk` 0.03,
+`leaf_spray` 1). The planner changes below apply to one-stemmed plants only, and the
+bushes are bit for bit what they were:
+
+- With three compound leaves on a card the crown was a few flat sheets (31 759 triangles
+  on the old tree, 16 m of crown with sky through it). An ash leaf is 25 to 30 cm long:
+  you see each one.
+- A tree's twigs are stout. `Site::radius` is the twig's radius at the bud (0 on a bush).
+  A stalk of a stout twig (over `THIN`, 4 mm) starts on the bark on the side it leaves
+  to, and `Sheet::stalk_near` takes it as clear of wood it starts inside once its end is
+  outside. The old rule let a stalk lie within 8 mm of its own twig (`SEATED`); an old
+  ash's twigs are 12 mm in radius, so it refused nearly every place and the old tree
+  carried 14.6 kg of leaf.
+- `CROWN` is the stance of a one-stemmed plant: a blade turns up to 60 degrees to the
+  open side in steps of 2 cm. With `BUSH` every leaf of the dome lay flat to the sky
+  and the crown looked empty from the side.
+- `shed` is also the least light a leaf is laid in (`Habit::darkest`, never under
+  `DARKEST`). The canopy counts leaf area above a point and knows no light from the
+  side, so a high `shed` bares the lower flank: at 0.2 the tree was an umbrella, at 0.12
+  it has leaves down to its lowest limbs.
+- A last-order twig that got no leaf is shed (`sheds_bare`, for plants with `leaf_stalk`
+  and `shed` above `DARKEST`). Bare twigs inside the crown were a third of the wood.
+- The leaf is 6 triangles: a strip of three across the stalk, bent once along it, the
+  two sides hanging (`Relief::of`, `Cut::Full` for `PinnatePointed`). Its stalk is one
+  triangle, for the picture carries the stalk on (`LeafShape::stalk_drawn`). A grown
+  tree has 27 500 leaves, so every triangle of a leaf costs 27 500.
+- Bud density matters twice. More buds per twig shade each other in the canopy's
+  estimate, and the planner tries 405 places for each bud it cannot seat. `leaf_density`
+  16 gave fewer leaves than 8 and took three times as long.
+- Tried and dropped: a longer stalk to clear the twig (leaves stood off the wood on
+  wires), `shed` over 0.4 (`MOST_SHED` caps what goes at 40% of the twigs, so 0.5 and
+  0.65 gave the same tree), `ramify` 1.8 (1.3 million triangles at density 16).
+- Counts at seed 1: age 0.25 6.2 m, 22 000 triangles; 0.7 17.5 m, 272 000; 1 26.1 m,
+  355 000 (10 s to build). Lower levels keep every leaf, see "Known gaps".
+
 Palms (`frond.rs`) plan the crown before the trunk, because the trunk bends under it:
 fronds and coconuts are drawn into `Frond` and `Nut` lists first, in the order the
 random numbers were always drawn, then the trunk is bent and everything is built. Dead
@@ -1613,7 +1648,9 @@ only: the generators know nothing of them and draw no other numbers.
   leaflet it lies deepest in. Taking the nearest vein of any leaflet drew a cross-hatch
   where the palmate leaflets overlap.
 - **One leaf to a card was too sparse.** With `leaf_spray` 1 the four presets' crowns
-  were a few specks; they use three to a card, as a twig stands for a small branch.
+  were a few specks; the rowan, the black locust and the horse chestnut use three to a
+  card, as a twig stands for a small branch. The ash has since got a card per leaf laid
+  by the planner (`leaf_stalk`, see "The ash" under "How woody plants are built").
 - **A wide card on a sapling.** The terminal card of a twig hangs from the twig's
   pointed end by the middle of its foot edge. Wind is not linear across a card, so
   that middle leaves the point by about the square of the card's width. A sapling's
@@ -2615,6 +2652,10 @@ that isn't obvious:
   are off by default; shadow proxies take about two thirds off that (see "Shadow
   proxies" above, measured on a busy machine). `NANITE_PLAN.md` is the plan (opaque
   needles, shared parts, bone wind).
+- **A tree of single leaves keeps every leaf at lower levels.** The ash's levels at
+  age 0.7 are 272 000, 212 000, 147 000 and 133 000 triangles (the elm's 156 000 to
+  56 000): the wood thins out, and a leaf goes from 7 triangles to 5 and 3, but none is
+  left out. Its card and voxel levels are as cheap as any tree's.
 - **Grass, flowers, ferns and recipes don't age.** `PlantParams::growth` is `None`
   for them. Enums don't age either: a birch is white from its first year, and no
   range turns smooth bark into furrowed.

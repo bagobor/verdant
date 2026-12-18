@@ -2129,8 +2129,14 @@ impl WoodyParams {
                 young_bark: 0.04,
                 ..Self::default()
             },
-            // Ash: a tall, open crown on steep limbs in opposite pairs, its pinnate
-            // leaves letting the light through.
+            // Ash: a clean bole under a broad, open dome on limbs that leave it wide and
+            // turn up. Branches and leaves stand in opposite pairs. The twigs are few and
+            // stout, and the leaves stand at the outside of the crown, where the light is:
+            // an ash sheds what is shaded (`shed` is also the least light a leaf is laid
+            // in), and its inside is bare wood. A leaf is a stalk
+            // with eleven lance-shaped leaflets that arches out and hangs, a card of its
+            // own that finds its place in the light (see `leaf_stalk`). Old bark is a net
+            // of grey ridges; young stems and the twigs are smooth and grey-green.
             17 => Self {
                 arrangement: Phyllotaxis::Opposite,
                 wood: Wood {
@@ -2142,25 +2148,31 @@ impl WoodyParams {
                     bark_falloff: 1.5,
                     ..Wood::default()
                 },
-                height: 11.0,
-                trunk_radius: 0.28,
-                levels: 3,
-                branches: 8,
-                branch_start: 0.35,
-                branch_angle: 46.0,
-                branch_length: 0.6,
-                gnarl: 0.4,
-                upward: 0.28,
-                crown_taper: 0.2,
-                bark: BarkStyle::Furrowed,
-                bark_color: [0.47, 0.46, 0.42],
+                height: 14.0,
+                trunk_radius: 0.3,
+                levels: 4,
+                branches: 12,
+                branch_start: 0.26,
+                branch_angle: 68.0,
+                branch_length: 0.8,
+                gnarl: 0.45,
+                upward: 0.25,
+                crown_taper: 0.6,
+                ramify: 1.4,
+                shed: 0.12,
+                light: 0.0,
+                bark: BarkStyle::Netted,
+                bark_color: [0.56, 0.54, 0.47],
+                young_bark: 0.07,
                 leaf_shape: LeafShape::PinnatePointed,
-                leaf_spray: 3,
-                leaf_size: 0.8,
+                leaf_spray: 1,
+                leaf_size: 0.3,
+                leaf_stalk: 0.03,
                 leaf_density: 8.0,
-                leaf_color: [0.16, 0.36, 0.08],
-                leaf_accent: [0.3, 0.46, 0.12],
-                leaf_droop: 0.35,
+                leaf_color: [0.12, 0.27, 0.1],
+                leaf_accent: [0.24, 0.38, 0.14],
+                leaf_droop: 0.3,
+                young_wood: 0.0,
                 ..Self::default()
             },
             // Rowan: a small, light tree on smooth grey bark, its narrow pinnate leaves

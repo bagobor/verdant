@@ -27,6 +27,10 @@ pub(super) struct Site {
     pub twig: usize,
     pub node: u32,
     pub pos: Vec3,
+    /// How thick the branch is there, as its radius, on a tree: `pos` is on its middle
+    /// line, and the stalk has that much wood to come out of. A bush gives 0: its leaves
+    /// stand on thin shoots, and a stalk on one starts on the middle line.
+    pub radius: f32,
     /// Which way the branch points there.
     pub along: Vec3,
     /// Which way the bud points: away from the branch, square to it.
@@ -100,6 +104,9 @@ pub(super) struct Habit {
     pub area: f32,
     /// How far a blade may turn from the sky to the open side, see [`BUSH`] and [`MOUND`].
     pub stance: Stance,
+    /// The share of the open sky's light below which a bud grows no leaf: [`DARKEST`], or
+    /// more on a plant that sheds what stands in deeper shade than that.
+    pub darkest: f32,
     pub seed: u32,
 }
 
@@ -125,6 +132,14 @@ pub(super) const MOUND: Stance = Stance {
     side: 1.5,
     steepest: 0.5,
     step: 0.0035,
+};
+/// On the crown of a tree, which is closed as a mound is: its flanks see half of the sky
+/// and their leaves face out to it. Its leaves are large, and a line over one is followed
+/// in longer steps.
+pub(super) const CROWN: Stance = Stance {
+    side: 1.5,
+    steepest: 0.5,
+    step: 0.02,
 };
 
 pub(super) struct Mosaic {
@@ -165,7 +180,7 @@ struct Roof {
 const SUN_LEAF: f32 = 0.86;
 const SHADE_LEAF: f32 = 1.25;
 /// Below this share of the open sky's light a leaf costs more than it earns.
-const DARKEST: f32 = 0.08;
+pub(super) const DARKEST: f32 = 0.08;
 /// How far a blade's outline may reach over its neighbour's, as a share of the smaller
 /// radius: the notches between the lobes leave that much room.
 const TOUCH: f32 = 0.12;
@@ -212,7 +227,7 @@ impl Mosaic {
             top: sites.iter().map(|s| s.pos.y).fold(0.0, f32::max),
         };
         for (light, i) in order {
-            if light < DARKEST {
+            if light < habit.darkest {
                 break;
             }
             let site = &sites[i];
@@ -242,7 +257,8 @@ impl Mosaic {
                 *lobe *= habit.relief.loose;
             }
             // The centre of its blade comes no further than this from the bud.
-            let span = stalk * LENGTHS[LENGTHS.len() - 1] + 0.6 * length;
+            let span =
+                stalk * LENGTHS[LENGTHS.len() - 1] + (site.radius - THIN).max(0.0) + 0.6 * length;
             let mut near: Vec<Roof> = mosaic
                 .discs
                 .iter()
@@ -310,6 +326,7 @@ impl Mosaic {
                             continue;
                         }
                         let mut sheet = Sheet::of(habit, &blade, site.pos);
+                        sheet.stout = site.radius > THIN;
                         if sheet.free(&mut sheets, &mut wood) {
                             best = Some((cost, blade, disc, sheet));
                         }
@@ -527,16 +544,24 @@ fn held(
         -stem.dot(normal),
     );
     pose.clear(back.z / back.x.hypot(back.y).max(0.1), habit.relief.foot);
+    // Out of a stout twig on the side the stalk leaves to.
+    let sunk = (site.radius - THIN).max(0.0);
+    let bark = if sunk > 0.0 {
+        (stem - site.along * stem.dot(site.along)).normalize_or(out) * sunk
+    } else {
+        Vec3::ZERO
+    };
     Blade {
         // The lobes at the foot reach back beside the stalk and need room there.
-        stalk: stem
-            * stalk.max(if habit.relief.joint <= 0.0 {
-                0.0
-            } else if site.three {
-                0.2 * length
-            } else {
-                0.4 * length
-            }),
+        stalk: bark
+            + stem
+                * stalk.max(if habit.relief.joint <= 0.0 {
+                    0.0
+                } else if site.three {
+                    0.2 * length
+                } else {
+                    0.4 * length
+                }),
         dir,
         normal,
         length,
@@ -626,6 +651,8 @@ struct Sheet {
     lines: Vec<(Vec3, Vec3)>,
     /// From the bud to the end of the stalk.
     stalk: (Vec3, Vec3),
+    /// Whether it grows from a stout twig, see [`THIN`].
+    stout: bool,
 }
 
 /// What is left free around a leaf, metres.
@@ -634,8 +661,11 @@ const GAP: f32 = 0.0025;
 const ROUGH: f32 = 0.003;
 /// The radius of a stalk as the planner sees it.
 const STALK: f32 = 0.0015;
-/// The first stretch of a stalk sits on its own twig.
+/// The first stretch of a stalk sits on its own twig: this much of it on a thin one.
 const SEATED: f32 = 0.008;
+/// A twig up to this thick, as its radius, is thin: a stalk starts on its middle line.
+/// On a stouter one it starts this far under the bark, on the side it leaves to.
+const THIN: f32 = 0.004;
 
 impl Sheet {
     fn of(habit: &Habit, blade: &Blade, bud: Vec3) -> Self {
@@ -674,6 +704,7 @@ impl Sheet {
             lines: Vec::new(),
             step: habit.stance.step,
             stalk: (bud, joint),
+            stout: false,
             relief,
         }
     }
@@ -801,6 +832,11 @@ impl Sheet {
     /// stretch that sits on its own twig.
     fn stalk_near(&self, a: Vec3, b: Vec3, radius: f32) -> bool {
         let (bud, foot) = self.stalk;
+        // A stalk that starts inside wood stouter than that stretch is long grows out
+        // of it: it is clear of that wood once its end is.
+        if self.stout && radius + STALK > SEATED && nearest(a, b, bud).distance(bud) < radius {
+            return nearest(a, b, foot).distance(foot) < radius + STALK;
+        }
         let long = bud.distance(foot);
         if long <= SEATED {
             return false;
@@ -878,6 +914,7 @@ mod tests {
                     twig,
                     node,
                     pos: foot + Vec3::Y * 0.02 * node as f32,
+                    radius: 0.0,
                     along: Vec3::Y,
                     out: Vec3::new(a.cos(), 0.0, a.sin()),
                     size: 1.0,
@@ -904,6 +941,7 @@ mod tests {
             outline_three: shape.outline(),
             area: 0.6,
             stance: BUSH,
+            darkest: DARKEST,
             seed: 3,
         }
     }
