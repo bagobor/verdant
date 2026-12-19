@@ -1109,7 +1109,7 @@ impl Grower<'_> {
 
         // Child branches.
         let count = ((p.branches as f32)
-            * 0.62f32.powi(b.level as i32)
+            * p.branch_falloff.clamp(0.1, 1.5).powi(b.level as i32)
             * if b.level == 0 { 1.0 } else { p.ramify.max(0.0) })
         .round()
         .max(2.0) as u32;

@@ -2206,7 +2206,7 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
         e.u("stems", &mut p.stems, 1..=60);
         e.f("stem spread (°)", &mut p.stem_spread, 0.0..=70.0);
         e.f("arching stems", &mut p.arch, 0.0..=1.5);
-        e.u("branching levels", &mut p.levels, 1..=4);
+        e.u("branching levels", &mut p.levels, 1..=5);
         e.u("branches", &mut p.branches, 2..=60);
         e.f("bare trunk", &mut p.branch_start, 0.02..=0.8);
         e.f("branch angle (°)", &mut p.branch_angle, 10.0..=90.0);
@@ -2222,6 +2222,7 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
         e.f("competition for light", &mut p.light, 0.0..=2.0);
         e.f("shed below light", &mut p.shed, 0.0..=0.6);
         e.f("side branches", &mut p.ramify, 0.3..=4.0);
+        e.f("branches kept per order", &mut p.branch_falloff, 0.3..=1.3);
         e.f("broken limbs", &mut p.broken, 0.0..=0.6);
         e.f("dead limbs", &mut p.dead, 0.0..=0.6);
         e.f("crown taper", &mut p.crown_taper, 0.0..=2.0);

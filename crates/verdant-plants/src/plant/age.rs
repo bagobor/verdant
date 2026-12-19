@@ -870,25 +870,34 @@ fn tree(p: &WoodyParams, name: &str) -> Vec<AgeRange> {
             }
         }
         // A young ash is a straight pole with a few pairs of steep branches and large
-        // leaves. The crown opens with the years into a broad dome on limbs that leave
-        // the bole wide, and a very old tree is as broad as it is tall.
+        // leaves. With the years the limbs outgrow the leader, lean out and fork, the
+        // crown opens into a broad dome, and a very old tree is as broad as it is tall.
+        // `ramify` stays what it is: ranged, the tree of age 0.55 was heavier than the
+        // grown one.
         "Ash" => {
             for r in [
-                through(late(range("height", h * 0.15, h * 1.4), SLOWING), h * 0.45),
+                through(late(range("height", h * 0.19, h * 1.15), SLOWING), h * 0.5),
                 // Old trees are over a metre through; a young one is a pole.
-                curved("trunk_radius", h * 0.15 / 60.0, p.trunk_radius * 1.9, 2.4),
-                late(range("branch_start", 0.36, 0.24), CROWN_SLOWING),
-                late(range("branch_angle", 36.0, 72.0), CROWN_SLOWING),
-                late(range("upward", 0.6, 0.2), CROWN_SLOWING),
-                late(range("branch_length", 0.5, 0.82), CROWN_SLOWING),
-                late(range("crown_taper", 1.0, 0.5), CROWN_SLOWING),
-                range("gnarl", p.gnarl * 0.4, 0.75),
+                curved("trunk_radius", h * 0.19 / 60.0, p.trunk_radius * 1.9, 2.4),
+                // The limbs are a leader's side branches at first and outgrow it.
+                through(
+                    late(range("limbs", 1.0, p.limbs * 1.05), CROWN_SLOWING),
+                    1.25,
+                ),
+                range("leader", 1.0, p.leader * 0.6),
+                range("branches", 10.0, p.branches as f32),
+                late(range("branch_start", 0.36, 0.3), CROWN_SLOWING),
+                late(range("branch_angle", 36.0, 60.0), CROWN_SLOWING),
+                late(range("upward", 0.6, 0.42), CROWN_SLOWING),
+                late(range("branch_length", 0.5, 0.74), CROWN_SLOWING),
+                late(range("crown_taper", 1.0, 0.4), CROWN_SLOWING),
+                range("gnarl", p.gnarl * 0.3, p.gnarl * 1.2),
                 late(range("levels", 1.35, p.levels as f32), CROWN_SLOWING),
-                late(range("ramify", 1.0, p.ramify), CROWN_SLOWING),
-                range("shed", p.shed * 0.5, p.shed * 1.5),
+                range("ramify", p.ramify, p.ramify),
+                range("shed", p.shed * 0.5, p.shed),
                 // Leaves are largest on the young tree and smallest on the old one.
                 through(
-                    range("leaf_size", p.leaf_size * 1.2, p.leaf_size * 0.8),
+                    range("leaf_size", p.leaf_size * 1.2, p.leaf_size * 0.9),
                     p.leaf_size * 1.1,
                 ),
                 late(range("dead", 0.0, p.dead.max(0.06)), 2.5),
