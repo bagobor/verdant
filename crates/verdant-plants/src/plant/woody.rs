@@ -383,7 +383,9 @@ pub(crate) fn build(
     // Single leaves look for their light among all the others, so every bud has to be
     // where it will be first: the last pass is grown once before, for the buds alone.
     let panicles = p.panicle > 0.0;
-    let mosaic = (p.leaf_stalk > 0.0 && (p.leaves || panicles)).then(|| {
+    // A plant that sheds what is shaded has its leaves placed even when it is drawn
+    // without them: its bare twigs are told by them, see `sheds_bare`.
+    let mosaic = (p.leaf_stalk > 0.0 && (p.leaves || panicles || sheds_bare(p))).then(|| {
         let grown = throwaway(known(Some(weighed.loads.clone()), swing));
         let relief = relief_of(p, Cut::Full);
         let habit = Habit {
@@ -399,12 +401,20 @@ pub(crate) fn build(
             area: leaf_card_aspect(p.leaf_shape, 1) * LEAF_COVER,
             stance: if p.panicle > 0.0 {
                 mosaic::MOUND
+            } else if p.stems <= 1 {
+                mosaic::CROWN
             } else {
                 mosaic::BUSH
             },
+            // Where a twig would be shed for want of light, no leaf is grown either.
+            darkest: mosaic::DARKEST.max(p.shed),
             seed,
         };
-        let sites = if p.leaves { &grown.sites[..] } else { &[] };
+        let sites = if p.leaves || sheds_bare(p) {
+            &grown.sites[..]
+        } else {
+            &[]
+        };
         Mosaic::lay(&habit, sites, &grown.wood, &grown.bearers)
     });
     let grown = pass(
@@ -1099,7 +1109,7 @@ impl Grower<'_> {
 
         // Child branches.
         let count = ((p.branches as f32)
-            * 0.62f32.powi(b.level as i32)
+            * p.branch_falloff.clamp(0.1, 1.5).powi(b.level as i32)
             * if b.level == 0 { 1.0 } else { p.ramify.max(0.0) })
         .round()
         .max(2.0) as u32;
@@ -1187,8 +1197,15 @@ impl Grower<'_> {
                 .known
                 .fates
                 .and_then(|fates| fates.get(child_index).copied());
+            // A twig that found no place in the light for a single leaf is shed as well.
+            let bare = b.level + 1 >= p.levels
+                && sheds_bare(p)
+                && self
+                    .known
+                    .mosaic
+                    .is_some_and(|mosaic| !mosaic.feeds(child_index));
             // Everything on a broken branch is gone with what broke off.
-            let shed = fate.is_some_and(|fate| fate.shed) || b.broken;
+            let shed = fate.is_some_and(|fate| fate.shed) || b.broken || bare;
             // A branch in good light grows longer than its siblings in the shade.
             let length = length * fate.map_or(1.0, |fate| fate.vigour);
             // Limbs, not twigs, break; by the branch's number alone, so every pass and
@@ -1439,7 +1456,7 @@ impl Grower<'_> {
             } else {
                 first + (1.0 - first) * (slot as f32 + own) / nodes as f32
             };
-            let (pos, along, _, swing, limb) = at(t);
+            let (pos, along, radius, swing, limb) = at(t);
             let (spin, base) = turn_base(along, spin, level);
             let out = Quat::from_axis_angle(along, spin + turn + r.signed() * 0.25) * base;
             let left = nodes - 1 - i;
@@ -1469,6 +1486,8 @@ impl Grower<'_> {
                     twig: index,
                     node: i,
                     pos,
+                    // A bush's leaves keep the places they had on its thin shoots.
+                    radius: if p.stems <= 1 { radius } else { 0.0 },
                     along,
                     out,
                     size,
@@ -1559,7 +1578,12 @@ impl Grower<'_> {
             puff: Some((self.crown_centre, 0.3)),
             floor: 0.01,
         };
-        let sides = if full { 3 } else { 1 };
+        // A stalk that the leaf's picture carries on beyond is a sliver next to it.
+        let sides = if full && !p.leaf_shape.stalk_drawn() {
+            3
+        } else {
+            1
+        };
         let mesh = self
             .out
             .part(part, || leaf_material(p.leaf_shape, color, accent, 1));
@@ -2856,6 +2880,14 @@ fn seated(path: &[TubePoint], pos: Vec3, wind: Wind) -> (Vec3, Wind) {
 }
 
 /// The pattern of the blades of `p`.
+/// Whether the plant drops the twigs that carry no leaf. One that sheds what gets less
+/// light than a leaf needs anywhere ([`mosaic::DARKEST`]) does: its leaves stand where
+/// that much light is, and a twig without one has nothing to live on. A bush that keeps
+/// leaves in deeper shade keeps its bare twigs too.
+fn sheds_bare(p: &WoodyParams) -> bool {
+    p.leaf_stalk > 0.0 && p.shed > mosaic::DARKEST
+}
+
 fn relief_of(p: &WoodyParams, cut: Cut) -> Relief {
     Relief::of(p.leaf_shape, leaf_card_aspect(p.leaf_shape, 1), cut)
 }
