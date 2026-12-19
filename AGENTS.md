@@ -1417,9 +1417,25 @@ berries.
   `flexibility` 0 one leaf is still hit. The places seen were a leaf's lowest leaflets on
   a twig or branch beside its foot, where the planner lets a stalk start in its own
   wood (`SEATED`, `Sheet::stalk_near`). Not fixed.
-- Counts at seed 1: age 0.25 3.1 m, 10 500 triangles; 0.7 7.7 m, 174 000; 1 9.2 m,
-  298 000 (4 s to build). Seeds 7 and 23 are 245 000 and 199 000 grown, 369 000 and
-  335 000 when old. Levels at 0.7: 174 000, 115 000, 84 000 and 75 000.
+- Twigs were 48% of the grown tree: 3 168 tubes of 21 triangles and 902 head stalks of
+  15. `MeshData::twig` draws a tube to a point at its last joint, one triangle a side
+  in place of the last ring and the closing face. `woody.rs` uses it for every branch
+  among single leaves that ends no thicker than `POINTED` (1.5 mm), and for the head
+  stalk. The tube's record holds the rings that are drawn, so the levels of detail and
+  `remains.rs` find the point where they look for the closing vertex. The rowan's last
+  twigs have two joints (`corymb > 0`), where every other plant has three or more: they
+  are 25 cm long. A twig is 9 triangles now, a head stalk 9.
+  The point also reaches the other plants with a card per leaf, whose leaves stay where
+  they were: redcurrant 38 870 to 36 630, bramble 132 711 to 130 423, spindle 212 426
+  to 203 866, the grown ash 337 006 to 314 986 (its farthest level 136 994 to
+  114 974). The old ash's twigs end thicker than `POINTED` and keep their tubes.
+- Fewer leaves is no way to save: `leaf_density` 9 and 11 changed nothing (light limits
+  the count), and `shed` 0.13 and 0.18 gave a crown thinner than the photos'. Leaves
+  are 64% of the tree at 9 triangles each.
+- Counts at seed 1: age 0.25 3.1 m, 7 600 triangles; 0.7 7.7 m, 130 000; 1 9.2 m,
+  224 000 (4 s to build). Seeds 7 and 23 are 185 000 and 150 000 grown, 275 000 and
+  250 000 when old. Levels at 0.7: 130 000, 84 000, 59 000 and 54 000. With tubes for
+  twigs: 174 000 grown and 298 000 old at seed 1.
 
 Palms (`frond.rs`) plan the crown before the trunk, because the trunk bends under it:
 fronds and coconuts are drawn into `Frond` and `Nut` lists first, in the order the

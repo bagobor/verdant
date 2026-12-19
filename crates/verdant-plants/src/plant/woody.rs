@@ -51,6 +51,9 @@ pub(super) struct Load {
 
 /// The part of a twig, from its foot, that carries no leaves.
 const TWIG_BARE: f32 = 0.25;
+/// A twig among single leaves that is no thicker than this at its end, metres across
+/// half of it, is drawn to a point there.
+const POINTED: f32 = 0.0015;
 /// Share of a leaf card that is leaf: the rest of it is see-through.
 pub(super) const LEAF_COVER: f32 = 0.6;
 /// How far a branch in half shade turns towards the light with every joint.
@@ -644,6 +647,11 @@ impl Grower<'_> {
             };
             detailed((8.0 - stretch * b.level as f32).max(3.0), self.detail, 2)
         };
+        if last_level && p.corymb > 0.0 {
+            // A rowan's last twigs are short spurs, a hand or two long: one bend is all
+            // that shows of them among their leaves.
+            segments = segments.min(2);
+        }
         if last_level && p.leaf_stalk <= 0.0 {
             // Leaves, blossoms and fruits sit in pairs at the joints of their twig: wind
             // bends a twig joint by joint, and anything fixed between two joints would
@@ -894,15 +902,18 @@ impl Grower<'_> {
                 mesh.tube_sunk(&high, above, sides, round, b.phase, start, 0.0);
             }
             None => {
-                self.out.part(bark, bark_of).tube_sunk(
-                    straight.as_deref().unwrap_or(&path),
-                    if straight.is_some() { &[] } else { &rough },
-                    sides,
-                    Vec2::new(around, self.bark_v),
-                    b.phase,
-                    b.v_start,
-                    sink,
-                );
+                let drawn = straight.as_deref().unwrap_or(&path);
+                let rough = if straight.is_some() { &[] } else { &rough[..] };
+                let round = Vec2::new(around, self.bark_v);
+                let thin = drawn.last().is_some_and(|tip| tip.radius <= POINTED);
+                let mesh = self.out.part(bark, bark_of);
+                if p.leaf_stalk > 0.0 && b.level > 0 && thin {
+                    // The twigs between single leaves are most of the wood, and each
+                    // ends too thin to tell a ring from a point.
+                    mesh.twig(drawn, rough, sides, round, b.phase, b.v_start);
+                } else {
+                    mesh.tube_sunk(drawn, rough, sides, round, b.phase, b.v_start, sink);
+                }
             }
             Some(drawn) => {
                 // The wood inside is what it was; the flesh around it weighs on it.
@@ -2413,7 +2424,7 @@ impl Grower<'_> {
                 wood(end, 0.0012, wind),
                 wood(top, 0.0006, wind),
             ];
-            mesh.tube(&path, 3, round, b.phase, 0.0);
+            mesh.twig(&path, &[], 3, round, b.phase, 0.0);
         } else {
             // Further away one straight piece holds the head to its twig.
             mesh.spike(

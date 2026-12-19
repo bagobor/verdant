@@ -999,14 +999,49 @@ impl MeshData {
         phase: f32,
         v_start: f32,
     ) {
+        self.tube_built(path, rough, sides, uv_repeat, phase, v_start, false);
+    }
+
+    /// A thin twig along `path`, drawn to a point at its last joint: one triangle a side
+    /// takes the place of the last ring and of the face that closes a tube. For wood so
+    /// thin at its end that nobody can tell the point from the ring.
+    pub fn twig(
+        &mut self,
+        path: &[TubePoint],
+        rough: &[f32],
+        sides: u32,
+        uv_repeat: Vec2,
+        phase: f32,
+        v_start: f32,
+    ) {
+        self.tube_built(path, rough, sides, uv_repeat, phase, v_start, true);
+    }
+
+    /// A tube, or with `pointed` one whose last joint is a point in place of a ring.
+    #[allow(clippy::too_many_arguments)]
+    fn tube_built(
+        &mut self,
+        path: &[TubePoint],
+        rough: &[f32],
+        sides: u32,
+        uv_repeat: Vec2,
+        phase: f32,
+        v_start: f32,
+        pointed: bool,
+    ) {
         if self.discards {
             return;
         }
         if path.len() < 2 {
             return;
         }
-        for pair in path.windows(2) {
-            let (a, b) = (pair[0], pair[1]);
+        // The rings that are drawn: all of them, or all but the last.
+        let rings = path.len() - usize::from(pointed);
+        for (i, pair) in path.windows(2).enumerate() {
+            let (a, mut b) = (pair[0], pair[1]);
+            if pointed && i + 2 == path.len() {
+                b.radius = 0.0;
+            }
             self.volume += std::f32::consts::FRAC_PI_3
                 * (b.pos - a.pos).length()
                 * (a.radius * a.radius + a.radius * b.radius + b.radius * b.radius);
@@ -1023,7 +1058,7 @@ impl MeshData {
             first,
             ring,
             index: self.indices.len(),
-            path: path
+            path: path[..rings]
                 .iter()
                 .enumerate()
                 .map(|(i, p)| (p.pos, p.radius + rough.get(i).copied().unwrap_or(0.0)))
@@ -1047,6 +1082,9 @@ impl MeshData {
             if i > 0 {
                 v += (point.pos - path[i - 1].pos).length() * uv_repeat.y;
             }
+            if i >= rings {
+                break;
+            }
             for s in 0..ring {
                 let a = s as f32 / sides as f32 * std::f32::consts::TAU;
                 let normal = side * a.cos() + up * a.sin();
@@ -1067,7 +1105,7 @@ impl MeshData {
                 );
             }
         }
-        for i in 0..path.len() as u32 - 1 {
+        for i in 0..rings as u32 - 1 {
             for s in 0..sides {
                 let a = first + i * ring + s;
                 let b = a + 1;
@@ -1078,13 +1116,14 @@ impl MeshData {
         }
         // Close the end.
         let last = path[path.len() - 1];
+        let beyond = if pointed { 0.0 } else { last.radius };
         let tip = self.vertex(
-            last.pos + tangent * last.radius * 0.5,
+            last.pos + tangent * beyond * 0.5,
             tangent,
-            Vec2::new(uv_repeat.x * 0.5, v + last.radius * uv_repeat.y),
+            Vec2::new(uv_repeat.x * 0.5, v + beyond * uv_repeat.y),
             Wind::new(last.sway, 0.0, phase).with_limb(last.limb),
         );
-        let base = first + (path.len() as u32 - 1) * ring;
+        let base = first + (rings as u32 - 1) * ring;
         for s in 0..sides {
             self.triangle(base + s, base + s + 1, tip);
         }

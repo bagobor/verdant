@@ -104,21 +104,21 @@ Bush / Box / seed 23: 1c8bf3343d55dee8 47c31ca3141fa8f0 25dfffcb634c6a28 3dcda4b
 Bush / Holly / seed 1: d7147e48f4a889f4 938a166105b2ad62 70f84743bf4c7bcf fbff3ae4413f0c9f
 Bush / Holly / seed 7: f680efc04327ecbb 38b1dd31dd145623 1610458a1f332d71 4f63a96eb15ab087
 Bush / Holly / seed 23: f0d16f27a7cf33e0 c6daaf5cde92ad82 8d0dbd4701c9123d 037afe3f6230d015
-Bush / Redcurrant / seed 1: a3354d993e191cb5 dd299d1fc9986952 11d189cc634c1741 2a26624127804b7a
-Bush / Redcurrant / seed 7: f94ce23c9c0b5fe0 6137c4d056055b4f b03bc19b301b96b7 a68721a3d1d6a296
-Bush / Redcurrant / seed 23: 87310600456a5150 efa23eee48026a9b 9293be197a20b615 bde11e9737505d4f
-Bush / Bramble / seed 1: 85177ad8c09e83ab 61b09febc72b105e a18716e53914264a bb8a7f3e921e8fb3
-Bush / Bramble / seed 7: 760bf11f5aec210d 3dae23e17ee1b149 37f3b6bef3c1eb72 02fcffbdc5739d4f
-Bush / Bramble / seed 23: 70ab07adc06840bb f40cab6efe713376 437fc2f6b195c875 0f0bcd7e0dfa04fd
+Bush / Redcurrant / seed 1: 23cc37abd10d145e 271a6a57b488552d 11d189cc634c1741 cb6f28bee7b3abaa
+Bush / Redcurrant / seed 7: 691182d1703ee3f7 37ffb6d7caec6825 b03bc19b301b96b7 10daa6fa380a0ada
+Bush / Redcurrant / seed 23: 40cd72ff577e61d7 19448d053ceb73dc 9293be197a20b615 212bc90b2e91f579
+Bush / Bramble / seed 1: cacef1f0ea02db0d 47551e6019906ef3 a18716e53914264a f7a9a2a16811dca6
+Bush / Bramble / seed 7: 90becd38700d05fe 57c0f66d96231f6d 37f3b6bef3c1eb72 8bcad4c472a4060b
+Bush / Bramble / seed 23: e79f8c425c138aa8 afc3a2cb8e34b929 437fc2f6b195c875 8a8d18f5fbadde32
 Bush / Broom / seed 1: 2543bbdeabb5a4b0 216fa945315d6f97 9c7656e105fc4c3e 583c2eed34c8583e
 Bush / Broom / seed 7: e98ca1c23acf35e5 b0e4937997f8a8a7 f8ffb5c15d7be825 46ef6531eb995606
 Bush / Broom / seed 23: f0952288c4a82212 cfbf4195fada5149 21e28b04183a3271 e33ebc8e5039998d
 Bush / Bilberry / seed 1: 8edd50d5b1f430b5 a154574319f321ae 2f172024788fe8d8 6b317491286f90bb
 Bush / Bilberry / seed 7: 06260d632db89fbe aeaf43a650e5533a b212bce6e6ffe61f 42ce33c44926a25b
 Bush / Bilberry / seed 23: dd05ea4b1c526a94 f62fc4c231a6d7ad 4e168ce09b3408b9 fc46c673dff0f735
-Bush / Spindle / seed 1: e4e54c14946b6293 ffcd2ae3fa2e027f fbbb3957b69a1634 69b5407299176d43
-Bush / Spindle / seed 7: 532db52ad89e2845 51e43624a753c1da cc5be654890dd7bc a84bdfc09cd7aa02
-Bush / Spindle / seed 23: ead026cdfef778e4 5eca23bb5a620191 bc2edf2581dad5af a9e817bc7b708bb9
+Bush / Spindle / seed 1: 712ca14bae93beee 2168bf2a809fd365 fbbb3957b69a1634 9ad389efa55888b3
+Bush / Spindle / seed 7: 09b74a24eb3d7bea e0dccc6f5123dd50 cc5be654890dd7bc 961f8a019d98549f
+Bush / Spindle / seed 23: c28b208095516773 fc778e700d8229ff bc2edf2581dad5af cc1a305c79e71e63
 Tree / Oak / seed 1: c00673f8eaa456e3 1b5855e09a34bdda 276a8ecb179ac8d8 4bca23fe0a9e8b2b
 Tree / Oak / seed 7: 5d08cbec50798ceb 33e451aef70cc04b 9da614c07be85e12 2131fcaddaec86e5
 Tree / Oak / seed 23: c64200e265ad61b4 903569aef3c51529 a6e8c5a43bf0635d 41ceb1fa88582b93
@@ -170,12 +170,12 @@ Tree / Lombardy poplar / seed 23: c926fd35ed726b2a a0e5682db9d92fc2 54341bee92e9
 Tree / Elm / seed 1: e23615713a1ede22 0ea5814f792412a4 3d6babe46824c869 dd9f0b598993754f
 Tree / Elm / seed 7: b63ca6ca35361ccb fd62dec0d7627717 063e29bbb3b032ef 7560f4647fb77444
 Tree / Elm / seed 23: d1019e5fbfc977b2 61b5e7581bb78d03 3e230e8c21c2ebf0 51e418d58f85da81
-Tree / Ash / seed 1: 47deb844d84205de f7ebf2f60e584faa 1bac3fcf5c85395b 26d5689274621e2b
-Tree / Ash / seed 7: b02fe06860b5bca6 eff4a49433cc5399 9eaf9b346eb84895 7797b36120e9446a
-Tree / Ash / seed 23: 861d85e6217a4dae b8d6fabc8b9d1139 98e20f7eee97909a 4ecdbc8356d1949d
-Tree / Rowan / seed 1: b165c4dbfe9b4f57 259be81882ce25f3 bd82372578f684f6 978f0effd08a03fc
-Tree / Rowan / seed 7: 1259ad0d7ad657b8 c1d8ad0a4f58a376 fa3cb4de377c1d47 c652189d557865d5
-Tree / Rowan / seed 23: 5dadcf47a789e823 78b4cc955c4a5265 53f723cba9c49a57 3d145b213a278862
+Tree / Ash / seed 1: d235c5f3e1841be1 a851c2f32501a628 1bac3fcf5c85395b 750886ee6f234d2b
+Tree / Ash / seed 7: 7b70bb7eee21d9a3 fe589db4e74236e4 9eaf9b346eb84895 c0229a56aaee84e4
+Tree / Ash / seed 23: 4cf3d2897141a8b4 5e15dd4edfd5df07 98e20f7eee97909a d5c3fc271787a531
+Tree / Rowan / seed 1: 44b6f0c860723c26 e127773182757aed bd82372578f684f6 6d3401e6f43afea3
+Tree / Rowan / seed 7: 4c3d2a53b82c1a92 dfa8568d5712fe04 fa3cb4de377c1d47 72e115097c19cf86
+Tree / Rowan / seed 23: 201624e837d4e670 df1f524e0b3bccce 53f723cba9c49a57 804f2518728051de
 Tree / Black locust / seed 1: 85aaef5f5fa0eb96 f99b8a08554cdf8c 0ec31ba7cedbb807 3fac8d99a5d0f4c9
 Tree / Black locust / seed 7: 1ac5ae7f37f7ec7f 2d0a46f0946d5e20 8570c37529cb2e07 e3c3fba535f214fc
 Tree / Black locust / seed 23: 455af155b06cac7d 84e5f07a7d444ee6 dba134ce9129e03d 087915306cb6d9d7
