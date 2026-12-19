@@ -197,14 +197,15 @@ drawn on it:
 | Leaf shape | What it draws | Preset |
 |---|---|---|
 | `PinnatePointed` | five pairs of lance-shaped, finely toothed leaflets and one at the end | Ash |
-| `PinnateNarrow` | six pairs of narrow leaflets, toothed towards their ends, and one | Rowan |
+| `PinnateNarrow` | seven pairs of oblong leaflets, toothed towards their ends, and one | Rowan |
 | `PinnateRound` | five pairs of oval, smooth-edged leaflets and one | Black locust |
 | `PalmateCompound` | seven toothed leaflets spreading from the end of a long stalk | Horse chestnut |
 
 Where two leaflets overlap, only the veins of the one in front show. With several
 leaves to a card (`leaf_spray`), the card is a twig end with that many compound leaves
-on it; the four presets use three, as a twig here stands for a small branch with its
-side shoots. Random recipes still pick only simple leaves, so they grow what they did.
+on it; the black locust and the horse chestnut use three, as a twig here stands for a
+small branch with its side shoots. The ash and the rowan have a card for each leaf, on a
+stalk of its own. Random recipes still pick only simple leaves, so they grow what they did.
 
 ![Close-ups of the Ash, Rowan, Black locust and Horse chestnut presets](docs/compound-leaves.png)
 
@@ -358,7 +359,10 @@ with green, red and black berries in panicles (**panicle (m)**) at the ends of t
 shoots. `--flowers 1` shows it in June, in pink blossom. Spindle stands at the beginning of
 October: leaves in pairs on square green twigs, and pink capsules that hang from forked
 stalks (**cyme (m)**) in the axils, some split round their orange seeds. `--flowers 1` shows
-it in May, with small greenish flowers on the same stalks. With
+it in May, with small greenish flowers on the same stalks. Rowan stands in September: a
+head of some eighty scarlet berries hangs from the end of each twig in the light
+(**heads at twig ends (m)**), on grey bark with fine lines of cork across the stem
+(**Lenticelled**). `--flowers 1` shows it in May, with flat cream heads in their place. With
 **heads on domed cards** a whole flower head is one picture on four triangles. A bush or
 tree in bloom can double in triangles.
 

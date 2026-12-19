@@ -1304,8 +1304,9 @@ bushes are bit for bit what they were:
   `Pose::feather` gives that: `pleat` is the keel and has a sign by the light (never
   under 0.3 either way, or a leaf between sun and shade lay flat), `droop` arches the
   stalk, `lobes` turn each stretch about its own length.
-- The two stretches of a side meet along a line between two leaflets (`FEATHER_SWEEP`
-  follows the 58 degrees of `ASH`), and each has its own corners at the card's edge.
+- The two stretches of a side meet along a line between two leaflets (`Feather::sweep`
+  of `ASH_FEATHER` follows the 58 degrees of `ASH`), and each has its own corners at the
+  card's edge.
   A line straight across the stalk would tear the leaflets that cross it.
 - Both stretches of a side are one part. As two parts they shared the point at the
   bend with two normals, wind fluttered the two copies apart, and `nothing_floats`
@@ -1354,6 +1355,71 @@ bushes are bit for bit what they were:
   in the snapshot: the exported file carries the parameters.
 - Counts at seed 1: age 0.25 5.9 m, 15 000 triangles; 0.7 19.9 m, 337 000; 1 25.1 m,
   450 000 (11 s to build). Lower levels keep every leaf, see "Known gaps".
+
+The rowan (a tree preset) is the second tree with a card per leaf, and brought heads of
+berries at the twig ends (`WoodyParams::corymb` and `Grower::corymb` in `woody.rs`,
+`BarkStyle::Lenticelled`, a feather layout per leaf shape in `relief.rs`). It stands in
+September. With three leaves to a flat card it was 9 m of sheets with strings of twelve
+berries.
+
+- Published: 5 to 15 m, a short stem, branches at acute angles, the crown oval when
+  young and round later, often broader with age as the fruit bends the branches. Leaves
+  10 to 25 cm with 13 to 15 oblong leaflets of 2 to 6 cm, toothed in the upper two
+  thirds, dull dark green above and grey-green below. Flat heads of about 250 cream
+  flowers at the shoot ends in May, 80 to 100 scarlet berries of 8 to 10 mm to a head
+  from August. Smooth silver-grey bark with lenticels across the stem. No source gives
+  branch angles or where in the crown the fruit sits: those rest on photos.
+- The leaf is the ash's 8 triangles with its own outline and layout (`ROWAN_OUTLINE`,
+  `ROWAN_FEATHER`): the card is 0.56 as wide as long, the lowest pair starts a seventh
+  of the way up, and the stretches of a side meet at 72 degrees as the leaflets stand.
+  With the ash's layout the lower stretch cut the first three pairs in half.
+- `ROWAN` is seven pairs and one. `Blade::Oblong` has parallel sides and a blunt point:
+  the first card had lance leaflets and a fat end leaflet and read as an ash.
+- `corymb` above 0 puts one head at the end of each last-order twig that the canopy
+  gives enough light (`BLOOM_LIGHT`, scaled by `fruit_density` or `flower_density`).
+  A head is one `domed_card` with `TextureSpec::Berries` of `fruit_cluster` berries
+  (`BERRIES_MOST` is 100, was 40) or `Blossom` of `flower_head` florets
+  (`FLORETS_MOST`, 120). Berries hang under the stalk's end and face out of the crown,
+  flowers stand on it and face the sky. With `corymb` above 0 no strings are drawn.
+- The head reserves its room as a `Bearer` before the leaves are laid, as a cyme does.
+  A head whose stalk would still run within `STALK_CLEAR` of a leaf is left out: 42
+  stalks went through leaves on seed 7 before that.
+- The twig bends under the head it set out to bear even if the head is left out. The
+  leaves were laid round the twig bent so.
+- The stalk ends at the top of the dome. A dome has no floor, so a stalk that ended
+  inside it touched nothing when it came from behind, and `nothing_floats` found ten
+  heads loose. Lower levels draw the stalk as one `spike`; without it every head
+  floated there.
+- `BarkStyle::Lenticelled` is the smooth skin with short welts across the stem
+  (`fbm` at 11 by 320). At 14 by 60 with a welt 0.22 high the marks were blobs. `Birch`
+  has dark patches the rowan lacks.
+- Skeleton: a 5.6 m stem whose limbs outgrow it (`limbs` 1.5), `branch_start` 0.16,
+  `branch_angle` 44, `leader` 0.3, `crown_taper` 0.45, `upward` 0.5, four `levels`,
+  `ramify` 1.05. `shed` is 0.09 (just over `DARKEST`, or bare twigs stay); with 0.12
+  and `branch_start` 0.2 it was an umbrella on a bare pole. The first try (6.6 m, angle
+  34, taper 0.7, leader 0.5) was a tall oval; photos of open-grown trees show a round
+  crown as wide as high on a short stem. `ramify` 1.8 gave 726 000 triangles at age 1.
+  `light` 0.7 made the crown lumpy and is 0.
+- `Wood::flexibility` is 0.6. At 1.2 wind drew the leaves out by 22%
+  (`limbs_are_not_drawn_out_in_wind` allows 20) and the voxel level was out of shape by
+  0.104 to 0.107 usually. At 0.8 and 0.7 one cube was still at 0.405 and 0.400
+  (`voxels_are_the_same_plant_with_less` allows 0.4).
+- Ages: a whip of 1.1 m, narrow and upright at 3 m (`branch_angle` 24, `upward` 0.65),
+  round and broad when old (48, 0.3). Past maturity `ramify` falls to 0.95 of the
+  preset's and `shed` rises by 0.02, both with `late(.., SLOWING)` as the height has:
+  an old crown opens. Changed in a straight line they came after the growth, and the
+  tree of 0.85 had more leaf and more triangles than the old one.
+- `corymb` is 0.06 and `fruit_density` 1.5. A stalk of 0.04 found room for a third of
+  the heads (11 kg of fruit against 35); at 0.11 and 0.15 fewer showed from outside.
+- `leaf_droop` is 0.25. At 0.4 the leaves of the lower crown hung like rags.
+- About one leaf in 15 000 still touches wood (seed 7, age 0.7: one leaf), and the ash
+  has a few among 31 000. The test allows one leaf in 5 000. It is not the bend: with
+  `flexibility` 0 one leaf is still hit. The places seen were a leaf's lowest leaflets on
+  a twig or branch beside its foot, where the planner lets a stalk start in its own
+  wood (`SEATED`, `Sheet::stalk_near`). Not fixed.
+- Counts at seed 1: age 0.25 3.1 m, 10 500 triangles; 0.7 7.7 m, 174 000; 1 9.2 m,
+  298 000 (4 s to build). Seeds 7 and 23 are 245 000 and 199 000 grown, 369 000 and
+  335 000 when old. Levels at 0.7: 174 000, 115 000, 84 000 and 75 000.
 
 Palms (`frond.rs`) plan the crown before the trunk, because the trunk bends under it:
 fronds and coconuts are drawn into `Frond` and `Nut` lists first, in the order the
@@ -1697,9 +1763,10 @@ only: the generators know nothing of them and draw no other numbers.
   leaflet it lies deepest in. Taking the nearest vein of any leaflet drew a cross-hatch
   where the palmate leaflets overlap.
 - **One leaf to a card was too sparse.** With `leaf_spray` 1 the four presets' crowns
-  were a few specks; the rowan, the black locust and the horse chestnut use three to a
-  card, as a twig stands for a small branch. The ash has since got a card per leaf laid
-  by the planner (`leaf_stalk`, see "The ash" under "How woody plants are built").
+  were a few specks; the black locust and the horse chestnut use three to a card, as a
+  twig stands for a small branch. The ash and the rowan have since got a card per leaf
+  laid by the planner (`leaf_stalk`, see "The ash" and "The rowan" under "How woody
+  plants are built").
 - **A wide card on a sapling.** The terminal card of a twig hangs from the twig's
   pointed end by the middle of its foot edge. Wind is not linear across a card, so
   that middle leaves the point by about the square of the card's width. A sapling's

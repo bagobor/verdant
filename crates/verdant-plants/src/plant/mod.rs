@@ -1338,6 +1338,14 @@ pub struct WoodyParams {
     /// `flower_head` the most fruits and flowers of a cyme. 0: none.
     #[serde(default)]
     pub cyme: f32,
+    /// On a plant with `leaf_stalk`: the length, metres, of the stalks of the heads of
+    /// berries or flowers that end its twigs, as a rowan's. Each head is drawn whole on one
+    /// domed card: `fruit_cluster` berries that hang under the end of the stalk and face
+    /// out of the crown, or a head of flowers `flower_size` across that stands on it.
+    /// `fruit_density` and `flower_density` are the share of the twigs in full light that
+    /// bear, and the leaves keep clear of the heads. 0: none.
+    #[serde(default)]
+    pub corymb: f32,
     pub fruit_color: Rgb,
     pub fruit_blush: Rgb,
 
@@ -1432,6 +1440,7 @@ impl Default for WoodyParams {
             fruit_seat: 0.0,
             panicle: 0.0,
             cyme: 0.0,
+            corymb: 0.0,
             fruit_color: [0.8, 0.1, 0.08],
             fruit_blush: [0.75, 0.75, 0.2],
         }
@@ -2191,44 +2200,64 @@ impl WoodyParams {
                 young_wood: 0.0,
                 ..Self::default()
             },
-            // Rowan: a small, light tree on smooth grey bark, its narrow pinnate leaves
-            // over clusters of red berries.
+            // Rowan (Sorbus aucuparia) in September: a small tree whose short trunk parts
+            // low into many limbs that rise steeply and then spread, under a round crown
+            // as wide as it is high, narrow and upright when young. Every leaf, 18 cm long with fifteen oblong, toothed
+            // leaflets, has a card and a place in the light of its own (see
+            // `leaf_stalk`). The twigs in the sun end in a head of about eighty scarlet
+            // berries (see `corymb`); in May the same twigs carry heads of cream-white
+            // flowers. The bark is smooth and silver-grey.
             18 => Self {
                 wood: Wood {
                     density: 750.0,
-                    flexibility: 1.2,
+                    flexibility: 0.6,
                     strength: 50.0,
                     bark_base: 0.006,
                     bark_top: 0.001,
                     bark_falloff: 1.5,
                     ..Wood::default()
                 },
-                height: 6.5,
-                trunk_radius: 0.14,
-                levels: 3,
-                branches: 8,
-                branch_start: 0.3,
-                branch_angle: 40.0,
-                branch_length: 0.55,
-                gnarl: 0.45,
-                upward: 0.4,
-                crown_taper: 0.15,
-                bark: BarkStyle::Smooth,
-                bark_color: [0.42, 0.39, 0.34],
+                height: 5.6,
+                trunk_radius: 0.12,
+                levels: 4,
+                branches: 11,
+                branch_falloff: 0.8,
+                branch_start: 0.16,
+                branch_angle: 44.0,
+                branch_length: 0.6,
+                limbs: 1.5,
+                gnarl: 0.7,
+                leader: 0.3,
+                upward: 0.5,
+                crown_taper: 0.45,
+                ramify: 1.05,
+                shed: 0.09,
+                light: 0.0,
+                bark: BarkStyle::Lenticelled,
+                bark_color: [0.6, 0.58, 0.53],
                 leaf_shape: LeafShape::PinnateNarrow,
-                leaf_spray: 3,
-                leaf_size: 0.6,
-                leaf_density: 9.0,
-                leaf_color: [0.18, 0.4, 0.1],
-                leaf_accent: [0.32, 0.48, 0.14],
-                leaf_droop: 0.4,
+                leaf_spray: 1,
+                leaf_size: 0.18,
+                leaf_stalk: 0.02,
+                leaf_density: 14.0,
+                leaf_color: [0.16, 0.36, 0.1],
+                leaf_accent: [0.3, 0.46, 0.14],
+                leaf_droop: 0.25,
+                // Flowers are off: the preset stands in September.
+                flowers: false,
+                flower_density: 0.8,
+                flower_size: 0.11,
+                flower_petals: 5,
+                flower_head: 100,
+                flower_color: [0.97, 0.96, 0.88],
+                flower_centre: [0.86, 0.82, 0.5],
                 fruits: true,
-                fruit_density: 0.14,
-                fruit_size: 0.011,
-                fruit_cluster: 12,
-                fruit_hang: 0.05,
-                fruit_color: [0.86, 0.22, 0.06],
+                fruit_density: 1.5,
+                fruit_size: 0.009,
+                fruit_cluster: 80,
+                fruit_color: [0.86, 0.2, 0.05],
                 fruit_blush: [0.95, 0.42, 0.1],
+                corymb: 0.06,
                 ..Self::default()
             },
             // Black locust (robinia): a crooked, open tree on deeply furrowed bark, its

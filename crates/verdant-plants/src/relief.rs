@@ -151,14 +151,34 @@ pub struct Relief {
     pub feather: bool,
 }
 
-/// Where the stalk of a feather leaf bends, between its third and fourth pair of
-/// leaflets, in lengths of the card.
-const FEATHER_BEND: f32 = 0.554;
-/// How far along the stalk a leaflet's tip is ahead of its foot, next to half the width of
-/// the card: the leaflets point forward, and a stretch of them ends along one.
-const FEATHER_SWEEP: f32 = 0.625;
-/// How far up the card's edge the lowest leaflet's stretch starts, and the last one ends.
-const FEATHER_EDGE: (f32, f32) = (0.33, 0.95);
+/// How the leaflets of a feather leaf lie on its card.
+#[derive(Clone, Copy)]
+struct Feather {
+    /// Where the stalk bends, between two pairs of leaflets, in lengths of the card.
+    bend: f32,
+    /// How far along the stalk a leaflet's tip is ahead of its foot, next to half the
+    /// width of the card: the leaflets point forward, and a stretch of them ends along one.
+    sweep: f32,
+    /// How far up the card's edge the lowest leaflet's stretch starts, and the last one
+    /// ends.
+    edge: (f32, f32),
+}
+
+/// An ash's leaf bends between its third and fourth pair; its leaflets stand at 58 degrees
+/// to the stalk.
+const ASH_FEATHER: Feather = Feather {
+    bend: 0.554,
+    sweep: 0.625,
+    edge: (0.33, 0.95),
+};
+
+/// A rowan's bends between its fourth and fifth pair of seven; its leaflets stand at 72
+/// degrees, and the lowest start a seventh of the way up.
+const ROWAN_FEATHER: Feather = Feather {
+    bend: 0.484,
+    sweep: 0.325,
+    edge: (0.12, 0.94),
+};
 
 /// One half of a currant's pattern: where a point is, from the end of the stalk, and the
 /// direction of the vein it is a ridge to, degrees from the midrib.
@@ -192,7 +212,11 @@ impl Relief {
         let palmate = shape == LeafShape::Palmate;
         let digitate = shape == LeafShape::Digitate;
         let hand = palmate || digitate;
-        let pinnate = shape == LeafShape::PinnatePointed;
+        let feather = match shape {
+            LeafShape::PinnatePointed => Some(&ASH_FEATHER),
+            LeafShape::PinnateNarrow => Some(&ROWAN_FEATHER),
+            _ => None,
+        };
         let joint = if hand { shape.joint() } else { 0.0 };
         let top = 1.0 - joint;
         // Every point off the midrib has its like on the other side.
@@ -315,21 +339,22 @@ impl Relief {
                 }
                 both(&[([0, 3, 1], 0), ([1, 3, 5], 0), ([1, 5, 2], 0)], 3);
             }
-            Cut::Full if pinnate => {
-                // Two stretches of leaflets to each side, the lower three and the upper
-                // two with half of the end leaflet. They meet along a line between two
+            Cut::Full if feather.is_some() => {
+                // Two stretches of leaflets to each side, the lower pairs and the upper
+                // ones with half of the end leaflet. They meet along a line between two
                 // leaflets, and each has its own corners at the card's edge, so each
                 // is turned about its own length: no leaflet is torn. The stalk bends
                 // where they meet, and the foot of the card is a point: below the first
                 // leaflets there is the stalk alone. A tree carries tens of thousands
                 // of these.
-                let meet = FEATHER_BEND + FEATHER_SWEEP * half;
-                middle(&mut knots, FEATHER_BEND);
+                let Feather { bend, sweep, edge } = *feather.unwrap_or(&ASH_FEATHER);
+                let meet = bend + sweep * half;
+                middle(&mut knots, bend);
                 middle(&mut knots, top);
-                pair(&mut knots, half, FEATHER_EDGE.0, half, (1, 1));
+                pair(&mut knots, half, edge.0, half, (1, 1));
                 pair(&mut knots, half, meet, half, (2, 2));
                 pair(&mut knots, half, meet, half, (0, 1));
-                pair(&mut knots, half, FEATHER_EDGE.1, half, (0, 2));
+                pair(&mut knots, half, edge.1, half, (0, 2));
                 // 0 the foot, 1 the bend, 2 the tip; 3 and 5 the corners of the lower
                 // stretch, 7 and 9 those of the upper. The two stretches of a side are
                 // one part: they share the point at the bend, and in wind a point of
@@ -384,7 +409,7 @@ impl Relief {
             if digitate { (0.2, 0.55) } else { (0.25, 0.78) },
             if digitate { 2.2 } else { 1.0 },
         );
-        relief.feather = pinnate;
+        relief.feather = feather.is_some();
         relief
     }
 
@@ -554,6 +579,7 @@ mod tests {
                 LeafShape::Ovate,
                 LeafShape::Digitate,
                 LeafShape::PinnatePointed,
+                LeafShape::PinnateNarrow,
             ];
             let whole = shapes.map(|s| (s, Relief::of(s, s.aspect(), cut)));
             let three = Relief::of(LeafShape::Digitate, LeafShape::Digitate.aspect(), cut);

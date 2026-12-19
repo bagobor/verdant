@@ -7671,3 +7671,134 @@ fn a_spindle_grows_from_a_seedling_to_a_tall_bush() {
         );
     }
 }
+
+/// The rowan among the tree presets.
+const ROWAN: usize = 18;
+
+/// A rowan as its preset stands, changed by `change`.
+fn rowan(seed: u32, change: impl Fn(&mut verdant_plants::plant::WoodyParams)) -> Plant {
+    let mut spec = PlantSpec::preset(PlantKind::Tree, ROWAN, seed);
+    let PlantParams::Tree(p) = &mut spec.params else {
+        panic!("a tree")
+    };
+    change(p);
+    generate(&spec)
+}
+
+/// A rowan's berries hang in heads at the ends of its twigs in the light, and its flowers
+/// stand there when they are switched on. Both stay on, near and far, in a storm.
+#[test]
+fn a_rowan_bears_heads_at_its_twig_ends() {
+    for seed in seeds() {
+        let fruit = rowan(seed, |_| ());
+        assert!(fruit.mass.fruits > 5.0 && fruit.mass.flowers == 0.0);
+        let bloom = rowan(seed, |p| (p.flowers, p.fruits) = (true, false));
+        assert!(bloom.mass.flowers > 0.0 && bloom.mass.fruits == 0.0);
+        let both = rowan(seed, |p| p.flowers = true);
+        assert!(both.mass.flowers > 0.0 && both.mass.fruits > 0.0);
+        let strung = rowan(seed, |p| p.corymb = 0.0);
+        assert!(strung.mass.fruits > 0.0, "seed {seed}: strings, not heads");
+        // The heads are out in the light: further from the stem than the leaves are.
+        let out = |name: &str| {
+            let at = &part(&fruit, name).positions;
+            at.iter().map(|p| p[0].hypot(p[2])).sum::<f32>() / at.len() as f32
+        };
+        assert!(
+            out("fruits") > out("leaves"),
+            "seed {seed}: heads {:.2} m out, leaves {:.2} m",
+            out("fruits"),
+            out("leaves")
+        );
+        for (level, lod) in Lod::levels(lod_count()).iter().enumerate() {
+            for plant in [fruit.at_lod(lod), bloom.at_lod(lod)] {
+                for (strength, time) in [(0.0, 0.0), (2.5, 1.7)] {
+                    let floating = floating_parts(&plant, strength, time);
+                    assert!(
+                        floating.is_empty(),
+                        "seed {seed}, level {level}, wind {strength}: {floating:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// No leaf of a rowan goes through another leaf, and next to none through a branch, a twig
+/// or the stalk of a head of berries: one leaf in five thousand may touch wood, most often
+/// its own twig with its lowest leaflets, where it lies back along the twig.
+#[test]
+fn a_rowans_leaves_cut_through_nothing() {
+    for seed in seeds() {
+        for age in [0.25, 0.7] {
+            let plant = rowan(seed, |p| p.growth.age = age);
+            let leaf = plant.parts.iter().find(|p| p.name == "leaves");
+            let picture =
+                verdant_plants::texture::render(&leaf.expect("leaves").material.texture, 512);
+            let on_leaf = |patch: &Patch, p: V3| painted(&picture, patch, p);
+            let others: Vec<Patch> = plant
+                .parts
+                .iter()
+                .filter(|p| !p.material.thin)
+                .flat_map(|p| faces(&p.mesh))
+                .collect();
+            let (stalks, blades) = stalks_and_blades(&plant);
+            let all: Vec<&Patch> = blades.iter().chain(&stalks).collect();
+            let of = leaf_of(&all);
+            let place = format!("seed {seed}, age {age}");
+            // Eight triangles to a blade.
+            let leaves = blades.len() / 8;
+            let touched = std::cell::RefCell::new(std::collections::HashSet::new());
+            let hits = cuts(&blades, &others, |i, _, p| {
+                let on = on_leaf(&blades[i], p);
+                if on {
+                    touched.borrow_mut().insert(of[i]);
+                }
+                on
+            });
+            let touched = touched.into_inner().len();
+            assert!(
+                touched * 5000 <= leaves,
+                "{place}: wood through {touched} of {leaves} leaves, {:?}",
+                hits[0]
+            );
+            let hits = cuts(&blades, &blades, |i, j, p| {
+                i < j && of[i] != of[j] && on_leaf(&blades[i], p) && on_leaf(&blades[j], p)
+            });
+            assert!(
+                hits.is_empty(),
+                "{place}: {} leaves cross, {:?}",
+                hits.len(),
+                hits[0]
+            );
+        }
+    }
+}
+
+/// A rowan starts as a whip without fruit and grows into a round crown on a short stem.
+#[test]
+fn a_rowan_grows_from_a_whip_to_a_round_crown() {
+    for seed in [1, 7, 23] {
+        let grown: Vec<Plant> = [0.0, 0.25, 0.45, 0.7, 1.0]
+            .map(|age| generate(&aged(PlantKind::Tree, ROWAN, seed, age)))
+            .into();
+        let heights: Vec<f32> = grown.iter().map(|p| p.height).collect();
+        assert!(
+            heights.windows(2).all(|w| w[1] > w[0])
+                && (0.8..1.6).contains(&heights[0])
+                && (9.0..12.0).contains(&heights[4]),
+            "seed {seed}: heights {heights:.2?}"
+        );
+        let leaves: Vec<f32> = grown.iter().map(|p| p.mass.leaves).collect();
+        assert!(
+            leaves.windows(2).all(|w| w[1] > w[0]),
+            "seed {seed}: leaves {leaves:.2?}"
+        );
+        assert_eq!(grown[0].mass.fruits, 0.0, "seed {seed}: a whip's berries");
+        assert!(grown[3].mass.fruits > 20.0 * grown[1].mass.fruits);
+        let (mature, old) = (grown[3].triangle_count(), grown[4].triangle_count());
+        assert!(
+            old < mature * 2,
+            "seed {seed}: {old} triangles when old, {mature} when grown"
+        );
+    }
+}

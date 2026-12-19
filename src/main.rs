@@ -2267,7 +2267,7 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
         e.f("density", &mut p.flower_density, 0.0..=12.0);
         e.f("size (m)", &mut p.flower_size, 0.005..=0.4);
         e.u("petals", &mut p.flower_petals, 3..=12);
-        e.u("blossoms per head", &mut p.flower_head, 1..=40);
+        e.u("blossoms per head", &mut p.flower_head, 1..=120);
         e.check("heads on domed cards", &mut p.flower_corymb);
         e.f("petal notch", &mut p.flower_notch, 0.0..=1.0);
         e.f("hang (m)", &mut p.flower_hang, 0.0..=0.4);
@@ -2278,7 +2278,7 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
         e.check(if bush { "berries" } else { "fruits" }, &mut p.fruits);
         // Single fruits to a joint, or clusters to a leafy shoot.
         let (most, cluster) = if p.fruit_seat > 0.0 || p.leaf_stalk > 0.0 {
-            (12.0, 40)
+            (12.0, 100)
         } else {
             (1.0, 12)
         };
@@ -2290,6 +2290,7 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
         e.f("along the shoot", &mut p.fruit_seat, 0.0..=1.0);
         e.f("panicle (m)", &mut p.panicle, 0.0..=0.4);
         e.f("cyme (m)", &mut p.cyme, 0.0..=0.1);
+        e.f("heads at twig ends (m)", &mut p.corymb, 0.0..=0.2);
         e.color("colour", &mut p.fruit_color);
         e.color("blush", &mut p.fruit_blush);
     });

@@ -1045,6 +1045,9 @@ impl Grower<'_> {
                 if p.panicle > 0.0 {
                     self.panicle(b, index, &at, drawn, (&mut weight, &mut drag));
                 }
+                if p.corymb > 0.0 {
+                    self.corymb(b, index, &at, drawn, (&mut weight, &mut drag));
+                }
             }
             self.loads[index] = Load {
                 pipes: b.length,
@@ -1537,7 +1540,8 @@ impl Grower<'_> {
                 let bud = (index, i, pos, along, out);
                 self.cyme(b, bud, seat, &mut own, (&mut weight, &mut drag));
             }
-            if spur && fed && 4 * i < 3 * nodes && p.panicle <= 0.0 && p.cyme <= 0.0 {
+            let strung = p.panicle <= 0.0 && p.cyme <= 0.0 && p.corymb <= 0.0;
+            if spur && fed && 4 * i < 3 * nodes && strung {
                 let mut own = Rng::new(number ^ BERRY_SEED);
                 self.strings(b, (pos, seat), &mut own, (&mut weight, &mut drag));
             }
@@ -2286,6 +2290,176 @@ impl Grower<'_> {
         }
     }
 
+    /// The head at the end of twig `b` (see [`WoodyParams::corymb`]): a stalk from the end of
+    /// the twig and, on one domed card, the berries that hang under its end or the flowers
+    /// that stand on it. Twigs in the light bear. The [`Mosaic`] has found it a place.
+    fn corymb(
+        &mut self,
+        b: &Branch,
+        index: usize,
+        at: &dyn Fn(f32) -> (Vec3, Vec3, f32, f32, Limb),
+        drawn: Option<&[TubePoint]>,
+        (weight, drag): (&mut Weight, &mut Weight),
+    ) {
+        let p = self.p;
+        let number = (u64::from(self.seed) << 32)
+            ^ (index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            ^ HEAD_SEED;
+        let mut r = Rng::new(number);
+        let (own, which, spin) = (r.f32(), r.f32(), r.f32() * TAU);
+        let (wide, long, tilt) = (r.range(0.8, 1.15), r.range(0.75, 1.2), r.unit_vec3());
+        let (pos, along, _, swing, limb) = at(1.0);
+        let light = self.known.canopy.map_or(0.6, |c| c.light_at(pos));
+        let sun = ((light - BLOOM_LIGHT.0) / (BLOOM_LIGHT.1 - BLOOM_LIGHT.0)).clamp(0.02, 1.0);
+        let own = own / sun;
+        let fruits = p.fruits && own < p.fruit_density;
+        let flowers = p.flowers && own < p.flower_density;
+        let berries = match (fruits, flowers) {
+            (false, false) => return,
+            (true, true) => which < 0.5,
+            (fruits, _) => fruits,
+        };
+        let count = p.fruit_cluster.max(1);
+        let size = wide
+            * if berries {
+                crate::texture::berry_cluster(count) * p.fruit_size
+            } else {
+                p.flower_size
+            };
+        let length = p.corymb * long;
+        let outward = (pos - self.crown_centre).normalize_or(Vec3::Y);
+        // Berries pull their stalk level and hang under its end, flowers stand on it. The
+        // picture is within half its width of its middle.
+        let (like, under, reach) = if berries {
+            let like = along + outward * 0.5 - Vec3::Y * 0.4;
+            (like.normalize_or(along), 0.4 * size, 0.5 * size)
+        } else {
+            let like = along + Vec3::Y * 1.2 + outward * 0.3;
+            (like.normalize_or(Vec3::Y), -0.1 * size, 0.42 * size)
+        };
+        // Berries face out of the crown and a little down, flowers the sky.
+        let facing = if berries {
+            outward - Vec3::Y * 0.3 + tilt * 0.25
+        } else {
+            Vec3::Y + outward * 0.4 + tilt * 0.15
+        };
+        let facing = facing.normalize_or(Vec3::Y);
+        let rise = size * if berries { HEAD_RISE.0 } else { HEAD_RISE.1 };
+        // The twig bends under the head it set out to bear, whether or not the leaves
+        // leave room for it: they were laid out round the twig bent so.
+        let middle = pos + like * length - Vec3::Y * under;
+        if berries {
+            let volume =
+                std::f32::consts::FRAC_PI_6 * p.fruit_size.powi(3) * p.fruit_length * count as f32;
+            weight.add(volume * FRUIT_KG_PER_M3, middle);
+            drag.add(size * size * FRUIT_DRAG * 0.5, middle);
+        } else {
+            weight.add(size * size * FLOWER_KG_PER_M2, middle);
+            drag.add(size * size * LEAF_COVER * LEAF_DRAG, middle);
+        }
+        // The stalk starts where the twig is drawn to, which can be short of its end.
+        let wind = Wind::new(self.sway(swing), 0.0, b.phase).with_limb(limb);
+        let (seat, held) = drawn.map_or((pos, wind), |path| seated(path, pos, wind));
+        let placed = match self.known.mosaic {
+            None => {
+                if self.muted == self.unseen {
+                    self.bearers.push(Bearer {
+                        twig: index,
+                        node: 0,
+                        pos,
+                        dir: like,
+                        length,
+                        reach,
+                        hang: Some((under, under)),
+                    });
+                }
+                Some((like, length))
+            }
+            // A twig too dark to keep a leaf does not bear, nor one whose stalk would
+            // run through a leaf.
+            Some(mosaic) => mosaic.panicle(index, 0).filter(|&(dir, length)| {
+                let end = seat + dir * length;
+                let top = end - Vec3::Y * under + facing * rise * 0.5;
+                let near = mosaic.near(end, seat.distance(end) + size);
+                mosaic.feeds(index)
+                    && !near.leaf_at(seat.lerp(end, 0.1), end, STALK_CLEAR)
+                    && !near.leaf_at(end, top, STALK_CLEAR)
+            }),
+        };
+        let Some((dir, length)) = placed else { return };
+        if self.known.mosaic.is_none() {
+            return;
+        }
+        let end = seat + dir * length;
+        let middle = end - Vec3::Y * under;
+        // The card's foot lies behind the middle of the head, its top before it.
+        let foot = middle - facing * rise * 0.5;
+        let (bark, bark_of) = self.bark_of(b);
+        let wood = |pos: Vec3, radius: f32, wind: Wind| TubePoint {
+            pos,
+            radius,
+            sway: wind.sway,
+            limb: wind.limb,
+        };
+        // The stalk runs to the top of the dome, from whichever side it comes: the card
+        // has no floor to pass through.
+        let top = foot + facing * rise;
+        let round = Vec2::new(1.0, self.bark_v);
+        let whole = self.out.is_full();
+        let mesh = self.out.part(bark, bark_of);
+        if whole {
+            let path = [
+                wood(seat, 0.0016, held),
+                wood(end, 0.0012, wind),
+                wood(top, 0.0006, wind),
+            ];
+            mesh.tube(&path, 3, round, b.phase, 0.0);
+        } else {
+            // Further away one straight piece holds the head to its twig.
+            mesh.spike(
+                wood(seat, 0.0016, held),
+                wood(top, 0.0, wind),
+                3,
+                round,
+                b.phase,
+            );
+        }
+        if berries {
+            let volume =
+                std::f32::consts::FRAC_PI_6 * p.fruit_size.powi(3) * p.fruit_length * count as f32;
+            let mesh = self.out.part("fruits", || MaterialSpec {
+                texture: TextureSpec::Berries {
+                    color: p.fruit_color,
+                    blush: p.fruit_blush,
+                    count,
+                },
+                // The berries have their light spots drawn on.
+                roughness: 0.95,
+                thin: true,
+                glow: Glow::default(),
+                look: Look::default(),
+            });
+            mesh.domed_card(end, foot, facing, size, rise, spin, wind);
+            mesh.volume += volume;
+        } else {
+            self.out
+                .part("flowers", || MaterialSpec {
+                    texture: TextureSpec::Blossom {
+                        color: p.flower_color,
+                        centre: p.flower_centre,
+                        petals: p.flower_petals,
+                        florets: p.flower_head,
+                        notch: p.flower_notch,
+                    },
+                    roughness: 0.6,
+                    thin: true,
+                    glow: Glow::default(),
+                    look: Look::default(),
+                })
+                .domed_card(end, foot, facing, size, rise, spin, wind);
+        }
+    }
+
     /// The cyme of bud `node` on branch `index` (see [`WoodyParams::cyme`]): a stiff stalk from
     /// the axil of a leaf that forks at its end. Flowers stand on the forks, and capsules hang
     /// from them. The [`Mosaic`] has found it a place.
@@ -2716,6 +2890,13 @@ const CYME_SEED: u64 = 0x4359_4D45;
 const BERRY_SEED: u64 = 0x3C6E_F372_FE94_F82B;
 /// And that of a side shoot's panicle.
 const PANICLE_SEED: u64 = 0x50414E_49434C45;
+/// And that of the head at a twig's end.
+const HEAD_SEED: u64 = 0x4845_4144;
+/// How high a head of berries is domed, and a head of flowers, in widths of the head.
+const HEAD_RISE: (f32, f32) = (0.5, 0.3);
+/// How far, in metres, the stalk of such a head keeps from every leaf: a blade's folds
+/// stand that far off the sheet the leaves are laid out as.
+const STALK_CLEAR: f32 = 0.006;
 
 /// The share of the open sky's light below which a shoot hardly flowers, and the share
 /// from which it flowers in full.

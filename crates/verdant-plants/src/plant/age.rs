@@ -907,6 +907,47 @@ fn tree(p: &WoodyParams, name: &str) -> Vec<AgeRange> {
                 set(&mut ranges, r);
             }
         }
+        // A young rowan is narrow and upright, a leader with steep side branches. The
+        // limbs outgrow the leader, the fruit bends them out year after year, and an old
+        // tree is nearly round, on a short crooked trunk. It grows fast for twenty
+        // years and is old at eighty.
+        "Rowan" => {
+            for r in [
+                through(late(range("height", h * 0.2, h * 1.18), SLOWING), h * 0.58),
+                // 40 cm through at eighty years; a young one is a pole.
+                curved("trunk_radius", h * 0.2 / 60.0, p.trunk_radius * 1.7, 2.2),
+                through(late(range("limbs", 1.0, p.limbs), CROWN_SLOWING), 1.1),
+                range("leader", 1.0, p.leader * 0.5),
+                range("branches", 8.0, p.branches as f32),
+                range("branch_start", p.branch_start, p.branch_start),
+                late(
+                    range("branch_angle", 24.0, p.branch_angle + 4.0),
+                    CROWN_SLOWING,
+                ),
+                late(range("upward", 0.65, 0.3), CROWN_SLOWING),
+                late(range("branch_length", 0.45, p.branch_length), CROWN_SLOWING),
+                late(
+                    range("crown_taper", 1.0, p.crown_taper * 0.7),
+                    CROWN_SLOWING,
+                ),
+                range("gnarl", p.gnarl * 0.4, p.gnarl * 1.4),
+                late(range("levels", 1.35, p.levels as f32), CROWN_SLOWING),
+                // An old crown opens: fewer twigs to a branch, and none kept in its shade.
+                // It opens as fast as it widens, or the tree of 0.85 outweighs the old one.
+                late(range("ramify", p.ramify, p.ramify * 0.95), SLOWING),
+                late(range("shed", p.shed, p.shed + 0.02), SLOWING),
+                // Leaves are largest on the young tree and smallest on the old one.
+                through(
+                    range("leaf_size", p.leaf_size * 1.2, p.leaf_size * 0.95),
+                    p.leaf_size * 1.1,
+                ),
+                late(range("dead", 0.0, p.dead.max(0.05)), 2.5),
+                range("broken", 0.0, 0.0),
+                late(range("withered", 0.0, p.withered.max(0.03)), 3.0),
+            ] {
+                set(&mut ranges, r);
+            }
+        }
         // An old apple is low and broad, its limbs crooked and propped.
         "Apple tree" => {
             set(
