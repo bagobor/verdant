@@ -198,13 +198,13 @@ drawn on it:
 |---|---|---|
 | `PinnatePointed` | five pairs of lance-shaped, finely toothed leaflets and one at the end | Ash |
 | `PinnateNarrow` | seven pairs of oblong leaflets, toothed towards their ends, and one | Rowan |
-| `PinnateRound` | five pairs of oval, smooth-edged leaflets and one | Black locust |
+| `PinnateRound` | nine pairs of elliptic, smooth-edged leaflets and one | Black locust |
 | `PalmateCompound` | seven toothed leaflets spreading from the end of a long stalk | Horse chestnut |
 
 Where two leaflets overlap, only the veins of the one in front show. With several
 leaves to a card (`leaf_spray`), the card is a twig end with that many compound leaves
-on it; the black locust and the horse chestnut use three, as a twig here stands for a
-small branch with its side shoots. The ash and the rowan have a card for each leaf, on a
+on it; the horse chestnut uses three, as a twig here stands for a small branch with its
+side shoots. The ash, the rowan and the black locust have a card for each leaf, on a
 stalk of its own. Random recipes still pick only simple leaves, so they grow what they did.
 
 ![Close-ups of the Ash, Rowan, Black locust and Horse chestnut presets](docs/compound-leaves.png)
@@ -363,7 +363,13 @@ it in May, with small greenish flowers on the same stalks. Rowan stands in Septe
 head of some eighty scarlet berries hangs from the end of each twig in the light
 (**heads at twig ends (m)**), on grey bark with fine lines of cork across the stem
 (**Lenticelled**). `--flowers 1` shows it in May, with flat cream heads in their place. With
-**heads on domed cards** a whole flower head is one picture on four triangles. A bush or
+**heads on domed cards** a whole flower head is one picture on four triangles. Black
+locust stands in June: racemes of some twenty white pea flowers hang from the twigs all
+over the crown (**racemes from the twigs (m)**), over bark of thick ridges that fork and
+join like the strands of a rope (**Roped**). With the fruits switched on in place of the
+flowers it stands in autumn, with bunches of flat brown pods where the racemes hung. A
+young locust has a pair of spines at the foot of each leaf
+(**pairs at the leaves (share)**), a grown one at few. A bush or
 tree in bloom can double in triangles.
 
 ```sh

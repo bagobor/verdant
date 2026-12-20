@@ -731,7 +731,23 @@ impl Sheet {
             lines.push((self.at(from), middle));
             lines.push((middle, self.at(to)));
         }
-        let points: Vec<Vec3> = self.relief.points().map(|at| self.at(at)).collect();
+        // On a feather each point at its own height: where it folds, the two stretches of
+        // a side part, and the point at the edge is there twice, once for each.
+        let own = self.relief.feather;
+        let lifted = |(at, &height): (Vec2, &f32)| {
+            if own {
+                let flat = self.across * at.x + self.dir * at.y;
+                self.joint + (flat + self.normal * height) * self.length
+            } else {
+                self.at(at)
+            }
+        };
+        let points: Vec<Vec3> = self
+            .relief
+            .points()
+            .zip(&self.heights)
+            .map(lifted)
+            .collect();
         let creases = self.relief.creases.iter();
         lines.extend(creases.map(|&(a, b)| (points[a], points[b])));
         self.lines = lines;

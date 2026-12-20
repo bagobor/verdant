@@ -2217,7 +2217,7 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
             Phyllotaxis::label,
         );
         e.f("branch length", &mut p.branch_length, 0.2..=1.0);
-        e.f("gnarl", &mut p.gnarl, 0.0..=1.5);
+        e.f("gnarl", &mut p.gnarl, 0.0..=2.5);
         e.f("upward / weeping", &mut p.upward, -1.5..=1.5);
         e.f("competition for light", &mut p.light, 0.0..=2.0);
         e.f("shed below light", &mut p.shed, 0.0..=0.6);
@@ -2284,13 +2284,14 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
         };
         e.f("density", &mut p.fruit_density, 0.0..=most);
         e.f("size (m)", &mut p.fruit_size, 0.004..=0.25);
-        e.f("length / width", &mut p.fruit_length, 0.5..=2.5);
+        e.f("length / width", &mut p.fruit_length, 0.5..=8.0);
         e.u("per cluster", &mut p.fruit_cluster, 1..=cluster);
         e.f("hang (m)", &mut p.fruit_hang, 0.0..=0.4);
         e.f("along the shoot", &mut p.fruit_seat, 0.0..=1.0);
         e.f("panicle (m)", &mut p.panicle, 0.0..=0.4);
         e.f("cyme (m)", &mut p.cyme, 0.0..=0.1);
         e.f("heads at twig ends (m)", &mut p.corymb, 0.0..=0.2);
+        e.f("racemes from the twigs (m)", &mut p.raceme, 0.0..=0.3);
         e.color("colour", &mut p.fruit_color);
         e.color("blush", &mut p.fruit_blush);
     });
@@ -2351,7 +2352,12 @@ fn organ_controls(e: &mut Editor, o: &mut Organs) {
         e.scope("thorns", |e| {
             let thorns = &mut o.thorns;
             e.f("thorns (per m)", &mut thorns.density, 0.0..=40.0);
-            if thorns.density <= 0.0 {
+            e.f(
+                "pairs at the leaves (share)",
+                &mut thorns.at_leaves,
+                0.0..=1.0,
+            );
+            if thorns.density <= 0.0 && thorns.at_leaves <= 0.0 {
                 return;
             }
             e.under(|e| {

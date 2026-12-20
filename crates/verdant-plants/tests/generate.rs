@@ -7802,3 +7802,182 @@ fn a_rowan_grows_from_a_whip_to_a_round_crown() {
         );
     }
 }
+
+/// The black locust among the tree presets.
+const LOCUST: usize = 19;
+
+/// A black locust as its preset stands, changed by `change`.
+fn locust(seed: u32, change: impl Fn(&mut verdant_plants::plant::WoodyParams)) -> Plant {
+    let mut spec = PlantSpec::preset(PlantKind::Tree, LOCUST, seed);
+    let PlantParams::Tree(p) = &mut spec.params else {
+        panic!("a tree")
+    };
+    change(p);
+    generate(&spec)
+}
+
+/// A black locust hangs racemes of flowers from its twigs all over the crown, and
+/// bunches of pods in their place when those are switched on. Both are pictures with
+/// gaps in them, and both stay on, near and far, in a storm.
+#[test]
+fn a_black_locust_hangs_racemes_and_pods() {
+    for seed in seeds() {
+        let bloom = locust(seed, |_| ());
+        assert!(bloom.mass.flowers > 0.5 && bloom.mass.fruits == 0.0);
+        let pods = locust(seed, |p| (p.flowers, p.fruits) = (false, true));
+        assert!(pods.mass.fruits > 0.5 && pods.mass.flowers == 0.0);
+        let none = locust(seed, |p| p.raceme = 0.0);
+        assert_eq!(
+            none.mass.flowers, 0.0,
+            "seed {seed}: flowers without racemes"
+        );
+        // A currant's strings hang from the old wood low in the bush. These hang as
+        // high as the leaves do.
+        let high = |plant: &Plant, name: &str| {
+            let at = &part(plant, name).positions;
+            at.iter().map(|p| p[1]).sum::<f32>() / at.len() as f32
+        };
+        for (plant, name) in [(&bloom, "flowers"), (&pods, "fruits")] {
+            let (hung, leaves) = (high(plant, name), high(plant, "leaves"));
+            assert!(
+                hung > 0.9 * leaves,
+                "seed {seed}: {name} at {hung:.2} m, leaves at {leaves:.2} m"
+            );
+            let spec = &plant
+                .parts
+                .iter()
+                .find(|p| p.name == name)
+                .unwrap()
+                .material;
+            let picture = verdant_plants::texture::render(&spec.texture, 128);
+            let covered = picture.rgba.chunks(4).filter(|p| p[3] > 127).count();
+            let share = covered as f32 / (128.0 * 128.0);
+            assert!(
+                picture.masked && (0.1..0.7).contains(&share),
+                "seed {seed}: the picture of the {name} covers {share:.2} of its card"
+            );
+        }
+        for (level, lod) in Lod::levels(lod_count()).iter().enumerate() {
+            for plant in [bloom.at_lod(lod), pods.at_lod(lod)] {
+                for (strength, time) in [(0.0, 0.0), (2.5, 1.7)] {
+                    let floating = floating_parts(&plant, strength, time);
+                    assert!(
+                        floating.is_empty(),
+                        "seed {seed}, level {level}, wind {strength}: {floating:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// A black locust's spines stand in pairs at the foot of a leaf, three triangles each.
+/// A young tree is armed at most of its leaves, a grown one at few, and only the
+/// nearest level of detail draws them.
+#[test]
+fn a_black_locust_is_armed_when_young() {
+    for seed in seeds() {
+        let armed = |plant: &Plant| {
+            let spines = part(plant, "thorns").triangle_count();
+            assert_eq!(spines % 6, 0, "seed {seed}: pairs of three-sided spines");
+            // Eight triangles to a blade.
+            let blades = stalks_and_blades(plant).1.len() / 8;
+            (spines / 6) as f32 / blades as f32
+        };
+        let young = armed(&locust(seed, |p| p.growth.age = 0.25));
+        let grown = locust(seed, |_| ());
+        let old = armed(&grown);
+        assert!(
+            young > 0.5 && old < 0.15 && old > 0.0,
+            "seed {seed}: pairs to a leaf, young {young:.2}, grown {old:.2}"
+        );
+        let far = grown.at_lod(&Lod::levels(lod_count().max(2))[1]);
+        assert!(
+            far.parts.iter().all(|p| p.name != "thorns"),
+            "seed {seed}: spines at the second level of detail"
+        );
+        let bare = locust(seed, |p| p.organs.thorns.at_leaves = 0.0);
+        assert!(bare.parts.iter().all(|p| p.name != "thorns"));
+    }
+}
+
+/// No leaf of a black locust goes through another leaf, and next to none through a
+/// branch or a twig: one leaf in two thousand may touch wood.
+#[test]
+fn a_black_locusts_leaves_cut_through_nothing() {
+    for seed in seeds() {
+        for age in [0.25, 0.7] {
+            let plant = locust(seed, |p| p.growth.age = age);
+            let leaf = plant.parts.iter().find(|p| p.name == "leaves");
+            let picture =
+                verdant_plants::texture::render(&leaf.expect("leaves").material.texture, 512);
+            let on_leaf = |patch: &Patch, p: V3| painted(&picture, patch, p);
+            let others: Vec<Patch> = plant
+                .parts
+                .iter()
+                .filter(|p| !p.material.thin && p.name != "thorns")
+                .flat_map(|p| faces(&p.mesh))
+                .collect();
+            let (stalks, blades) = stalks_and_blades(&plant);
+            let all: Vec<&Patch> = blades.iter().chain(&stalks).collect();
+            let of = leaf_of(&all);
+            let place = format!("seed {seed}, age {age}");
+            // Eight triangles to a blade.
+            let leaves = blades.len() / 8;
+            let touched = std::cell::RefCell::new(std::collections::HashSet::new());
+            let hits = cuts(&blades, &others, |i, _, p| {
+                let on = on_leaf(&blades[i], p);
+                if on {
+                    touched.borrow_mut().insert(of[i]);
+                }
+                on
+            });
+            let touched = touched.into_inner().len();
+            assert!(
+                touched * 2000 <= leaves,
+                "{place}: wood through {touched} of {leaves} leaves, {:?}",
+                hits[0]
+            );
+            let hits = cuts(&blades, &blades, |i, j, p| {
+                i < j && of[i] != of[j] && on_leaf(&blades[i], p) && on_leaf(&blades[j], p)
+            });
+            assert!(
+                hits.is_empty(),
+                "{place}: {} leaves cross, {:?}",
+                hits.len(),
+                hits[0]
+            );
+        }
+    }
+}
+
+/// A black locust starts as a whip of two metres without flowers and grows into a
+/// loose crown on crooked limbs, over twenty metres tall in old age. It never shrinks.
+#[test]
+fn a_black_locust_grows_from_a_whip_to_an_open_crown() {
+    for seed in [1, 7, 23] {
+        let grown: Vec<Plant> = [0.0, 0.25, 0.45, 0.7, 0.85, 1.0]
+            .map(|age| generate(&aged(PlantKind::Tree, LOCUST, seed, age)))
+            .into();
+        let heights: Vec<f32> = grown.iter().map(|p| p.height).collect();
+        assert!(
+            heights.windows(2).all(|w| w[1] > w[0])
+                && (1.5..2.5).contains(&heights[0])
+                && (14.0..19.0).contains(&heights[3])
+                && (19.0..26.0).contains(&heights[5]),
+            "seed {seed}: heights {heights:.2?}"
+        );
+        let leaves: Vec<f32> = grown.iter().map(|p| p.mass.leaves).collect();
+        assert!(
+            leaves.windows(2).all(|w| w[1] > w[0]),
+            "seed {seed}: leaves {leaves:.2?}"
+        );
+        let triangles: Vec<usize> = grown.iter().map(|p| p.triangle_count()).collect();
+        assert!(
+            triangles.windows(2).all(|w| w[1] > w[0]) && triangles[5] < triangles[3] * 2,
+            "seed {seed}: triangles {triangles:?}"
+        );
+        assert_eq!(grown[0].mass.flowers, 0.0, "seed {seed}: a whip's flowers");
+        assert!(grown[3].mass.flowers > 20.0 * grown[1].mass.flowers);
+    }
+}

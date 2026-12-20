@@ -1346,6 +1346,15 @@ pub struct WoodyParams {
     /// bear, and the leaves keep clear of the heads. 0: none.
     #[serde(default)]
     pub corymb: f32,
+    /// On a plant with `leaf_stalk`: the length, metres, of the racemes of flowers that
+    /// hang from the leaf axils of its twigs all over the crown, as a black locust's:
+    /// `flower_head` pea flowers `flower_size` long to a raceme, each a broad petal
+    /// that stands over two wings and a keel, with a blotch of `flower_centre` at its
+    /// foot. Its fruits are flat pods, `fruit_size` wide and `fruit_length` times as
+    /// long, that hang `fruit_cluster` to a bunch in the same places. `flower_density`
+    /// and `fruit_density` count the racemes and the bunches at a leaf. 0: none.
+    #[serde(default)]
+    pub raceme: f32,
     pub fruit_color: Rgb,
     pub fruit_blush: Rgb,
 
@@ -1441,6 +1450,7 @@ impl Default for WoodyParams {
             panicle: 0.0,
             cyme: 0.0,
             corymb: 0.0,
+            raceme: 0.0,
             fruit_color: [0.8, 0.1, 0.08],
             fruit_blush: [0.75, 0.75, 0.2],
         }
@@ -1858,6 +1868,7 @@ impl WoodyParams {
                         color: [0.62, 0.22, 0.14],
                         hook: 0.0,
                         shed_at: 0.0,
+                        at_leaves: 0.0,
                     },
                     beard: Beard {
                         density: 2.0,
@@ -2260,44 +2271,83 @@ impl WoodyParams {
                 corymb: 0.06,
                 ..Self::default()
             },
-            // Black locust (robinia): a crooked, open tree on deeply furrowed bark, its
-            // pale, rounded pinnate leaves hanging loose, white blossoms in heads.
+            // Black locust (Robinia pseudoacacia): a bent trunk that parts three or four
+            // metres up into a few steep, crooked limbs under a loose, irregular crown,
+            // its foliage in clumps at the ends of the branches. Every leaf, 28 cm long
+            // with nineteen smooth-edged elliptic leaflets, has a card and a place in
+            // the light of its own (see `leaf_stalk`). Racemes of white pea flowers hang
+            // from the twigs all over the crown (`raceme`), bunches of flat brown pods
+            // when `fruits` is on, and the young tree carries a pair of spines at the
+            // foot of a leaf. The bark is thick, with deep furrows between ridges that
+            // fork and join like rope.
             19 => Self {
                 wood: Wood {
                     density: 1050.0,
-                    flexibility: 0.9,
+                    flexibility: 0.75,
                     strength: 70.0,
                     bark_base: 0.035,
                     bark_top: 0.002,
                     bark_falloff: 1.5,
                     ..Wood::default()
                 },
-                height: 10.0,
-                trunk_radius: 0.24,
-                levels: 3,
-                branches: 7,
-                branch_start: 0.32,
-                branch_angle: 50.0,
-                branch_length: 0.66,
-                gnarl: 0.8,
-                upward: 0.2,
-                crown_taper: 0.1,
-                bark: BarkStyle::Furrowed,
-                bark_color: [0.38, 0.32, 0.26],
+                height: 10.5,
+                trunk_radius: 0.34,
+                levels: 5,
+                branches: 6,
+                branch_falloff: 1.2,
+                branch_start: 0.4,
+                branch_angle: 30.0,
+                branch_length: 0.6,
+                limbs: 1.9,
+                gnarl: 1.8,
+                leader: 0.3,
+                upward: 0.65,
+                crown_taper: 0.4,
+                ramify: 0.6,
+                shed: 0.08,
+                light: 0.0,
+                bark: BarkStyle::Roped,
+                // Twigs are smooth and red-brown, and a stem keeps that skin until it
+                // is a hand thick.
+                young_wood: 0.8,
+                young_bark: 0.04,
+                bark_color: [0.52, 0.48, 0.43],
                 leaf_shape: LeafShape::PinnateRound,
-                leaf_spray: 3,
-                leaf_size: 0.7,
-                leaf_density: 10.0,
-                leaf_color: [0.24, 0.44, 0.1],
-                leaf_accent: [0.38, 0.52, 0.16],
-                leaf_droop: 0.5,
+                leaf_spray: 1,
+                leaf_size: 0.28,
+                leaf_stalk: 0.02,
+                leaf_density: 16.0,
+                leaf_color: [0.24, 0.42, 0.12],
+                leaf_accent: [0.34, 0.5, 0.17],
+                leaf_droop: 0.3,
+                // Racemes 15 cm long of some twenty flowers, each 2 cm, in May and June.
                 flowers: true,
-                flower_density: 0.3,
-                flower_size: 0.12,
-                flower_petals: 5,
-                flower_head: 9,
+                raceme: 0.18,
+                flower_density: 1.0,
+                flower_size: 0.02,
+                flower_head: 22,
                 flower_color: [0.97, 0.96, 0.9],
-                flower_centre: [0.9, 0.85, 0.55],
+                flower_centre: [0.85, 0.82, 0.35],
+                // The pods, 8 cm by 1.3, ripen brown in autumn and hang on through winter.
+                fruits: false,
+                fruit_density: 0.25,
+                fruit_size: 0.013,
+                fruit_length: 6.5,
+                fruit_cluster: 5,
+                fruit_color: [0.5, 0.34, 0.2],
+                fruit_blush: [0.68, 0.52, 0.33],
+                organs: Organs {
+                    // A pair of spines at the foot of a leaf, on vigorous young shoots.
+                    thorns: Thorns {
+                        density: 0.0,
+                        length: 0.013,
+                        width: 0.005,
+                        color: [0.42, 0.2, 0.15],
+                        at_leaves: 0.015,
+                        ..Thorns::default()
+                    },
+                    ..Organs::default()
+                },
                 ..Self::default()
             },
             // Horse chestnut: a broad, dense dome on limbs in opposite pairs, its large
@@ -2601,6 +2651,7 @@ impl WoodyParams {
                         color: [0.36, 0.3, 0.26],
                         hook: 0.0,
                         shed_at: 0.02,
+                        at_leaves: 0.0,
                     },
                     ..Organs::default()
                 },
@@ -2636,6 +2687,7 @@ impl WoodyParams {
                         color: [0.2, 0.17, 0.16],
                         hook: 0.0,
                         shed_at: 0.0,
+                        at_leaves: 0.0,
                     },
                     ..Organs::default()
                 },
@@ -2702,6 +2754,7 @@ impl WoodyParams {
                         color: [0.47, 0.35, 0.25],
                         hook: 1.0,
                         shed_at: 0.0,
+                        at_leaves: 0.0,
                     },
                     ..Organs::default()
                 },
@@ -2997,6 +3050,7 @@ impl WoodyParams {
                         color: [0.55, 0.25, 0.22],
                         hook: 0.8,
                         shed_at: 0.0,
+                        at_leaves: 0.0,
                     },
                     ..Organs::default()
                 },
@@ -5668,12 +5722,14 @@ fn grow_with(
             | TextureSpec::Blossom { .. }
             | TextureSpec::Cross { .. }
             | TextureSpec::Strig { petals: 1.., .. }
+            | TextureSpec::Raceme { .. }
             | TextureSpec::Centre { .. } => {
                 mass.flowers += area * FLOWER_KG_PER_M2 + volume * GREEN_KG_PER_M3 * 0.5
             }
             TextureSpec::Fruit { .. }
             | TextureSpec::Berries { .. }
             | TextureSpec::Strig { .. }
+            | TextureSpec::Pods { .. }
             | TextureSpec::Drupes { .. }
             | TextureSpec::Capsules { .. } => mass.fruits += volume * FRUIT_KG_PER_M3,
             // What cards show is weighed with the full plant, see `Plant::at_lod`.

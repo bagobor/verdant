@@ -948,6 +948,55 @@ fn tree(p: &WoodyParams, name: &str) -> Vec<AgeRange> {
                 set(&mut ranges, r);
             }
         }
+        // A black locust shoots up: two metres in its first year, twelve in ten, done at
+        // thirty to forty. A young one is narrow and upright, a pole with steep
+        // branches; then the limbs outgrow the leader and the crown turns loose and
+        // irregular. Old trees are scraggly, and their dead branches stay on.
+        "Black locust" => {
+            for r in [
+                through(late(range("height", h * 0.2, h * 1.29), SLOWING), h * 0.6),
+                // Over a metre through in old age; a young one is a pole.
+                curved("trunk_radius", h * 0.2 / 60.0, p.trunk_radius * 1.8, 2.3),
+                through(
+                    late(range("limbs", 1.0, p.limbs * 0.92), CROWN_SLOWING),
+                    1.25,
+                ),
+                range("leader", 1.0, p.leader * 0.5),
+                range("branches", 8.0, p.branches as f32),
+                late(range("branch_start", 0.3, p.branch_start), CROWN_SLOWING),
+                late(
+                    range("branch_angle", 24.0, p.branch_angle + 2.0),
+                    CROWN_SLOWING,
+                ),
+                late(range("upward", 0.75, 0.7), CROWN_SLOWING),
+                late(range("branch_length", 0.45, p.branch_length), CROWN_SLOWING),
+                late(range("crown_taper", 1.0, 0.2), CROWN_SLOWING),
+                range("gnarl", p.gnarl * 0.5, p.gnarl * 1.15),
+                late(range("levels", 1.35, p.levels as f32), CROWN_SLOWING),
+                // An old crown stays as open as the grown one: other trees branch more.
+                late(range("ramify", p.ramify, p.ramify), SLOWING),
+                range("shed", p.shed * 0.5, p.shed),
+                // Leaves are largest on the young tree and smallest on the old one.
+                through(
+                    range("leaf_size", p.leaf_size * 1.2, p.leaf_size * 0.95),
+                    p.leaf_size * 1.1,
+                ),
+                // Spines arm the young tree and its strong shoots. An old crown has few.
+                through(
+                    range(
+                        "organs.thorns.at_leaves",
+                        1.0,
+                        p.organs.thorns.at_leaves * 0.4,
+                    ),
+                    0.8,
+                ),
+                late(range("dead", 0.0, p.dead.max(0.01)), 2.5),
+                range("broken", 0.0, 0.0),
+                late(range("withered", 0.0, p.withered.max(0.03)), 3.0),
+            ] {
+                set(&mut ranges, r);
+            }
+        }
         // An old apple is low and broad, its limbs crooked and propped.
         "Apple tree" => {
             set(

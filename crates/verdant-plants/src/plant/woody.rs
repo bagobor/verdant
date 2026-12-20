@@ -19,7 +19,8 @@ use crate::{
     relief::{Cut, Relief},
     rng::Rng,
     texture::{
-        BarkStyle, CAPSULES, RIPENESS, Rgb, SHOOT_BROWN, TextureSpec, leaf_card_aspect, mix3,
+        BarkStyle, CAPSULES, PODS_LONG, PODS_WIDE, RACEME_WIDE, RIPENESS, Rgb, SHOOT_BROWN,
+        TextureSpec, leaf_card_aspect, mix3,
     },
 };
 
@@ -647,9 +648,9 @@ impl Grower<'_> {
             };
             detailed((8.0 - stretch * b.level as f32).max(3.0), self.detail, 2)
         };
-        if last_level && p.corymb > 0.0 {
+        if last_level && (p.corymb > 0.0 || p.raceme > 0.0) {
             // A rowan's last twigs are short spurs, a hand or two long: one bend is all
-            // that shows of them among their leaves.
+            // that shows of them among their leaves. A black locust's kink at a bud.
             segments = segments.min(2);
         }
         if last_level && p.leaf_stalk <= 0.0 {
@@ -1514,6 +1515,10 @@ impl Grower<'_> {
             let wind = Wind::new(sway, LEAF_FLUTTER, b.phase).with_limb(limb);
             // Where the bud is on the branch as drawn, and how that moves.
             let seat = drawn.map_or((pos, wind), |path| seated(path, pos, wind));
+            let spines = p.organs.thorns.at_leaves;
+            if spines > 0.0 && self.out.is_full() && Rng::new(number ^ SPINE_SEED).chance(spines) {
+                self.spines(seat, (along, out), (radius, b.phase), number);
+            }
             if p.leaves {
                 let full = p.leaf_size * size;
                 if self.broken == 0 {
@@ -1558,6 +1563,47 @@ impl Grower<'_> {
             }
         }
         (weight, drag)
+    }
+
+    /// The pair of spines at the foot of a leaf that leaves its twig towards `out`:
+    /// one to each side of the stalk, standing out of wood `radius` thick at `seat`.
+    fn spines(
+        &mut self,
+        (pos, wind): (Vec3, Wind),
+        (along, out): (Vec3, Vec3),
+        (radius, phase): (f32, f32),
+        number: u64,
+    ) {
+        let o = self.p.organs.thorns;
+        let mut r = Rng::new(number ^ SPINE_SEED ^ 0x5350);
+        let seed = self.seed;
+        for side in [-1.0, 1.0] {
+            // Thin wood carries small spines.
+            let long = (o.length * r.range(0.6, 1.15)).min(radius * 14.0);
+            let width = o.width.min(radius * 1.6);
+            if long < 1e-3 || width < 1e-4 {
+                continue;
+            }
+            let turn = side * r.range(0.75, 1.1);
+            let axis = (Quat::from_axis_angle(along, turn) * out + along * r.range(0.0, 0.3))
+                .normalize_or(out);
+            // A spike of three triangles, its foot inside the wood.
+            let wood = |pos: Vec3, radius: f32| TubePoint {
+                pos,
+                radius,
+                sway: wind.sway,
+                limb: wind.limb,
+            };
+            self.out
+                .part("thorns", || bark_material(BarkStyle::Smooth, o.color, seed))
+                .spike(
+                    wood(pos + axis * radius * 0.4, width * 0.5),
+                    wood(pos + axis * (radius + long), 0.0),
+                    3,
+                    Vec2::ONE,
+                    phase,
+                );
+        }
     }
 
     /// Builds one leaf of a [`Mosaic`]: its stalk from the bud at `pos`, which is
@@ -2714,19 +2760,27 @@ impl Grower<'_> {
             .map_or(p.height * 1.15, |mosaic| mosaic.top);
         let high = (pos.y / top.max(0.01)).max(b.top);
         let old = 1.0 - ((high - FRUITING.0) / (FRUITING.1 - FRUITING.0)).clamp(0.0, 1.0);
+        // A tree's racemes hang from last year's shoots, and those are all over its crown.
+        let racemes = p.raceme > 0.0;
+        let old = if racemes { 1.0 } else { old };
+        let pod = p.fruit_size * p.fruit_length;
         let kinds = [
             (
                 p.fruits,
                 "fruits",
                 p.fruit_density,
-                p.fruit_hang,
+                if racemes {
+                    pod * PODS_LONG
+                } else {
+                    p.fruit_hang
+                },
                 p.fruit_size,
             ),
             (
                 p.flowers,
                 "flowers",
                 p.flower_density,
-                p.flower_hang,
+                if racemes { p.raceme } else { p.flower_hang },
                 p.flower_size,
             ),
         ];
@@ -2738,7 +2792,28 @@ impl Grower<'_> {
             let count = count.floor() as u32 + u32::from(r.chance(count.fract()));
             let spin = r.f32() * TAU;
             let berries = part == "fruits";
-            let (mass, texture) = if berries {
+            let (mass, texture) = if racemes && berries {
+                (
+                    // A dry pod is a tenth as thick as it is wide.
+                    FRUIT_KG_PER_M3 * 0.1 * size * size * pod * p.fruit_cluster as f32,
+                    TextureSpec::Pods {
+                        color: p.fruit_color,
+                        blush: p.fruit_blush,
+                        count: p.fruit_cluster.max(1),
+                        long: p.fruit_length,
+                    },
+                )
+            } else if racemes {
+                (
+                    size * size * p.flower_head as f32 * FLOWER_KG_PER_M2,
+                    TextureSpec::Raceme {
+                        color: p.flower_color,
+                        blotch: p.flower_centre,
+                        count: p.flower_head.max(1),
+                        long: hang / size,
+                    },
+                )
+            } else if berries {
                 (
                     FRUIT_KG_PER_M3
                         * std::f32::consts::FRAC_PI_6
@@ -2769,7 +2844,12 @@ impl Grower<'_> {
                 let turn = spin + k as f32 * GOLDEN_ANGLE;
                 // Of a few ways to hang it takes the first that touches no leaf
                 // and no wood.
-                let width = crate::texture::STRIG_WIDE * size * long / hang;
+                let wide = match (racemes, berries) {
+                    (true, true) => PODS_WIDE,
+                    (true, false) => RACEME_WIDE,
+                    _ => crate::texture::STRIG_WIDE,
+                };
+                let width = wide * size * long / hang;
                 let near = self
                     .known
                     .mosaic
@@ -2898,6 +2978,7 @@ const SMALL_HEAD: f32 = 0.1;
 const CORYMB_SEED: u64 = 0x5BD1_E995_0C0B_1A5E;
 /// And that of its berries.
 const CYME_SEED: u64 = 0x4359_4D45;
+const SPINE_SEED: u64 = 0x5350_494E;
 const BERRY_SEED: u64 = 0x3C6E_F372_FE94_F82B;
 /// And that of a side shoot's panicle.
 const PANICLE_SEED: u64 = 0x50414E_49434C45;

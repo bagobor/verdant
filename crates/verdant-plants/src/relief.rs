@@ -138,7 +138,8 @@ pub struct Relief {
     /// Width of the card next to its length.
     aspect: f32,
     /// The valleys and ridges: the edges that two faces share, by the numbers of their
-    /// points.
+    /// points. And the seams: where the two stretches of a feather meet, each has an edge
+    /// of its own, and the two part as soon as the stretches are turned.
     pub creases: Vec<(usize, usize)>,
     /// What [`Pose::clear`] needs to know of the lobes at the foot.
     pub foot: (f32, f32),
@@ -180,6 +181,14 @@ const ROWAN_FEATHER: Feather = Feather {
     edge: (0.12, 0.94),
 };
 
+/// A black locust's bends between its fifth and sixth pair of nine; its leaflets stand at
+/// 78 degrees, and the lowest start a tenth of the way up.
+const LOCUST_FEATHER: Feather = Feather {
+    bend: 0.524,
+    sweep: 0.213,
+    edge: (0.09, 0.95),
+};
+
 /// One half of a currant's pattern: where a point is, from the end of the stalk, and the
 /// direction of the vein it is a ridge to, degrees from the midrib.
 const PALMATE: [(f32, f32, f32, (usize, usize)); 6] = [
@@ -215,6 +224,7 @@ impl Relief {
         let feather = match shape {
             LeafShape::PinnatePointed => Some(&ASH_FEATHER),
             LeafShape::PinnateNarrow => Some(&ROWAN_FEATHER),
+            LeafShape::PinnateRound => Some(&LOCUST_FEATHER),
             _ => None,
         };
         let joint = if hand { shape.joint() } else { 0.0 };
@@ -438,7 +448,7 @@ impl Relief {
         foot: (f32, f32),
         loose: f32,
     ) -> Self {
-        let creases = creases(&faces);
+        let creases = creases(&knots, &faces);
         let shares = faces
             .iter()
             .map(|&[a, b, c]| {
@@ -547,15 +557,24 @@ impl Relief {
     }
 }
 
-/// The edges that two of `faces` share.
-fn creases(faces: &[[usize; 3]]) -> Vec<(usize, usize)> {
+/// The edges that two of `faces` share, and the edges of one face that lie where an edge
+/// of another does without being the same.
+fn creases(knots: &[Knot], faces: &[[usize; 3]]) -> Vec<(usize, usize)> {
+    let edges = |face: &[usize; 3]| [0, 1, 2].map(|k| (face[k], face[(k + 1) % 3]));
+    let same = |a: usize, b: usize| knots[a].at.distance_squared(knots[b].at) < 1e-10;
     let mut lines: Vec<(usize, usize)> = Vec::new();
     for face in faces {
-        for k in 0..3 {
-            let (a, b) = (face[k], face[(k + 1) % 3]);
+        for (a, b) in edges(face) {
             let line = (a.min(b), a.max(b));
             let sharing = faces.iter().filter(|f| f.contains(&a) && f.contains(&b));
-            if !lines.contains(&line) && sharing.count() == 2 {
+            let seam = || {
+                let others = faces.iter().filter(|f| *f != face).flat_map(edges);
+                others.into_iter().any(|(c, d)| {
+                    (c.min(d), c.max(d)) != line
+                        && ((same(a, c) && same(b, d)) || (same(a, d) && same(b, c)))
+                })
+            };
+            if !lines.contains(&line) && (sharing.count() == 2 || seam()) {
                 lines.push(line);
             }
         }
@@ -580,6 +599,7 @@ mod tests {
                 LeafShape::Digitate,
                 LeafShape::PinnatePointed,
                 LeafShape::PinnateNarrow,
+                LeafShape::PinnateRound,
             ];
             let whole = shapes.map(|s| (s, Relief::of(s, s.aspect(), cut)));
             let three = Relief::of(LeafShape::Digitate, LeafShape::Digitate.aspect(), cut);

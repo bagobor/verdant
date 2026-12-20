@@ -1437,6 +1437,104 @@ berries.
   250 000 when old. Levels at 0.7: 130 000, 84 000, 59 000 and 54 000. With tubes for
   twigs: 174 000 grown and 298 000 old at seed 1.
 
+The black locust (a tree preset) is the third tree with a card per leaf. It brought
+hanging racemes and bunches of pods (`WoodyParams::raceme`, `TextureSpec::Raceme` and
+`Pods`), spines in pairs at the leaves (`Thorns::at_leaves`) and `BarkStyle::Roped`.
+It stands in June, in flower. With three leaves to a flat card it was a 14 m skeleton
+with a few sheets on it and umbels of blossom.
+
+- Published (sources in `target/review/pr53/refs/robinia/morphology.md` on the machine
+  that did the work, and in the pull request): 12 to 18 m as a rule, 20 m in the open;
+  the bole parts at 3 to 5 m into a few steep, stout limbs; crown loose, open and
+  irregular; twigs kink at each bud, as the shoot tip dies every autumn. Leaf 15 to
+  30 cm with 7 to 19 elliptic, smooth-edged leaflets of 2 to 5 cm by 1.5 to 2.5, dull
+  blue-green above and paler below. Racemes 10 to 20 cm of 10 to 25 white flowers of
+  2 cm from the leaf axils of last year's shoots; flat pods 5 to 10 cm by 1.3 that hang
+  on through winter. A pair of spines of 0.5 to 2 cm at each leaf scar on young plants
+  and strong shoots, few on old crowns. Bark smooth and brown when young, then thick,
+  with long ridges that fork and interlace like woven rope. No source gives branch
+  angles, twig thickness or the underside's colour: those rest on photos.
+- The leaf is the ash's 8 triangles with `LOCUST_OUTLINE` and `LOCUST_FEATHER`: nine
+  pairs and one (`ROBINIA`), the card 0.38 as wide as long, the stretches of a side
+  meeting at 78 degrees between the fifth and sixth pair. `Leaflets::stalk` is the
+  half-width of the leaf's stalk: the locust's is 0.004 of the leaf, the ash's and
+  rowan's stay 0.0075. `Blade::Oval` shows a midrib and next to no side veins.
+- Two leaves crossed on seed 1 (age 0.7) and on seed 23 (age 0.25). The cause was in
+  the planner, and it reaches the ash and the rowan too. Where a feather folds, each
+  stretch of a side has its own corner at the card's edge, and `Pose::feather` turns
+  each stretch about its own length, so the two corners part: by 9 cm on the leaf that
+  crossed. `Relief::creases` listed only edges that two faces share, so the edges of
+  the two stretches along the fold were never tested against a neighbour, and
+  `Sheet::trace` lifted both corners to one height. `creases` now also lists an edge
+  that lies where another face's edge does without being the same one, and `trace`
+  lifts a feather's points by their own heights. Ten seeds of the locust have no
+  crossing now. The ash and the rowan lay a few leaves differently for it: the grown
+  ash has 314 890 triangles (was 314 986), the rowan 129 504 (was 129 531). Leaves
+  without such a fold take the old path, and no other preset's mesh changed.
+- What was not the cause: the bend of the branch (`flexibility` 0 kept the crossing) and
+  the planner's 2 cm steps over a tree's leaf (finer steps where a line runs close to a
+  blade moved 41 leaves and kept the crossing; taken out again).
+- The outline has ten points, one of them at the fold (0.524): the planner follows a
+  leaf's edge as straight lines between the outline's points and their midpoints. It
+  came before the seam was found and stays.
+- `raceme` above 0 turns the strings of `Grower::strings` into racemes: they hang from
+  the leaf nodes of the last twigs all over the crown, where a currant's hang from old
+  wood low in the bush (`FRUITING` does not apply). A raceme is one `hung_card` with
+  `TextureSpec::Raceme`: `flower_head` pea flowers, each a broad upper petal with a
+  blotch of `flower_centre` over two wings, the tip of the raceme in bud. The card is
+  `RACEME_WIDE` flowers wide. Fruits are `TextureSpec::Pods` on the same cards:
+  `fruit_cluster` flat pods `fruit_size` wide and `fruit_length` times as long, on a
+  card `PODS_WIDE` pods wide and `PODS_LONG` pod lengths long. The first pod picture
+  fanned all pods from one point and read as a brown skirt; they now leave the stalk
+  one after the other and lean out by pairs.
+- `Thorns::at_leaves` is the share of the leaf nodes that carry a pair of spines, one
+  to each side of the stalk. A spine is one `MeshData::spike`, three triangles, and
+  only the nearest level draws them. As `Lathe` cones they were six triangles each and
+  14 000 on the grown tree at a share of 0.12. The share runs from 1 on the whip
+  through 0.8 on the young tree to 0.015 grown: 2 800 triangles (6 300 at 0.03). They
+  take the twig's sway and phase; with phase 0 `nothing_floats` found them loose in
+  wind.
+- `raceme` is 0.18 and `flower_density` 1.0: 10 600 triangles. At 0.15 and 0.5 the
+  bloom did not show from ten metres. Photos of a tree in full flower are whiter
+  still.
+- `BarkStyle::Roped` is `Netted` with seven thick ridges that lean both ways alike,
+  rise to a rough crest and wander more. With five flat-topped ridges and strong
+  cross-cracks it read as planks with worm tracks. `young_wood` 0.8 and `young_bark`
+  0.04 give the twigs and the young stem their smooth brown skin.
+- `gnarl` is 1.8, and the editor's slider goes to 2.5 for it (was 1.5).
+- Skeleton: a 10.5 m stem whose limbs outgrow it (`limbs` 1.9), six `branches` from
+  `branch_start` 0.4 at 30 degrees that turn up (`upward` 0.65), `gnarl` 1.8, `leader`
+  0.3, five `levels` with `branch_falloff` 1.2 and `ramify` 0.6, `branch_length` 0.6.
+  What was tried: three levels and `gnarl` 0.8 gave long straight whips;
+  `branch_length` 0.7 to 0.8 kept the whips; `ramify` 1.0 or `shed` 0.14 gave 440 000
+  triangles; five `branches` left the crown see-through. `leaf_density` 16 puts more
+  leaves on fewer twigs than 9 did, for the same count.
+- Limbs at 40 degrees with `upward` 0.45 made a crown 13 m wide on a tree of 15.6 m, and
+  21 m wide when old; published is 6 to 11 m. Width here is what holds 98% of the
+  points, since one long limb sets the box. At 30 degrees it is 11.6 m on 16.9 m, and
+  17.5 by 13.4 m on the old tree of 22.5 m.
+- A fuller crown costs a jump. `ramify` 0.55 and 0.6 grow the same tree; 0.63 has
+  222 000 triangles and 0.66 has 234 000 (287 000 on seed 7, where the old tree then
+  came out smaller than the grown one). `shed` 0.045 to 0.08 changes nothing. Seven
+  `branches`: 267 000.
+- The last twigs have two joints, as the rowan's (`corymb > 0 || raceme > 0`): 9
+  triangles in place of 15, and the one bend is the kink at a bud.
+- Ages: a whip of 2.1 m, narrow at 6.3 m (`branch_angle` 24, `upward` 0.75), 16.9 m
+  grown, 22.5 m old. Past maturity the stem grows by 1.29 and `limbs` fall to 0.92 of
+  the preset's, so a limb is 1.19 times as long. `dead` ends at 0.01: at 0.03 the old
+  tree of seed 7 had fewer triangles and less leaf than the tree of 0.85, and at 0.08
+  seed 23 lost leaf.
+- Counts at seed 1: age 0 2.1 m, 3 000 triangles; 0.25 6.3 m, 14 600; 0.4 9.1 m,
+  60 000; 0.55 13.0 m, 134 500; 0.7 16.9 m, 172 900; 0.85 21.5 m, 261 900; 1 22.5 m,
+  264 800 (11 s to build). Seeds 7 and 23 are 198 400 and 181 200 grown, 305 700 and
+  280 300 when old. Grown tree by part: leaves 104 200, twigs 41 100 (9 each), other
+  wood 14 100, racemes 10 600, spines 2 800. Levels at 0.7: 172 900, 114 400, 79 900,
+  69 000. With pods in place of racemes: 164 600.
+- Beside photos the crown is still thinner than an open-grown tree's. `ramify` 0.66
+  comes closer at 234 000 triangles grown.
+- Seeds 1 to 10 at ages 0.25 and 0.7: no two leaves cross, and wood goes through at
+  most one leaf in 2 000 (the miss "The rowan" describes, `SEATED`).
+
 Palms (`frond.rs`) plan the crown before the trunk, because the trunk bends under it:
 fronds and coconuts are drawn into `Frond` and `Nut` lists first, in the order the
 random numbers were always drawn, then the trunk is bent and everything is built. Dead
@@ -1779,10 +1877,10 @@ only: the generators know nothing of them and draw no other numbers.
   leaflet it lies deepest in. Taking the nearest vein of any leaflet drew a cross-hatch
   where the palmate leaflets overlap.
 - **One leaf to a card was too sparse.** With `leaf_spray` 1 the four presets' crowns
-  were a few specks; the black locust and the horse chestnut use three to a card, as a
-  twig stands for a small branch. The ash and the rowan have since got a card per leaf
-  laid by the planner (`leaf_stalk`, see "The ash" and "The rowan" under "How woody
-  plants are built").
+  were a few specks; the horse chestnut uses three to a card, as a twig stands for a
+  small branch. The ash, the rowan and the black locust have since got a card per leaf
+  laid by the planner (`leaf_stalk`, see "The ash", "The rowan" and "The black locust"
+  under "How woody plants are built").
 - **A wide card on a sapling.** The terminal card of a twig hangs from the twig's
   pointed end by the middle of its foot edge. Wind is not linear across a card, so
   that middle leaves the point by about the square of the card's width. A sapling's
