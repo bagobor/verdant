@@ -1494,46 +1494,98 @@ with a few sheets on it and umbels of blossom.
   through 0.8 on the young tree to 0.015 grown: 2 800 triangles (6 300 at 0.03). They
   take the twig's sway and phase; with phase 0 `nothing_floats` found them loose in
   wind.
-- `raceme` is 0.18 and `flower_density` 1.0: 10 600 triangles. At 0.15 and 0.5 the
-  bloom did not show from ten metres. Photos of a tree in full flower are whiter
-  still.
+- `raceme` is 0.18 and `flower_density` 1.0: 2 480 racemes on the grown tree, 9 900
+  triangles. At 0.15 and 0.5 the bloom did not show from ten metres. Photos of a tree
+  in full flower are whiter still.
+- A raceme hangs plumb, one to a bud. The first version tried 36 ways to hang each and
+  leaned it 6 to 31 degrees whether it had room or not, so the racemes stood out from
+  upright twig ends like bristles. Hung plumb after the leaves were laid, three in
+  four met a leaf and dropped out (3 900 triangles of 17 600). They now take their
+  room before the leaves, as a panicle does: `strings` pushes a `Bearer` with
+  `aside: PLUMB` in the planning pass, `mosaic::stand` gives it room within five
+  degrees of plumb or none, and the leaves keep clear. `Bearer::aside` is how far a
+  bearer may turn for room; panicles, corymbs and cymes keep `ASIDE_MOST`. A raceme
+  whose plumb line runs into its own steep twig drops out: four in ten fewer hang
+  than with the old 36 degrees. On the built tree all hang within 12 degrees and nine
+  in ten within 6, since a twig carries its racemes along as it bends under its load. A real
+  raceme on a steep shoot hangs beside it on an arched stalk; a card with a bend
+  would model that, at twice the triangles.
+- `stand` tested each bearer against all wood, which took 18 s for the locust's
+  thousands. `Cells` files wood and rooms in a grid of half-metre cells and a bearer
+  asks only the cells it reaches: 3 s, and the same result for every plant.
 - `BarkStyle::Roped` is `Netted` with seven thick ridges that lean both ways alike,
   rise to a rough crest and wander more. With five flat-topped ridges and strong
   cross-cracks it read as planks with worm tracks. `young_wood` 0.8 and `young_bark`
   0.04 give the twigs and the young stem their smooth brown skin.
 - `gnarl` is 1.8, and the editor's slider goes to 2.5 for it (was 1.5).
-- Skeleton: a 10.5 m stem whose limbs outgrow it (`limbs` 1.9), six `branches` from
-  `branch_start` 0.4 at 30 degrees that turn up (`upward` 0.65), `gnarl` 1.8, `leader`
-  0.3, five `levels` with `branch_falloff` 1.2 and `ramify` 0.6, `branch_length` 0.6.
-  What was tried: three levels and `gnarl` 0.8 gave long straight whips;
-  `branch_length` 0.7 to 0.8 kept the whips; `ramify` 1.0 or `shed` 0.14 gave 440 000
-  triangles; five `branches` left the crown see-through. `leaf_density` 16 puts more
-  leaves on fewer twigs than 9 did, for the same count.
-- Limbs at 40 degrees with `upward` 0.45 made a crown 13 m wide on a tree of 15.6 m, and
-  21 m wide when old; published is 6 to 11 m. Width here is what holds 98% of the
-  points, since one long limb sets the box. At 30 degrees it is 11.6 m on 16.9 m, and
-  17.5 by 13.4 m on the old tree of 22.5 m.
-- A fuller crown costs a jump. `ramify` 0.55 and 0.6 grow the same tree; 0.63 has
-  222 000 triangles and 0.66 has 234 000 (287 000 on seed 7, where the old tree then
-  came out smaller than the grown one). `shed` 0.045 to 0.08 changes nothing. Seven
-  `branches`: 267 000.
-- The last twigs have two joints, as the rowan's (`corymb > 0 || raceme > 0`): 9
-  triangles in place of 15, and the one bend is the kink at a bud.
-- Ages: a whip of 2.1 m, narrow at 6.3 m (`branch_angle` 24, `upward` 0.75), 16.9 m
-  grown, 22.5 m old. Past maturity the stem grows by 1.29 and `limbs` fall to 0.92 of
-  the preset's, so a limb is 1.19 times as long. `dead` ends at 0.01: at 0.03 the old
-  tree of seed 7 had fewer triangles and less leaf than the tree of 0.85, and at 0.08
-  seed 23 lost leaf.
-- Counts at seed 1: age 0 2.1 m, 3 000 triangles; 0.25 6.3 m, 14 600; 0.4 9.1 m,
-  60 000; 0.55 13.0 m, 134 500; 0.7 16.9 m, 172 900; 0.85 21.5 m, 261 900; 1 22.5 m,
-  264 800 (11 s to build). Seeds 7 and 23 are 198 400 and 181 200 grown, 305 700 and
-  280 300 when old. Grown tree by part: leaves 104 200, twigs 41 100 (9 each), other
-  wood 14 100, racemes 10 600, spines 2 800. Levels at 0.7: 172 900, 114 400, 79 900,
-  69 000. With pods in place of racemes: 164 600.
-- Beside photos the crown is still thinner than an open-grown tree's. `ramify` 0.66
-  comes closer at 234 000 triangles grown.
+- The first skeleton was wrong, and the user saw it in the pictures: branches like
+  needles, forks unlike the tree's, racemes out of place. Three causes. An axis ran
+  on past its last fork and `Taper::forked` thinned it to 3% there, so every branch
+  ended in a spike some metres long. A child's foot was at least `trunk_radius * 0.02`,
+  so a twig was a cone 14 mm thick at the foot. Every fork opened 30 degrees and
+  `upward` 0.65 pulled all of it up: a broom. A black locust grows by sympodia: the
+  tip of a shoot dies in autumn and the bud below grows on, so each axis is a chain of
+  pieces that turn at every node.
+- `WoodyParams::zigzag` models that. An axis turns at each of its joints by `ZIGZAG`
+  (0.35) of `branch_angle`, away from where it turned last. A branch leaves at a joint,
+  on the outside of the bend, so axis and branch part like the arms of a fork; the
+  last branch leaves at the very tip. The axis keeps the thickness its last fork
+  needs to the end (`taper.radius(t.min(0.999))`), and a twig tapers to `STOUT_TIP`
+  0.45 of its foot from a foot of at least `STOUT_TWIG` 2 mm, with half the kink
+  (`TWIG_KINK`). Limbs get 1.5 times the joints (`ZIGZAG_JOINTS`). At 0 nothing
+  changes for any other plant. `ZIGZAG` 0.5 with the plain joint count drew
+  ruler-straight limbs between right-angled elbows. Twigs 4 mm thick with full kinks
+  read as wire.
+- The last branch of a sympodial axis leaves at its end joint. Left to where its
+  number fell, it often left one joint earlier, and the axis stuck out past it as a
+  stub: 4 cm thick and a metre long on the stem.
+- Skeleton now: a 10.5 m stem, four `branches` from `branch_start` 0.3 at 60 degrees,
+  `limbs` 1.6, `upward` 0.55, `zigzag` 1.0, `gnarl` 1.8, `leader` 0.3, five `levels`
+  with `branch_falloff` 1.2 and `ramify` 0.9, `branch_length` 0.6. With `upward` 0.3
+  and `limbs` 2.0 the crown was 12.3 by 14.6 m on a tree of 14.8 m, and 16.6 by 18.7 m
+  when old; published is 6 to 11 m. Width is what holds 98% of the points. Shorter
+  branches (`branch_length` 0.52) narrowed it to 10.7 m and dropped 60 000 triangles of
+  leaf; steeper limbs kept the leaves. The grown crown is 9.5 by 10.8 m, the old one
+  13.2 by 14.2 m.
+- A sympodial limb carries no leaves where it is thicker than `YOUNG_SHOOT` (8 mm):
+  those leaves stood in the bark of the stem. The planner's wood includes the ridges
+  of the bark (`rough`) on such a tree. A further 2 mm about all wood cleared the last
+  leaves from the twigs and took 46% of the old tree's leaves, whose stalks are
+  short: taken out.
+- The last twigs have two joints, as the rowan's (`corymb > 0 || raceme > 0`), and
+  they are blunt, so `tube_sunk` draws them: 13 triangles each where the pointed twig
+  of the first version had 9.
+- Ages: a whip of 2.0 m, narrow at 7.2 m (`branch_angle` 35, `upward` 0.7, six
+  `branches`), 15.9 m grown, 20.5 m old. Past maturity the stem grows by 1.29 and
+  `limbs` fall to 0.92 of the preset's. `dead` ends at 0.01: at 0.03 the old tree of
+  seed 7 had fewer triangles and less leaf than the tree of 0.85. The rule that holds
+  `ramify` at the preset's value looks like a no-op and is not: without it the
+  general rule raises `ramify` on old trees and the tree of 0.85 outweighs the old
+  one.
+- Counts at seed 1: age 0 2.0 m, 2 600 triangles; 0.25 7.2 m, 11 800; 0.4 10.4 m,
+  53 700; 0.55 13.0 m, 108 900; 0.7 15.9 m, 163 000; 0.85 19.6 m, 208 900; 1 20.5 m,
+  226 100 (4 s to build). Seeds 7 and 23 are 158 500 and 136 200 grown, 221 300 and
+  195 400 when old. Grown tree by part: leaves 88 400 (8 each), twigs 50 100, other
+  wood 12 900, racemes 9 900 (4 each), spines 1 600. Levels at 0.7: 163 000, 113 700,
+  85 300, 78 000. With pods in place of racemes: 159 800. The first version had
+  172 900 grown: the blunt twigs cost 9 000, and the leaves are 15 800 fewer.
+- Beside the winter photo the limbs are thinner and fewer than an old open-grown
+  tree's, and the twigs sparser. From afar the crown in flower reads green with white
+  in it; the park photo is white all over.
+- With the new skeleton two leaves crossed on seeds 6 and 23 (age 0.7): a stalk
+  through another leaf's midrib, and a midrib through a leaflet next to the fold. The
+  buds stood where the planner had them, so it was the planner. `Sheet::touches`
+  looks at a line every 2 cm (`Stance::step`) and at the sign of its height over the
+  blade from one look to the next. Over a folded blade both looks can be above the
+  two faces while the line passes through the ridge between them. With `Habit::fine`
+  it looks three more times between two looks that are within a centimetre of the
+  blade. On for `LeafShape::PinnateRound` alone: the ash and the rowan fold the same
+  way and have the same hole, and switching it on moves some of their leaves and
+  needs their snapshot blessed.
 - Seeds 1 to 10 at ages 0.25 and 0.7: no two leaves cross, and wood goes through at
-  most one leaf in 2 000 (the miss "The rowan" describes, `SEATED`).
+  most one leaf in 1 500 (it was 2 000 with pointed twigs), or through one leaf of a
+  young tree (seed 9). Part of it is the miss "The rowan" describes (`SEATED`); the
+  rest is not found.
 
 Palms (`frond.rs`) plan the crown before the trunk, because the trunk bends under it:
 fronds and coconuts are drawn into `Frond` and `Nut` lists first, in the order the

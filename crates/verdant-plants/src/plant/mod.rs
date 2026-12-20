@@ -1204,6 +1204,14 @@ pub struct WoodyParams {
     pub limbs: f32,
     /// How crooked the wood grows.
     pub gnarl: f32,
+    /// How far an axis turns at each of its nodes, as one whose tip dies every year and
+    /// whose next bud grows on (a sympodium, as a black locust's). At 1 it turns by a
+    /// third of `branch_angle`, away from the branch that leaves there, so that the two
+    /// part like a fork. The branches then leave at the bends and the last of them at
+    /// the very end, and a twig stays stout to its blunt tip. 0: an axis grows on
+    /// straight past its branches and runs out to a point.
+    #[serde(default)]
+    pub zigzag: f32,
     /// Positive: branches turn up towards the light. Negative: they weep.
     pub upward: f32,
     /// How strongly the branches compete for light: those in the shade of the rest of
@@ -1407,6 +1415,7 @@ impl Default for WoodyParams {
             branch_length: 0.62,
             limbs: 1.0,
             gnarl: 0.55,
+            zigzag: 0.0,
             upward: 0.45,
             light: 0.7,
             shed: 0.12,
@@ -2272,11 +2281,14 @@ impl WoodyParams {
                 ..Self::default()
             },
             // Black locust (Robinia pseudoacacia): a bent trunk that parts three or four
-            // metres up into a few steep, crooked limbs under a loose, irregular crown,
-            // its foliage in clumps at the ends of the branches. Every leaf, 28 cm long
+            // metres up into a few stout limbs under a loose, irregular crown. A shoot's
+            // tip dies every autumn and a side bud grows on, so every axis turns at each
+            // fork (`zigzag`): the limbs wind, the forks open 60 degrees, the side
+            // branches stand out level and crooked, and a twig ends blunt. The foliage
+            // is in clumps at the ends of the branches. Every leaf, 28 cm long
             // with nineteen smooth-edged elliptic leaflets, has a card and a place in
             // the light of its own (see `leaf_stalk`). Racemes of white pea flowers hang
-            // from the twigs all over the crown (`raceme`), bunches of flat brown pods
+            // plumb under the twigs all over the crown (`raceme`), bunches of flat brown pods
             // when `fruits` is on, and the young tree carries a pair of spines at the
             // foot of a leaf. The bark is thick, with deep furrows between ridges that
             // fork and join like rope.
@@ -2293,17 +2305,19 @@ impl WoodyParams {
                 height: 10.5,
                 trunk_radius: 0.34,
                 levels: 5,
-                branches: 6,
+                branches: 4,
                 branch_falloff: 1.2,
-                branch_start: 0.4,
-                branch_angle: 30.0,
+                branch_start: 0.3,
+                // A fork opens 60 degrees, and the axis turns at every one.
+                branch_angle: 60.0,
                 branch_length: 0.6,
-                limbs: 1.9,
+                limbs: 1.6,
                 gnarl: 1.8,
+                zigzag: 1.0,
                 leader: 0.3,
-                upward: 0.65,
+                upward: 0.55,
                 crown_taper: 0.4,
-                ramify: 0.6,
+                ramify: 0.9,
                 shed: 0.08,
                 light: 0.0,
                 bark: BarkStyle::Roped,

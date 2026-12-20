@@ -2218,6 +2218,7 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
         );
         e.f("branch length", &mut p.branch_length, 0.2..=1.0);
         e.f("gnarl", &mut p.gnarl, 0.0..=2.5);
+        e.f("zigzag at the nodes", &mut p.zigzag, 0.0..=1.5);
         e.f("upward / weeping", &mut p.upward, -1.5..=1.5);
         e.f("competition for light", &mut p.light, 0.0..=2.0);
         e.f("shed below light", &mut p.shed, 0.0..=0.6);

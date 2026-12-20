@@ -59,6 +59,10 @@ pub(super) struct Bearer {
     /// The length of that, and how far its berries or flowers reach from its axis.
     pub length: f32,
     pub reach: f32,
+    /// How far it may turn aside from `dir` to find its room, as the tangent of the
+    /// angle: [`ASIDE_MOST`] for what a stiff stalk holds out, next to nothing for
+    /// what hangs by its own weight.
+    pub aside: f32,
     /// For a cyme, how far below the end of its stalk its fruits hang: from the middle of the
     /// highest to that of the lowest.
     pub hang: Option<(f32, f32)>,
@@ -107,6 +111,12 @@ pub(super) struct Habit {
     /// The share of the open sky's light below which a bud grows no leaf: [`DARKEST`], or
     /// more on a plant that sheds what stands in deeper shade than that.
     pub darkest: f32,
+    /// Follows a line at a quarter of the step where it runs close to a blade. Between
+    /// two samples that are both over a folded blade a line can pass through the ridge
+    /// of the fold: a stalk went through another leaf's midrib that way. On for the
+    /// black locust's leaf. The ash and the rowan have the same hole and keep the
+    /// places their leaves have.
+    pub fine: bool,
     pub seed: u32,
 }
 
@@ -381,7 +391,7 @@ impl Mosaic {
 
 /// The directions a panicle tries about the one it would like, and how far it turns aside.
 const ASIDE: u32 = 12;
-const ASIDE_MOST: f32 = 0.8;
+pub(super) const ASIDE_MOST: f32 = 0.8;
 /// The share of a panicle, from its foot, that is bare stalk.
 pub(super) const BARE_STALK: f32 = 0.2;
 
@@ -393,6 +403,11 @@ fn stand(
 ) -> (HashMap<(usize, u32), (Vec3, f32)>, Vec<Stretch>) {
     let mut panicles = HashMap::with_capacity(bearers.len());
     let mut room: Vec<Stretch> = Vec::with_capacity(bearers.len());
+    // A tree hangs thousands of racemes: each looks only at what is near it.
+    let mut cells = Cells::default();
+    for (i, stretch) in wood.iter().enumerate() {
+        cells.add(i, stretch);
+    }
     for (number, bearer) in bearers.iter().enumerate() {
         let spin = number as f32 * 2.399_963;
         if let Some(hang) = bearer.hang {
@@ -408,26 +423,83 @@ fn stand(
             let length = bearer.length * share;
             (0..ASIDE).find_map(|k| {
                 let a = spin + k as f32 * 2.399_963;
-                let aside = Vec3::new(a.cos(), 0.0, a.sin()) * ASIDE_MOST * k as f32 / ASIDE as f32;
+                let aside =
+                    Vec3::new(a.cos(), 0.0, a.sin()) * bearer.aside * k as f32 / ASIDE as f32;
                 let dir = (bearer.dir + aside).normalize_or(Vec3::Y);
                 let from = bearer.pos + dir * length * (BARE_STALK + 0.1);
                 let to = bearer.pos + dir * length;
                 let clear = |&(a, b, r): &Stretch| apart(from, to, a, b) > bearer.reach + r;
+                let all = |i: usize| clear(wood.get(i).unwrap_or_else(|| &room[i - wood.len()]));
                 (from.y.min(to.y) > bearer.reach
-                    && wood.iter().all(clear)
-                    && room.iter().all(clear))
+                    && cells.all(bearer.pos, bearer.length + bearer.reach, all))
                 .then_some((dir, length, (from, to, bearer.reach)))
             })
         });
         if let Some((dir, length, taken)) = found {
             panicles.insert((bearer.twig, bearer.node), (dir, length));
-            room.push(taken);
             // Leaves keep off its bare stalk too, which bends a little.
             let foot = bearer.pos + dir * length * 0.1;
-            room.push((foot, taken.0, 0.04 * length));
+            for taken in [taken, (foot, taken.0, 0.04 * length)] {
+                cells.add(wood.len() + room.len(), &taken);
+                room.push(taken);
+            }
         }
     }
     (panicles, room)
+}
+
+/// Stretches by the cells of a grid they reach into, to find those near a place without
+/// asking each.
+#[derive(Default)]
+struct Cells {
+    cells: HashMap<(i32, i32, i32), Vec<usize>>,
+    /// Those too long for the grid: every search asks them.
+    long: Vec<usize>,
+}
+
+impl Cells {
+    /// The edge of a cell, metres.
+    const EDGE: f32 = 0.5;
+
+    fn span(low: Vec3, high: Vec3) -> ((i32, i32, i32), (i32, i32, i32)) {
+        let cell = |p: Vec3| {
+            let p = (p / Self::EDGE).floor();
+            (p.x as i32, p.y as i32, p.z as i32)
+        };
+        (cell(low), cell(high))
+    }
+
+    /// Files stretch number `index`.
+    fn add(&mut self, index: usize, &(a, b, r): &Stretch) {
+        let (low, high) = Self::span(a.min(b) - Vec3::splat(r), a.max(b) + Vec3::splat(r));
+        if (high.0 - low.0 + 1) * (high.1 - low.1 + 1) * (high.2 - low.2 + 1) > 64 {
+            self.long.push(index);
+            return;
+        }
+        for x in low.0..=high.0 {
+            for y in low.1..=high.1 {
+                for z in low.2..=high.2 {
+                    self.cells.entry((x, y, z)).or_default().push(index);
+                }
+            }
+        }
+    }
+
+    /// Whether `ok` holds for every stretch that comes within `reach` of `at`. It may be
+    /// asked about others too, and about one more than once.
+    fn all(&self, at: Vec3, reach: f32, ok: impl Fn(usize) -> bool) -> bool {
+        let (low, high) = Self::span(at - Vec3::splat(reach), at + Vec3::splat(reach));
+        self.long.iter().all(|&i| ok(i))
+            && (low.0..=high.0).all(|x| {
+                (low.1..=high.1).all(|y| {
+                    (low.2..=high.2).all(|z| {
+                        self.cells
+                            .get(&(x, y, z))
+                            .is_none_or(|cell| cell.iter().all(|&i| ok(i)))
+                    })
+                })
+            })
+    }
 }
 
 /// How far a cyme's stalk turns aside at most.
@@ -652,6 +724,8 @@ struct Sheet {
     wide: f32,
     /// As [`Stance::step`].
     step: f32,
+    /// See [`Habit::fine`].
+    fine: bool,
     /// The edge of the blade, all the way round, and its valleys and ridges.
     lines: Vec<(Vec3, Vec3)>,
     /// From the bud to the end of the stalk.
@@ -708,6 +782,7 @@ impl Sheet {
             wide: blade.length * habit.aspect * 0.5,
             lines: Vec::new(),
             step: habit.stance.step,
+            fine: habit.fine,
             stalk: (bud, joint),
             stout: false,
             relief,
@@ -838,11 +913,30 @@ impl Sheet {
             if seen.z.abs() < room && self.covers(seen, room) {
                 return true;
             }
-            if let Some(before) = before
-                && before.z * seen.z < 0.0
-                && self.covers(before.lerp(seen, before.z / (before.z - seen.z)), room)
-            {
-                return true;
+            // Where the line goes through the blade between two points on it.
+            let through = |from: Vec3, to: Vec3| {
+                from.z * to.z < 0.0 && self.covers(from.lerp(to, from.z / (from.z - to.z)), room)
+            };
+            if let Some(before) = before {
+                if through(before, seen) {
+                    return true;
+                }
+                if self.fine && before.z.abs().min(seen.z.abs()) < self.step * 0.5 {
+                    let back = (end - start) / steps as f32;
+                    let mut last = before;
+                    for q in (1..4).rev() {
+                        let between = self.seen(a + along * (t - back * q as f32 / 4.0));
+                        if (between.z.abs() < room && self.covers(between, room))
+                            || through(last, between)
+                        {
+                            return true;
+                        }
+                        last = between;
+                    }
+                    if through(last, seen) {
+                        return true;
+                    }
+                }
             }
             before = Some(seen);
         }
@@ -963,6 +1057,7 @@ mod tests {
             area: 0.6,
             stance: BUSH,
             darkest: DARKEST,
+            fine: false,
             seed: 3,
         }
     }

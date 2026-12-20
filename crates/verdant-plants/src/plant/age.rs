@@ -954,7 +954,7 @@ fn tree(p: &WoodyParams, name: &str) -> Vec<AgeRange> {
         // irregular. Old trees are scraggly, and their dead branches stay on.
         "Black locust" => {
             for r in [
-                through(late(range("height", h * 0.2, h * 1.29), SLOWING), h * 0.6),
+                through(late(range("height", h * 0.175, h * 1.29), SLOWING), h * 0.6),
                 // Over a metre through in old age; a young one is a pole.
                 curved("trunk_radius", h * 0.2 / 60.0, p.trunk_radius * 1.8, 2.3),
                 through(
@@ -962,13 +962,13 @@ fn tree(p: &WoodyParams, name: &str) -> Vec<AgeRange> {
                     1.25,
                 ),
                 range("leader", 1.0, p.leader * 0.5),
-                range("branches", 8.0, p.branches as f32),
+                range("branches", 6.0, p.branches as f32),
                 late(range("branch_start", 0.3, p.branch_start), CROWN_SLOWING),
                 late(
-                    range("branch_angle", 24.0, p.branch_angle + 2.0),
+                    range("branch_angle", 35.0, p.branch_angle + 2.0),
                     CROWN_SLOWING,
                 ),
-                late(range("upward", 0.75, 0.7), CROWN_SLOWING),
+                late(range("upward", 0.7, p.upward), CROWN_SLOWING),
                 late(range("branch_length", 0.45, p.branch_length), CROWN_SLOWING),
                 late(range("crown_taper", 1.0, 0.2), CROWN_SLOWING),
                 range("gnarl", p.gnarl * 0.5, p.gnarl * 1.15),

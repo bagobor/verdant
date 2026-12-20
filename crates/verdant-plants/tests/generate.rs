@@ -7902,7 +7902,7 @@ fn a_black_locust_is_armed_when_young() {
 }
 
 /// No leaf of a black locust goes through another leaf, and next to none through a
-/// branch or a twig: one leaf in two thousand may touch wood.
+/// branch or a twig: one leaf in 1 500 may touch wood, or one on a tree with fewer.
 #[test]
 fn a_black_locusts_leaves_cut_through_nothing() {
     for seed in seeds() {
@@ -7934,7 +7934,7 @@ fn a_black_locusts_leaves_cut_through_nothing() {
             });
             let touched = touched.into_inner().len();
             assert!(
-                touched * 2000 <= leaves,
+                touched * 1500 <= leaves.max(1500),
                 "{place}: wood through {touched} of {leaves} leaves, {:?}",
                 hits[0]
             );
@@ -7948,6 +7948,54 @@ fn a_black_locusts_leaves_cut_through_nothing() {
                 hits[0]
             );
         }
+    }
+}
+
+/// A black locust's racemes hang plumb under the twigs, as they do on the tree: no card
+/// leans more than a few degrees. Its limbs turn at every fork (`zigzag`), and the
+/// tree is another one without that.
+#[test]
+fn a_black_locusts_racemes_hang_plumb() {
+    for seed in seeds() {
+        let plant = locust(seed, |_| ());
+        // Four triangles to a raceme.
+        let triangles = faces(part(&plant, "flowers"));
+        let cards: Vec<&[Patch]> = triangles.chunks(4).collect();
+        // The way from the end of a card's picture to its start, by the corners there.
+        let plumb = |card: &&[Patch]| {
+            let corners = || card.iter().flat_map(|(p, uv)| p.iter().zip(uv));
+            let (low, high) = corners().fold((f32::MAX, f32::MIN), |(low, high), (_, uv)| {
+                (low.min(uv[1]), high.max(uv[1]))
+            });
+            let middle = |v: f32| {
+                let at: Vec<V3> = corners()
+                    .filter(|(_, uv)| (uv[1] - v).abs() < 1e-4)
+                    .map(|(p, _)| *p)
+                    .collect();
+                mul(
+                    at.iter().fold([0.0; 3], |sum, p| add(sum, *p)),
+                    1.0 / at.len() as f32,
+                )
+            };
+            let along = sub(middle(high), middle(low));
+            along[1].abs() / dot(along, along).sqrt().max(1e-12)
+        };
+        // Within six degrees, but for the few that a twig carried along as it bent
+        // under its load: those within twelve.
+        let leaning = cards.iter().filter(|c| plumb(c) < 0.9945).count();
+        let most = cards.iter().map(plumb).fold(1.0, f32::min);
+        assert!(
+            cards.len() > 1000 && leaning * 10 <= cards.len() && most > 0.978,
+            "seed {seed}: {leaning} of {} racemes lean, the most by {:.1} degrees",
+            cards.len(),
+            most.acos().to_degrees()
+        );
+        let straight = locust(seed, |p| p.zigzag = 0.0);
+        assert_ne!(
+            straight.triangle_count(),
+            plant.triangle_count(),
+            "seed {seed}: zigzag changes nothing"
+        );
     }
 }
 

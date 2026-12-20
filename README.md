@@ -364,9 +364,11 @@ head of some eighty scarlet berries hangs from the end of each twig in the light
 (**heads at twig ends (m)**), on grey bark with fine lines of cork across the stem
 (**Lenticelled**). `--flowers 1` shows it in May, with flat cream heads in their place. With
 **heads on domed cards** a whole flower head is one picture on four triangles. Black
-locust stands in June: racemes of some twenty white pea flowers hang from the twigs all
-over the crown (**racemes from the twigs (m)**), over bark of thick ridges that fork and
-join like the strands of a rope (**Roped**). With the fruits switched on in place of the
+locust stands in June: racemes of some twenty white pea flowers hang plumb under the
+twigs all over the crown (**racemes from the twigs (m)**), over bark of thick ridges that
+fork and join like the strands of a rope (**Roped**). Its limbs turn at every fork and
+its twigs end blunt (**zigzag at the nodes**), as on a tree whose shoot tips die every
+autumn. With the fruits switched on in place of the
 flowers it stands in autumn, with bunches of flat brown pods where the racemes hung. A
 young locust has a pair of spines at the foot of each leaf
 (**pairs at the leaves (share)**), a grown one at few. A bush or

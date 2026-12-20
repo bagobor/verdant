@@ -55,6 +55,27 @@ const TWIG_BARE: f32 = 0.25;
 /// A twig among single leaves that is no thicker than this at its end, metres across
 /// half of it, is drawn to a point there.
 const POINTED: f32 = 0.0015;
+/// The share of `branch_angle` by which a sympodial axis turns at a node
+/// (`WoodyParams::zigzag` 1).
+const ZIGZAG: f32 = 0.35;
+/// How many joints a sympodial limb has, against a straight one.
+const ZIGZAG_JOINTS: f32 = 1.5;
+/// How far round its axis, radians, the turn of a node may stand from straight across
+/// the turn before it.
+const ZIGZAG_SWING: f32 = 1.0;
+/// The share of the cross-section that is left at the blunt tip of a sympodial twig: it
+/// ends in a bud scar nearly as thick as its foot.
+const STOUT_TIP: f32 = 0.45;
+/// How far a raceme or a bunch of pods may hang out of the plumb to find its room: the
+/// tangent of five degrees.
+const PLUMB: f32 = 0.09;
+/// How thick the wood of a sympodial limb may be, metres, where it still carries leaves
+/// of its own.
+const YOUNG_SHOOT: f32 = 0.008;
+/// The radius of such a twig at its foot at least, metres.
+const STOUT_TWIG: f32 = 0.002;
+/// How far a twig turns at a bud, against an older axis at a node.
+const TWIG_KINK: f32 = 0.5;
 /// Share of a leaf card that is leaf: the rest of it is see-through.
 pub(super) const LEAF_COVER: f32 = 0.6;
 /// How far a branch in half shade turns towards the light with every joint.
@@ -412,6 +433,7 @@ pub(crate) fn build(
             },
             // Where a twig would be shed for want of light, no leaf is grown either.
             darkest: mosaic::DARKEST.max(p.shed),
+            fine: matches!(p.leaf_shape, crate::texture::LeafShape::PinnateRound),
             seed,
         };
         let sites = if p.leaves || sheds_bare(p) {
@@ -629,7 +651,8 @@ impl Grower<'_> {
         let taper = load.as_ref().and_then(|load| {
             if load.forks.is_empty() {
                 // A twig loses its leaves evenly from where they start to its tip.
-                (load.pipes > 0.0).then(|| Taper::even(TWIG_BARE, TIP_SHARE))
+                let tip = if p.zigzag > 0.0 { STOUT_TIP } else { TIP_SHARE };
+                (load.pipes > 0.0).then(|| Taper::even(TWIG_BARE, tip))
             } else {
                 Taper::forked(&load.forks, TIP_SHARE)
             }
@@ -646,7 +669,14 @@ impl Grower<'_> {
                 true => 2.0,
                 false => 1.5,
             };
-            detailed((8.0 - stretch * b.level as f32).max(3.0), self.detail, 2)
+            // A sympodial limb winds: it has a node every metre or so.
+            let winding = if p.zigzag > 0.0 && b.level + 2 < p.levels {
+                ZIGZAG_JOINTS
+            } else {
+                1.0
+            };
+            let joints = (8.0 - stretch * b.level as f32).max(3.0) * winding;
+            detailed(joints, self.detail, 2)
         };
         if last_level && (p.corymb > 0.0 || p.raceme > 0.0) {
             // A rowan's last twigs are short spurs, a hand or two long: one bend is all
@@ -689,6 +719,15 @@ impl Grower<'_> {
         let mut dirs = Vec::with_capacity(segments as usize + 1);
         let mut wood = Vec::with_capacity(segments as usize + 1);
         let step = b.length / segments as f32;
+        // A sympodial axis turns at every node, to one side and then to the other. Which
+        // way it turned there, and by how much, for the branches that leave the node.
+        let zigzag = if arched || b.cane {
+            0.0
+        } else {
+            p.zigzag.max(0.0)
+        };
+        let mut kinks = vec![(Vec3::ZERO, 0.0f32); segments as usize + 1];
+        let mut turned = Vec3::ZERO;
         let floor = p.height * 0.03
             + if p.leaves {
                 p.leaf_size * (0.3 + p.leaf_droop * 0.6).min(1.0)
@@ -701,6 +740,8 @@ impl Grower<'_> {
                 * match &taper {
                     // A broken branch ends where it broke, nearly as thick as it was.
                     _ if b.broken => 1.0 - 0.3 * t,
+                    // A sympodial axis ends in its last fork, as thick as that needs.
+                    Some(taper) if zigzag > 0.0 && !last_level => taper.radius(t.min(0.999)),
                     Some(taper) => taper.radius(t),
                     None => (1.0 - t).powf(0.75).max(0.08),
                 };
@@ -716,6 +757,29 @@ impl Grower<'_> {
             });
             dirs.push(dir);
             wood.push(radius);
+            if zigzag > 0.0 && i > 0 && i < segments {
+                // Away from where it turned last, give or take.
+                let from = (-turned).reject_from_normalized(dir).normalize_or_zero();
+                let from = if from == Vec3::ZERO {
+                    Quat::from_axis_angle(dir, r.f32() * TAU) * dir.any_orthonormal_vector()
+                } else {
+                    Quat::from_axis_angle(dir, r.signed() * ZIGZAG_SWING) * from
+                };
+                // A stem turns less the straighter its leader grows.
+                // A twig kinks a little at each bud; the elbows come with the years.
+                let stiff = if b.level == 0 {
+                    1.0 - p.leader.clamp(0.0, 1.0)
+                } else if last_level {
+                    TWIG_KINK
+                } else {
+                    1.0
+                };
+                let turn =
+                    zigzag * ZIGZAG * p.branch_angle.to_radians() * r.range(0.6, 1.2) * stiff;
+                kinks[i as usize] = (from, turn);
+                turned = from;
+                dir = (dir * turn.cos() + from * turn.sin()).normalize_or(dir);
+            }
             let wander = r.unit_vec3()
                 * p.gnarl
                 * if b.level == 0 {
@@ -839,9 +903,16 @@ impl Grower<'_> {
             );
         }
         if p.leaf_stalk > 0.0 && self.muted == self.unseen {
+            // A sympodial stem is stout up into its crown, and its bark stands out among
+            // the leaves there: they keep clear of the ridges too.
+            let ridges = |i: usize| match rough.get(i..i + 2) {
+                Some(pair) if zigzag > 0.0 => pair[0].max(pair[1]),
+                _ => 0.0,
+            };
             self.wood.extend(
                 path.windows(2)
-                    .map(|w| (w[0].pos, w[1].pos, w[0].radius.max(w[1].radius))),
+                    .enumerate()
+                    .map(|(i, w)| (w[0].pos, w[1].pos, w[0].radius.max(w[1].radius) + ridges(i))),
             );
         }
         // A branch is drawn no thicker at its foot than the wood it leaves. One that
@@ -1137,6 +1208,8 @@ impl Grower<'_> {
         let spin = r.f32() * TAU;
         let mut forks = Vec::with_capacity(count as usize);
         let mut shift = 0.0;
+        // How many branches have left each node of a sympodial axis.
+        let mut left = vec![0u32; segments as usize + 1];
         for k in 0..count {
             let mut cr = r.fork();
             let (slot, turn, level) = p.arrangement.place(k, b.dir.y.abs() > 0.8);
@@ -1147,6 +1220,17 @@ impl Grower<'_> {
             }
             let tn = (slot as f32 + shift * 0.8) / count as f32;
             let t = (start + (1.0 - start) * tn).min(0.97);
+            // The branches of a sympodial axis leave at its bends, the last at its end.
+            let node = (zigzag > 0.0).then(|| {
+                let from = if b.level == 0 { 2 } else { 1 };
+                if k + 1 == count {
+                    // Or the axis would stick out past its last fork as a stub.
+                    segments
+                } else {
+                    ((t * segments as f32).round() as u32).clamp(from.min(segments), segments)
+                }
+            });
+            let t = node.map_or(t, |node| node as f32 / segments as f32);
             let (pos, parent_dir, radius, sway, limb) = at(t);
             let (spin, base) = turn_base(parent_dir, spin, level);
             let azimuth = spin + turn + cr.signed() * 0.35;
@@ -1157,6 +1241,38 @@ impl Grower<'_> {
                 * (1.0 - 0.6 * (p.crown_taper - 1.0).clamp(0.0, 1.0) * tn.powi(4));
             let hinge = Quat::from_axis_angle(parent_dir, azimuth) * base;
             let mut dir = Quat::from_axis_angle(hinge, angle) * parent_dir;
+            if let Some(node) = node {
+                let nth = left[node as usize];
+                left[node as usize] += 1;
+                let (side, turn) = kinks[node as usize];
+                let about = |by: f32, from: Vec3| Quat::from_axis_angle(parent_dir, by) * from;
+                let (out, open) = if node < segments {
+                    // The axis turned one way: the first branch leaves the other way, and
+                    // the two open `angle` between them. Any more stand to its sides.
+                    let half = if nth % 2 == 1 { 1.0 } else { -1.0 };
+                    match nth {
+                        0 => (
+                            about(cr.signed() * 0.4, -side),
+                            (angle - turn).max(angle * 0.4),
+                        ),
+                        _ => (about(half * cr.range(1.2, 1.9), -side), angle * 0.85),
+                    }
+                } else {
+                    // The end of the axis parts into its last branches: one keeps most
+                    // of its way, the next leans as far to the other side.
+                    let side = (-turned).reject_from_normalized(parent_dir);
+                    let side = side.normalize_or(parent_dir.any_orthonormal_vector());
+                    match nth {
+                        0 => (side, angle * 0.35),
+                        1 => (about(cr.signed() * 0.5, -side), angle * 0.65),
+                        _ => (
+                            about(TAU * 0.25 * (2 * nth - 3) as f32 + cr.signed() * 0.5, side),
+                            angle,
+                        ),
+                    }
+                };
+                dir = (parent_dir * open.cos() + out * open.sin()).normalize_or(dir);
+            }
             if arched {
                 // The buds on the upper side of an arch grow out.
                 let up = Vec3::Y - parent_dir * parent_dir.y;
@@ -1282,7 +1398,12 @@ impl Grower<'_> {
                     Some(taper) => foot * taper.child(forks.len()),
                     None => (radius * 0.62).min(foot * 0.55),
                 }
-                .max(p.trunk_radius * 0.02),
+                // A sympodial twig is as thick as its buds: a few millimetres on any tree.
+                .max(if zigzag > 0.0 && b.level + 1 >= p.levels {
+                    STOUT_TWIG
+                } else {
+                    p.trunk_radius * 0.02
+                }),
                 max_radius: radius * 0.9,
                 level: b.level + 1,
                 sway,
@@ -1491,6 +1612,11 @@ impl Grower<'_> {
                     .copied()
                     .unwrap_or(1.0)
             };
+            // A sympodial limb ends in a fork of old wood, not in a shoot of this year:
+            // it has leaves only where it is still as thin as one.
+            if !spur && p.zigzag > 0.0 && radius > YOUNG_SHOOT {
+                continue;
+            }
             let number = (u64::from(self.seed) << 32)
                 ^ (index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
                 ^ u64::from(i).wrapping_mul(0xC2B2_AE3D_27D4_EB4F);
@@ -1559,7 +1685,13 @@ impl Grower<'_> {
             let strung = p.panicle <= 0.0 && p.cyme <= 0.0 && p.corymb <= 0.0;
             if spur && fed && 4 * i < 3 * nodes && strung {
                 let mut own = Rng::new(number ^ BERRY_SEED);
-                self.strings(b, (pos, seat), &mut own, (&mut weight, &mut drag));
+                self.strings(
+                    b,
+                    (index, i),
+                    (pos, seat),
+                    &mut own,
+                    (&mut weight, &mut drag),
+                );
             }
         }
         (weight, drag)
@@ -2188,6 +2320,7 @@ impl Grower<'_> {
                         dir,
                         length: full,
                         reach: full * 0.7 * PEDICEL.0 + size * 0.6,
+                        aside: mosaic::ASIDE_MOST,
                         hang: None,
                     });
                 }
@@ -2427,6 +2560,7 @@ impl Grower<'_> {
                         dir: like,
                         length,
                         reach,
+                        aside: mosaic::ASIDE_MOST,
                         hang: Some((under, under)),
                     });
                 }
@@ -2583,6 +2717,7 @@ impl Grower<'_> {
                         dir: like,
                         length,
                         reach: wide + size * 0.62,
+                        aside: mosaic::ASIDE_MOST,
                         hang: Some(if capsules { hang } else { (0.0, 0.0) }),
                     });
                 }
@@ -2748,6 +2883,7 @@ impl Grower<'_> {
     fn strings(
         &mut self,
         b: &Branch,
+        (index, node): (usize, u32),
         (pos, (seat, wind)): (Vec3, (Vec3, Wind)),
         r: &mut Rng,
         (weight, drag): (&mut Weight, &mut Weight),
@@ -2850,25 +2986,62 @@ impl Grower<'_> {
                     _ => crate::texture::STRIG_WIDE,
                 };
                 let width = wide * size * long / hang;
-                let near = self
-                    .known
-                    .mosaic
-                    .map(|mosaic| mosaic.near(pos, long + width));
-                let mut free: Option<Vec3> = None;
-                for way in 0..WAYS {
-                    let a = turn + way as f32 * (TAU / 12.0 + 0.05);
-                    let lean = Vec3::new(a.cos(), 0.0, a.sin()) * r.range(0.1, 0.6);
-                    let down = (lean - Vec3::Y).normalize();
-                    let clear = |near: &Near| !near.touched(pos, pos + down * long, width);
-                    if free.is_none() && near.as_ref().is_none_or(clear) {
-                        free = Some(down);
-                    }
-                }
-                let Some(down) = free else { continue };
                 // None where it would hang to the ground or close over it.
-                if pos.y < 2.0 * long {
-                    continue;
-                }
+                let low = pos.y < 2.0 * long;
+                let (down, long) = if racemes {
+                    // A raceme is limp and hangs plumb. It is out before the leaves have
+                    // their size, so it has its room first and the leaves keep clear.
+                    if k > 0 || low {
+                        continue;
+                    }
+                    let key = node + if berries { POD_BUD } else { 0 };
+                    let placed = match self.known.mosaic {
+                        None => {
+                            if self.muted == self.unseen {
+                                self.bearers.push(Bearer {
+                                    twig: index,
+                                    node: key,
+                                    pos,
+                                    dir: -Vec3::Y,
+                                    length: long,
+                                    // Its room starts below its own twig, so it is
+                                    // no wider than that is far.
+                                    reach: (width * 0.5).min(long * 0.3 - 0.008).max(0.01),
+                                    aside: PLUMB,
+                                    hang: None,
+                                });
+                            }
+                            Some((-Vec3::Y, long))
+                        }
+                        Some(mosaic) => mosaic.panicle(index, key).filter(|&(dir, length)| {
+                            let (from, to) = (pos + dir * length * 0.3, pos + dir * length);
+                            !mosaic.near(from, length).leaf_at(from, to, 0.001)
+                        }),
+                    };
+                    let Some(placed) = placed else { continue };
+                    placed
+                } else {
+                    let near = self
+                        .known
+                        .mosaic
+                        .map(|mosaic| mosaic.near(pos, long + width));
+                    let mut free: Option<Vec3> = None;
+                    for way in 0..WAYS {
+                        let a = turn + way as f32 * (TAU / 12.0 + 0.05);
+                        let lean = Vec3::new(a.cos(), 0.0, a.sin()) * r.range(0.1, 0.6);
+                        let down = (lean - Vec3::Y).normalize();
+                        let clear = |near: &Near| !near.touched(pos, pos + down * long, width);
+                        if free.is_none() && near.as_ref().is_none_or(clear) {
+                            free = Some(down);
+                        }
+                    }
+                    let Some(down) = free else { continue };
+                    if low {
+                        continue;
+                    }
+                    (down, long)
+                };
+                let width = wide * size * long / hang;
                 weight.add(mass, pos);
                 drag.add(width * long * FRUIT_DRAG * 0.5, pos);
                 let sides = if self.out.is_full() { 2 } else { 1 };
@@ -2979,6 +3152,8 @@ const CORYMB_SEED: u64 = 0x5BD1_E995_0C0B_1A5E;
 /// And that of its berries.
 const CYME_SEED: u64 = 0x4359_4D45;
 const SPINE_SEED: u64 = 0x5350_494E;
+/// What tells the bunch of pods of a bud from its raceme where both ask for room.
+const POD_BUD: u32 = 1 << 16;
 const BERRY_SEED: u64 = 0x3C6E_F372_FE94_F82B;
 /// And that of a side shoot's panicle.
 const PANICLE_SEED: u64 = 0x50414E_49434C45;
