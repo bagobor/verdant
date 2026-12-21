@@ -2206,7 +2206,7 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
         e.u("stems", &mut p.stems, 1..=60);
         e.f("stem spread (°)", &mut p.stem_spread, 0.0..=70.0);
         e.f("arching stems", &mut p.arch, 0.0..=1.5);
-        e.u("branching levels", &mut p.levels, 1..=5);
+        e.u("branching levels", &mut p.levels, 1..=6);
         e.u("branches", &mut p.branches, 2..=60);
         e.f("bare trunk", &mut p.branch_start, 0.02..=0.8);
         e.f("branch angle (°)", &mut p.branch_angle, 10.0..=90.0);
@@ -2219,6 +2219,8 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
         e.f("branch length", &mut p.branch_length, 0.2..=1.0);
         e.f("gnarl", &mut p.gnarl, 0.0..=2.5);
         e.f("zigzag at the nodes", &mut p.zigzag, 0.0..=1.5);
+        e.f("ends turn up", &mut p.upturn, 0.0..=2.0);
+        e.f("least twig radius (m)", &mut p.twig_radius, 0.0..=0.01);
         e.f("upward / weeping", &mut p.upward, -1.5..=1.5);
         e.f("competition for light", &mut p.light, 0.0..=2.0);
         e.f("shed below light", &mut p.shed, 0.0..=0.6);
@@ -2293,6 +2295,7 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
         e.f("cyme (m)", &mut p.cyme, 0.0..=0.1);
         e.f("heads at twig ends (m)", &mut p.corymb, 0.0..=0.2);
         e.f("racemes from the twigs (m)", &mut p.raceme, 0.0..=0.3);
+        e.f("candles on the twig ends (m)", &mut p.candle, 0.0..=0.4);
         e.color("colour", &mut p.fruit_color);
         e.color("blush", &mut p.fruit_blush);
     });

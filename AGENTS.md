@@ -1587,6 +1587,71 @@ with a few sheets on it and umbels of blossom.
   young tree (seed 9). Part of it is the miss "The rowan" describes (`SEATED`); the
   rest is not found.
 
+The horse chestnut (a tree preset) is the fourth tree with a card per leaf. It brought
+upright panicles at the twig ends (`WoodyParams::candle`, `TextureSpec::Candle`,
+`MeshData::stood_card`), branch ends that turn up (`upturn`) and a least twig radius
+(`twig_radius`). It stands in May, in flower. With three leaves to a flat card of
+0.7 m it was a 12 m pole with sheets on it.
+
+- Published (sources in `target/review/pr53/refs/horse-chestnut/morphology.md` on the
+  machine that did the work, and in the pull request): 25 m as a rule; town trees of
+  20 cm trunk are 8 to 9 m tall and 5.6 m wide, of 50 cm 14.6 by 9.9 m, of 100 cm
+  21.4 by 15.1 m, and old park trees are as wide as tall. The bole parts at 1.5 to
+  6.7 m into three or four great stems; limbs sweep down and turn up at the ends.
+  Leaves and branches opposite. A flowering shoot ends in its panicle and forks below
+  it. Twigs 6 to 7 mm thick. Five to seven obovate leaflets of 10 to 25 cm with a
+  wedge foot, an abrupt point and 24 or more pairs of veins, on a stalk of 7 to 20 cm;
+  pale beneath. Panicle 15 to 30 cm by 10, erect, 100 to 300 white flowers of 2 cm
+  with a blotch that turns from yellow to red. One to five spiny green capsules of 5
+  to 8 cm to a panicle. Old bark dark grey-brown, in long scales that lift at both
+  ends; young bark smooth.
+- The leaf is `Relief::of`'s fan for `Cut::Full`: a hub, the tip of the middle
+  leaflet, a pair of knots for each of three side leaflets and one pair beyond the
+  last (`FAN_BEYOND`, `FAN_PAST`). Eight faces, each its own part, so the blade
+  creases along every midrib and the leaflets droop one by one. With its stalk a leaf
+  is 14 triangles; the first fan had 14 faces and cost 20.
+- `Blade::Obovate` took its tip's point for the whole leaflet, so the foot was half
+  the leaflet's width: the point now applies past the middle only.
+- `Phyllotaxis::Opposite` with `zigzag`: the sympodial rule turned every bud about
+  the parent, and the second branch of a pair stood 70 to 110 degrees round from the
+  first. Opposite buds now keep their decussate directions at the nodes along an
+  axis, and the sympodial rule acts at the end fork only, on both buds of the last
+  pair (`slot == last`).
+- Skeleton: zigzag 1.0 with the locust's or the ash's counts gave needle twigs, narrow
+  vases and poles over fifteen trials. The linden's counts made the first closed dome:
+  four `levels`, `branch_falloff` 0.62, fourteen `branches`, `ramify` 1.35, with
+  `zigzag` 0.3 for the end forks. `upturn` adds `Y × upturn × (level / levels)² × t²`
+  to a branch's heading, so the last two orders curve up over their length and the
+  limbs do not. With the cube of the level it moved the mean leaf by 9 cm.
+- The last twigs have two joints, as the rowan's and the locust's
+  (`candle > 0`), and `twig_radius` 6 mm is their floor under `zigzag`.
+- A candle's card leans its normals up (`stood_card`, lean +0.6) where a hung
+  raceme's lean down, or the panicle is lit from below. The planner stands it as it
+  does a rowan's head (`Bearer`, `stand`), within `CANDLE_LEAN` of plumb.
+- Conkers never grew at first: `stand` keeps a bearer `reach` clear of all wood from
+  0.3 of its length on, and a fruit 2.6 cm from the end of its own twig is not. The
+  stalk is now 12 cm (`CONKER_STALK`) and the reach 0.8 of a fruit. Two or three
+  fruits sat 1.17 radii from the stalk's end and floated; they sit at 0.86.
+- Bark is `Flaked` in grey-brown with `young_bark` under 6 cm, so the bole alone
+  shows plates. `Scaly` read as dark tiles.
+- Ages: a whip of 2.1 m, 6.8 by 4.6 m young (`branch_angle` 50, `upward` 0.5,
+  `crown_taper` 0.7, eight `branches`), 14.4 by 13.6 m grown, 19.1 by 18.6 m old.
+  Past maturity `limbs` fall to 0.96 of the preset's and `ramify` to 0.9: with
+  `limbs` at 1.12 the old tree was 21 by 22 m and 398 000 triangles, and with `ramify`
+  at 0.8 it carried less leaf than the tree of 0.85. Leaves are 1.3 of the preset's
+  size on a sapling and 0.97 on an old tree.
+- Counts at seed 1: age 0 2.1 m, 2 600 triangles; 0.25 6.8 m, 27 900; 0.45 10.6 m,
+  121 100; 0.7 14.4 m, 233 600; 0.85 18.2 m, 314 700; 1 19.1 m, 332 000. Seeds 7 and
+  23 are 230 700 and 212 900 grown, 344 400 and 326 300 when old. Grown tree by part:
+  leaves 147 000 (14 each), wood 80 900, candles 5 700 (4 each). Levels at 0.7:
+  233 600, 144 400, 107 100, 96 200. With conkers in place of candles: 246 000.
+- Beside the photos the crown in leaf is more open than a park tree's, which shows no
+  sky through it and reaches the ground; the stem runs further up into the crown;
+  limbs and twigs are fewer and thinner than the winter photo's; and from afar the
+  candles are specks where the photo is white all over.
+- Seeds 1, 7 and 23 at ages 0.25 and 0.7: no two leaves cross, and wood goes through
+  at most one leaf in 300.
+
 Palms (`frond.rs`) plan the crown before the trunk, because the trunk bends under it:
 fronds and coconuts are drawn into `Frond` and `Nut` lists first, in the order the
 random numbers were always drawn, then the trunk is bent and everything is built. Dead
@@ -1929,10 +1994,9 @@ only: the generators know nothing of them and draw no other numbers.
   leaflet it lies deepest in. Taking the nearest vein of any leaflet drew a cross-hatch
   where the palmate leaflets overlap.
 - **One leaf to a card was too sparse.** With `leaf_spray` 1 the four presets' crowns
-  were a few specks; the horse chestnut uses three to a card, as a twig stands for a
-  small branch. The ash, the rowan and the black locust have since got a card per leaf
-  laid by the planner (`leaf_stalk`, see "The ash", "The rowan" and "The black locust"
-  under "How woody plants are built").
+  were a few specks, and the horse chestnut used three to a card. All four have since
+  got a card per leaf laid by the planner (`leaf_stalk`, see "The ash", "The rowan",
+  "The black locust" and "The horse chestnut" under "How woody plants are built").
 - **A wide card on a sapling.** The terminal card of a twig hangs from the twig's
   pointed end by the middle of its foot edge. Wind is not linear across a card, so
   that middle leaves the point by about the square of the card's width. A sapling's

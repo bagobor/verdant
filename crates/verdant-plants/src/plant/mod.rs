@@ -1214,6 +1214,15 @@ pub struct WoodyParams {
     pub zigzag: f32,
     /// Positive: branches turn up towards the light. Negative: they weep.
     pub upward: f32,
+    /// How sharply the ends of the outer branches turn up: the pull to the sky grows
+    /// towards the end of a twig, and is next to nothing on the limbs. A horse
+    /// chestnut's lower limbs sweep down and turn up at their ends. 0: none.
+    #[serde(default)]
+    pub upturn: f32,
+    /// The least radius of a last twig at its foot, metres, on a plant with `zigzag`:
+    /// plants with large leaves have stout twigs. 0: two millimetres.
+    #[serde(default)]
+    pub twig_radius: f32,
     /// How strongly the branches compete for light: those in the shade of the rest of
     /// the crown stay shorter than their siblings and turn towards where it is
     /// brighter. 0 grows every branch alike.
@@ -1363,6 +1372,15 @@ pub struct WoodyParams {
     /// and `fruit_density` count the racemes and the bunches at a leaf. 0: none.
     #[serde(default)]
     pub raceme: f32,
+    /// On a plant with `leaf_stalk`: the height, metres, of the panicles of flowers that
+    /// end its twigs, as a horse chestnut's: a candle of `flower_head` flowers, each
+    /// `flower_size` across, that stands upright on the end of a twig in the light
+    /// whichever way the twig points. `flower_density` is the share of those twigs
+    /// that bear, and the leaves keep clear of the candles. Its fruits hang in the same
+    /// places, up to `fruit_cluster` of them on what is left of the stalk
+    /// (`fruit_density`). 0: none.
+    #[serde(default)]
+    pub candle: f32,
     pub fruit_color: Rgb,
     pub fruit_blush: Rgb,
 
@@ -1460,6 +1478,9 @@ impl Default for WoodyParams {
             cyme: 0.0,
             corymb: 0.0,
             raceme: 0.0,
+            candle: 0.0,
+            upturn: 0.0,
+            twig_radius: 0.0,
             fruit_color: [0.8, 0.1, 0.08],
             fruit_blush: [0.75, 0.75, 0.2],
         }
@@ -2364,8 +2385,18 @@ impl WoodyParams {
                 },
                 ..Self::default()
             },
-            // Horse chestnut: a broad, dense dome on limbs in opposite pairs, its large
-            // palmate leaves under heads of white blossoms.
+            // Horse chestnut (Aesculus hippocastanum) in May: a short thick bole whose
+            // stem soon thins among fourteen great limbs in opposite pairs, under a
+            // dense dome some 15 m high and 13 m wide. The lower limbs sweep out and
+            // sag, and every branch ends in a fork of two (`zigzag` with opposite
+            // buds), in stout twigs that turn up at their ends (`twig_radius`,
+            // `upturn`). A leaf is a hand of seven obovate, toothed leaflets, 20 cm
+            // the longest, on a stalk as long, drooping like a half-open umbrella: each
+            // has a card and a place in the light of its own (see `leaf_stalk`). The
+            // twigs in the light end in an upright candle of white flowers blotched
+            // yellow and red (see `candle`); in September the same twigs hang with
+            // green spiny conkers (`fruits`). Old bark is grey-brown plates of thin
+            // scales that lift at their rims; young stems are smooth.
             20 => Self {
                 arrangement: Phyllotaxis::Opposite,
                 wood: Wood {
@@ -2377,32 +2408,52 @@ impl WoodyParams {
                     bark_falloff: 1.5,
                     ..Wood::default()
                 },
-                height: 10.0,
-                trunk_radius: 0.32,
-                levels: 3,
-                branches: 9,
-                branch_start: 0.25,
+                height: 9.0,
+                trunk_radius: 0.33,
+                levels: 4,
+                branches: 14,
+                branch_falloff: 0.62,
+                branch_start: 0.3,
                 branch_angle: 64.0,
-                branch_length: 0.76,
-                gnarl: 0.5,
-                upward: 0.2,
-                crown_taper: 0.0,
-                bark: BarkStyle::Scaly,
-                bark_color: [0.4, 0.34, 0.29],
+                branch_length: 0.56,
+                limbs: 1.35,
+                gnarl: 0.7,
+                leader: 0.2,
+                upward: 0.1,
+                upturn: 1.6,
+                crown_taper: 0.35,
+                ramify: 1.35,
+                zigzag: 0.3,
+                twig_radius: 0.006,
+                shed: 0.05,
+                light: 0.3,
+                bark: BarkStyle::Flaked,
+                bark_color: [0.45, 0.4, 0.36],
+                young_bark: 0.06,
                 leaf_shape: LeafShape::PalmateCompound,
-                leaf_spray: 3,
-                leaf_size: 0.7,
-                leaf_density: 8.0,
-                leaf_color: [0.12, 0.32, 0.07],
-                leaf_accent: [0.24, 0.4, 0.1],
-                leaf_droop: 0.45,
+                leaf_spray: 1,
+                leaf_size: 0.33,
+                leaf_stalk: 0.14,
+                leaf_density: 8.5,
+                leaf_color: [0.17, 0.36, 0.08],
+                leaf_accent: [0.27, 0.43, 0.11],
+                leaf_droop: 1.0,
                 flowers: true,
-                flower_density: 0.45,
-                flower_size: 0.18,
+                flower_density: 0.9,
+                flower_size: 0.02,
                 flower_petals: 5,
-                flower_head: 12,
-                flower_color: [0.97, 0.94, 0.9],
-                flower_centre: [0.92, 0.55, 0.3],
+                flower_head: 60,
+                flower_color: [0.97, 0.95, 0.9],
+                flower_centre: [0.84, 0.2, 0.3],
+                candle: 0.22,
+                // Fruits are off: in September the same twigs carry them.
+                fruits: false,
+                fruit_density: 0.2,
+                fruit_size: 0.055,
+                fruit_length: 1.0,
+                fruit_cluster: 3,
+                fruit_color: [0.42, 0.55, 0.16],
+                fruit_blush: [0.5, 0.42, 0.2],
                 ..Self::default()
             },
             _ => Self::default(),
@@ -5737,6 +5788,7 @@ fn grow_with(
             | TextureSpec::Cross { .. }
             | TextureSpec::Strig { petals: 1.., .. }
             | TextureSpec::Raceme { .. }
+            | TextureSpec::Candle { .. }
             | TextureSpec::Centre { .. } => {
                 mass.flowers += area * FLOWER_KG_PER_M2 + volume * GREEN_KG_PER_M3 * 0.5
             }

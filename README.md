@@ -203,9 +203,10 @@ drawn on it:
 
 Where two leaflets overlap, only the veins of the one in front show. With several
 leaves to a card (`leaf_spray`), the card is a twig end with that many compound leaves
-on it; the horse chestnut uses three, as a twig here stands for a small branch with its
-side shoots. The ash, the rowan and the black locust have a card for each leaf, on a
-stalk of its own. Random recipes still pick only simple leaves, so they grow what they did.
+on it. The ash, the rowan, the black locust and the horse chestnut have a card for each
+leaf, on a stalk of its own; the horse chestnut's is an umbrella of eight triangles
+creased along the midribs of its leaflets. Random recipes still pick only simple leaves,
+so they grow what they did.
 
 ![Close-ups of the Ash, Rowan, Black locust and Horse chestnut presets](docs/compound-leaves.png)
 
@@ -371,7 +372,14 @@ its twigs end blunt (**zigzag at the nodes**), as on a tree whose shoot tips die
 autumn. With the fruits switched on in place of the
 flowers it stands in autumn, with bunches of flat brown pods where the racemes hung. A
 young locust has a pair of spines at the foot of each leaf
-(**pairs at the leaves (share)**), a grown one at few. A bush or
+(**pairs at the leaves (share)**), a grown one at few. Horse chestnut stands in May:
+a panicle of white flowers with a yellow or red blotch stands upright on the end of
+each twig in the light (**candles on the twig ends (m)**), one picture on four
+triangles, above leaves of seven leaflets that droop from long stalks. Its limbs leave
+the stem in opposite pairs, the ends of its outer branches turn up
+(**ends turn up**), and its last twigs are as thick as a finger
+(**least twig radius (m)**). With the fruits switched on in place of the flowers, one
+to three green conkers hang where a candle stood. A bush or
 tree in bloom can double in triangles.
 
 ```sh

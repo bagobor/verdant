@@ -19,8 +19,8 @@ use crate::{
     relief::{Cut, Relief},
     rng::Rng,
     texture::{
-        BarkStyle, CAPSULES, PODS_LONG, PODS_WIDE, RACEME_WIDE, RIPENESS, Rgb, SHOOT_BROWN,
-        TextureSpec, leaf_card_aspect, mix3,
+        BarkStyle, CANDLE_WIDE, CAPSULES, PODS_LONG, PODS_WIDE, RACEME_WIDE, RIPENESS, Rgb,
+        SHOOT_BROWN, TextureSpec, leaf_card_aspect, mix3,
     },
 };
 
@@ -678,9 +678,10 @@ impl Grower<'_> {
             let joints = (8.0 - stretch * b.level as f32).max(3.0) * winding;
             detailed(joints, self.detail, 2)
         };
-        if last_level && (p.corymb > 0.0 || p.raceme > 0.0) {
+        if last_level && (p.corymb > 0.0 || p.raceme > 0.0 || p.candle > 0.0) {
             // A rowan's last twigs are short spurs, a hand or two long: one bend is all
-            // that shows of them among their leaves. A black locust's kink at a bud.
+            // that shows of them among their leaves. A black locust's kink at a bud, and
+            // a horse chestnut's turn up once.
             segments = segments.min(2);
         }
         if last_level && p.leaf_stalk <= 0.0 {
@@ -798,7 +799,10 @@ impl Grower<'_> {
                 } else {
                     1.0
                 };
+                // The ends of the outer branches turn up to the light, see `upturn`.
+                let outer = (b.level as f32 / p.levels.max(1) as f32).powi(2);
                 Vec3::Y * p.upward * (0.22 + 0.1 * b.level as f32) * weep
+                    + Vec3::Y * p.upturn.max(0.0) * outer * t * t
             };
             // Towards the light: away from the shade of the rest of the crown.
             let light = match self.known.canopy {
@@ -1131,6 +1135,9 @@ impl Grower<'_> {
                 if p.corymb > 0.0 {
                     self.corymb(b, index, &at, drawn, (&mut weight, &mut drag));
                 }
+                if p.candle > 0.0 {
+                    self.candle(b, index, &at, drawn, (&mut weight, &mut drag));
+                }
             }
             self.loads[index] = Load {
                 pipes: b.length,
@@ -1210,6 +1217,12 @@ impl Grower<'_> {
         let mut shift = 0.0;
         // How many branches have left each node of a sympodial axis.
         let mut left = vec![0u32; segments as usize + 1];
+        // The last branch of a sympodial axis leaves at its end, and where buds stand in
+        // pairs the last pair does: the axis ends in a fork of two arms.
+        let last = p
+            .arrangement
+            .place(count.saturating_sub(1), b.dir.y.abs() > 0.8)
+            .0;
         for k in 0..count {
             let mut cr = r.fork();
             let (slot, turn, level) = p.arrangement.place(k, b.dir.y.abs() > 0.8);
@@ -1223,7 +1236,7 @@ impl Grower<'_> {
             // The branches of a sympodial axis leave at its bends, the last at its end.
             let node = (zigzag > 0.0).then(|| {
                 let from = if b.level == 0 { 2 } else { 1 };
-                if k + 1 == count {
+                if slot == last {
                     // Or the axis would stick out past its last fork as a stub.
                     segments
                 } else {
@@ -1271,7 +1284,10 @@ impl Grower<'_> {
                         ),
                     }
                 };
-                dir = (parent_dir * open.cos() + out * open.sin()).normalize_or(dir);
+                // Buds in pairs keep their places about the axis: only its end forks.
+                if node == segments || p.arrangement != Phyllotaxis::Opposite {
+                    dir = (parent_dir * open.cos() + out * open.sin()).normalize_or(dir);
+                }
             }
             if arched {
                 // The buds on the upper side of an arch grow out.
@@ -1400,7 +1416,7 @@ impl Grower<'_> {
                 }
                 // A sympodial twig is as thick as its buds: a few millimetres on any tree.
                 .max(if zigzag > 0.0 && b.level + 1 >= p.levels {
-                    STOUT_TWIG
+                    STOUT_TWIG.max(p.twig_radius)
                 } else {
                     p.trunk_radius * 0.02
                 }),
@@ -1682,7 +1698,7 @@ impl Grower<'_> {
                 let bud = (index, i, pos, along, out);
                 self.cyme(b, bud, seat, &mut own, (&mut weight, &mut drag));
             }
-            let strung = p.panicle <= 0.0 && p.cyme <= 0.0 && p.corymb <= 0.0;
+            let strung = p.panicle <= 0.0 && p.cyme <= 0.0 && p.corymb <= 0.0 && p.candle <= 0.0;
             if spur && fed && 4 * i < 3 * nodes && strung {
                 let mut own = Rng::new(number ^ BERRY_SEED);
                 self.strings(
@@ -2651,6 +2667,153 @@ impl Grower<'_> {
         }
     }
 
+    /// What ends twig `b` (see [`WoodyParams::candle`]): a panicle of flowers that stands
+    /// upright on the end of the twig, whichever way that points, or the few fruits that
+    /// are left of it in autumn, hanging there on its stalk. The [`Mosaic`] has found it
+    /// a place, and the leaves keep clear of it.
+    fn candle(
+        &mut self,
+        b: &Branch,
+        index: usize,
+        at: &dyn Fn(f32) -> (Vec3, Vec3, f32, f32, Limb),
+        drawn: Option<&[TubePoint]>,
+        (weight, drag): (&mut Weight, &mut Weight),
+    ) {
+        let p = self.p;
+        let number = (u64::from(self.seed) << 32)
+            ^ (index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            ^ HEAD_SEED;
+        let mut r = Rng::new(number);
+        let (own, which, spin) = (r.f32(), r.f32(), r.f32() * TAU);
+        let (long, tilt, share) = (r.range(0.7, 1.15), r.unit_vec3(), r.f32());
+        let (pos, along, _, swing, limb) = at(1.0);
+        let light = self.known.canopy.map_or(0.6, |c| c.light_at(pos));
+        let sun = ((light - BLOOM_LIGHT.0) / (BLOOM_LIGHT.1 - BLOOM_LIGHT.0)).clamp(0.02, 1.0);
+        let own = own / sun;
+        let fruits = p.fruits && own < p.fruit_density;
+        let flowers = p.flowers && own < p.flower_density;
+        let conkers = match (fruits, flowers) {
+            (false, false) => return,
+            (true, true) => which < 0.5,
+            (fruits, _) => fruits,
+        };
+        let outward = pos - self.crown_centre;
+        let outward = Vec3::new(outward.x, 0.0, outward.z).normalize_or_zero();
+        // Of the hundred and more flowers of a panicle one to a few set fruit.
+        let most = p.fruit_cluster.max(1);
+        let count = (1 + (share * share * most as f32) as u32).min(most);
+        let ball = 0.5 * p.fruit_size;
+        let width = CANDLE_WIDE * p.flower_size * long;
+        let (like, length, reach, aside) = if conkers {
+            // What is left of the stalk bends over under the fruits.
+            let like = along * 0.6 + outward * 0.4 - Vec3::Y * 0.7;
+            (
+                like.normalize_or(-Vec3::Y),
+                CONKER_STALK + ball,
+                ball * (0.8 + 0.25 * (count - 1) as f32),
+                mosaic::ASIDE_MOST,
+            )
+        } else {
+            let like = Vec3::Y + along * 0.3 + outward * 0.12 + tilt * 0.08;
+            (
+                like.normalize_or(Vec3::Y),
+                p.candle * long,
+                0.4 * width,
+                CANDLE_LEAN,
+            )
+        };
+        let volume =
+            std::f32::consts::FRAC_PI_6 * p.fruit_size.powi(3) * p.fruit_length * count as f32;
+        let middle = pos + like * length * 0.6;
+        if conkers {
+            weight.add(volume * FRUIT_KG_PER_M3, middle);
+            drag.add(reach * reach * FRUIT_DRAG, middle);
+        } else {
+            weight.add(width * length * FLOWER_KG_PER_M2, middle);
+            drag.add(width * length * LEAF_COVER * LEAF_DRAG, middle);
+        }
+        let wind = Wind::new(self.sway(swing), 0.0, b.phase).with_limb(limb);
+        let (seat, held) = drawn.map_or((pos, wind), |path| seated(path, pos, wind));
+        let placed = match self.known.mosaic {
+            None => {
+                if self.muted == self.unseen {
+                    self.bearers.push(Bearer {
+                        twig: index,
+                        node: 0,
+                        pos,
+                        dir: like,
+                        length,
+                        reach,
+                        aside,
+                        hang: None,
+                    });
+                }
+                return;
+            }
+            // A twig too dark to keep a leaf does not bear.
+            Some(mosaic) => mosaic.panicle(index, 0).filter(|&(dir, length)| {
+                let (from, to) = (seat + dir * length * 0.3, seat + dir * length);
+                mosaic.feeds(index) && !mosaic.near(from, length).leaf_at(from, to, 0.001)
+            }),
+        };
+        let Some((dir, length)) = placed else { return };
+        if !conkers {
+            let sides = if self.out.is_full() { 2 } else { 1 };
+            self.out
+                .part("flowers", || MaterialSpec {
+                    texture: TextureSpec::Candle {
+                        color: p.flower_color,
+                        blotch: p.flower_centre,
+                        count: p.flower_head.max(1),
+                        long: p.candle / p.flower_size.max(1e-4),
+                    },
+                    roughness: 0.6,
+                    thin: true,
+                    glow: Glow::default(),
+                    look: Look::default(),
+                })
+                .stood_card(seat, dir, (width, length), spin, sides, held);
+            return;
+        }
+        if !self.out.keeps_whole() {
+            return;
+        }
+        let end = seat + dir * CONKER_STALK;
+        let (bark, bark_of) = self.bark_of(b);
+        let wood = |pos: Vec3, radius: f32, wind: Wind| TubePoint {
+            pos,
+            radius,
+            sway: wind.sway,
+            limb: wind.limb,
+        };
+        let round = Vec2::new(1.0, self.bark_v);
+        self.out.part(bark, bark_of).spike(
+            wood(seat, 0.003, held),
+            wood(end, 0.0022, wind),
+            3,
+            round,
+            b.phase,
+        );
+        let mesh = self.out.part("fruits", || fruit_material(p));
+        for k in 0..count {
+            let a = spin + k as f32 * TAU / count as f32;
+            let aside = if count > 1 {
+                Vec3::new(a.cos(), 0.0, a.sin()) * ball * 0.7
+            } else {
+                Vec3::ZERO
+            };
+            mesh.ellipsoid(
+                end + dir * ball * 0.5 + aside,
+                Vec3::new(ball, ball * p.fruit_length, ball),
+                dir,
+                detailed(3.0, self.detail, 2),
+                detailed(5.0, self.detail, 3),
+                wind,
+            );
+        }
+        mesh.volume += volume;
+    }
+
     /// The cyme of bud `node` on branch `index` (see [`WoodyParams::cyme`]): a stiff stalk from
     /// the axil of a leaf that forks at its end. Flowers stand on the forks, and capsules hang
     /// from them. The [`Mosaic`] has found it a place.
@@ -3154,6 +3317,11 @@ const CYME_SEED: u64 = 0x4359_4D45;
 const SPINE_SEED: u64 = 0x5350_494E;
 /// What tells the bunch of pods of a bud from its raceme where both ask for room.
 const POD_BUD: u32 = 1 << 16;
+/// How far a horse chestnut's panicle may lean out of the way it would like to stand, as
+/// the tangent of the angle.
+const CANDLE_LEAN: f32 = 0.35;
+/// What is left of a panicle's stalk under its fruits, metres.
+const CONKER_STALK: f32 = 0.12;
 const BERRY_SEED: u64 = 0x3C6E_F372_FE94_F82B;
 /// And that of a side shoot's panicle.
 const PANICLE_SEED: u64 = 0x50414E_49434C45;

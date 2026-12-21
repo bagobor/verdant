@@ -1637,6 +1637,34 @@ impl MeshData {
         sides: u32,
         wind: Wind,
     ) {
+        self.crossed_card(anchor, (down, -0.6), (width, length), spin, sides, wind);
+    }
+
+    /// [`MeshData::hung_card`] for what stands on its stalk: a panicle that rises
+    /// `up` from `anchor`, the top edge of its picture at its foot, lit from above.
+    pub fn stood_card(
+        &mut self,
+        anchor: Vec3,
+        up: Vec3,
+        (width, length): (f32, f32),
+        spin: f32,
+        sides: u32,
+        wind: Wind,
+    ) {
+        self.crossed_card(anchor, (up, 0.6), (width, length), spin, sides, wind);
+    }
+
+    /// `sides` cards that cross along the line from `anchor` towards `down`, their
+    /// normals leaning `lean` along that line.
+    fn crossed_card(
+        &mut self,
+        anchor: Vec3,
+        (down, lean): (Vec3, f32),
+        (width, length): (f32, f32),
+        spin: f32,
+        sides: u32,
+        wind: Wind,
+    ) {
         if self.discards {
             return;
         }
@@ -1651,7 +1679,7 @@ impl MeshData {
             let turn = spin + side as f32 * std::f32::consts::PI / sides as f32;
             let x = Quat::from_axis_angle(down, turn) * perpendicular(down);
             // Lit as a bunch of balls is: more from above than a flat card that stands.
-            let n = (x.cross(down) - down * 0.6).normalize();
+            let n = (x.cross(down) + down * lean).normalize();
             let first = self.positions.len() as u32;
             for (cx, v) in [(-1.0, 0.0), (1.0, 0.0), (1.0, 1.0), (-1.0, 1.0)] {
                 self.vertex(

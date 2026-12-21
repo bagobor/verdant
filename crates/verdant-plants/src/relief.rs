@@ -12,7 +12,7 @@
 use glam::{Vec2, Vec3};
 
 use crate::rng::Rng;
-use crate::texture::{BRAMBLE_LEAFLETS, LeafShape, SPINDLE_WIDE};
+use crate::texture::{BRAMBLE_LEAFLETS, LeafShape, PALM_LEAFLETS, SPINDLE_WIDE};
 
 /// The most points a pattern has.
 pub const MOST: usize = 32;
@@ -210,6 +210,12 @@ const LEAFLET_TIP: f32 = 1.01;
 /// half its width.
 const LEAFLET_EDGE: [(f32, f32); 2] = [(0.33, 1.04), (0.74, 0.97)];
 
+/// How far beyond the leaflet at its foot a horse chestnut's leaf is cut, degrees.
+const FAN_BEYOND: f32 = 25.0;
+/// How far past the tip of a horse chestnut's leaflet its corner of the mesh lies, as a
+/// share of the leaflet's length.
+const FAN_PAST: f32 = 1.1;
+
 /// Two points of the edge of a spindle's leaf: how far up the blade, and how far from the
 /// midrib next to half its width.
 const CRENATE_EDGE: [(f32, f32); 2] = [(0.31, 1.08), (0.7, 1.02)];
@@ -220,7 +226,8 @@ impl Relief {
         let half = aspect * 0.5;
         let palmate = shape == LeafShape::Palmate;
         let digitate = shape == LeafShape::Digitate;
-        let hand = palmate || digitate;
+        let fan = shape == LeafShape::PalmateCompound;
+        let hand = palmate || digitate || fan;
         let feather = match shape {
             LeafShape::PinnatePointed => Some(&ASH_FEATHER),
             LeafShape::PinnateNarrow => Some(&ROWAN_FEATHER),
@@ -340,6 +347,49 @@ impl Relief {
                 }
                 both(&right, 4);
             }
+            Cut::Full if fan => {
+                // A half-open umbrella: a face between each two midribs, creased along
+                // the midrib of every leaflet. A leaflet droops by itself, so its two
+                // halves slope away from its midrib, and between two leaflets there is
+                // no blade for the fold to show on. A tree carries thousands of these:
+                // two faces to a leaflet took near twice the triangles.
+                let [(_, long), sides @ ..] = PALM_LEAFLETS;
+                middle(&mut knots, long);
+                let on_card = |at: Vec2| {
+                    let most = (0.995 * half / at.x.abs().max(1e-6))
+                        .min(0.99 * joint / (-at.y).max(1e-6))
+                        .min(1.0);
+                    at * most
+                };
+                let mut last = (0.0f32, long);
+                for (k, (angle, length)) in sides.into_iter().enumerate() {
+                    // Past the tip, or the line to the next tip cuts the blade's corner.
+                    let dir = Vec2::from_angle((90.0 - angle).to_radians());
+                    let tip = on_card(dir * length * FAN_PAST);
+                    pair(
+                        &mut knots,
+                        tip.x,
+                        tip.y,
+                        0.0,
+                        (k.clamp(1, 2), (k + 1).min(2)),
+                    );
+                    last = (angle, length);
+                }
+                // The outer half of the last leaflet.
+                let beyond = Vec2::from_angle((90.0 - last.0 - FAN_BEYOND).to_radians());
+                let beyond = on_card(beyond * last.1 / FAN_BEYOND.to_radians().cos());
+                pair(&mut knots, beyond.x, beyond.y, 0.0, (2, 2));
+                // 0 the end of the stalk, 1 the tip of the middle leaflet, then on the
+                // right the tips of the others, 2, 4 and 6, and the corner beyond the
+                // last, 8. A face is a part: light breaks at each midrib.
+                faces.extend([[0, 2, 1], [0, 1, 3]]);
+                parts.extend([0, 1]);
+                for k in 0..3 {
+                    let [near, far] = [2 + 2 * k, 4 + 2 * k];
+                    faces.extend([[0, far, near], [0, near + 1, far + 1]]);
+                    parts.extend([2 + 2 * k, 3 + 2 * k]);
+                }
+            }
             Cut::Full if shape == LeafShape::Crenate => {
                 middle(&mut knots, 0.5);
                 middle(&mut knots, 1.0);
@@ -416,8 +466,20 @@ impl Relief {
         let mut relief = Self::with(
             (knots, faces, parts),
             (joint, aspect),
-            if digitate { (0.2, 0.55) } else { (0.25, 0.78) },
-            if digitate { 2.2 } else { 1.0 },
+            if digitate {
+                (0.2, 0.55)
+            } else if fan {
+                (0.3, FAN_BEYOND.to_radians().sin())
+            } else {
+                (0.25, 0.78)
+            },
+            if digitate {
+                2.2
+            } else if fan {
+                1.6
+            } else {
+                1.0
+            },
         );
         relief.feather = feather.is_some();
         relief
