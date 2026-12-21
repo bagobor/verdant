@@ -20,7 +20,7 @@ use crate::relief::{MOST, Pose, Relief};
 use crate::rng::Rng;
 
 /// A bud that can carry a leaf.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) struct Site {
     /// The branch it sits on, by the order in which branches are grown, and its number
     /// along that branch.
@@ -48,7 +48,7 @@ pub(super) struct Site {
 }
 
 /// The end of a side shoot that bears a panicle, or a bud that bears a cyme.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) struct Bearer {
     /// The branch, as in [`Site::twig`], and the bud on it.
     pub twig: usize,

@@ -1654,6 +1654,15 @@ upright panicles at the twig ends (`WoodyParams::candle`, `TextureSpec::Candle`,
   `limbs` at 1.12 the old tree was 21 by 22 m and 398 000 triangles, and with `ramify`
   at 0.8 it carried less leaf than the tree of 0.85. Leaves are 1.3 of the preset's
   size on a sapling and 0.97 on an old tree.
+- Every level of detail grew the plant again and laid its leaves again, 2 to 6 s a
+  time for the four trees with a card for each leaf, and every time the planner was
+  asked the same thing and gave the same plan. `woody::build` now keeps the last plan
+  with what it was laid for (`LAID`, one to a thread) and gives it back when the next
+  call asks the same. An export with four levels went from 21 s to 4 s for the horse
+  chestnut and from 53 s to 7 s for the ash, and the generator's tests from 20 to 10
+  minutes here. The snapshot did not change. On the CI's macOS runner the tests job
+  had been cancelled at its 60 minutes on every pull request since the ash; its limit
+  is now 90.
 - Counts at seed 1: age 0 2.1 m, 2 600 triangles; 0.25 6.8 m, 27 800; 0.4 9.1 m,
   44 900; 0.55 12.0 m, 162 100; 0.7 14.4 m, 235 600; 0.85 18.2 m, 315 500; 1 19.1 m,
   331 900. Seeds 7 and 23 are 232 200 and 214 500 grown, 345 200 and 327 100 when

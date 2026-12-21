@@ -349,6 +349,41 @@ struct Branch {
     cane: bool,
 }
 
+/// What a plan of leaves was laid for: the plant, and every bud, branch and bearer of
+/// flowers that the planner was given.
+struct Asked {
+    params: WoodyParams,
+    seed: u32,
+    sites: Vec<mosaic::Site>,
+    wood: Vec<mosaic::Stretch>,
+    bearers: Vec<mosaic::Bearer>,
+}
+
+impl Asked {
+    fn is(
+        &self,
+        p: &WoodyParams,
+        seed: u32,
+        sites: &[mosaic::Site],
+        wood: &[mosaic::Stretch],
+        bearers: &[mosaic::Bearer],
+    ) -> bool {
+        self.seed == seed
+            && self.sites == sites
+            && self.wood == wood
+            && self.bearers == bearers
+            && self.params == *p
+    }
+}
+
+thread_local! {
+    /// The plan of leaves this thread laid last, see [`build`]. The planner gives the
+    /// same plan for the same plant, so a plan is good for as long as the next plant
+    /// asks for the same one: the levels of detail of a plant all do.
+    static LAID: std::cell::RefCell<Option<(Asked, Rc<Mosaic>)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 pub(crate) fn build(
     p: &WoodyParams,
     detail: f32,
@@ -412,6 +447,21 @@ pub(crate) fn build(
     // without them: its bare twigs are told by them, see `sheds_bare`.
     let mosaic = (p.leaf_stalk > 0.0 && (p.leaves || panicles || sheds_bare(p))).then(|| {
         let grown = throwaway(known(Some(weighed.loads.clone()), swing));
+        let sites = if p.leaves || sheds_bare(p) {
+            &grown.sites[..]
+        } else {
+            &[]
+        };
+        // Every level of detail of a plant asks for the same leaves, and placing them
+        // is the longest step of growing it: the last answer is kept.
+        if let Some(laid) = LAID.with_borrow(|last| {
+            let (asked, laid) = last.as_ref()?;
+            asked
+                .is(p, seed, sites, &grown.wood, &grown.bearers)
+                .then(|| laid.clone())
+        }) {
+            return laid;
+        }
         let relief = relief_of(p, Cut::Full);
         let habit = Habit {
             leaf: p.leaf_size,
@@ -436,12 +486,16 @@ pub(crate) fn build(
             fine: matches!(p.leaf_shape, crate::texture::LeafShape::PinnateRound),
             seed,
         };
-        let sites = if p.leaves || sheds_bare(p) {
-            &grown.sites[..]
-        } else {
-            &[]
+        let laid = Rc::new(Mosaic::lay(&habit, sites, &grown.wood, &grown.bearers));
+        let asked = Asked {
+            params: p.clone(),
+            seed,
+            sites: sites.to_vec(),
+            wood: grown.wood.clone(),
+            bearers: grown.bearers.clone(),
         };
-        Mosaic::lay(&habit, sites, &grown.wood, &grown.bearers)
+        LAID.set(Some((asked, laid.clone())));
+        laid
     });
     let grown = pass(
         p,
@@ -450,7 +504,7 @@ pub(crate) fn build(
         rng,
         out,
         Known {
-            mosaic: mosaic.as_ref(),
+            mosaic: mosaic.as_deref(),
             ..known(Some(weighed.loads), swing)
         },
         0,
