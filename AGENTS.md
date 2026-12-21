@@ -1610,8 +1610,22 @@ upright panicles at the twig ends (`WoodyParams::candle`, `TextureSpec::Candle`,
   last (`FAN_BEYOND`, `FAN_PAST`). Eight faces, each its own part, so the blade
   creases along every midrib and the leaflets droop one by one. With its stalk a leaf
   is 14 triangles; the first fan had 14 faces and cost 20.
-- `Blade::Obovate` took its tip's point for the whole leaflet, so the foot was half
-  the leaflet's width: the point now applies past the middle only.
+- The leaflet (`Blade::Obovate`) was first a spindle, widest near the middle, with a
+  point of 12% of its length that read as a taper, and the user called the shape off.
+  A real leaflet is a wedge with near straight sides from a narrow foot, widest about
+  two thirds up, then rounded, with a short point set on the end. It is now the
+  lesser of a wedge (`(a / 0.62)^1.35`) and a dome over the last third, their corner
+  rounded by `OBOVATE_SHOULDER`, and `OBOVATE_POINT` on the end. Its teeth are double.
+  Leaflets are half as wide as long (`PALM_WIDE`) and the five large ones stand 40
+  degrees apart, so their broad ends touch or overlap as in the photos.
+- Where two leaflets overlap, a place shows the upper one (the middle leaflet on top,
+  those at the foot below), and the lower one is darkened beside the upper one's edge
+  (`PALM_SHADE`). Taking the leaflet a place lies deepest in, as `compound()` does,
+  merged the overlap into one blob without an edge.
+- `PALM_OUTLINE` was refitted to the wider leaf, and
+  `a_single_palmate_leaf_lies_within_its_outline` checks that no part of the leaf
+  shows beyond the outline or beside the mesh. The mesh's knots are measured from the
+  hub, the picture from the card's foot.
 - `Phyllotaxis::Opposite` with `zigzag`: the sympodial rule turned every bud about
   the parent, and the second branch of a pair stood 70 to 110 degrees round from the
   first. Opposite buds now keep their decussate directions at the nodes along an
@@ -1640,11 +1654,12 @@ upright panicles at the twig ends (`WoodyParams::candle`, `TextureSpec::Candle`,
   `limbs` at 1.12 the old tree was 21 by 22 m and 398 000 triangles, and with `ramify`
   at 0.8 it carried less leaf than the tree of 0.85. Leaves are 1.3 of the preset's
   size on a sapling and 0.97 on an old tree.
-- Counts at seed 1: age 0 2.1 m, 2 600 triangles; 0.25 6.8 m, 27 900; 0.45 10.6 m,
-  121 100; 0.7 14.4 m, 233 600; 0.85 18.2 m, 314 700; 1 19.1 m, 332 000. Seeds 7 and
-  23 are 230 700 and 212 900 grown, 344 400 and 326 300 when old. Grown tree by part:
-  leaves 147 000 (14 each), wood 80 900, candles 5 700 (4 each). Levels at 0.7:
-  233 600, 144 400, 107 100, 96 200. With conkers in place of candles: 246 000.
+- Counts at seed 1: age 0 2.1 m, 2 600 triangles; 0.25 6.8 m, 27 800; 0.4 9.1 m,
+  44 900; 0.55 12.0 m, 162 100; 0.7 14.4 m, 235 600; 0.85 18.2 m, 315 500; 1 19.1 m,
+  331 900. Seeds 7 and 23 are 232 200 and 214 500 grown, 345 200 and 327 100 when
+  old. Grown tree by part: leaves 149 000 (14 each), wood 80 900, candles 5 700 (4
+  each). Levels at 0.7: 235 600, 145 300, 107 500, 96 600. With conkers in place of
+  candles: 246 500.
 - Beside the photos the crown in leaf is more open than a park tree's, which shows no
   sky through it and reaches the ground; the stem runs further up into the crown;
   limbs and twigs are fewer and thinner than the winter photo's; and from afar the

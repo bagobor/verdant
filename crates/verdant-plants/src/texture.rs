@@ -2702,17 +2702,23 @@ fn leaflet(q: Vec2, base: Vec2, dir: Vec2, length: f32, width: f32, edge: Edge) 
                 * (1.0 - 0.22 * smoothstep(0.62, 1.0, a))
         }
         Blade::Oval => (1.0 - (2.0 * a - 1.0).powi(2)).max(0.0).sqrt(),
-        // A wedge from the foot, widest two thirds up, rounded off, and a short point
-        // set on the end.
+        // A long wedge with near straight sides from a narrow foot, widest almost
+        // three quarters up, then rounded off broadly, with a short point set on the
+        // end.
         Blade::Obovate => {
-            let round = (std::f32::consts::PI * (a / 0.95).min(1.0).powf(1.9))
-                .sin()
-                .max(0.0)
-                .powf(0.5);
-            if a > 0.5 {
-                round.max(((1.0 - a) / 0.24).min(0.5))
+            const WIDEST: f32 = 0.68;
+            const ROUND: f32 = 0.965;
+            let wedge = (a / (WIDEST - 0.06)).powf(1.35);
+            let over = ((a - WIDEST) / (ROUND - WIDEST)).clamp(0.0, 1.0);
+            let dome = (1.0 - over.powf(1.7)).max(0.0).powf(0.62);
+            // The lesser of the two, with the corner between them rounded.
+            let blend = (0.5 + 0.5 * (dome - wedge) / OBOVATE_SHOULDER).clamp(0.0, 1.0);
+            let round = dome + (wedge - dome) * blend - OBOVATE_SHOULDER * blend * (1.0 - blend);
+            let point = OBOVATE_POINT.1 * ((1.0 - a) / OBOVATE_POINT.0).min(1.0);
+            if a > WIDEST {
+                round.max(point)
             } else {
-                round
+                round.max(0.0)
             }
         }
     };
@@ -2723,6 +2729,12 @@ fn leaflet(q: Vec2, base: Vec2, dir: Vec2, length: f32, width: f32, edge: Edge) 
         _ => smoothstep(0.08, 0.2, a),
     } * (1.0 - smoothstep(0.9, 1.0, a));
     let saw = (a * teeth).fract();
+    // A horse chestnut's teeth are double: a small one rides on each large one.
+    let saw = if matches!(blade, Blade::Obovate) {
+        0.65 * saw + 0.35 * (a * teeth * 3.0).fract()
+    } else {
+        saw
+    };
     let half = width * 0.5 * length * shape * (1.0 - depth * saw * toothed);
     let beyond = (-along).max(along - length).max(0.0);
     let inside = half - across - beyond;
@@ -2797,9 +2809,15 @@ fn compound(q: Vec2, aspect: f32, l: &Leaflets) -> (f32, f32) {
 /// The leaflets of a horse chestnut's leaf: obovate, with a short point, finely toothed.
 const PALMATE_EDGE: Edge = Edge {
     blade: Blade::Obovate,
-    teeth: 34.0,
-    depth: 0.07,
+    teeth: 26.0,
+    depth: 0.08,
 };
+/// How far the corner between an obovate leaflet's wedge and its rounded end is
+/// rounded, in half widths.
+const OBOVATE_SHOULDER: f32 = 0.22;
+/// The point on its end: its length in leaflet lengths and its half width at the foot
+/// in half widths.
+const OBOVATE_POINT: (f32, f32) = (0.085, 0.24);
 
 /// Where the leaflets of a horse chestnut's leaf spread from, up its card. The two at
 /// the foot point back beside the stalk, so the card starts below the end of the stalk.
@@ -2808,29 +2826,36 @@ pub(crate) const PALM_HUB: f32 = 0.3;
 pub(crate) const PALM_ASPECT: f32 = 1.1;
 /// Its leaflets, the middle one and those of one side: degrees from the middle one, and
 /// length in card lengths. Of a leaf with a middle leaflet of 22 cm the next pair is 20
-/// cm, the third 17 and the pair at the foot 12, and the seven fill three quarters of a
-/// circle.
+/// cm, the third 17 and the pair at the foot 12. The five large ones stand close, so
+/// that their broad ends touch or overlap, and the two at the foot point back beside
+/// the stalk.
 pub(crate) const PALM_LEAFLETS: [(f32, f32); 4] =
-    [(0.0, 0.685), (45.0, 0.64), (92.0, 0.53), (138.0, 0.385)];
+    [(0.0, 0.685), (40.0, 0.64), (82.0, 0.53), (130.0, 0.385)];
 /// Width of a leaflet next to its length.
-pub(crate) const PALM_WIDE: f32 = 0.46;
+pub(crate) const PALM_WIDE: f32 = 0.5;
+/// The shade a leaflet casts on the one under it: how far inside its own edge the
+/// lower one looks right beside the upper one's edge, and how fast that grows with
+/// the distance from that edge.
+const PALM_SHADE: (f32, f32) = (0.006, 1.3);
 /// See [`LeafShape::outline`].
-const PALM_OUTLINE: [(f32, f32); 15] = [
-    (0.0, 0.55),
-    (0.1, 0.66),
-    (0.18, 0.8),
-    (0.24, 0.96),
-    (0.3, 1.0),
-    (0.36, 0.98),
-    (0.42, 0.88),
-    (0.55, 0.82),
-    (0.7, 0.88),
-    (0.76, 0.88),
-    (0.8, 0.54),
-    (0.84, 0.31),
-    (0.92, 0.23),
-    (0.97, 0.13),
-    (1.0, 0.04),
+const PALM_OUTLINE: [(f32, f32); 17] = [
+    (0.0, 0.45),
+    (0.04, 0.56),
+    (0.18, 0.56),
+    (0.2, 0.74),
+    (0.24, 0.84),
+    (0.3, 0.92),
+    (0.37, 0.97),
+    (0.44, 0.88),
+    (0.5, 0.76),
+    (0.56, 0.8),
+    (0.64, 0.82),
+    (0.72, 0.8),
+    (0.8, 0.76),
+    (0.81, 0.34),
+    (0.88, 0.27),
+    (0.94, 0.15),
+    (1.0, 0.03),
 ];
 
 /// A horse chestnut's leaf, without most of its long stalk: seven leaflets spreading
@@ -2841,17 +2866,27 @@ fn palmate(q: Vec2, _aspect: f32) -> (f32, f32) {
     let (d, t) = segment(q, Vec2::ZERO, hub);
     let best = 0.007 * (1.0 - 0.3 * t) - d;
     let x = Vec2::new(q.x.abs(), q.y);
-    let mut leaf = (f32::MIN, f32::MAX);
+    // The broad ends of the leaflets lie over one another, the middle one on top and
+    // those at the foot below. A place shows the uppermost leaflet it lies in, so that
+    // leaflet's edge shows on the one under it, and the one under it is in shade next
+    // to that edge.
+    let mut top = None;
+    let mut outside = f32::MIN;
+    let mut above = f32::MAX;
     for (turn, length) in PALM_LEAFLETS {
         let turn = turn.to_radians();
         let dir = Vec2::new(turn.sin(), turn.cos());
         // Each leaflet sits a little out from the hub on a stalk too short to see.
         let foot = hub + dir * 0.01;
         let (dd, vv) = leaflet(x, foot, dir, length - 0.01, PALM_WIDE, PALMATE_EDGE);
-        if dd > leaf.0 {
-            leaf = (dd, vv);
+        if dd > 0.0 {
+            top = Some((dd.min(PALM_SHADE.0 + above * PALM_SHADE.1), vv));
+            break;
         }
+        outside = outside.max(dd);
+        above = above.min(-dd);
     }
+    let leaf = top.unwrap_or((outside, f32::MAX));
     (best.max(leaf.0), d.min(leaf.1))
 }
 
@@ -8945,6 +8980,48 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A horse chestnut's leaf shows nowhere beyond its outline, which the planner
+    /// goes by, nor beside its mesh, which would cut it off. The stalk below the hub
+    /// has a mesh of its own.
+    #[test]
+    fn a_single_palmate_leaf_lies_within_its_outline() {
+        let shape = LeafShape::PalmateCompound;
+        let (outline, aspect) = (shape.outline(), shape.aspect());
+        let relief = Relief::of(shape, aspect, Cut::Full);
+        let width = |up: f32| {
+            outline
+                .windows(2)
+                .find(|w| (w[0].0..=w[1].0).contains(&up))
+                .map_or(0.0, |w| {
+                    w[0].1 + (w[1].1 - w[0].1) * (up - w[0].0) / (w[1].0 - w[0].0)
+                })
+        };
+        let mut shown = 0;
+        for i in 0..400 {
+            for j in 0..400 {
+                let (u, up) = ((i as f32 + 0.5) / 400.0, (j as f32 + 0.5) / 400.0);
+                let at = Vec2::new((u - 0.5) * aspect, up);
+                if palmate(at, aspect).0 < 0.0 {
+                    continue;
+                }
+                shown += 1;
+                let side = (u * 2.0 - 1.0).abs();
+                assert!(
+                    side <= width(up) + 0.03,
+                    "the leaf shows at {side:.2} of the card's half width, {up:.2} up"
+                );
+                let off = at - Vec2::new(0.0, PALM_HUB);
+                assert!(
+                    off.y < 0.0 && off.x.abs() < 0.012 || relief.within(off, 0.013),
+                    "the leaf shows at {off} from its hub, beside its mesh"
+                );
+            }
+        }
+        // Seven broad leaflets cover about half of the card.
+        let share = shown as f32 / 160_000.0;
+        assert!((0.42..0.6).contains(&share), "the leaf covers {share:.2}");
     }
 
     #[test]
