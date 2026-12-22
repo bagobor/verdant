@@ -808,11 +808,12 @@ impl TextureSpec {
     /// How pale the leaf is from below, see [`LeafShape::pale_below`].
     pub fn pale_below(&self) -> f32 {
         match self {
-            // Cards of many currant leaves show no veins of an underside, and white alone
-            // would make them look frosted.
+            // Cards of many leaves show no veins of an underside, a currant's or a compound
+            // leaf's, and white alone would make them look frosted.
             TextureSpec::Leaf {
                 shape:
                     LeafShape::Palmate
+                    | LeafShape::PalmateCompound
                     | LeafShape::PinnatePointed
                     | LeafShape::PinnateNarrow
                     | LeafShape::PinnateRound,
@@ -1061,6 +1062,10 @@ fn draw(spec: &TextureSpec, paint: &Paint, size: u32) -> (Vec<u8>, Vec<u8>) {
                 shape: LeafShape::PinnateRound,
                 ..
             } => locust_below,
+            TextureSpec::Leaf {
+                shape: LeafShape::PalmateCompound,
+                ..
+            } => palm_below,
             _ => currant_below,
         };
         for (i, alpha) in normal.iter_mut().skip(3).step_by(4).enumerate() {
@@ -7754,8 +7759,23 @@ fn locust_below(uv: Vec2) -> f32 {
 /// The underside of a pinnate leaf on a card `aspect` wide, see [`ash_below`].
 fn feather_below(uv: Vec2, aspect: f32, leaflets: &Leaflets) -> f32 {
     let q = Vec2::new((uv.x - 0.5) * aspect, 1.0 - uv.y);
-    let (d, vein) = compound(q, aspect, leaflets);
-    let raised = (1.0 - smoothstep(0.0015, 0.006, vein)) * smoothstep(-0.006, 0.0, d);
+    veins_below(q, compound(q, aspect, leaflets), (0.0015, 0.006))
+}
+
+/// The underside of a horse chestnut's leaf: the stalk and the midrib of every leaflet
+/// stand out pale, and so do the straight side veins, which are the ribs of the blade
+/// there. They are drawn wider than an ash's midribs, or they would be thinner than a
+/// texel and break up into dots.
+fn palm_below(uv: Vec2) -> f32 {
+    let q = Vec2::new((uv.x - 0.5) * PALM_ASPECT, 1.0 - uv.y);
+    veins_below(q, palmate(q, PALM_ASPECT), (0.0057, 0.0132))
+}
+
+/// The underside of a compound leaf at `q` of its card, see [`currant_below`], where
+/// the leaf's edge is `d` away and its nearest vein `vein`: a vein stands out in full
+/// up to `wide.0` from its middle and not at all from `wide.1`.
+fn veins_below(q: Vec2, (d, vein): (f32, f32), wide: (f32, f32)) -> f32 {
+    let raised = (1.0 - smoothstep(wide.0, wide.1, vein)) * smoothstep(-0.006, 0.0, d);
     let grain = noise(q * 0.8, (256, 256), 97) - 0.5;
     0.5 + 0.5 * raised + 0.08 * grain * (1.0 - raised)
 }
@@ -8945,6 +8965,55 @@ mod tests {
         for (shape, spray) in [(LeafShape::Palmate, 8), (LeafShape::Maple, 1)] {
             let data = render(&leaf(shape, spray), 64);
             assert!(alpha(&data.normal).iter().all(|a| *a == 255));
+        }
+    }
+
+    /// The underside of a single compound leaf is that leaf's own: the stalk and the
+    /// midribs stand out on it, and nothing does off the veins. A card of several such
+    /// leaves shows no underside, and is not as pale as a leaf that does.
+    #[test]
+    fn a_compound_leafs_underside_is_its_own() {
+        for shape in LeafShape::COMPOUND {
+            let leaf = |spray| TextureSpec::Leaf {
+                shape,
+                color: [0.2, 0.4, 0.12],
+                accent: [0.4, 0.5, 0.2],
+                spray,
+            };
+            let aspect = shape.aspect();
+            let own = |q: Vec2| match shape {
+                LeafShape::PinnatePointed => compound(q, aspect, &ASH),
+                LeafShape::PinnateNarrow => compound(q, aspect, &ROWAN),
+                LeafShape::PinnateRound => compound(q, aspect, &ROBINIA),
+                _ => palmate(q, aspect),
+            };
+            assert!(leaf(1).veined_below(), "{shape:?}");
+            let size = 256;
+            let data = render(&leaf(1), size);
+            let mut ribs = 0;
+            for y in 0..size {
+                for x in 0..size {
+                    let (u, v) = (
+                        (x as f32 + 0.5) / size as f32,
+                        (y as f32 + 0.5) / size as f32,
+                    );
+                    let (d, vein) = own(Vec2::new((u - 0.5) * aspect, 1.0 - v));
+                    let below = data.normal[((y * size + x) * 4 + 3) as usize];
+                    if d > 0.006 && vein < 0.001 {
+                        ribs += 1;
+                        assert!(below > 200, "{shape:?}: {below} on a rib at {u:.2}, {v:.2}");
+                    }
+                    if vein > 0.015 {
+                        assert!(
+                            below < 175,
+                            "{shape:?}: {below} off the veins at {u:.2}, {v:.2}"
+                        );
+                    }
+                }
+            }
+            assert!(ribs > 50, "{shape:?}: {ribs} texels of rib");
+            assert!(!leaf(2).veined_below(), "{shape:?}");
+            assert_eq!(leaf(2).pale_below(), 0.16, "{shape:?}");
         }
     }
 

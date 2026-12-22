@@ -444,14 +444,12 @@ pub(crate) fn build(
     // where it will be first: the last pass is grown once before, for the buds alone.
     let panicles = p.panicle > 0.0;
     // A plant that sheds what is shaded has its leaves placed even when it is drawn
-    // without them: its bare twigs are told by them, see `sheds_bare`.
-    let mosaic = (p.leaf_stalk > 0.0 && (p.leaves || panicles || sheds_bare(p))).then(|| {
+    // without them: its bare twigs are told by them, see `sheds_bare`. So has one with
+    // heads or candles at its twig ends, which the twigs bear that keep a leaf.
+    let placed = p.leaves || sheds_bare(p) || corymbs(p) || candles(p);
+    let mosaic = (p.leaf_stalk > 0.0 && (placed || panicles)).then(|| {
         let grown = throwaway(known(Some(weighed.loads.clone()), swing));
-        let sites = if p.leaves || sheds_bare(p) {
-            &grown.sites[..]
-        } else {
-            &[]
-        };
+        let sites = if placed { &grown.sites[..] } else { &[] };
         // Every level of detail of a plant asks for the same leaves, and placing them
         // is the longest step of growing it: the last answer is kept.
         if let Some(laid) = LAID.with_borrow(|last| {
@@ -1186,10 +1184,9 @@ impl Grower<'_> {
                 if p.panicle > 0.0 {
                     self.panicle(b, index, &at, drawn, (&mut weight, &mut drag));
                 }
-                if p.corymb > 0.0 {
+                if corymbs(p) {
                     self.corymb(b, index, &at, drawn, (&mut weight, &mut drag));
-                }
-                if p.candle > 0.0 {
+                } else if candles(p) {
                     self.candle(b, index, &at, drawn, (&mut weight, &mut drag));
                 }
             }
@@ -3556,6 +3553,19 @@ fn seated(path: &[TubePoint], pos: Vec3, wind: Wind) -> (Vec3, Wind) {
 /// leaves in deeper shade keeps its bare twigs too.
 fn sheds_bare(p: &WoodyParams) -> bool {
     p.leaf_stalk > 0.0 && p.shed > mosaic::DARKEST
+}
+
+/// Whether the twigs of `p` end in heads on domed cards (`corymb`). A twig end has room
+/// for one kind of head, and the part they are drawn in has one picture: a plant with
+/// panicles or cymes bears those, and no heads.
+fn corymbs(p: &WoodyParams) -> bool {
+    p.corymb > 0.0 && p.panicle <= 0.0 && p.cyme <= 0.0
+}
+
+/// Whether the twigs of `p` end in upright panicles (`candle`): as [`corymbs`], and a
+/// plant with those heads bears no candles.
+fn candles(p: &WoodyParams) -> bool {
+    p.candle > 0.0 && p.corymb <= 0.0 && p.panicle <= 0.0 && p.cyme <= 0.0
 }
 
 fn relief_of(p: &WoodyParams, cut: Cut) -> Relief {

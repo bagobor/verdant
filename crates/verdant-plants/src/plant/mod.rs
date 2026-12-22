@@ -1360,7 +1360,8 @@ pub struct WoodyParams {
     /// domed card: `fruit_cluster` berries that hang under the end of the stalk and face
     /// out of the crown, or a head of flowers `flower_size` across that stands on it.
     /// `fruit_density` and `flower_density` are the share of the twigs in full light that
-    /// bear, and the leaves keep clear of the heads. 0: none.
+    /// bear, and the leaves keep clear of the heads. A twig end bears one kind of head:
+    /// with `panicle` or `cyme` the plant has those and no heads. 0: none.
     #[serde(default)]
     pub corymb: f32,
     /// On a plant with `leaf_stalk`: the length, metres, of the racemes of flowers that
@@ -1378,7 +1379,8 @@ pub struct WoodyParams {
     /// whichever way the twig points. `flower_density` is the share of those twigs
     /// that bear, and the leaves keep clear of the candles. Its fruits hang in the same
     /// places, up to `fruit_cluster` of them on what is left of the stalk
-    /// (`fruit_density`). 0: none.
+    /// (`fruit_density`). With `corymb`, `panicle` or `cyme` the plant has those and no
+    /// candles. 0: none.
     #[serde(default)]
     pub candle: f32,
     pub fruit_color: Rgb,

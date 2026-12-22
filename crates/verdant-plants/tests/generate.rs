@@ -8255,3 +8255,55 @@ fn a_horse_chestnuts_branch_ends_turn_up() {
         );
     }
 }
+
+/// A twig end bears one kind of head, and the part they are drawn in has one picture:
+/// a rowan that is given candles as well is the rowan it was.
+#[test]
+fn a_twig_end_bears_one_kind_of_head() {
+    for seed in seeds() {
+        let plain = rowan(seed, |_| ());
+        let both = rowan(seed, |p| p.candle = 0.2);
+        assert_eq!(
+            (both.triangle_count(), both.mass.fruits),
+            (plain.triangle_count(), plain.mass.fruits),
+            "seed {seed}: candles on a rowan's heads"
+        );
+    }
+}
+
+/// The heads and candles at the twig ends stay where they are when the plant is drawn
+/// without its leaves, as the panicles of a bramble do: on the twigs that had the light
+/// to keep a leaf.
+#[test]
+fn heads_stay_on_a_plant_drawn_without_its_leaves() {
+    for seed in seeds() {
+        let bloom = chestnut(seed, |_| ());
+        let bare = chestnut(seed, |p| p.leaves = false);
+        assert!(
+            bare.mass.leaves == 0.0 && bare.mass.flowers > 0.5 * bloom.mass.flowers,
+            "seed {seed}: {:.2} kg of candles without leaves, {:.2} kg with",
+            bare.mass.flowers,
+            bloom.mass.flowers
+        );
+        let conkers = chestnut(seed, |p| {
+            (p.leaves, p.flowers, p.fruits) = (false, false, true)
+        });
+        assert!(
+            conkers.mass.fruits > 0.5,
+            "seed {seed}: {:.2} kg of conkers without leaves",
+            conkers.mass.fruits
+        );
+        // A rowan that keeps its shaded twigs, and so has no other use for its leaves'
+        // places.
+        let berries = rowan(seed, |p| (p.leaves, p.shed) = (false, 0.05));
+        assert!(
+            berries.mass.leaves == 0.0 && berries.mass.fruits > 5.0,
+            "seed {seed}: {:.2} kg of berries without leaves",
+            berries.mass.fruits
+        );
+        for plant in [&bare, &conkers, &berries] {
+            let floating = floating_parts(plant, 2.5, 1.7);
+            assert!(floating.is_empty(), "seed {seed}: {floating:?}");
+        }
+    }
+}

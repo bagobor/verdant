@@ -1663,6 +1663,26 @@ upright panicles at the twig ends (`WoodyParams::candle`, `TextureSpec::Candle`,
   minutes here. The snapshot did not change. On the CI's macOS runner the tests job
   had been cancelled at its 60 minutes on every pull request since the ash; its limit
   is now 90.
+- A review of the four trees found five defects, each with a test now:
+  - The underside of the leaf was the currant's: `veined_below()` listed
+    `PalmateCompound` and `draw` had no picture for it. `palm_below` draws the stalk,
+    the seven midribs and the side veins, which are the ribs of the blade from below.
+    They fade out 1.5 texels from their middle at 512: at the ash's widths they were
+    rows of dots.
+  - A card of several horse chestnut leaves (`spray` above 1) was as pale below as a
+    single leaf and had no veins there. It is in `pale_below`'s list of such cards now.
+  - With `leaves` off the tree had no candles and no conkers: without a plan of
+    leaves `candle()` and `corymb()` draw nothing, and the plan was laid for leaves,
+    panicles and shed twigs only. A plant with heads or candles now has its leaves
+    placed whether it shows them or not, so the same twigs bear either way. The rowan
+    kept its berries by chance, its `shed` being above `mosaic::DARKEST`.
+  - A panicle, a head and a candle of one twig end asked for room under one key and
+    were drawn into one part with one picture. A twig end now bears one kind:
+    `panicle` or `cyme` before `corymb` before `candle` (`woody::corymbs`,
+    `woody::candles`).
+  - `mosaic::stand` did not file the room of what hangs (a cyme, a head of berries)
+    among the cells that what stands looks through, so a panicle could stand through
+    a cyme's fruits on a plant with both.
 - Counts at seed 1: age 0 2.1 m, 2 600 triangles; 0.25 6.8 m, 27 800; 0.4 9.1 m,
   44 900; 0.55 12.0 m, 162 100; 0.7 14.4 m, 235 600; 0.85 18.2 m, 315 500; 1 19.1 m,
   331 900. Seeds 7 and 23 are 232 200 and 214 500 grown, 345 200 and 327 100 when

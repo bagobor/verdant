@@ -414,8 +414,11 @@ fn stand(
             if let Some((dir, taken)) = hung(bearer, hang, spin, wood, &room) {
                 panicles.insert((bearer.twig, bearer.node), (dir, bearer.length));
                 let end = bearer.pos + dir * bearer.length;
-                room.push(taken);
-                room.push((bearer.pos + dir * bearer.length * 0.3, end, 0.002));
+                // What stands looks for its room among the cells, see below.
+                for taken in [taken, (bearer.pos + dir * bearer.length * 0.3, end, 0.002)] {
+                    cells.add(wood.len() + room.len(), &taken);
+                    room.push(taken);
+                }
             }
             continue;
         }
@@ -1115,6 +1118,36 @@ mod tests {
         assert!(
             under > 1.08 * mean,
             "{under} in the shade, {mean} in the sun"
+        );
+    }
+
+    /// What stands keeps clear of what hangs: a panicle that can only grow straight up
+    /// through the fruits of a cyme is given no place.
+    #[test]
+    fn a_panicle_keeps_clear_of_a_hung_head() {
+        let bearer = |twig, pos, dir, hang| Bearer {
+            twig,
+            node: 0,
+            pos,
+            dir,
+            length: 0.1,
+            reach: 0.03,
+            aside: 0.0,
+            hang,
+        };
+        // The fruits hang 2 cm under the end of a level stalk, at 0.1, 0.98, 0.
+        let hung = bearer(0, Vec3::new(0.0, 1.0, 0.0), Vec3::X, Some((0.02, 0.02)));
+        let under = bearer(1, Vec3::new(0.1, 0.9, 0.0), Vec3::Y, None);
+        let aside = bearer(2, Vec3::new(0.4, 0.9, 0.0), Vec3::Y, None);
+        let (placed, _) = stand(&[hung, under, aside], &[]);
+        assert!(placed.contains_key(&(0, 0)), "the cyme has no place");
+        assert!(
+            placed.contains_key(&(2, 0)),
+            "the panicle in the open has none"
+        );
+        assert!(
+            !placed.contains_key(&(1, 0)),
+            "a panicle stands through the fruits of a cyme"
         );
     }
 }
