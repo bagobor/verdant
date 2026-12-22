@@ -182,11 +182,33 @@ trees: alpha-tested needles drawn up close. `NANITE_PLAN.md` says how to close t
 | grass | Meadow grass, Tall dry grass, Lawn tuft, Reeds, Wheat, Wild oats, Pampas grass, Flowering meadow, Clover lawn, Bluebell grass, Glow grass, Aurora grass | seed heads (six types), flowers (four types) |
 | flower | Daisy, Tulip, Poppy, Sunflower, Bluebell cluster, Neon orchid, Opal lily | stem and ground leaves |
 | bush | Round shrub, Berry bush, Flowering bush, Rose bush, Bare thicket, Lantern-berry bush, Scarab bush, Hazel, Elder, Hawthorn, Blackthorn, Dog rose, Privet, Red dogwood, Box, Holly, Redcurrant, Bramble, Broom, Bilberry, Spindle | leaves, flowers (single or in umbels), berries, organs |
-| tree | Oak, Birch, Apple tree, Cherry blossom, Maple (autumn), Willow, Moon willow, Glassleaf tree, Lantern tree, Finger tree, Thorn-moss tree, Beech, Hornbeam, Linden, Alder, Lombardy poplar, Elm | leaves, flowers (single or in umbels), fruits, organs |
+| tree | Oak, Birch, Apple tree, Cherry blossom, Maple (autumn), Willow, Moon willow, Glassleaf tree, Lantern tree, Finger tree, Thorn-moss tree, Beech, Hornbeam, Linden, Alder, Lombardy poplar, Elm, Ash, Rowan, Black locust, Horse chestnut | leaves (simple or compound), flowers (single or in umbels), fruits, organs |
 | conifer | Spruce, Pine, Cypress, Crystal spruce, Scots pine, Norway spruce, Silver fir, European larch, Douglas fir, Common juniper | cones or juniper berries, lost branches, hanging shoots, dead stubs, single needles up close |
 | palm | Coconut palm, Date palm, Young palm, Sunset palm | coconuts or dates |
 | fern | Forest fern, Bracken, Ember fern, Flame fern | |
 | recipe | Glowcap mushrooms, Orb stalks, Pod plant, Tendril berry, Giant rose trunk, Flame bush, Feather plume, Tipped stalks | whatever its rules grow |
+
+### Compound leaves
+
+Besides the simple leaves (ovate, lanceolate, round, oak, maple), a tree, bush, flower
+or recipe can carry leaves made of leaflets. Each is one leaf card with the whole leaf
+drawn on it:
+
+| Leaf shape | What it draws | Preset |
+|---|---|---|
+| `PinnatePointed` | five pairs of lance-shaped, finely toothed leaflets and one at the end | Ash |
+| `PinnateNarrow` | seven pairs of oblong leaflets, toothed towards their ends, and one | Rowan |
+| `PinnateRound` | nine pairs of elliptic, smooth-edged leaflets and one | Black locust |
+| `PalmateCompound` | seven toothed leaflets spreading from the end of a long stalk | Horse chestnut |
+
+Where two leaflets overlap, only the veins of the one in front show. With several
+leaves to a card (`leaf_spray`), the card is a twig end with that many compound leaves
+on it. The ash, the rowan, the black locust and the horse chestnut have a card for each
+leaf, on a stalk of its own; the horse chestnut's is an umbrella of eight triangles
+creased along the midribs of its leaflets. Random recipes still pick only simple leaves,
+so they grow what they did.
+
+![Close-ups of the Ash, Rowan, Black locust and Horse chestnut presets](docs/compound-leaves.png)
 
 ### Pines and ragged spruces
 
@@ -338,8 +360,26 @@ with green, red and black berries in panicles (**panicle (m)**) at the ends of t
 shoots. `--flowers 1` shows it in June, in pink blossom. Spindle stands at the beginning of
 October: leaves in pairs on square green twigs, and pink capsules that hang from forked
 stalks (**cyme (m)**) in the axils, some split round their orange seeds. `--flowers 1` shows
-it in May, with small greenish flowers on the same stalks. With
-**heads on domed cards** a whole flower head is one picture on four triangles. A bush or
+it in May, with small greenish flowers on the same stalks. Rowan stands in September: a
+head of some eighty scarlet berries hangs from the end of each twig in the light
+(**heads at twig ends (m)**), on grey bark with fine lines of cork across the stem
+(**Lenticelled**). `--flowers 1` shows it in May, with flat cream heads in their place. With
+**heads on domed cards** a whole flower head is one picture on four triangles. Black
+locust stands in June: racemes of some twenty white pea flowers hang plumb under the
+twigs all over the crown (**racemes from the twigs (m)**), over bark of thick ridges that
+fork and join like the strands of a rope (**Roped**). Its limbs turn at every fork and
+its twigs end blunt (**zigzag at the nodes**), as on a tree whose shoot tips die every
+autumn. With the fruits switched on in place of the
+flowers it stands in autumn, with bunches of flat brown pods where the racemes hung. A
+young locust has a pair of spines at the foot of each leaf
+(**pairs at the leaves (share)**), a grown one at few. Horse chestnut stands in May:
+a panicle of white flowers with a yellow or red blotch stands upright on the end of
+each twig in the light (**candles on the twig ends (m)**), one picture on four
+triangles, above leaves of seven leaflets that droop from long stalks. Its limbs leave
+the stem in opposite pairs, the ends of its outer branches turn up
+(**ends turn up**), and its last twigs are as thick as a finger
+(**least twig radius (m)**). With the fruits switched on in place of the flowers, one
+to three green conkers hang where a candle stood. A bush or
 tree in bloom can double in triangles.
 
 ```sh

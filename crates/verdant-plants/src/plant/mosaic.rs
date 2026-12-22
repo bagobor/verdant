@@ -20,13 +20,17 @@ use crate::relief::{MOST, Pose, Relief};
 use crate::rng::Rng;
 
 /// A bud that can carry a leaf.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) struct Site {
     /// The branch it sits on, by the order in which branches are grown, and its number
     /// along that branch.
     pub twig: usize,
     pub node: u32,
     pub pos: Vec3,
+    /// How thick the branch is there, as its radius, on a tree: `pos` is on its middle
+    /// line, and the stalk has that much wood to come out of. A bush gives 0: its leaves
+    /// stand on thin shoots, and a stalk on one starts on the middle line.
+    pub radius: f32,
     /// Which way the branch points there.
     pub along: Vec3,
     /// Which way the bud points: away from the branch, square to it.
@@ -44,7 +48,7 @@ pub(super) struct Site {
 }
 
 /// The end of a side shoot that bears a panicle, or a bud that bears a cyme.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) struct Bearer {
     /// The branch, as in [`Site::twig`], and the bud on it.
     pub twig: usize,
@@ -55,6 +59,10 @@ pub(super) struct Bearer {
     /// The length of that, and how far its berries or flowers reach from its axis.
     pub length: f32,
     pub reach: f32,
+    /// How far it may turn aside from `dir` to find its room, as the tangent of the
+    /// angle: [`ASIDE_MOST`] for what a stiff stalk holds out, next to nothing for
+    /// what hangs by its own weight.
+    pub aside: f32,
     /// For a cyme, how far below the end of its stalk its fruits hang: from the middle of the
     /// highest to that of the lowest.
     pub hang: Option<(f32, f32)>,
@@ -100,6 +108,15 @@ pub(super) struct Habit {
     pub area: f32,
     /// How far a blade may turn from the sky to the open side, see [`BUSH`] and [`MOUND`].
     pub stance: Stance,
+    /// The share of the open sky's light below which a bud grows no leaf: [`DARKEST`], or
+    /// more on a plant that sheds what stands in deeper shade than that.
+    pub darkest: f32,
+    /// Follows a line at a quarter of the step where it runs close to a blade. Between
+    /// two samples that are both over a folded blade a line can pass through the ridge
+    /// of the fold: a stalk went through another leaf's midrib that way. On for the
+    /// black locust's leaf. The ash and the rowan have the same hole and keep the
+    /// places their leaves have.
+    pub fine: bool,
     pub seed: u32,
 }
 
@@ -125,6 +142,14 @@ pub(super) const MOUND: Stance = Stance {
     side: 1.5,
     steepest: 0.5,
     step: 0.0035,
+};
+/// On the crown of a tree, which is closed as a mound is: its flanks see half of the sky
+/// and their leaves face out to it. Its leaves are large, and a line over one is followed
+/// in longer steps.
+pub(super) const CROWN: Stance = Stance {
+    side: 1.5,
+    steepest: 0.5,
+    step: 0.02,
 };
 
 pub(super) struct Mosaic {
@@ -165,7 +190,7 @@ struct Roof {
 const SUN_LEAF: f32 = 0.86;
 const SHADE_LEAF: f32 = 1.25;
 /// Below this share of the open sky's light a leaf costs more than it earns.
-const DARKEST: f32 = 0.08;
+pub(super) const DARKEST: f32 = 0.08;
 /// How far a blade's outline may reach over its neighbour's, as a share of the smaller
 /// radius: the notches between the lobes leave that much room.
 const TOUCH: f32 = 0.12;
@@ -212,7 +237,7 @@ impl Mosaic {
             top: sites.iter().map(|s| s.pos.y).fold(0.0, f32::max),
         };
         for (light, i) in order {
-            if light < DARKEST {
+            if light < habit.darkest {
                 break;
             }
             let site = &sites[i];
@@ -235,6 +260,8 @@ impl Mosaic {
             let loose = r.unit_vec3() * 0.12;
             let mut pose = if site.dry {
                 Pose::dry(&mut r)
+            } else if habit.relief.feather {
+                Pose::feather(habit.amount, habit.droop, light, &mut r)
             } else {
                 Pose::of(habit.amount, habit.droop, light, &mut r)
             };
@@ -242,7 +269,8 @@ impl Mosaic {
                 *lobe *= habit.relief.loose;
             }
             // The centre of its blade comes no further than this from the bud.
-            let span = stalk * LENGTHS[LENGTHS.len() - 1] + 0.6 * length;
+            let span =
+                stalk * LENGTHS[LENGTHS.len() - 1] + (site.radius - THIN).max(0.0) + 0.6 * length;
             let mut near: Vec<Roof> = mosaic
                 .discs
                 .iter()
@@ -310,6 +338,7 @@ impl Mosaic {
                             continue;
                         }
                         let mut sheet = Sheet::of(habit, &blade, site.pos);
+                        sheet.stout = site.radius > THIN;
                         if sheet.free(&mut sheets, &mut wood) {
                             best = Some((cost, blade, disc, sheet));
                         }
@@ -362,7 +391,7 @@ impl Mosaic {
 
 /// The directions a panicle tries about the one it would like, and how far it turns aside.
 const ASIDE: u32 = 12;
-const ASIDE_MOST: f32 = 0.8;
+pub(super) const ASIDE_MOST: f32 = 0.8;
 /// The share of a panicle, from its foot, that is bare stalk.
 pub(super) const BARE_STALK: f32 = 0.2;
 
@@ -374,14 +403,22 @@ fn stand(
 ) -> (HashMap<(usize, u32), (Vec3, f32)>, Vec<Stretch>) {
     let mut panicles = HashMap::with_capacity(bearers.len());
     let mut room: Vec<Stretch> = Vec::with_capacity(bearers.len());
+    // A tree hangs thousands of racemes: each looks only at what is near it.
+    let mut cells = Cells::default();
+    for (i, stretch) in wood.iter().enumerate() {
+        cells.add(i, stretch);
+    }
     for (number, bearer) in bearers.iter().enumerate() {
         let spin = number as f32 * 2.399_963;
         if let Some(hang) = bearer.hang {
             if let Some((dir, taken)) = hung(bearer, hang, spin, wood, &room) {
                 panicles.insert((bearer.twig, bearer.node), (dir, bearer.length));
                 let end = bearer.pos + dir * bearer.length;
-                room.push(taken);
-                room.push((bearer.pos + dir * bearer.length * 0.3, end, 0.002));
+                // What stands looks for its room among the cells, see below.
+                for taken in [taken, (bearer.pos + dir * bearer.length * 0.3, end, 0.002)] {
+                    cells.add(wood.len() + room.len(), &taken);
+                    room.push(taken);
+                }
             }
             continue;
         }
@@ -389,26 +426,83 @@ fn stand(
             let length = bearer.length * share;
             (0..ASIDE).find_map(|k| {
                 let a = spin + k as f32 * 2.399_963;
-                let aside = Vec3::new(a.cos(), 0.0, a.sin()) * ASIDE_MOST * k as f32 / ASIDE as f32;
+                let aside =
+                    Vec3::new(a.cos(), 0.0, a.sin()) * bearer.aside * k as f32 / ASIDE as f32;
                 let dir = (bearer.dir + aside).normalize_or(Vec3::Y);
                 let from = bearer.pos + dir * length * (BARE_STALK + 0.1);
                 let to = bearer.pos + dir * length;
                 let clear = |&(a, b, r): &Stretch| apart(from, to, a, b) > bearer.reach + r;
+                let all = |i: usize| clear(wood.get(i).unwrap_or_else(|| &room[i - wood.len()]));
                 (from.y.min(to.y) > bearer.reach
-                    && wood.iter().all(clear)
-                    && room.iter().all(clear))
+                    && cells.all(bearer.pos, bearer.length + bearer.reach, all))
                 .then_some((dir, length, (from, to, bearer.reach)))
             })
         });
         if let Some((dir, length, taken)) = found {
             panicles.insert((bearer.twig, bearer.node), (dir, length));
-            room.push(taken);
             // Leaves keep off its bare stalk too, which bends a little.
             let foot = bearer.pos + dir * length * 0.1;
-            room.push((foot, taken.0, 0.04 * length));
+            for taken in [taken, (foot, taken.0, 0.04 * length)] {
+                cells.add(wood.len() + room.len(), &taken);
+                room.push(taken);
+            }
         }
     }
     (panicles, room)
+}
+
+/// Stretches by the cells of a grid they reach into, to find those near a place without
+/// asking each.
+#[derive(Default)]
+struct Cells {
+    cells: HashMap<(i32, i32, i32), Vec<usize>>,
+    /// Those too long for the grid: every search asks them.
+    long: Vec<usize>,
+}
+
+impl Cells {
+    /// The edge of a cell, metres.
+    const EDGE: f32 = 0.5;
+
+    fn span(low: Vec3, high: Vec3) -> ((i32, i32, i32), (i32, i32, i32)) {
+        let cell = |p: Vec3| {
+            let p = (p / Self::EDGE).floor();
+            (p.x as i32, p.y as i32, p.z as i32)
+        };
+        (cell(low), cell(high))
+    }
+
+    /// Files stretch number `index`.
+    fn add(&mut self, index: usize, &(a, b, r): &Stretch) {
+        let (low, high) = Self::span(a.min(b) - Vec3::splat(r), a.max(b) + Vec3::splat(r));
+        if (high.0 - low.0 + 1) * (high.1 - low.1 + 1) * (high.2 - low.2 + 1) > 64 {
+            self.long.push(index);
+            return;
+        }
+        for x in low.0..=high.0 {
+            for y in low.1..=high.1 {
+                for z in low.2..=high.2 {
+                    self.cells.entry((x, y, z)).or_default().push(index);
+                }
+            }
+        }
+    }
+
+    /// Whether `ok` holds for every stretch that comes within `reach` of `at`. It may be
+    /// asked about others too, and about one more than once.
+    fn all(&self, at: Vec3, reach: f32, ok: impl Fn(usize) -> bool) -> bool {
+        let (low, high) = Self::span(at - Vec3::splat(reach), at + Vec3::splat(reach));
+        self.long.iter().all(|&i| ok(i))
+            && (low.0..=high.0).all(|x| {
+                (low.1..=high.1).all(|y| {
+                    (low.2..=high.2).all(|z| {
+                        self.cells
+                            .get(&(x, y, z))
+                            .is_none_or(|cell| cell.iter().all(|&i| ok(i)))
+                    })
+                })
+            })
+    }
 }
 
 /// How far a cyme's stalk turns aside at most.
@@ -526,17 +620,28 @@ fn held(
         stem.dot(dir.cross(normal)),
         -stem.dot(normal),
     );
-    pose.clear(back.z / back.x.hypot(back.y).max(0.1), habit.relief.foot);
+    // A feather has no lobes at its foot, and the corners of its stretches are its own.
+    if !habit.relief.feather {
+        pose.clear(back.z / back.x.hypot(back.y).max(0.1), habit.relief.foot);
+    }
+    // Out of a stout twig on the side the stalk leaves to.
+    let sunk = (site.radius - THIN).max(0.0);
+    let bark = if sunk > 0.0 {
+        (stem - site.along * stem.dot(site.along)).normalize_or(out) * sunk
+    } else {
+        Vec3::ZERO
+    };
     Blade {
         // The lobes at the foot reach back beside the stalk and need room there.
-        stalk: stem
-            * stalk.max(if habit.relief.joint <= 0.0 {
-                0.0
-            } else if site.three {
-                0.2 * length
-            } else {
-                0.4 * length
-            }),
+        stalk: bark
+            + stem
+                * stalk.max(if habit.relief.joint <= 0.0 {
+                    0.0
+                } else if site.three {
+                    0.2 * length
+                } else {
+                    0.4 * length
+                }),
         dir,
         normal,
         length,
@@ -622,10 +727,14 @@ struct Sheet {
     wide: f32,
     /// As [`Stance::step`].
     step: f32,
+    /// See [`Habit::fine`].
+    fine: bool,
     /// The edge of the blade, all the way round, and its valleys and ridges.
     lines: Vec<(Vec3, Vec3)>,
     /// From the bud to the end of the stalk.
     stalk: (Vec3, Vec3),
+    /// Whether it grows from a stout twig, see [`THIN`].
+    stout: bool,
 }
 
 /// What is left free around a leaf, metres.
@@ -634,8 +743,11 @@ const GAP: f32 = 0.0025;
 const ROUGH: f32 = 0.003;
 /// The radius of a stalk as the planner sees it.
 const STALK: f32 = 0.0015;
-/// The first stretch of a stalk sits on its own twig.
+/// The first stretch of a stalk sits on its own twig: this much of it on a thin one.
 const SEATED: f32 = 0.008;
+/// A twig up to this thick, as its radius, is thin: a stalk starts on its middle line.
+/// On a stouter one it starts this far under the bark, on the side it leaves to.
+const THIN: f32 = 0.004;
 
 impl Sheet {
     fn of(habit: &Habit, blade: &Blade, bud: Vec3) -> Self {
@@ -673,7 +785,9 @@ impl Sheet {
             wide: blade.length * habit.aspect * 0.5,
             lines: Vec::new(),
             step: habit.stance.step,
+            fine: habit.fine,
             stalk: (bud, joint),
+            stout: false,
             relief,
         }
     }
@@ -695,7 +809,23 @@ impl Sheet {
             lines.push((self.at(from), middle));
             lines.push((middle, self.at(to)));
         }
-        let points: Vec<Vec3> = self.relief.points().map(|at| self.at(at)).collect();
+        // On a feather each point at its own height: where it folds, the two stretches of
+        // a side part, and the point at the edge is there twice, once for each.
+        let own = self.relief.feather;
+        let lifted = |(at, &height): (Vec2, &f32)| {
+            if own {
+                let flat = self.across * at.x + self.dir * at.y;
+                self.joint + (flat + self.normal * height) * self.length
+            } else {
+                self.at(at)
+            }
+        };
+        let points: Vec<Vec3> = self
+            .relief
+            .points()
+            .zip(&self.heights)
+            .map(lifted)
+            .collect();
         let creases = self.relief.creases.iter();
         lines.extend(creases.map(|&(a, b)| (points[a], points[b])));
         self.lines = lines;
@@ -786,11 +916,30 @@ impl Sheet {
             if seen.z.abs() < room && self.covers(seen, room) {
                 return true;
             }
-            if let Some(before) = before
-                && before.z * seen.z < 0.0
-                && self.covers(before.lerp(seen, before.z / (before.z - seen.z)), room)
-            {
-                return true;
+            // Where the line goes through the blade between two points on it.
+            let through = |from: Vec3, to: Vec3| {
+                from.z * to.z < 0.0 && self.covers(from.lerp(to, from.z / (from.z - to.z)), room)
+            };
+            if let Some(before) = before {
+                if through(before, seen) {
+                    return true;
+                }
+                if self.fine && before.z.abs().min(seen.z.abs()) < self.step * 0.5 {
+                    let back = (end - start) / steps as f32;
+                    let mut last = before;
+                    for q in (1..4).rev() {
+                        let between = self.seen(a + along * (t - back * q as f32 / 4.0));
+                        if (between.z.abs() < room && self.covers(between, room))
+                            || through(last, between)
+                        {
+                            return true;
+                        }
+                        last = between;
+                    }
+                    if through(last, seen) {
+                        return true;
+                    }
+                }
             }
             before = Some(seen);
         }
@@ -801,6 +950,11 @@ impl Sheet {
     /// stretch that sits on its own twig.
     fn stalk_near(&self, a: Vec3, b: Vec3, radius: f32) -> bool {
         let (bud, foot) = self.stalk;
+        // A stalk that starts inside wood stouter than that stretch is long grows out
+        // of it: it is clear of that wood once its end is.
+        if self.stout && radius + STALK > SEATED && nearest(a, b, bud).distance(bud) < radius {
+            return nearest(a, b, foot).distance(foot) < radius + STALK;
+        }
         let long = bud.distance(foot);
         if long <= SEATED {
             return false;
@@ -878,6 +1032,7 @@ mod tests {
                     twig,
                     node,
                     pos: foot + Vec3::Y * 0.02 * node as f32,
+                    radius: 0.0,
                     along: Vec3::Y,
                     out: Vec3::new(a.cos(), 0.0, a.sin()),
                     size: 1.0,
@@ -904,6 +1059,8 @@ mod tests {
             outline_three: shape.outline(),
             area: 0.6,
             stance: BUSH,
+            darkest: DARKEST,
+            fine: false,
             seed: 3,
         }
     }
@@ -961,6 +1118,36 @@ mod tests {
         assert!(
             under > 1.08 * mean,
             "{under} in the shade, {mean} in the sun"
+        );
+    }
+
+    /// What stands keeps clear of what hangs: a panicle that can only grow straight up
+    /// through the fruits of a cyme is given no place.
+    #[test]
+    fn a_panicle_keeps_clear_of_a_hung_head() {
+        let bearer = |twig, pos, dir, hang| Bearer {
+            twig,
+            node: 0,
+            pos,
+            dir,
+            length: 0.1,
+            reach: 0.03,
+            aside: 0.0,
+            hang,
+        };
+        // The fruits hang 2 cm under the end of a level stalk, at 0.1, 0.98, 0.
+        let hung = bearer(0, Vec3::new(0.0, 1.0, 0.0), Vec3::X, Some((0.02, 0.02)));
+        let under = bearer(1, Vec3::new(0.1, 0.9, 0.0), Vec3::Y, None);
+        let aside = bearer(2, Vec3::new(0.4, 0.9, 0.0), Vec3::Y, None);
+        let (placed, _) = stand(&[hung, under, aside], &[]);
+        assert!(placed.contains_key(&(0, 0)), "the cyme has no place");
+        assert!(
+            placed.contains_key(&(2, 0)),
+            "the panicle in the open has none"
+        );
+        assert!(
+            !placed.contains_key(&(1, 0)),
+            "a panicle stands through the fruits of a cyme"
         );
     }
 }

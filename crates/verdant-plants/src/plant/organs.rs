@@ -237,6 +237,11 @@ pub struct Thorns {
     /// thicker than this carries none, as a hawthorn's old limbs and trunk do. 0: wood
     /// of any thickness keeps them.
     pub shed_at: f32,
+    /// On a plant with `leaf_stalk`: the share of its leaves that have a pair of
+    /// spines at their foot, one to each side of the stalk, as a black locust's
+    /// stipules are. They come on top of `density`, which may be 0, and only the
+    /// nearest level of detail draws them. 0: none.
+    pub at_leaves: f32,
 }
 
 impl Default for Thorns {
@@ -250,6 +255,7 @@ impl Default for Thorns {
             color: [0.3, 0.2, 0.16],
             hook: 0.0,
             shed_at: 0.0,
+            at_leaves: 0.0,
         }
     }
 }
@@ -325,6 +331,7 @@ impl Organs {
             || self.beard.density > 0.0
             || self.fringe.density > 0.0
             || self.thorns.density > 0.0
+            || self.thorns.at_leaves > 0.0
             || self.flesh.base != 0.0
             || self.flesh.belly != 0.0
             || self.flesh.club > 0.0
