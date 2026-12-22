@@ -277,6 +277,10 @@ impl LeafShape {
             ],
             LeafShape::Digitate => &BRAMBLE_OUTLINE,
             LeafShape::Crenate => &SPINDLE_OUTLINE,
+            LeafShape::PinnatePointed => &ASH_OUTLINE,
+            LeafShape::PinnateNarrow => &ROWAN_OUTLINE,
+            LeafShape::PinnateRound => &LOCUST_OUTLINE,
+            LeafShape::PalmateCompound => &PALM_OUTLINE,
             _ => &[(0.0, 1.0), (1.0, 1.0)],
         }
     }
@@ -290,12 +294,23 @@ impl LeafShape {
         }
     }
 
+    /// Whether the card of a single leaf shows most of its stalk: that of a pinnate leaf
+    /// runs on between the leaflets, and what stands between the card and the twig is
+    /// short next to it.
+    pub fn stalk_drawn(self) -> bool {
+        matches!(
+            self,
+            LeafShape::PinnatePointed | LeafShape::PinnateNarrow | LeafShape::PinnateRound
+        )
+    }
+
     /// How far up a single leaf's card its stalk ends and its veins start.
     pub fn joint(self) -> f32 {
         match self {
             LeafShape::Palmate => CURRANT_FOOT,
             LeafShape::Digitate => BRAMBLE_FOOT,
             LeafShape::Crenate => 0.0,
+            LeafShape::PalmateCompound => PALM_HUB,
             _ => 0.05,
         }
     }
@@ -310,6 +325,8 @@ impl LeafShape {
             // A bramble's from the stalk of its end leaflet.
             LeafShape::Digitate => (0.85 - BRAMBLE_FOOT, 0.95 - BRAMBLE_FOOT),
             LeafShape::Crenate => (0.8, 0.97),
+            // A horse chestnut's from the stalk drawn between the two leaflets at its foot.
+            LeafShape::PalmateCompound => (0.97, 1.0 - 0.8 * PALM_HUB),
             _ => (1.0, 1.0 - 0.5 * self.joint()),
         }
     }
@@ -346,9 +363,9 @@ impl LeafShape {
             LeafShape::Digitate => 1.0,
             LeafShape::Crenate => SPINDLE_ASPECT,
             LeafShape::PinnatePointed => 0.52,
-            LeafShape::PinnateNarrow => 0.5,
-            LeafShape::PinnateRound => 0.46,
-            LeafShape::PalmateCompound => 1.0,
+            LeafShape::PinnateNarrow => 0.56,
+            LeafShape::PinnateRound => 0.38,
+            LeafShape::PalmateCompound => PALM_ASPECT,
         }
     }
 
@@ -408,6 +425,14 @@ impl LeafShape {
             LeafShape::Spined => 0.14,
             // A currant's is a matt grey-green beneath.
             LeafShape::Palmate | LeafShape::Digitate | LeafShape::Crenate => 0.9,
+            // An ash's is a whitish green beneath, matt, its midribs pale.
+            LeafShape::PinnatePointed => 0.9,
+            // A rowan's is grey-green beneath, downy while it is young.
+            LeafShape::PinnateNarrow => 0.9,
+            // A horse chestnut's is a pale green beneath, matt, with pale raised veins.
+            LeafShape::PalmateCompound => 0.9,
+            // A black locust's is a pale grey-green beneath, matt.
+            LeafShape::PinnateRound => 0.9,
             _ => 0.0,
         }
     }
@@ -494,10 +519,16 @@ pub enum BarkStyle {
     /// still whole. Its young skin is green, with four thin lines of cork along the edges of
     /// the square twig (spindle).
     Winged,
+    /// A smooth skin with short lines of cork across the stem (rowan, cherry).
+    Lenticelled,
+    /// Thick ridges that run up the stem, meet, run on as one and part again like the
+    /// strands of a rope, with deep furrows between them; a ridge is flat on top and
+    /// cracked across into long blocks (black locust).
+    Roped,
 }
 
 impl BarkStyle {
-    pub const ALL: [BarkStyle; 24] = [
+    pub const ALL: [BarkStyle; 26] = [
         BarkStyle::Furrowed,
         BarkStyle::Smooth,
         BarkStyle::Birch,
@@ -522,6 +553,8 @@ impl BarkStyle {
         BarkStyle::Papery,
         BarkStyle::Angled,
         BarkStyle::Winged,
+        BarkStyle::Lenticelled,
+        BarkStyle::Roped,
     ];
 
     pub fn label(self) -> &'static str {
@@ -550,6 +583,8 @@ impl BarkStyle {
             BarkStyle::Papery => "Papery (currant)",
             BarkStyle::Angled => "Angled (bramble)",
             BarkStyle::Winged => "Winged (spindle)",
+            BarkStyle::Lenticelled => "Lenticelled (rowan)",
+            BarkStyle::Roped => "Roped (black locust)",
         }
     }
 
@@ -611,6 +646,31 @@ pub enum TextureSpec {
         /// The length of the string in widths of one berry or flower.
         long: f32,
         petals: u32,
+    },
+    /// A black locust's hanging raceme: `count` pea flowers along a thin stalk, `long`
+    /// flowers in length, a blotch of `blotch` at the foot of each one's upper petal.
+    Raceme {
+        color: Rgb,
+        blotch: Rgb,
+        count: u32,
+        long: f32,
+    },
+    /// A horse chestnut's upright panicle: `count` flowers round a stalk, `long`
+    /// flowers in height, widest low down, each with a blotch that turns from yellow
+    /// to `blotch` as the flower ages.
+    Candle {
+        color: Rgb,
+        blotch: Rgb,
+        count: u32,
+        long: f32,
+    },
+    /// A bunch of `count` flat pods that hang from one stalk, each `long` times as long
+    /// as it is wide, with a seam of `blush` along one edge.
+    Pods {
+        color: Rgb,
+        blush: Rgb,
+        count: u32,
+        long: f32,
     },
     Blossom {
         color: Rgb,
@@ -705,6 +765,9 @@ impl TextureSpec {
                 | TextureSpec::Cross { .. }
                 | TextureSpec::Berries { .. }
                 | TextureSpec::Strig { .. }
+                | TextureSpec::Raceme { .. }
+                | TextureSpec::Candle { .. }
+                | TextureSpec::Pods { .. }
                 | TextureSpec::Cards(_)
         )
     }
@@ -716,7 +779,11 @@ impl TextureSpec {
         matches!(
             self,
             TextureSpec::Leaf {
-                shape: LeafShape::Palmate,
+                shape: LeafShape::Palmate
+                    | LeafShape::PalmateCompound
+                    | LeafShape::PinnatePointed
+                    | LeafShape::PinnateNarrow
+                    | LeafShape::PinnateRound,
                 spray: 0..=1,
                 ..
             } | TextureSpec::Leaf {
@@ -741,10 +808,15 @@ impl TextureSpec {
     /// How pale the leaf is from below, see [`LeafShape::pale_below`].
     pub fn pale_below(&self) -> f32 {
         match self {
-            // Cards of many currant leaves show no veins of an underside, and white alone
-            // would make them look frosted.
+            // Cards of many leaves show no veins of an underside, a currant's or a compound
+            // leaf's, and white alone would make them look frosted.
             TextureSpec::Leaf {
-                shape: LeafShape::Palmate,
+                shape:
+                    LeafShape::Palmate
+                    | LeafShape::PalmateCompound
+                    | LeafShape::PinnatePointed
+                    | LeafShape::PinnateNarrow
+                    | LeafShape::PinnateRound,
                 spray: 2..,
                 ..
             } => 0.16,
@@ -762,6 +834,9 @@ impl TextureSpec {
             | TextureSpec::Blossom { color, .. }
             | TextureSpec::Berries { color, .. }
             | TextureSpec::Strig { color, .. }
+            | TextureSpec::Raceme { color, .. }
+            | TextureSpec::Candle { color, .. }
+            | TextureSpec::Pods { color, .. }
             | TextureSpec::Fruit { color, .. }
             | TextureSpec::Drupes { color, .. }
             | TextureSpec::Capsules { color, .. }
@@ -793,6 +868,9 @@ impl TextureSpec {
             TextureSpec::Fruit { .. } => "fruit",
             TextureSpec::Berries { .. } => "berries",
             TextureSpec::Strig { .. } => "strig",
+            TextureSpec::Raceme { .. } => "raceme",
+            TextureSpec::Candle { .. } => "candle",
+            TextureSpec::Pods { .. } => "pods",
             TextureSpec::Drupes { .. } => "drupes",
             TextureSpec::Capsules { .. } => "capsules",
             TextureSpec::Cross { .. } => "cross",
@@ -972,6 +1050,22 @@ fn draw(spec: &TextureSpec, paint: &Paint, size: u32) -> (Vec<u8>, Vec<u8>) {
                 shape: LeafShape::Crenate,
                 ..
             } => spindle_below,
+            TextureSpec::Leaf {
+                shape: LeafShape::PinnatePointed,
+                ..
+            } => ash_below,
+            TextureSpec::Leaf {
+                shape: LeafShape::PinnateNarrow,
+                ..
+            } => rowan_below,
+            TextureSpec::Leaf {
+                shape: LeafShape::PinnateRound,
+                ..
+            } => locust_below,
+            TextureSpec::Leaf {
+                shape: LeafShape::PalmateCompound,
+                ..
+            } => palm_below,
             _ => currant_below,
         };
         for (i, alpha) in normal.iter_mut().skip(3).step_by(4).enumerate() {
@@ -1054,6 +1148,9 @@ fn far_end(spec: &TextureSpec, uv: Vec2) -> Option<(f32, Rgb)> {
         | TextureSpec::Berries { color, .. } => Some((rim(0.47), color)),
         TextureSpec::Fruit { color, .. }
         | TextureSpec::Strig { color, .. }
+        | TextureSpec::Raceme { color, .. }
+        | TextureSpec::Candle { color, .. }
+        | TextureSpec::Pods { color, .. }
         | TextureSpec::Drupes { color, .. }
         | TextureSpec::Capsules { color, .. } => Some((uv.y, color)),
         TextureSpec::Centre { color } => Some((rim(0.5), color)),
@@ -1170,6 +1267,24 @@ fn shade_plain(spec: &TextureSpec, cells: f32, uv: Vec2, texel: f32) -> Texel {
             long,
             petals,
         } => strig(color, blush, (count, long, petals), uv, texel),
+        TextureSpec::Raceme {
+            color,
+            blotch,
+            count,
+            long,
+        } => raceme(color, blotch, (count, long), uv, texel),
+        TextureSpec::Candle {
+            color,
+            blotch,
+            count,
+            long,
+        } => candle(color, blotch, (count, long), uv, texel),
+        TextureSpec::Pods {
+            color,
+            blush,
+            count,
+            long,
+        } => pods(color, blush, (count, long), uv, texel),
         TextureSpec::Centre { color } => centre(color, uv),
         // Drawn by `CardAtlas::render`; this is only its colour.
         TextureSpec::Cards(ref atlas) => Texel {
@@ -1417,6 +1532,18 @@ fn bark(style: BarkStyle, color: Rgb, seed: u32, youth: f32, uv: Vec2) -> Texel 
             let n = fbm(uv, (5, 3), 3, seed);
             (n * 0.3 + fine * 0.1, 0.8 + 0.35 * n)
         }
+        BarkStyle::Lenticelled => {
+            // The smooth skin, and where a field drawn out across the stem is high a
+            // short line of cork: a low welt, darker than the skin, with a pale lip.
+            let n = fbm(uv, (5, 3), 3, seed);
+            let field = fbm(uv, (11, 320), 2, seed + 181);
+            let mark = smoothstep(0.685, 0.725, field);
+            let lip = mark * (1.0 - smoothstep(0.725, 0.775, field));
+            (
+                (n * 0.3 + fine * 0.1 + 0.07 * mark).clamp(0.0, 1.0),
+                (0.86 + 0.3 * n) * (1.0 - 0.24 * mark) * (1.0 + 0.22 * lip),
+            )
+        }
         BarkStyle::Birch => {
             let marks = smoothstep(0.6, 0.68, fbm(uv, (3, 22), 3, seed));
             let patches = smoothstep(0.66, 0.74, fbm(uv, (2, 3), 3, seed + 31));
@@ -1586,6 +1713,34 @@ fn bark(style: BarkStyle, color: Rgb, seed: u32, youth: f32, uv: Vec2) -> Texel 
             let top = (0.5 + 0.24 * lumps + 0.26 * grain) * (0.55 + 0.45 * crack);
             let h = (ridge * top + 0.06 * fine).clamp(0.0, 1.0);
             (h, (0.3 + 0.95 * h) * (0.82 + 0.36 * grain))
+        }
+        BarkStyle::Roped => {
+            // Two families of thick ridges lean across the stem, one to each side, and
+            // both wander. Where two meet they run on as one and part again further
+            // up, and what neither covers is a furrow, deep and narrow at its ends.
+            // A ridge rises to a rough crest, is split along its length and breaks
+            // across into long blocks.
+            const RIDGES: f32 = 7.0;
+            let wander = |k: u32| fbm(uv, (2, 3), 3, seed + k) - 0.5;
+            let ragged = fbm(uv, (30, 18), 3, seed + 83) - 0.5;
+            let wave = |x: f32| 1.0 - (2.0 * (x - x.floor()) - 1.0).abs();
+            let one = wave(uv.x * RIDGES + uv.y + 1.9 * wander(81) + 0.3 * ragged);
+            let other = wave(uv.x * RIDGES - uv.y + 1.9 * wander(82) + 0.3 * ragged + 0.41);
+            let most = one.max(other);
+            let ridge = smoothstep(0.4, 0.62, most);
+            let crest = 0.62 + 0.38 * smoothstep(0.5, 1.0, most);
+            let block = fbm(uv, (6, 16), 3, seed + 87);
+            let crack = smoothstep(0.0, 0.16, (2.0 * block - 1.0).abs());
+            let split = fbm(uv, (26, 4), 3, seed + 85);
+            let strip = smoothstep(0.0, 0.14, (2.0 * split - 1.0).abs());
+            let grain = fbm(uv, (64, 12), 3, seed + 17);
+            let lumps = fbm(uv, (18, 14), 4, seed + 19);
+            let top = (0.42 + 0.4 * lumps + 0.18 * grain)
+                * crest
+                * (0.86 + 0.14 * crack)
+                * (0.84 + 0.16 * strip);
+            let h = (ridge * top + 0.05 * fine).clamp(0.0, 1.0);
+            (h, (0.28 + 1.15 * h) * (0.8 + 0.4 * lumps))
         }
         BarkStyle::Ridged => {
             // Ridges run up the stem side by side, wander together and weave a
@@ -2406,53 +2561,113 @@ struct Leaflets {
     width: f32,
     /// How much shorter the lowest pair is than the highest, 0 to 1.
     smaller_below: f32,
+    /// Half the width of the stalk at its foot, in leaf lengths.
+    stalk: f32,
     edge: Edge,
 }
 
-/// An ash leaf: four pairs and one, pointed and finely toothed.
+/// The room a single ash leaf takes on its card, see [`LeafShape::outline`]: a bare stalk,
+/// then the leaflets, which stop short of the card's edge, and the one at the end.
+const ASH_OUTLINE: [(f32, f32); 8] = [
+    (0.0, 0.06),
+    (0.25, 0.06),
+    (0.26, 0.32),
+    (0.3, 0.54),
+    (0.38, 0.8),
+    (0.86, 0.88),
+    (0.88, 0.2),
+    (1.0, 0.03),
+];
+
+/// An ash leaf: five pairs and one on a stalk a quarter of its length. The pairs stand
+/// more than a leaflet's width apart and point forward; a leaflet is lance-shaped, with
+/// a wedge for a foot, drawn out to a long point and finely toothed. Of a leaf 30 cm
+/// long the side leaflets are 8 cm by 2.5 and the pairs 3.5 cm apart.
 const ASH: Leaflets = Leaflets {
-    pairs: 4,
-    first: 0.2,
-    last: 0.66,
+    pairs: 5,
+    first: 0.26,
+    last: 0.73,
     angle: 58.0,
     length: 0.27,
-    end: 0.3,
-    width: 0.34,
-    smaller_below: 0.2,
+    end: 0.24,
+    width: 0.36,
+    smaller_below: 0.22,
+    stalk: 0.0075,
     edge: Edge {
         blade: Blade::Pointed,
-        teeth: 16.0,
-        depth: 0.12,
+        teeth: 22.0,
+        depth: 0.07,
     },
 };
 
-/// A rowan leaf: six pairs and one, narrow, toothed towards their ends.
+/// The room a single rowan leaf takes on its card, see [`LeafShape::outline`]: a short
+/// bare stalk, then leaflets that stand nearly square to it, from the lowest pair up.
+const ROWAN_OUTLINE: [(f32, f32); 8] = [
+    (0.0, 0.06),
+    (0.11, 0.06),
+    (0.12, 0.4),
+    (0.18, 0.82),
+    (0.3, 0.94),
+    (0.9, 0.94),
+    (0.93, 0.3),
+    (1.0, 0.04),
+];
+
+/// A rowan leaf: seven pairs and one on a short stalk. The leaflets sit on the stalk
+/// without stalks of their own, nearly square to it and close enough to touch; each is
+/// oblong with a short point, its foot rounded, and sharply toothed from a third of the
+/// way up. Of a leaf 18 cm long the side leaflets are 4.5 cm by 1.6 and the pairs 2 cm
+/// apart.
 const ROWAN: Leaflets = Leaflets {
-    pairs: 6,
-    first: 0.16,
-    last: 0.74,
-    angle: 68.0,
-    length: 0.24,
-    end: 0.22,
-    width: 0.3,
-    smaller_below: 0.12,
+    pairs: 7,
+    first: 0.14,
+    last: 0.73,
+    angle: 72.0,
+    length: 0.25,
+    end: 0.24,
+    width: 0.36,
+    smaller_below: 0.18,
+    stalk: 0.0075,
     edge: Edge {
         blade: Blade::Oblong,
-        teeth: 14.0,
+        teeth: 20.0,
         depth: 0.2,
     },
 };
 
-/// A robinia leaf: five pairs and one, oval and smooth-edged.
+/// The room a single black locust leaf takes on its card, see [`LeafShape::outline`]: a
+/// short bare stalk, then leaflets that stand nearly square to it and reach the card's
+/// edge from the lowest pair up.
+const LOCUST_OUTLINE: [(f32, f32); 10] = [
+    (0.0, 0.05),
+    (0.1, 0.05),
+    (0.11, 0.45),
+    (0.14, 0.88),
+    (0.22, 0.97),
+    // The blade folds at 0.524 (`LOCUST_FEATHER`): the edge the planner follows
+    // turns where the blade does.
+    (0.524, 0.97),
+    (0.7, 0.97),
+    (0.88, 0.97),
+    (0.91, 0.4),
+    (1.0, 0.08),
+];
+
+/// A black locust (robinia) leaf: nine pairs and one on a slender stalk. Each leaflet
+/// sits on a stalk of its own, 3 mm long, nearly square to the leaf's; it is an ellipse
+/// with a smooth edge, rounded at both ends, and the pairs stand a little further apart
+/// than a leaflet is wide. Of a leaf 28 cm long the side leaflets are 4.8 cm by 2 and the
+/// pairs 2.4 cm apart.
 const ROBINIA: Leaflets = Leaflets {
-    pairs: 5,
-    first: 0.16,
-    last: 0.78,
-    angle: 76.0,
-    length: 0.18,
-    end: 0.18,
-    width: 0.52,
-    smaller_below: 0.1,
+    pairs: 9,
+    first: 0.13,
+    last: 0.83,
+    angle: 78.0,
+    length: 0.17,
+    end: 0.14,
+    width: 0.42,
+    smaller_below: 0.15,
+    stalk: 0.004,
     edge: Edge {
         blade: Blade::Oval,
         teeth: 0.0,
@@ -2474,19 +2689,43 @@ fn leaflet(q: Vec2, base: Vec2, dir: Vec2, length: f32, width: f32, edge: Edge) 
     let across = rel.perp_dot(dir).abs();
     let a = (along / length).clamp(0.0, 1.0);
     let shape = match blade {
-        Blade::Pointed => (std::f32::consts::PI * a.powf(0.72))
-            .sin()
-            .max(0.0)
-            .powf(0.8),
-        Blade::Oblong => (std::f32::consts::PI * a.powf(0.85))
-            .sin()
-            .max(0.0)
-            .powf(0.45),
+        // A wedge at the foot, widest a little below the middle, then drawn out to a
+        // long point.
+        Blade::Pointed => {
+            (std::f32::consts::PI * a.powf(0.88))
+                .sin()
+                .max(0.0)
+                .powf(1.15)
+                * (1.0 - 0.25 * smoothstep(0.6, 1.0, a))
+        }
+        // Nearly parallel sides from a rounded foot, then a short point.
+        Blade::Oblong => {
+            (std::f32::consts::PI * a.powf(0.8))
+                .sin()
+                .max(0.0)
+                .powf(0.5)
+                * (1.0 - 0.22 * smoothstep(0.62, 1.0, a))
+        }
         Blade::Oval => (1.0 - (2.0 * a - 1.0).powi(2)).max(0.0).sqrt(),
-        Blade::Obovate => (std::f32::consts::PI * a.powf(1.9))
-            .sin()
-            .max(0.0)
-            .powf(0.5),
+        // A long wedge with near straight sides from a narrow foot, widest almost
+        // three quarters up, then rounded off broadly, with a short point set on the
+        // end.
+        Blade::Obovate => {
+            const WIDEST: f32 = 0.68;
+            const ROUND: f32 = 0.965;
+            let wedge = (a / (WIDEST - 0.06)).powf(1.35);
+            let over = ((a - WIDEST) / (ROUND - WIDEST)).clamp(0.0, 1.0);
+            let dome = (1.0 - over.powf(1.7)).max(0.0).powf(0.62);
+            // The lesser of the two, with the corner between them rounded.
+            let blend = (0.5 + 0.5 * (dome - wedge) / OBOVATE_SHOULDER).clamp(0.0, 1.0);
+            let round = dome + (wedge - dome) * blend - OBOVATE_SHOULDER * blend * (1.0 - blend);
+            let point = OBOVATE_POINT.1 * ((1.0 - a) / OBOVATE_POINT.0).min(1.0);
+            if a > WIDEST {
+                round.max(point)
+            } else {
+                round.max(0.0)
+            }
+        }
     };
     // Teeth lean towards the leaflet's end; the foot of a leaflet has none, and a
     // rowan's only its outer part.
@@ -2495,14 +2734,38 @@ fn leaflet(q: Vec2, base: Vec2, dir: Vec2, length: f32, width: f32, edge: Edge) 
         _ => smoothstep(0.08, 0.2, a),
     } * (1.0 - smoothstep(0.9, 1.0, a));
     let saw = (a * teeth).fract();
+    // A horse chestnut's teeth are double: a small one rides on each large one.
+    let saw = if matches!(blade, Blade::Obovate) {
+        0.65 * saw + 0.35 * (a * teeth * 3.0).fract()
+    } else {
+        saw
+    };
     let half = width * 0.5 * length * shape * (1.0 - depth * saw * toothed);
     let beyond = (-along).max(along - length).max(0.0);
     let inside = half - across - beyond;
-    // A midrib, and side veins running out and forward from it.
-    let count = 7.0;
-    let k = (a - across / length * 0.9) * count;
+    // A midrib, and side veins running out and forward from it. An ash's midrib is a
+    // thin line on so small a blade, and its side veins are many and fine: they show
+    // far less (`veil`), but stay two texels wide. Thinner, they broke up into rows of
+    // dots.
+    let (count, faint, thin, veil) = match blade {
+        // A horse chestnut's leaflet has twenty straight side veins to a side, and the
+        // blade is quilted between them.
+        Blade::Obovate => (20.0, 3.4, 1.8, 0.003),
+        Blade::Pointed => (9.0, 2.0, 2.5, 0.008),
+        // A rowan's side veins are many and fine too, one to each tooth.
+        Blade::Oblong => (12.0, 2.0, 3.0, 0.006),
+        // A black locust's leaflet shows its midrib and little else.
+        Blade::Oval => (11.0, 3.0, 3.0, 0.012),
+    };
+    // How far a side vein runs forward as it runs out: steeper on a horse chestnut's.
+    let forward = if matches!(blade, Blade::Obovate) {
+        0.6
+    } else {
+        0.9
+    };
+    let k = (a - across / length * forward) * count;
     let side = (k - k.round()).abs() / count * length;
-    (inside, across.min(side))
+    (inside, (across * thin).min(side * faint + veil))
 }
 
 /// A pinnate leaf: a stalk, pairs of leaflets along it and one at its end.
@@ -2511,7 +2774,7 @@ fn compound(q: Vec2, aspect: f32, l: &Leaflets) -> (f32, f32) {
     let top = l.last + 0.015;
     // The stalk, thinning towards the end leaflet.
     let (d, t) = segment(q, Vec2::ZERO, Vec2::new(0.0, top));
-    let mut best = 0.0075 * (1.0 - 0.45 * t) - d;
+    let mut best = l.stalk * (1.0 - 0.45 * t) - d;
     let mut vein = d;
     // The leaflet `q` lies deepest in, and its veins: only one leaflet's veins show
     // where two overlap.
@@ -2548,47 +2811,87 @@ fn compound(q: Vec2, aspect: f32, l: &Leaflets) -> (f32, f32) {
     (best.max(leaf.0), vein.min(leaf.1))
 }
 
-/// Leaflets of a palmate leaf, spreading from the end of its stalk.
-const FINGERS: u32 = 7;
-
-/// The leaflets of a palmate leaf: widest towards their ends, toothed.
+/// The leaflets of a horse chestnut's leaf: obovate, with a short point, finely toothed.
 const PALMATE_EDGE: Edge = Edge {
     blade: Blade::Obovate,
-    teeth: 22.0,
-    depth: 0.1,
+    teeth: 26.0,
+    depth: 0.08,
 };
+/// How far the corner between an obovate leaflet's wedge and its rounded end is
+/// rounded, in half widths.
+const OBOVATE_SHOULDER: f32 = 0.22;
+/// The point on its end: its length in leaflet lengths and its half width at the foot
+/// in half widths.
+const OBOVATE_POINT: (f32, f32) = (0.085, 0.24);
 
-/// Where the leaflets of a palmate leaf spread from, up its card.
-const PALM_HUB: f32 = 0.3;
+/// Where the leaflets of a horse chestnut's leaf spread from, up its card. The two at
+/// the foot point back beside the stalk, so the card starts below the end of the stalk.
+pub(crate) const PALM_HUB: f32 = 0.3;
+/// Width of its card next to the length.
+pub(crate) const PALM_ASPECT: f32 = 1.1;
+/// Its leaflets, the middle one and those of one side: degrees from the middle one, and
+/// length in card lengths. Of a leaf with a middle leaflet of 22 cm the next pair is 20
+/// cm, the third 17 and the pair at the foot 12. The five large ones stand close, so
+/// that their broad ends touch or overlap, and the two at the foot point back beside
+/// the stalk.
+pub(crate) const PALM_LEAFLETS: [(f32, f32); 4] =
+    [(0.0, 0.685), (40.0, 0.64), (82.0, 0.53), (130.0, 0.385)];
+/// Width of a leaflet next to its length.
+pub(crate) const PALM_WIDE: f32 = 0.5;
+/// The shade a leaflet casts on the one under it: how far inside its own edge the
+/// lower one looks right beside the upper one's edge, and how fast that grows with
+/// the distance from that edge.
+const PALM_SHADE: (f32, f32) = (0.006, 1.3);
+/// See [`LeafShape::outline`].
+const PALM_OUTLINE: [(f32, f32); 17] = [
+    (0.0, 0.45),
+    (0.04, 0.56),
+    (0.18, 0.56),
+    (0.2, 0.74),
+    (0.24, 0.84),
+    (0.3, 0.92),
+    (0.37, 0.97),
+    (0.44, 0.88),
+    (0.5, 0.76),
+    (0.56, 0.8),
+    (0.64, 0.82),
+    (0.72, 0.8),
+    (0.8, 0.76),
+    (0.81, 0.34),
+    (0.88, 0.27),
+    (0.94, 0.15),
+    (1.0, 0.03),
+];
 
-/// A palmate leaf: a long stalk, and seven leaflets spreading from its end, the
-/// middle one the longest and those at the sides the shortest.
-fn palmate(q: Vec2, aspect: f32) -> (f32, f32) {
+/// A horse chestnut's leaf, without most of its long stalk: seven leaflets spreading
+/// from the end of the stalk, the middle one the longest and those at the foot the
+/// shortest.
+fn palmate(q: Vec2, _aspect: f32) -> (f32, f32) {
     let hub = Vec2::new(0.0, PALM_HUB);
     let (d, t) = segment(q, Vec2::ZERO, hub);
-    let best = 0.01 * (1.0 - 0.3 * t) - d;
-    let reach = aspect * 0.5 * 0.97;
+    let best = 0.007 * (1.0 - 0.3 * t) - d;
     let x = Vec2::new(q.x.abs(), q.y);
-    let width = 0.3;
-    let mut leaf = (f32::MIN, f32::MAX);
-    for i in 0..=FINGERS / 2 {
-        // 0 is the middle leaflet, 3 the lowest at the side.
-        let f = i as f32 / (FINGERS / 2) as f32;
-        let turn = (96.0 * f).to_radians();
+    // The broad ends of the leaflets lie over one another, the middle one on top and
+    // those at the foot below. A place shows the uppermost leaflet it lies in, so that
+    // leaflet's edge shows on the one under it, and the one under it is in shade next
+    // to that edge.
+    let mut top = None;
+    let mut outside = f32::MIN;
+    let mut above = f32::MAX;
+    for (turn, length) in PALM_LEAFLETS {
+        let turn = turn.to_radians();
         let dir = Vec2::new(turn.sin(), turn.cos());
-        let length = (0.985 - PALM_HUB) * (1.0 - 0.55 * f.powf(1.2));
-        let length = if dir.x > 0.1 {
-            length.min((reach - 0.4 * width * length) / dir.x)
-        } else {
-            length
-        };
         // Each leaflet sits a little out from the hub on a stalk too short to see.
         let foot = hub + dir * 0.01;
-        let (dd, vv) = leaflet(x, foot, dir, length, width, PALMATE_EDGE);
-        if dd > leaf.0 {
-            leaf = (dd, vv);
+        let (dd, vv) = leaflet(x, foot, dir, length - 0.01, PALM_WIDE, PALMATE_EDGE);
+        if dd > 0.0 {
+            top = Some((dd.min(PALM_SHADE.0 + above * PALM_SHADE.1), vv));
+            break;
         }
+        outside = outside.max(dd);
+        above = above.min(-dd);
     }
+    let leaf = top.unwrap_or((outside, f32::MAX));
     (best.max(leaf.0), d.min(leaf.1))
 }
 
@@ -7171,6 +7474,9 @@ const CORYMB_STALK: Rgb = [0.34, 0.45, 0.15];
 const BUD_BLUSH: Rgb = [0.8, 0.5, 0.45];
 const STAR_ANTHER: Rgb = [0.82, 0.74, 0.42];
 
+/// The most blossoms in a picture of a flower head.
+const FLORETS_MOST: u32 = 120;
+
 /// A flower head of `florets` blossoms and some buds, seen from above: the outer ones
 /// lie lowest, lean outwards and show their stalks between them. Each has round petals
 /// that just touch, a heart of `centre_color` and a ring of dark anthers on pale
@@ -7187,7 +7493,7 @@ fn corymb(
     let notch = notch.clamp(0.0, 1.0);
     let starry = notch > 0.0;
     let q = uv - Vec2::splat(0.5);
-    let n = florets.clamp(2, 40);
+    let n = florets.clamp(2, FLORETS_MOST);
     let round = petals.clamp(3, 12) as f32;
     // The blossoms cover most of the head: each overlaps its neighbours a little.
     let size = (0.55 / (n as f32).sqrt()).min(0.2);
@@ -7434,6 +7740,46 @@ fn spindle_below(uv: Vec2) -> f32 {
     0.5 + 0.5 * raised - (0.2 * net - 0.08 * grain) * (1.0 - raised)
 }
 
+/// The underside of an ash's leaf, see [`currant_below`]: the stalk and the midrib of
+/// every leaflet stand out pale, the side veins faintly.
+fn ash_below(uv: Vec2) -> f32 {
+    feather_below(uv, LeafShape::PinnatePointed.aspect(), &ASH)
+}
+
+/// The underside of a rowan's leaf: as an ash's.
+fn rowan_below(uv: Vec2) -> f32 {
+    feather_below(uv, LeafShape::PinnateNarrow.aspect(), &ROWAN)
+}
+
+/// The underside of a black locust's leaf: as an ash's.
+fn locust_below(uv: Vec2) -> f32 {
+    feather_below(uv, LeafShape::PinnateRound.aspect(), &ROBINIA)
+}
+
+/// The underside of a pinnate leaf on a card `aspect` wide, see [`ash_below`].
+fn feather_below(uv: Vec2, aspect: f32, leaflets: &Leaflets) -> f32 {
+    let q = Vec2::new((uv.x - 0.5) * aspect, 1.0 - uv.y);
+    veins_below(q, compound(q, aspect, leaflets), (0.0015, 0.006))
+}
+
+/// The underside of a horse chestnut's leaf: the stalk and the midrib of every leaflet
+/// stand out pale, and so do the straight side veins, which are the ribs of the blade
+/// there. They are drawn wider than an ash's midribs, or they would be thinner than a
+/// texel and break up into dots.
+fn palm_below(uv: Vec2) -> f32 {
+    let q = Vec2::new((uv.x - 0.5) * PALM_ASPECT, 1.0 - uv.y);
+    veins_below(q, palmate(q, PALM_ASPECT), (0.0057, 0.0132))
+}
+
+/// The underside of a compound leaf at `q` of its card, see [`currant_below`], where
+/// the leaf's edge is `d` away and its nearest vein `vein`: a vein stands out in full
+/// up to `wide.0` from its middle and not at all from `wide.1`.
+fn veins_below(q: Vec2, (d, vein): (f32, f32), wide: (f32, f32)) -> f32 {
+    let raised = (1.0 - smoothstep(wide.0, wide.1, vein)) * smoothstep(-0.006, 0.0, d);
+    let grain = noise(q * 0.8, (256, 256), 97) - 0.5;
+    0.5 + 0.5 * raised + 0.08 * grain * (1.0 - raised)
+}
+
 /// How many skins a picture of [`TextureSpec::Capsules`] holds: of a pale capsule that is
 /// still closed, a ripe one, one that has begun to split and an open one, and of a seed.
 pub const CAPSULES: u32 = 5;
@@ -7634,7 +7980,7 @@ pub(crate) fn berry_cluster(count: u32) -> f32 {
 }
 
 /// The most berries in a picture of them.
-const BERRIES_MOST: u32 = 40;
+const BERRIES_MOST: u32 = 100;
 
 /// Berries packed round a twig: balls that lie over one another, those in the middle on
 /// top, each with a light spot where it mirrors the sky, and most with the small dark
@@ -7822,6 +8168,326 @@ fn strig(
             let end = Vec2::new(0.35 * (own(6) - 0.5), 0.94);
             lay(0.085 - (r - end).length() * size * 0.5, BERRY_STAR, 0.4);
         }
+    }
+    at
+}
+
+/// How wide a black locust's raceme is, in lengths of one flower.
+pub(crate) const RACEME_WIDE: f32 = 2.6;
+/// The stalk of a raceme and the stalks of its flowers.
+const RACEME_STALK: Rgb = [0.5, 0.55, 0.26];
+/// The cup a pea flower sits in.
+const RACEME_CUP: Rgb = [0.74, 0.56, 0.4];
+
+/// What a picture of flowers or fruits lays down: `d` is how far inside a shape the
+/// texel is, in the picture's units, and `soft` the width of half a texel in them.
+fn lay(at: &mut Texel, soft: f32, d: f32, c: Rgb, height: f32) {
+    let cover = smoothstep(-soft, soft, d);
+    if cover > 0.0 {
+        at.color = if at.alpha <= 0.0 {
+            c
+        } else {
+            mix3(at.color, c, cover)
+        };
+        at.height = mix(at.height, height, cover);
+        at.alpha = at.alpha.max(cover);
+    }
+}
+
+/// A black locust's raceme of `count` pea flowers, `long` flowers in length, hanging
+/// from the middle of the picture's top edge. The flowers leave the stalk to one side
+/// and the other by turns and before it, each on a short stalk of its own, and face
+/// out: a broad upper petal with a blotch of `blotch` at its foot stands over two
+/// wings that close on the keel. The raceme opens from its foot, so its tip is in bud.
+fn raceme(color: Rgb, blotch: Rgb, (count, long): (u32, f32), uv: Vec2, texel: f32) -> Texel {
+    // In lengths of a flower, from the top of the raceme down.
+    let q = Vec2::new((uv.x - 0.5) * RACEME_WIDE, uv.y * long);
+    let soft = texel * long.max(RACEME_WIDE) * 0.6;
+    let bend = |y: f32| 0.13 * (y / long * 3.4).sin();
+    let mut at = Texel {
+        color,
+        alpha: 0.0,
+        height: 0.0,
+    };
+    let n = count.max(1);
+    let (first, last) = (0.9_f32.min(long * 0.2), long - 0.75);
+    if q.y < last {
+        lay(
+            &mut at,
+            soft,
+            0.045 - (q.x - bend(q.y)).abs(),
+            RACEME_STALK,
+            0.2,
+        );
+    }
+    // From the tip up, those behind the stalk first.
+    for front in [false, true] {
+        for k in (0..n).rev() {
+            if (k % 3 == 2) != front {
+                continue;
+            }
+            let own = |s: u32| noise(Vec2::new(k as f32, 11.0), (64, 64), 1409 + s);
+            let t = k as f32 / (n - 1).max(1) as f32;
+            let size = (1.0 - 0.4 * t * t) * (0.9 + 0.14 * own(0));
+            let y = mix(first, last, t) + 0.12 * (own(1) - 0.5);
+            let side = match k % 3 {
+                0 => -1.0,
+                1 => 1.0,
+                _ => 0.5 * (own(2) - 0.5),
+            };
+            let node = Vec2::new(bend(y), y);
+            let cup = node + Vec2::new(side * 0.2, 0.16);
+            lay(
+                &mut at,
+                soft,
+                0.03 - segment(q, node, cup).0,
+                RACEME_STALK,
+                0.2,
+            );
+            let r = (q - cup) / size;
+            if r.length() > 1.3 {
+                continue;
+            }
+            // Along the flower, from its cup to the end of its keel, and across it
+            // towards the petal that stands up.
+            let way = Vec2::new(side * (0.8 + 0.3 * own(3)), 0.3 + 0.5 * own(4)).normalize();
+            let up = if way.x >= 0.0 {
+                Vec2::new(way.y, -way.x)
+            } else {
+                Vec2::new(-way.y, way.x)
+            };
+            let (u, v) = (r.dot(way), r.dot(up));
+            let oval = |(cu, cv): (f32, f32), (ru, rv): (f32, f32)| {
+                (1.0 - Vec2::new((u - cu) / ru, (v - cv) / rv).length()) * ru.min(rv) * size
+            };
+            let shade = 0.88 + 0.14 * own(5);
+            if t > 0.82 {
+                // A bud: the petals still folded, greenish.
+                let c = mix3(scale3(color, shade), RACEME_STALK, 0.3);
+                lay(&mut at, soft, oval((0.32, 0.0), (0.34, 0.15)), c, 0.45);
+                lay(
+                    &mut at,
+                    soft,
+                    oval((0.06, 0.0), (0.15, 0.13)),
+                    RACEME_CUP,
+                    0.4,
+                );
+                continue;
+            }
+            // The upper petal, folded back, shaded towards its foot.
+            let banner = scale3(color, shade * mix(0.86, 1.04, smoothstep(0.0, 0.6, v)));
+            let spot = Vec2::new((u - 0.27) / 0.17, (v - 0.2) / 0.14).length();
+            let banner = mix3(banner, blotch, 0.85 * smoothstep(1.0, 0.45, spot));
+            lay(
+                &mut at,
+                soft,
+                oval((0.36, 0.32), (0.36, 0.38)),
+                banner,
+                0.55,
+            );
+            // The wings over the keel: a line where they meet, and shade beneath.
+            let seam = smoothstep(0.035, 0.0, (v + 0.05).abs()) * smoothstep(0.2, 0.5, u);
+            let wings = scale3(
+                color,
+                shade * (1.0 - 0.16 * seam) * mix(0.8, 1.0, smoothstep(-0.24, 0.0, v)),
+            );
+            lay(&mut at, soft, oval((0.5, -0.05), (0.44, 0.2)), wings, 0.7);
+            lay(
+                &mut at,
+                soft,
+                oval((0.06, 0.0), (0.17, 0.15)),
+                RACEME_CUP,
+                0.5,
+            );
+        }
+    }
+    at
+}
+
+/// How wide a horse chestnut's panicle is, in widths of one flower.
+pub(crate) const CANDLE_WIDE: f32 = 5.0;
+/// The blotch of a flower that has just opened.
+const CANDLE_FRESH: Rgb = [0.96, 0.82, 0.2];
+/// Its anthers.
+const CANDLE_ANTHER: Rgb = [0.72, 0.38, 0.2];
+
+/// A horse chestnut's panicle of `count` flowers, `long` flowers in height, standing
+/// on the middle of the picture's top edge and rising down the picture: a stout green
+/// stalk, bare at its foot, with flowers all round it on short side branches, widest
+/// a quarter of the way up and narrowing to a tip that is still in bud. A flower has
+/// frilled white petals and a blotch at their foot, yellow when it opens and `blotch`
+/// once it has been visited, and its stamens reach out past the petals.
+fn candle(color: Rgb, blotch: Rgb, (count, long): (u32, f32), uv: Vec2, texel: f32) -> Texel {
+    // In widths of a flower, from the foot of the panicle up.
+    let q = Vec2::new((uv.x - 0.5) * CANDLE_WIDE, uv.y * long);
+    let soft = texel * long.max(CANDLE_WIDE) * 0.6;
+    let mut at = Texel {
+        color,
+        alpha: 0.0,
+        height: 0.0,
+    };
+    let top = long - 0.5;
+    if q.y < top {
+        let thick = 0.11 * (1.0 - 0.6 * q.y / long);
+        lay(&mut at, soft, thick - q.x.abs(), RACEME_STALK, 0.2);
+    }
+    let n = count.max(1);
+    // How far from the stalk the flowers reach at `t` of its height.
+    let reach = |t: f32| {
+        (CANDLE_WIDE * 0.5 - 0.55) * smoothstep(-0.05, 0.22, t) * (1.0 - 0.72 * t.powf(1.3))
+    };
+    // Those nearest the stalk lie behind those further out, and the tip over all.
+    for front in [false, true] {
+        for k in 0..n {
+            let own = |s: u32| noise(Vec2::new(k as f32, 23.0), (64, 64), 2203 + s);
+            let t = (k as f32 + 0.5) / n as f32;
+            // Side to side by the golden section, so that no two rows line up.
+            let side = (k as f32 * 0.618_034).fract() * 2.0 - 1.0;
+            if (side.abs() > 0.45) != front {
+                continue;
+            }
+            let y = mix(long * 0.13, top, t) + 0.25 * (own(1) - 0.5);
+            let centre = Vec2::new(side * reach(t), y);
+            // Its side branch, from lower down the stalk.
+            let stalk = 0.035 - segment(q, Vec2::new(0.0, y - 0.35), centre).0;
+            lay(&mut at, soft, stalk, RACEME_STALK, 0.2);
+            let size = (1.0 - 0.3 * t) * (0.9 + 0.2 * own(0));
+            let r = (q - centre) / size;
+            let far = r.length();
+            if far > 1.1 {
+                continue;
+            }
+            let shade = 0.9 + 0.12 * own(2);
+            if t > 0.86 {
+                // A bud: a pale green knob.
+                let c = mix3(scale3(color, shade), RACEME_STALK, 0.45);
+                lay(&mut at, soft, (0.26 - far) * size, c, 0.45);
+                continue;
+            }
+            // Stamens, arched out and down past the petals.
+            for a in 0..3 {
+                let turn = (own(3) * 2.0 + a as f32 - 1.0) * 0.5 + side * 0.6;
+                let end =
+                    centre + Vec2::new(turn.sin(), -0.25 - 0.3 * turn.cos().abs()) * 0.78 * size;
+                lay(
+                    &mut at,
+                    soft,
+                    0.022 - segment(q, centre, end).0,
+                    scale3(color, 0.93),
+                    0.5,
+                );
+                lay(
+                    &mut at,
+                    soft,
+                    0.035 - (q - end).length(),
+                    CANDLE_ANTHER,
+                    0.55,
+                );
+            }
+            // Four or five frilled petals.
+            let petals = if own(4) < 0.56 { 4.0 } else { 5.0 };
+            let turn = r.y.atan2(r.x) + own(5) * std::f32::consts::TAU;
+            let lobe = 0.36 + 0.1 * (turn * petals).cos() + 0.025 * (turn * petals * 3.0).cos();
+            let fold = 0.92 + 0.08 * (turn * petals).cos();
+            let white = scale3(
+                color,
+                shade * fold * mix(0.9, 1.03, smoothstep(0.1, 0.4, far)),
+            );
+            // The blotch: yellow on the flowers that opened last, higher up.
+            let aged = smoothstep(0.75, 0.35, t + 0.3 * (own(6) - 0.5));
+            let spot = mix3(CANDLE_FRESH, blotch, aged);
+            let c = mix3(white, spot, 0.9 * smoothstep(0.17, 0.07, far));
+            lay(
+                &mut at,
+                soft,
+                (lobe - far) * size,
+                c,
+                0.6 + 0.2 * (1.0 - far),
+            );
+        }
+    }
+    at
+}
+
+/// How wide the picture of a bunch of pods is, in widths of one pod.
+pub(crate) const PODS_WIDE: f32 = 7.0;
+/// How long it is, in lengths of one pod.
+pub(crate) const PODS_LONG: f32 = 1.35;
+/// The dry stalk that a bunch of pods hangs from.
+const POD_STALK: Rgb = [0.36, 0.27, 0.18];
+
+/// A bunch of `count` flat pods, each `long` times as long as it is wide, hanging from
+/// what was the stalk of the raceme, which starts at the middle of the picture's top
+/// edge: they leave it one after the other, to both sides, and hang apart. A pod runs
+/// out to a point, its seeds show as a row of low bumps, and a seam of `blush` runs
+/// along its upper edge.
+fn pods(color: Rgb, blush: Rgb, (count, long): (u32, f32), uv: Vec2, texel: f32) -> Texel {
+    // In widths of a pod, from the top of the bunch down.
+    let tall = long * PODS_LONG;
+    let q = Vec2::new((uv.x - 0.5) * PODS_WIDE, uv.y * tall);
+    let soft = texel * tall.max(PODS_WIDE) * 0.6;
+    let mut at = Texel {
+        color,
+        alpha: 0.0,
+        height: 0.0,
+    };
+    let n = count.max(1);
+    let stalk = long * (PODS_LONG - 1.0);
+    let bend = |y: f32| 0.25 * (y / stalk * 2.6).sin();
+    if q.y < stalk {
+        lay(
+            &mut at,
+            soft,
+            0.07 - (q.x - bend(q.y)).abs(),
+            POD_STALK,
+            0.2,
+        );
+    }
+    // The lowest lies before the rest.
+    for k in 0..n {
+        let own = |s: u32| noise(Vec2::new(k as f32, 13.0), (64, 64), 1423 + s);
+        let t = (k as f32 + 0.5) / n as f32;
+        let length = long * (0.7 + 0.29 * own(2));
+        // They hang apart as far as the picture has room for.
+        let reach = ((PODS_WIDE * 0.5 - 0.7) / length).min(0.6);
+        let side = if k % 2 == 0 { -1.0 } else { 1.0 };
+        // The pairs lean out by turns, the first the least.
+        let pairs = n.div_ceil(2) as f32;
+        let lean = side * reach * (0.2 + 0.8 * ((k / 2) as f32 + 0.2 + 0.6 * own(0)) / pairs);
+        let y = stalk * (0.12 + 0.88 * t);
+        let from = Vec2::new(bend(y), y);
+        let way = Vec2::new(lean, (1.0 - lean * lean).sqrt());
+        let (d, s) = segment(q, from, from + way * length);
+        // A short stalk, the pod at its full width, then a point.
+        let half = 0.5 * smoothstep(0.04, 0.16, s).min(smoothstep(1.0, 0.9, s).sqrt());
+        let half = half.max(0.05 * smoothstep(1.0, 0.97, s));
+        if d > half + 2.0 * soft {
+            continue;
+        }
+        // -1 on the edge away from the seam, 1 on the seam.
+        let rel = q - from;
+        let across = (way.x * rel.y - way.y * rel.x) / half.max(0.05);
+        let cloud = fbm(
+            Vec2::new(s * long * 0.3, across * 0.5 + k as f32),
+            (16, 8),
+            3,
+            1427,
+        );
+        // Four to eight seeds to a pod.
+        let seeds = 5.0 + (3.0 * own(3)).floor();
+        let seed = (0.5 - ((s * 0.84 + 0.02) * seeds).fract()).abs() * 2.0;
+        let swell = smoothstep(0.15, 0.85, 1.0 - seed) * smoothstep(0.75, 0.2, across.abs());
+        let body = smoothstep(0.1, 0.2, s);
+        let round = (1.0 - across * across).max(0.0).sqrt();
+        let mut c = scale3(
+            color,
+            (0.72 + 0.4 * cloud) * (0.86 + 0.34 * swell) * (0.7 + 0.3 * round),
+        );
+        c = mix3(c, blush, 0.75 * smoothstep(0.55, 0.85, across) * body);
+        c = mix3(POD_STALK, c, body);
+        // Each is a little darker or lighter than the next.
+        let c = scale3(c, 0.84 + 0.3 * own(4));
+        lay(&mut at, soft, half - d, c, 0.3 + 0.3 * round + 0.25 * swell);
     }
     at
 }
@@ -8035,6 +8701,8 @@ fn glow_at(spec: &TextureSpec, cells: f32, pattern: GlowPattern, uv: Vec2, texel
                     BarkStyle::Angled => (0.12, 0.3),
                     // The skin between its ridges is smooth, so only the dips in it.
                     BarkStyle::Winged => (0.19, 0.208),
+                    BarkStyle::Lenticelled => (0.175, 0.205),
+                    BarkStyle::Roped => (0.1, 0.4),
                 };
                 1.0 - smoothstep(low, high, bark(style, color, seed, 0.0, uv).height)
             }
@@ -8147,6 +8815,33 @@ fn glow_at(spec: &TextureSpec, cells: f32, pattern: GlowPattern, uv: Vec2, texel
             petals,
         } => {
             let at = strig(color, blush, (count, long, petals), uv, texel);
+            at.alpha * at.height
+        }
+        TextureSpec::Raceme {
+            color,
+            blotch,
+            count,
+            long,
+        } => {
+            let at = raceme(color, blotch, (count, long), uv, texel);
+            at.alpha * at.height
+        }
+        TextureSpec::Candle {
+            color,
+            blotch,
+            count,
+            long,
+        } => {
+            let at = candle(color, blotch, (count, long), uv, texel);
+            at.alpha * at.height
+        }
+        TextureSpec::Pods {
+            color,
+            blush,
+            count,
+            long,
+        } => {
+            let at = pods(color, blush, (count, long), uv, texel);
             at.alpha * at.height
         }
         TextureSpec::Drupes { color, blush } => drupes(color, blush, uv).height,
@@ -8273,6 +8968,55 @@ mod tests {
         }
     }
 
+    /// The underside of a single compound leaf is that leaf's own: the stalk and the
+    /// midribs stand out on it, and nothing does off the veins. A card of several such
+    /// leaves shows no underside, and is not as pale as a leaf that does.
+    #[test]
+    fn a_compound_leafs_underside_is_its_own() {
+        for shape in LeafShape::COMPOUND {
+            let leaf = |spray| TextureSpec::Leaf {
+                shape,
+                color: [0.2, 0.4, 0.12],
+                accent: [0.4, 0.5, 0.2],
+                spray,
+            };
+            let aspect = shape.aspect();
+            let own = |q: Vec2| match shape {
+                LeafShape::PinnatePointed => compound(q, aspect, &ASH),
+                LeafShape::PinnateNarrow => compound(q, aspect, &ROWAN),
+                LeafShape::PinnateRound => compound(q, aspect, &ROBINIA),
+                _ => palmate(q, aspect),
+            };
+            assert!(leaf(1).veined_below(), "{shape:?}");
+            let size = 256;
+            let data = render(&leaf(1), size);
+            let mut ribs = 0;
+            for y in 0..size {
+                for x in 0..size {
+                    let (u, v) = (
+                        (x as f32 + 0.5) / size as f32,
+                        (y as f32 + 0.5) / size as f32,
+                    );
+                    let (d, vein) = own(Vec2::new((u - 0.5) * aspect, 1.0 - v));
+                    let below = data.normal[((y * size + x) * 4 + 3) as usize];
+                    if d > 0.006 && vein < 0.001 {
+                        ribs += 1;
+                        assert!(below > 200, "{shape:?}: {below} on a rib at {u:.2}, {v:.2}");
+                    }
+                    if vein > 0.015 {
+                        assert!(
+                            below < 175,
+                            "{shape:?}: {below} off the veins at {u:.2}, {v:.2}"
+                        );
+                    }
+                }
+            }
+            assert!(ribs > 50, "{shape:?}: {ribs} texels of rib");
+            assert!(!leaf(2).veined_below(), "{shape:?}");
+            assert_eq!(leaf(2).pale_below(), 0.16, "{shape:?}");
+        }
+    }
+
     #[test]
     fn a_single_currant_leaf_lies_within_its_outline() {
         let outline = LeafShape::Palmate.outline();
@@ -8304,6 +9048,96 @@ mod tests {
                     "the leaf shows at {off}, beside its mesh"
                 );
             }
+        }
+    }
+
+    /// A horse chestnut's leaf shows nowhere beyond its outline, which the planner
+    /// goes by, nor beside its mesh, which would cut it off. The stalk below the hub
+    /// has a mesh of its own.
+    #[test]
+    fn a_single_palmate_leaf_lies_within_its_outline() {
+        let shape = LeafShape::PalmateCompound;
+        let (outline, aspect) = (shape.outline(), shape.aspect());
+        let relief = Relief::of(shape, aspect, Cut::Full);
+        let width = |up: f32| {
+            outline
+                .windows(2)
+                .find(|w| (w[0].0..=w[1].0).contains(&up))
+                .map_or(0.0, |w| {
+                    w[0].1 + (w[1].1 - w[0].1) * (up - w[0].0) / (w[1].0 - w[0].0)
+                })
+        };
+        let mut shown = 0;
+        for i in 0..400 {
+            for j in 0..400 {
+                let (u, up) = ((i as f32 + 0.5) / 400.0, (j as f32 + 0.5) / 400.0);
+                let at = Vec2::new((u - 0.5) * aspect, up);
+                if palmate(at, aspect).0 < 0.0 {
+                    continue;
+                }
+                shown += 1;
+                let side = (u * 2.0 - 1.0).abs();
+                assert!(
+                    side <= width(up) + 0.03,
+                    "the leaf shows at {side:.2} of the card's half width, {up:.2} up"
+                );
+                let off = at - Vec2::new(0.0, PALM_HUB);
+                assert!(
+                    off.y < 0.0 && off.x.abs() < 0.012 || relief.within(off, 0.013),
+                    "the leaf shows at {off} from its hub, beside its mesh"
+                );
+            }
+        }
+        // Seven broad leaflets cover about half of the card.
+        let share = shown as f32 / 160_000.0;
+        assert!((0.42..0.6).contains(&share), "the leaf covers {share:.2}");
+    }
+
+    #[test]
+    fn a_single_feather_leaf_lies_within_its_outline() {
+        for (shape, leaflets) in [
+            (LeafShape::PinnatePointed, &ASH),
+            (LeafShape::PinnateNarrow, &ROWAN),
+            (LeafShape::PinnateRound, &ROBINIA),
+        ] {
+            let outline = shape.outline();
+            let aspect = shape.aspect();
+            let relief = Relief::of(shape, aspect, Cut::Full);
+            let width = |up: f32| {
+                outline
+                    .windows(2)
+                    .find(|w| (w[0].0..=w[1].0).contains(&up))
+                    .map_or(0.0, |w| {
+                        w[0].1 + (w[1].1 - w[0].1) * (up - w[0].0) / (w[1].0 - w[0].0)
+                    })
+            };
+            let mut shown = 0;
+            for i in 0..200 {
+                for j in 0..200 {
+                    let (u, up) = ((i as f32 + 0.5) / 200.0, (j as f32 + 0.5) / 200.0);
+                    let side = (u * 2.0 - 1.0).abs();
+                    let (d, _) = compound(Vec2::new((u - 0.5) * aspect, up), aspect, leaflets);
+                    if d < 0.0 {
+                        continue;
+                    }
+                    shown += 1;
+                    assert!(
+                        side <= width(up) + 0.03,
+                        "{shape:?}: the leaf shows at {side:.2} of the card's half width, \
+                         {up:.2} up"
+                    );
+                    // The card's foot is a point, where the stalk of the mesh ends.
+                    let off = Vec2::new((u - 0.5) * aspect, up);
+                    assert!(
+                        up < 0.03 || relief.within(off, 0.013),
+                        "{shape:?}: the leaf shows at {off}, beside its mesh"
+                    );
+                }
+            }
+            assert!(
+                shown > 4000,
+                "{shape:?}: the leaf covers {shown} of 40 000 points"
+            );
         }
     }
 

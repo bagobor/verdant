@@ -12,7 +12,7 @@
 use glam::{Vec2, Vec3};
 
 use crate::rng::Rng;
-use crate::texture::{BRAMBLE_LEAFLETS, LeafShape, SPINDLE_WIDE};
+use crate::texture::{BRAMBLE_LEAFLETS, LeafShape, PALM_LEAFLETS, SPINDLE_WIDE};
 
 /// The most points a pattern has.
 pub const MOST: usize = 32;
@@ -61,6 +61,23 @@ impl Pose {
             cup: amount * (0.06 + 0.2 * light + 0.16 * r.signed()),
             droop: amount * droop * r.range(0.7, 1.7),
             lobes: std::array::from_fn(|_| amount * 0.1 * r.signed()),
+        }
+    }
+
+    /// The pose of a feather leaf, one stalk with leaflets to both sides, that gets
+    /// `light` of the open sky's light. Its stalk arches with `droop`. In the sun the
+    /// leaflets stand up from it in a V, in the shade they hang from it, and each stretch
+    /// of them is turned about its own length (`lobes`).
+    pub fn feather(amount: f32, droop: f32, light: f32, r: &mut Rng) -> Self {
+        let light = light.clamp(0.0, 1.0);
+        // No leaf lies flat: between sun and shade the leaflets stand or hang a little.
+        let keel = 1.3 * light - 0.9;
+        let keel = keel.abs().max(0.3).copysign(keel);
+        Self {
+            pleat: amount * keel * r.range(0.6, 1.4),
+            cup: amount * 0.12 * r.signed(),
+            droop: amount * droop * r.range(0.7, 1.7),
+            lobes: std::array::from_fn(|_| amount * 0.3 * r.signed()),
         }
     }
 
@@ -121,7 +138,8 @@ pub struct Relief {
     /// Width of the card next to its length.
     aspect: f32,
     /// The valleys and ridges: the edges that two faces share, by the numbers of their
-    /// points.
+    /// points. And the seams: where the two stretches of a feather meet, each has an edge
+    /// of its own, and the two part as soon as the stretches are turned.
     pub creases: Vec<(usize, usize)>,
     /// What [`Pose::clear`] needs to know of the lobes at the foot.
     pub foot: (f32, f32),
@@ -130,7 +148,46 @@ pub struct Relief {
     pub loose: f32,
     /// For each face what gives the shares its corners have in a point.
     shares: Vec<[Vec3; 3]>,
+    /// Whether it is a stalk with leaflets to both sides, posed by [`Pose::feather`].
+    pub feather: bool,
 }
+
+/// How the leaflets of a feather leaf lie on its card.
+#[derive(Clone, Copy)]
+struct Feather {
+    /// Where the stalk bends, between two pairs of leaflets, in lengths of the card.
+    bend: f32,
+    /// How far along the stalk a leaflet's tip is ahead of its foot, next to half the
+    /// width of the card: the leaflets point forward, and a stretch of them ends along one.
+    sweep: f32,
+    /// How far up the card's edge the lowest leaflet's stretch starts, and the last one
+    /// ends.
+    edge: (f32, f32),
+}
+
+/// An ash's leaf bends between its third and fourth pair; its leaflets stand at 58 degrees
+/// to the stalk.
+const ASH_FEATHER: Feather = Feather {
+    bend: 0.554,
+    sweep: 0.625,
+    edge: (0.33, 0.95),
+};
+
+/// A rowan's bends between its fourth and fifth pair of seven; its leaflets stand at 72
+/// degrees, and the lowest start a seventh of the way up.
+const ROWAN_FEATHER: Feather = Feather {
+    bend: 0.484,
+    sweep: 0.325,
+    edge: (0.12, 0.94),
+};
+
+/// A black locust's bends between its fifth and sixth pair of nine; its leaflets stand at
+/// 78 degrees, and the lowest start a tenth of the way up.
+const LOCUST_FEATHER: Feather = Feather {
+    bend: 0.524,
+    sweep: 0.213,
+    edge: (0.09, 0.95),
+};
 
 /// One half of a currant's pattern: where a point is, from the end of the stalk, and the
 /// direction of the vein it is a ridge to, degrees from the midrib.
@@ -153,6 +210,12 @@ const LEAFLET_TIP: f32 = 1.01;
 /// half its width.
 const LEAFLET_EDGE: [(f32, f32); 2] = [(0.33, 1.04), (0.74, 0.97)];
 
+/// How far beyond the leaflet at its foot a horse chestnut's leaf is cut, degrees.
+const FAN_BEYOND: f32 = 25.0;
+/// How far past the tip of a horse chestnut's leaflet its corner of the mesh lies, as a
+/// share of the leaflet's length.
+const FAN_PAST: f32 = 1.1;
+
 /// Two points of the edge of a spindle's leaf: how far up the blade, and how far from the
 /// midrib next to half its width.
 const CRENATE_EDGE: [(f32, f32); 2] = [(0.31, 1.08), (0.7, 1.02)];
@@ -163,7 +226,14 @@ impl Relief {
         let half = aspect * 0.5;
         let palmate = shape == LeafShape::Palmate;
         let digitate = shape == LeafShape::Digitate;
-        let hand = palmate || digitate;
+        let fan = shape == LeafShape::PalmateCompound;
+        let hand = palmate || digitate || fan;
+        let feather = match shape {
+            LeafShape::PinnatePointed => Some(&ASH_FEATHER),
+            LeafShape::PinnateNarrow => Some(&ROWAN_FEATHER),
+            LeafShape::PinnateRound => Some(&LOCUST_FEATHER),
+            _ => None,
+        };
         let joint = if hand { shape.joint() } else { 0.0 };
         let top = 1.0 - joint;
         // Every point off the midrib has its like on the other side.
@@ -277,6 +347,49 @@ impl Relief {
                 }
                 both(&right, 4);
             }
+            Cut::Full if fan => {
+                // A half-open umbrella: a face between each two midribs, creased along
+                // the midrib of every leaflet. A leaflet droops by itself, so its two
+                // halves slope away from its midrib, and between two leaflets there is
+                // no blade for the fold to show on. A tree carries thousands of these:
+                // two faces to a leaflet took near twice the triangles.
+                let [(_, long), sides @ ..] = PALM_LEAFLETS;
+                middle(&mut knots, long);
+                let on_card = |at: Vec2| {
+                    let most = (0.995 * half / at.x.abs().max(1e-6))
+                        .min(0.99 * joint / (-at.y).max(1e-6))
+                        .min(1.0);
+                    at * most
+                };
+                let mut last = (0.0f32, long);
+                for (k, (angle, length)) in sides.into_iter().enumerate() {
+                    // Past the tip, or the line to the next tip cuts the blade's corner.
+                    let dir = Vec2::from_angle((90.0 - angle).to_radians());
+                    let tip = on_card(dir * length * FAN_PAST);
+                    pair(
+                        &mut knots,
+                        tip.x,
+                        tip.y,
+                        0.0,
+                        (k.clamp(1, 2), (k + 1).min(2)),
+                    );
+                    last = (angle, length);
+                }
+                // The outer half of the last leaflet.
+                let beyond = Vec2::from_angle((90.0 - last.0 - FAN_BEYOND).to_radians());
+                let beyond = on_card(beyond * last.1 / FAN_BEYOND.to_radians().cos());
+                pair(&mut knots, beyond.x, beyond.y, 0.0, (2, 2));
+                // 0 the end of the stalk, 1 the tip of the middle leaflet, then on the
+                // right the tips of the others, 2, 4 and 6, and the corner beyond the
+                // last, 8. A face is a part: light breaks at each midrib.
+                faces.extend([[0, 2, 1], [0, 1, 3]]);
+                parts.extend([0, 1]);
+                for k in 0..3 {
+                    let [near, far] = [2 + 2 * k, 4 + 2 * k];
+                    faces.extend([[0, far, near], [0, near + 1, far + 1]]);
+                    parts.extend([2 + 2 * k, 3 + 2 * k]);
+                }
+            }
             Cut::Full if shape == LeafShape::Crenate => {
                 middle(&mut knots, 0.5);
                 middle(&mut knots, 1.0);
@@ -285,6 +398,36 @@ impl Relief {
                     pair(&mut knots, x, y, x, (0, 0));
                 }
                 both(&[([0, 3, 1], 0), ([1, 3, 5], 0), ([1, 5, 2], 0)], 3);
+            }
+            Cut::Full if feather.is_some() => {
+                // Two stretches of leaflets to each side, the lower pairs and the upper
+                // ones with half of the end leaflet. They meet along a line between two
+                // leaflets, and each has its own corners at the card's edge, so each
+                // is turned about its own length: no leaflet is torn. The stalk bends
+                // where they meet, and the foot of the card is a point: below the first
+                // leaflets there is the stalk alone. A tree carries tens of thousands
+                // of these.
+                let Feather { bend, sweep, edge } = *feather.unwrap_or(&ASH_FEATHER);
+                let meet = bend + sweep * half;
+                middle(&mut knots, bend);
+                middle(&mut knots, top);
+                pair(&mut knots, half, edge.0, half, (1, 1));
+                pair(&mut knots, half, meet, half, (2, 2));
+                pair(&mut knots, half, meet, half, (0, 1));
+                pair(&mut knots, half, edge.1, half, (0, 2));
+                // 0 the foot, 1 the bend, 2 the tip; 3 and 5 the corners of the lower
+                // stretch, 7 and 9 those of the upper. The two stretches of a side are
+                // one part: they share the point at the bend, and in wind a point of
+                // two parts flutters two ways, which tore the upper stretch off.
+                both(
+                    &[
+                        ([0, 3, 5], 0),
+                        ([0, 5, 1], 0),
+                        ([1, 7, 9], 0),
+                        ([1, 9, 2], 0),
+                    ],
+                    3,
+                );
             }
             Cut::Full => {
                 middle(&mut knots, 0.5 * top);
@@ -320,12 +463,26 @@ impl Relief {
                 parts = vec![0, 0];
             }
         }
-        Self::with(
+        let mut relief = Self::with(
             (knots, faces, parts),
             (joint, aspect),
-            if digitate { (0.2, 0.55) } else { (0.25, 0.78) },
-            if digitate { 2.2 } else { 1.0 },
-        )
+            if digitate {
+                (0.2, 0.55)
+            } else if fan {
+                (0.3, FAN_BEYOND.to_radians().sin())
+            } else {
+                (0.25, 0.78)
+            },
+            if digitate {
+                2.2
+            } else if fan {
+                1.6
+            } else {
+                1.0
+            },
+        );
+        relief.feather = feather.is_some();
+        relief
     }
 
     /// The same leaf without the pair of leaflets at its foot, where it has one: the leaves
@@ -353,7 +510,7 @@ impl Relief {
         foot: (f32, f32),
         loose: f32,
     ) -> Self {
-        let creases = creases(&faces);
+        let creases = creases(&knots, &faces);
         let shares = faces
             .iter()
             .map(|&[a, b, c]| {
@@ -376,6 +533,7 @@ impl Relief {
             foot,
             loose,
             shares,
+            feather: false,
         }
     }
 
@@ -461,15 +619,24 @@ impl Relief {
     }
 }
 
-/// The edges that two of `faces` share.
-fn creases(faces: &[[usize; 3]]) -> Vec<(usize, usize)> {
+/// The edges that two of `faces` share, and the edges of one face that lie where an edge
+/// of another does without being the same.
+fn creases(knots: &[Knot], faces: &[[usize; 3]]) -> Vec<(usize, usize)> {
+    let edges = |face: &[usize; 3]| [0, 1, 2].map(|k| (face[k], face[(k + 1) % 3]));
+    let same = |a: usize, b: usize| knots[a].at.distance_squared(knots[b].at) < 1e-10;
     let mut lines: Vec<(usize, usize)> = Vec::new();
     for face in faces {
-        for k in 0..3 {
-            let (a, b) = (face[k], face[(k + 1) % 3]);
+        for (a, b) in edges(face) {
             let line = (a.min(b), a.max(b));
             let sharing = faces.iter().filter(|f| f.contains(&a) && f.contains(&b));
-            if !lines.contains(&line) && sharing.count() == 2 {
+            let seam = || {
+                let others = faces.iter().filter(|f| *f != face).flat_map(edges);
+                others.into_iter().any(|(c, d)| {
+                    (c.min(d), c.max(d)) != line
+                        && ((same(a, c) && same(b, d)) || (same(a, d) && same(b, c)))
+                })
+            };
+            if !lines.contains(&line) && (sharing.count() == 2 || seam()) {
                 lines.push(line);
             }
         }
@@ -488,7 +655,14 @@ mod tests {
     #[test]
     fn faces_look_up_and_do_not_overlap() {
         for cut in [Cut::Full, Cut::Folded, Cut::Flat] {
-            let shapes = [LeafShape::Palmate, LeafShape::Ovate, LeafShape::Digitate];
+            let shapes = [
+                LeafShape::Palmate,
+                LeafShape::Ovate,
+                LeafShape::Digitate,
+                LeafShape::PinnatePointed,
+                LeafShape::PinnateNarrow,
+                LeafShape::PinnateRound,
+            ];
             let whole = shapes.map(|s| (s, Relief::of(s, s.aspect(), cut)));
             let three = Relief::of(LeafShape::Digitate, LeafShape::Digitate.aspect(), cut);
             let three = (LeafShape::Digitate, three.of_three());
