@@ -2535,13 +2535,23 @@ further in the wind, an old crown shades itself and sheds more.
     what it was. A wider handover is smoother still and was tried (the whole of
     an order's emergence): it thinned every sapling to a third of its leaves
     and changed every tree between its preset ages, so it went.
-  - Plants with single leaves on stalks are left out (`handing_over`): the
-    redcurrant, the bramble, the spindle, the ash, the rowan, the black locust
-    and the horse chestnut bring an order out in one step, as before. Every
-    branch of theirs bears leaves and stores one piece of foliage to a leaf, and
-    the light pass here counts three to a twig. Without the limit the spindle at
-    seed 7 changed at its own age. Extending the handover to them means doing it
-    in `single_leaves` and the `Mosaic`.
+  - Trees with single leaves on stalks (ash, rowan, black locust, horse chestnut)
+    hand over bud by bud (`Buds` in `woody.rs`). As a twig the branch bore its
+    leaves at a set of buds; while the order comes out each bud draws a number
+    that says whether the branch still has it, and the shoots bear their own
+    leaves in step with their length. The `Mosaic` tells the lent buds from the
+    branch's own by a bit in the node (`LENT`), and `sheds_bare` asks it which
+    twigs it feeds. A coming shoot bears the leaves of its tip first, at the size
+    they will have there. The redcurrant, the bramble and the spindle never bring
+    out an order after their sapling's, and a thicket of canes (`leaf_stalk` with
+    `panicle`) is left out by `handing_over`.
+  - The branches of every order are counted from `branches`, which the ranges take
+    down with age, so a tree that loses a limb loses a third to a half of its
+    twigs. The ash and the black locust lose one just as their last order begins:
+    the ash of seed 7 fell from 54 kg to 36 and rose to 66 over ages 0.50 to
+    0.52. `Growth::fuller` lets the limbs that are left branch more (`ramify`)
+    until the order is out. It acts only when a limb went within `LIMB_LOST` of
+    age and an order is coming out or about to.
   - A shoot that has not started is grown as if shed, so branch numbers and
     random numbers stay put while its siblings come out. Skipping it instead
     renumbers every later branch, and the limbs that die or break (chosen by
@@ -2555,7 +2565,9 @@ further in the wind, an old crown shades itself and sheds more.
     worst triangle step of the oak, birch, beech, hornbeam, linden and elm (seed
     1) fell from between ×2.0 and ×3.3 to between ×1.2 and ×1.6.
     `a_new_order_of_branches_comes_out_gradually` holds a beech, a linden and a
-    hornbeam hedge to it. The hedge needed nothing of its own: its shoots are
+    hornbeam hedge to it, `a_new_order_of_single_leaves_comes_out_gradually` the
+    four trees above. The black locust is the least even of them: its counts still
+    step within the handover, by up to a fifth of its leaves. The hedge needed nothing of its own: its shoots are
     cut by the shears as they come out, and between ages 0.30 and 0.31 the
     privet hedge went from 36,900 triangles to 68,700, now over nine such steps.
   - Twigs under 2% of the trunk are still skipped, so an order of them takes

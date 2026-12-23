@@ -6324,11 +6324,31 @@ fn an_old_tree_grows_on() {
 /// its triangles from 74,000 to 180,000. A clipped hedge does the same, its shoots cut.
 #[test]
 fn a_new_order_of_branches_comes_out_gradually() {
-    for (kind, word, from) in [
-        (PlantKind::Tree, "beech", 0.4),
-        (PlantKind::Tree, "linden", 0.4),
-        (PlantKind::Bush, "hornbeam hedge", 0.28),
-    ] {
+    an_order_comes_out_gradually(&[
+        (PlantKind::Tree, "beech", 0.4, 0.99, 1.5),
+        (PlantKind::Tree, "linden", 0.4, 0.99, 1.5),
+        (PlantKind::Bush, "hornbeam hedge", 0.28, 0.99, 1.5),
+    ]);
+}
+
+/// The same for the trees with single leaves on stalks. They may lose a little leaf on
+/// the way: a tree has fewer limbs as it ages, and the ash and the black locust lose
+/// one just as the order begins. Before, the ash of seed 7 went from 54 kg to 36 and
+/// then to 66 over ages 0.50 to 0.52.
+#[test]
+fn a_new_order_of_single_leaves_comes_out_gradually() {
+    an_order_comes_out_gradually(&[
+        (PlantKind::Tree, "ash", 0.45, 0.9, 1.5),
+        (PlantKind::Tree, "rowan", 0.4, 0.9, 1.5),
+        (PlantKind::Tree, "black locust", 0.45, 0.75, 1.8),
+        (PlantKind::Tree, "horse chestnut", 0.4, 0.9, 1.5),
+    ]);
+}
+
+/// Each case is a plant, the age to start from, and the least leaf and the most
+/// triangles it may have after a step of 0.01, as shares of what it had.
+fn an_order_comes_out_gradually(cases: &[(PlantKind, &str, f32, f32, f32)]) {
+    for &(kind, word, from, least, most) in cases {
         let preset = kind
             .presets()
             .iter()
@@ -6342,13 +6362,13 @@ fn a_new_order_of_branches_comes_out_gradually() {
                 let now = (plant.mass.leaves, plant.triangle_count());
                 if let Some(before) = last {
                     assert!(
-                        now.0 > before.0 * 0.99 && now.0 < before.0 * 1.3,
+                        now.0 > before.0 * least && now.0 < before.0 * 1.3,
                         "{word}, seed {seed} at {age}: {} kg of leaf after {} kg",
                         now.0,
                         before.0
                     );
                     assert!(
-                        (now.1 as f32) < before.1 as f32 * 1.5,
+                        (now.1 as f32) < before.1 as f32 * most,
                         "{word}, seed {seed} at {age}: {} triangles after {}",
                         now.1,
                         before.1
