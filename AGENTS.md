@@ -83,9 +83,11 @@ three; the generator's code must never use Bevy.
   file in the repository must match the CI runner (`macos-26`, Apple silicon); if it
   fails with untouched code on a different machine, write the file there for local use
   only and do not commit it. When the test fails it leaves the snapshot this machine
-  would write in `target/tmp/presets.snapshot`, and CI uploads that file as the
-  `presets.snapshot` artifact of a failed run: without Apple silicon, take that file for
-  a change that was meant to alter plants, read its diff and commit it.
+  would write in `target/tmp/presets.snapshot`, and each failed tests job on CI uploads
+  that file as an artifact, `presets.snapshot-generator` or `presets.snapshot-workspace`
+  (the two are the same unless Bevy's features change the maths): without Apple silicon,
+  take that file for a change that was meant to alter plants, read its diff and commit
+  it.
 - `describe` prints every value of a parameter file as JSON: path, type, value, the note
   above the field, the names of an enum, and the label and range of its slider. Nothing
   of this is written down a second time. The notes and names are read from the source
@@ -1666,7 +1668,8 @@ upright panicles at the twig ends (`WoodyParams::candle`, `TextureSpec::Candle`,
   chestnut and from 53 s to 7 s for the ash, and the generator's tests from 20 to 10
   minutes here. The snapshot did not change. On the CI's macOS runner the tests job
   had been cancelled at its 60 minutes on every pull request since the ash; its limit
-  is now 90.
+  is now 90. The job ran the generator's tests twice, one run after the other, and came
+  within half a minute of that limit; the two runs are now two jobs side by side.
 - A review of the four trees found five defects, each with a test now:
   - The underside of the leaf was the currant's: `veined_below()` listed
     `PalmateCompound` and `draw` had no picture for it. `palm_below` draws the stalk,
