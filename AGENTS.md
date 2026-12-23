@@ -32,6 +32,8 @@ three; the generator's code must never use Bevy.
 | More random recipes | `VERDANT_RECIPES=60 cargo test --release --test generate -- random_recipes` (see Recipes) |
 | Every aging preset at more ages | `VERDANT_AGES=0,0.1,0.35,0.6,0.9 cargo test --release -- every_age` |
 | One plant at an age | `--age 0.2` in the viewer, export and screenshots; `AGE=0.2 PROBE=...` in `probe` |
+| One plant in a season | `--season autumn` (or `winter`) in the viewer, export and screenshots |
+| Every season sharing one buffer | `cargo run --release -- export --kind tree --preset oak --cards --seasons` |
 | One random recipe as a file | `RECIPE=50 cargo test --release --test generate -- --ignored recipe_dump --nocapture` |
 | Accept changed plants | `VERDANT_BLESS=1 cargo test --release -- presets_are` (see below) |
 | See every texture | `SWATCHES=/some/folder cargo test --release -- --ignored swatches --nocapture` |
@@ -234,7 +236,10 @@ default camera unless flags say otherwise.
 | `remains` | `--kind tree --preset oak` with no `--remains`, then `stump`, `felled`, `fallen`, each shrunk to 800×450, laid out 2×2: 1600×900 |
 | `remains-years` | `--kind tree --preset oak` with `--remains stump --face broken`, `--remains stump --years 1`, `--remains stump --face broken --years 8`, `--remains felled --years 0.5`, `--remains felled --years 3`, `--remains fallen --years 10`, each shrunk to 533×300, laid out 3×2: 1599×600 |
 | `organs-tips` | the Finger tree's parameter file (`export --save-params`) with `organs.tip.kind` set to `Orb`, `Bulb`, `Pod`, `Cap`, `Bell`, `Blossom` (size 0.5 to 0.6, width 0.8 to 1.0, `organs.fringe.density` 0), each `--params file.json --glow 0 --zoom 2.0 --look 0.72` |
+| `compound-leaves` | `--kind tree --preset ash`, `rowan`, `locust`, `chestnut`, each `--no-ui --wind 0 --zoom 3 --look 0.75`, shrunk to 800×450, laid out 2×2: 1600×900 |
+| `seasons` | `--kind tree --preset oak` and `--kind bush --preset dogwood`, each `--no-ui --wind 0` with `--season summer`, `autumn`, `winter`, shrunk to 533×300, laid out 3×2: 1599×600 |
 | `recipes` | `--kind recipe --preset 0` to `7`, each cropped to columns 320–1280, shrunk to 480×450, laid out 4×2 with its name under it: 1600×750 |
+| `hedges` | `--kind bush --preset "privet hedge"` and `"hornbeam hedge"`, each `--no-ui --wind 0 --zoom 1.6 --look 0.5`, shrunk to 800×450, side by side: 1600×450 |
 | `recipes-night` | `--kind recipe --preset 0`, `1`, `5`, `7` with `--scene night`, the same crop, one row of four shrunk to 1600×375 |
 
 - The first eight and the first four glow pictures stay at 1600×900. The wood, bark,
@@ -1270,6 +1275,431 @@ preset uses these:
 - The meshes are reordered for the vertex cache, so the faces of a leaf do not lie together.
   The tests find them by their shared corners (`leaf_of`).
 
+The ash (a tree preset) is the first tree with a card per leaf (`leaf_stalk` 0.03,
+`leaf_spray` 1). The planner changes below apply to one-stemmed plants only, and the
+bushes are bit for bit what they were:
+
+- With three compound leaves on a card the crown was a few flat sheets (31 759 triangles
+  on the old tree, 16 m of crown with sky through it). An ash leaf is 25 to 30 cm long:
+  you see each one.
+- A tree's twigs are stout. `Site::radius` is the twig's radius at the bud (0 on a bush).
+  A stalk of a stout twig (over `THIN`, 4 mm) starts on the bark on the side it leaves
+  to, and `Sheet::stalk_near` takes it as clear of wood it starts inside once its end is
+  outside. The old rule let a stalk lie within 8 mm of its own twig (`SEATED`); an old
+  ash's twigs are 12 mm in radius, so it refused nearly every place and the old tree
+  carried 14.6 kg of leaf.
+- `CROWN` is the stance of a one-stemmed plant: a blade turns up to 60 degrees to the
+  open side in steps of 2 cm. With `BUSH` every leaf of the dome lay flat to the sky
+  and the crown looked empty from the side.
+- `shed` is also the least light a leaf is laid in (`Habit::darkest`, never under
+  `DARKEST`). The canopy counts leaf area above a point and knows no light from the
+  side, so a high `shed` bares the lower flank: at 0.2 the tree was an umbrella, at 0.12
+  it has leaves down to its lowest limbs.
+- A last-order twig that got no leaf is shed (`sheds_bare`, for plants with `leaf_stalk`
+  and `shed` above `DARKEST`). Bare twigs inside the crown were a third of the wood.
+- The leaf is 8 triangles (`Relief::of`, `Cut::Full` for `PinnatePointed`): to each
+  side of the stalk a lower stretch of three leaflets and an upper one of two with half
+  the end leaflet. Its stalk is one triangle, for the picture carries the stalk on
+  (`LeafShape::stalk_drawn`). A grown tree has 27 500 leaves, so every triangle of a
+  leaf costs 27 500.
+- The first mesh was a strip bent once along the stalk with both sides hanging, 6
+  triangles, and each side read as a flat sheet. In photos the stalk arches, the
+  leaflets stand in a V in the sun and hang in the shade, and no two pairs lie alike.
+  `Pose::feather` gives that: `pleat` is the keel and has a sign by the light (never
+  under 0.3 either way, or a leaf between sun and shade lay flat), `droop` arches the
+  stalk, `lobes` turn each stretch about its own length.
+- The two stretches of a side meet along a line between two leaflets (`Feather::sweep`
+  of `ASH_FEATHER` follows the 58 degrees of `ASH`), and each has its own corners at the
+  card's edge.
+  A line straight across the stalk would tear the leaflets that cross it.
+- Both stretches of a side are one part. As two parts they shared the point at the
+  bend with two normals, wind fluttered the two copies apart, and `nothing_floats`
+  found the upper stretch loose (wind 2.5, full detail).
+- `Pose::clear` is skipped for a feather: it tilts lobes 3 and 4 off the stalk, which
+  are a hand's lobes at the foot and here the corners of the upper stretch. Skipping
+  it for every shape without a joint changed the spindle's folded levels, which use
+  those lobes too.
+- A leaflet's side veins are two texels wide and faint (`veil` in `leaflet()`). At a
+  third of a texel they broke up into rows of dots from near.
+- Bud density matters twice. More buds per twig shade each other in the canopy's
+  estimate, and the planner tries 405 places for each bud it cannot seat. `leaf_density`
+  16 gave fewer leaves than 8 and took three times as long.
+- Tried and dropped: a longer stalk to clear the twig (leaves stood off the wood on
+  wires), `shed` over 0.4 (`MOST_SHED` caps what goes at 40% of the twigs, so 0.5 and
+  0.65 gave the same tree), `ramify` 1.8 (1.3 million triangles at density 16).
+- The skeleton was first a 14 m pole with twelve thin limbs that left it near level
+  (`branch_angle` 68), each hung with about seven side branches. Winter photos show a
+  bole that parts in its lower third into a few stout limbs, which rise at 30 to 50
+  degrees from the vertical, fork a few times and turn up at the ends. Now the trunk is
+  11 m long (`height`) and the limbs outgrow it (`limbs` 1.8, as on the wych elm): eight
+  limbs in four opposite pairs, `branch_angle` 52, `upward` 0.5, five `levels`.
+- `WoodyParams::branch_falloff` (0.62 by default, a constant in `Grower::grow` before;
+  "branches kept per order" in the editor) is the share of its parent's branch count
+  that each further order has. The ash has 1.05 with `ramify` 0.5: about four forks on
+  every order. With 0.62 and four orders a limb carried seven side branches, Leonardo's
+  rule shared its wood among them, and it was a whip a metre out.
+- Eight limbs share the trunk's cross-section, so a limb's foot is 0.28 to 0.39 of the
+  trunk's width where it leaves; photos show a third to a half. Six limbs are stouter
+  and two seeds in three then had a notch in the crown or leant to one side. A setting
+  that kept the wood of shed twigs in their limb showed no difference and is gone.
+- `gnarl` is 0.9. At 0.45 the limbs were straight rods. At 1.2 a low limb on seed 7
+  wandered down and hung twigs to the ground.
+- `shed` 0.07, 0.1 and 0.12 give the same tree here (the `MOST_SHED` cap binds). The
+  thinner skeleton got its leaves back through `leaf_density` 13 (8 before), which
+  costs no build time on it: it has fewer twigs to try places for.
+- `ramify` does not age on the ash. Ranged from 0.3 to 0.5 with `levels`, the tree of
+  age 0.55 had more triangles and more leaf than the grown one.
+- `Wood::flexibility` is 0.75: ash is stiff timber, about 12 GPa. With 1.0 the long
+  limbs swung far enough that seed 7's voxel level was out of shape by 0.102
+  (`voxels_are_the_same_plant_with_less` allows 0.1). The three seeds now stand at
+  0.088 to 0.090, so longer or thinner limbs will fail it again.
+- Five `levels` is one more than any other preset has; the editor's "branching levels"
+  slider goes to 5 for it (`presets_stay_within_their_sliders`).
+- A new field of `WoodyParams` changes the last column of every tree's and bush's line
+  in the snapshot: the exported file carries the parameters.
+- Counts at seed 1: age 0.25 5.9 m, 15 000 triangles; 0.7 19.9 m, 337 000; 1 25.1 m,
+  450 000 (11 s to build). Lower levels keep every leaf, see "Known gaps".
+
+The rowan (a tree preset) is the second tree with a card per leaf, and brought heads of
+berries at the twig ends (`WoodyParams::corymb` and `Grower::corymb` in `woody.rs`,
+`BarkStyle::Lenticelled`, a feather layout per leaf shape in `relief.rs`). It stands in
+September. With three leaves to a flat card it was 9 m of sheets with strings of twelve
+berries.
+
+- Published: 5 to 15 m, a short stem, branches at acute angles, the crown oval when
+  young and round later, often broader with age as the fruit bends the branches. Leaves
+  10 to 25 cm with 13 to 15 oblong leaflets of 2 to 6 cm, toothed in the upper two
+  thirds, dull dark green above and grey-green below. Flat heads of about 250 cream
+  flowers at the shoot ends in May, 80 to 100 scarlet berries of 8 to 10 mm to a head
+  from August. Smooth silver-grey bark with lenticels across the stem. No source gives
+  branch angles or where in the crown the fruit sits: those rest on photos.
+- The leaf is the ash's 8 triangles with its own outline and layout (`ROWAN_OUTLINE`,
+  `ROWAN_FEATHER`): the card is 0.56 as wide as long, the lowest pair starts a seventh
+  of the way up, and the stretches of a side meet at 72 degrees as the leaflets stand.
+  With the ash's layout the lower stretch cut the first three pairs in half.
+- `ROWAN` is seven pairs and one. `Blade::Oblong` has parallel sides and a blunt point:
+  the first card had lance leaflets and a fat end leaflet and read as an ash.
+- `corymb` above 0 puts one head at the end of each last-order twig that the canopy
+  gives enough light (`BLOOM_LIGHT`, scaled by `fruit_density` or `flower_density`).
+  A head is one `domed_card` with `TextureSpec::Berries` of `fruit_cluster` berries
+  (`BERRIES_MOST` is 100, was 40) or `Blossom` of `flower_head` florets
+  (`FLORETS_MOST`, 120). Berries hang under the stalk's end and face out of the crown,
+  flowers stand on it and face the sky. With `corymb` above 0 no strings are drawn.
+- The head reserves its room as a `Bearer` before the leaves are laid, as a cyme does.
+  A head whose stalk would still run within `STALK_CLEAR` of a leaf is left out: 42
+  stalks went through leaves on seed 7 before that.
+- The twig bends under the head it set out to bear even if the head is left out. The
+  leaves were laid round the twig bent so.
+- The stalk ends at the top of the dome. A dome has no floor, so a stalk that ended
+  inside it touched nothing when it came from behind, and `nothing_floats` found ten
+  heads loose. Lower levels draw the stalk as one `spike`; without it every head
+  floated there.
+- `BarkStyle::Lenticelled` is the smooth skin with short welts across the stem
+  (`fbm` at 11 by 320). At 14 by 60 with a welt 0.22 high the marks were blobs. `Birch`
+  has dark patches the rowan lacks.
+- Skeleton: a 5.6 m stem whose limbs outgrow it (`limbs` 1.5), `branch_start` 0.16,
+  `branch_angle` 44, `leader` 0.3, `crown_taper` 0.45, `upward` 0.5, four `levels`,
+  `ramify` 1.05. `shed` is 0.09 (just over `DARKEST`, or bare twigs stay); with 0.12
+  and `branch_start` 0.2 it was an umbrella on a bare pole. The first try (6.6 m, angle
+  34, taper 0.7, leader 0.5) was a tall oval; photos of open-grown trees show a round
+  crown as wide as high on a short stem. `ramify` 1.8 gave 726 000 triangles at age 1.
+  `light` 0.7 made the crown lumpy and is 0.
+- `Wood::flexibility` is 0.6. At 1.2 wind drew the leaves out by 22%
+  (`limbs_are_not_drawn_out_in_wind` allows 20) and the voxel level was out of shape by
+  0.104 to 0.107 usually. At 0.8 and 0.7 one cube was still at 0.405 and 0.400
+  (`voxels_are_the_same_plant_with_less` allows 0.4).
+- Ages: a whip of 1.1 m, narrow and upright at 3 m (`branch_angle` 24, `upward` 0.65),
+  round and broad when old (48, 0.3). Past maturity `ramify` falls to 0.95 of the
+  preset's and `shed` rises by 0.02, both with `late(.., SLOWING)` as the height has:
+  an old crown opens. Changed in a straight line they came after the growth, and the
+  tree of 0.85 had more leaf and more triangles than the old one.
+- `corymb` is 0.06 and `fruit_density` 1.5. A stalk of 0.04 found room for a third of
+  the heads (11 kg of fruit against 35); at 0.11 and 0.15 fewer showed from outside.
+- `leaf_droop` is 0.25. At 0.4 the leaves of the lower crown hung like rags.
+- About one leaf in 15 000 still touches wood (seed 7, age 0.7: one leaf), and the ash
+  has a few among 31 000. The test allows one leaf in 5 000. It is not the bend: with
+  `flexibility` 0 one leaf is still hit. The places seen were a leaf's lowest leaflets on
+  a twig or branch beside its foot, where the planner lets a stalk start in its own
+  wood (`SEATED`, `Sheet::stalk_near`). Not fixed.
+- Twigs were 48% of the grown tree: 3 168 tubes of 21 triangles and 902 head stalks of
+  15. `MeshData::twig` draws a tube to a point at its last joint, one triangle a side
+  in place of the last ring and the closing face. `woody.rs` uses it for every branch
+  among single leaves that ends no thicker than `POINTED` (1.5 mm), and for the head
+  stalk. The tube's record holds the rings that are drawn, so the levels of detail and
+  `remains.rs` find the point where they look for the closing vertex. The rowan's last
+  twigs have two joints (`corymb > 0`), where every other plant has three or more: they
+  are 25 cm long. A twig is 9 triangles now, a head stalk 9.
+  The point also reaches the other plants with a card per leaf, whose leaves stay where
+  they were: redcurrant 38 870 to 36 630, bramble 132 711 to 130 423, spindle 212 426
+  to 203 866, the grown ash 337 006 to 314 986 (its farthest level 136 994 to
+  114 974). The old ash's twigs end thicker than `POINTED` and keep their tubes.
+- Fewer leaves is no way to save: `leaf_density` 9 and 11 changed nothing (light limits
+  the count), and `shed` 0.13 and 0.18 gave a crown thinner than the photos'. Leaves
+  are 64% of the tree at 9 triangles each.
+- Counts at seed 1: age 0.25 3.1 m, 7 600 triangles; 0.7 7.7 m, 130 000; 1 9.2 m,
+  224 000 (4 s to build). Seeds 7 and 23 are 185 000 and 150 000 grown, 275 000 and
+  250 000 when old. Levels at 0.7: 130 000, 84 000, 59 000 and 54 000. With tubes for
+  twigs: 174 000 grown and 298 000 old at seed 1.
+
+The black locust (a tree preset) is the third tree with a card per leaf. It brought
+hanging racemes and bunches of pods (`WoodyParams::raceme`, `TextureSpec::Raceme` and
+`Pods`), spines in pairs at the leaves (`Thorns::at_leaves`) and `BarkStyle::Roped`.
+It stands in June, in flower. With three leaves to a flat card it was a 14 m skeleton
+with a few sheets on it and umbels of blossom.
+
+- Published (sources in `target/review/pr53/refs/robinia/morphology.md` on the machine
+  that did the work, and in the pull request): 12 to 18 m as a rule, 20 m in the open;
+  the bole parts at 3 to 5 m into a few steep, stout limbs; crown loose, open and
+  irregular; twigs kink at each bud, as the shoot tip dies every autumn. Leaf 15 to
+  30 cm with 7 to 19 elliptic, smooth-edged leaflets of 2 to 5 cm by 1.5 to 2.5, dull
+  blue-green above and paler below. Racemes 10 to 20 cm of 10 to 25 white flowers of
+  2 cm from the leaf axils of last year's shoots; flat pods 5 to 10 cm by 1.3 that hang
+  on through winter. A pair of spines of 0.5 to 2 cm at each leaf scar on young plants
+  and strong shoots, few on old crowns. Bark smooth and brown when young, then thick,
+  with long ridges that fork and interlace like woven rope. No source gives branch
+  angles, twig thickness or the underside's colour: those rest on photos.
+- The leaf is the ash's 8 triangles with `LOCUST_OUTLINE` and `LOCUST_FEATHER`: nine
+  pairs and one (`ROBINIA`), the card 0.38 as wide as long, the stretches of a side
+  meeting at 78 degrees between the fifth and sixth pair. `Leaflets::stalk` is the
+  half-width of the leaf's stalk: the locust's is 0.004 of the leaf, the ash's and
+  rowan's stay 0.0075. `Blade::Oval` shows a midrib and next to no side veins.
+- Two leaves crossed on seed 1 (age 0.7) and on seed 23 (age 0.25). The cause was in
+  the planner, and it reaches the ash and the rowan too. Where a feather folds, each
+  stretch of a side has its own corner at the card's edge, and `Pose::feather` turns
+  each stretch about its own length, so the two corners part: by 9 cm on the leaf that
+  crossed. `Relief::creases` listed only edges that two faces share, so the edges of
+  the two stretches along the fold were never tested against a neighbour, and
+  `Sheet::trace` lifted both corners to one height. `creases` now also lists an edge
+  that lies where another face's edge does without being the same one, and `trace`
+  lifts a feather's points by their own heights. Ten seeds of the locust have no
+  crossing now. The ash and the rowan lay a few leaves differently for it: the grown
+  ash has 314 890 triangles (was 314 986), the rowan 129 504 (was 129 531). Leaves
+  without such a fold take the old path, and no other preset's mesh changed.
+- What was not the cause: the bend of the branch (`flexibility` 0 kept the crossing) and
+  the planner's 2 cm steps over a tree's leaf (finer steps where a line runs close to a
+  blade moved 41 leaves and kept the crossing; taken out again).
+- The outline has ten points, one of them at the fold (0.524): the planner follows a
+  leaf's edge as straight lines between the outline's points and their midpoints. It
+  came before the seam was found and stays.
+- `raceme` above 0 turns the strings of `Grower::strings` into racemes: they hang from
+  the leaf nodes of the last twigs all over the crown, where a currant's hang from old
+  wood low in the bush (`FRUITING` does not apply). A raceme is one `hung_card` with
+  `TextureSpec::Raceme`: `flower_head` pea flowers, each a broad upper petal with a
+  blotch of `flower_centre` over two wings, the tip of the raceme in bud. The card is
+  `RACEME_WIDE` flowers wide. Fruits are `TextureSpec::Pods` on the same cards:
+  `fruit_cluster` flat pods `fruit_size` wide and `fruit_length` times as long, on a
+  card `PODS_WIDE` pods wide and `PODS_LONG` pod lengths long. The first pod picture
+  fanned all pods from one point and read as a brown skirt; they now leave the stalk
+  one after the other and lean out by pairs.
+- `Thorns::at_leaves` is the share of the leaf nodes that carry a pair of spines, one
+  to each side of the stalk. A spine is one `MeshData::spike`, three triangles, and
+  only the nearest level draws them. As `Lathe` cones they were six triangles each and
+  14 000 on the grown tree at a share of 0.12. The share runs from 1 on the whip
+  through 0.8 on the young tree to 0.015 grown: 2 800 triangles (6 300 at 0.03). They
+  take the twig's sway and phase; with phase 0 `nothing_floats` found them loose in
+  wind.
+- `raceme` is 0.18 and `flower_density` 1.0: 2 480 racemes on the grown tree, 9 900
+  triangles. At 0.15 and 0.5 the bloom did not show from ten metres. Photos of a tree
+  in full flower are whiter still.
+- A raceme hangs plumb, one to a bud. The first version tried 36 ways to hang each and
+  leaned it 6 to 31 degrees whether it had room or not, so the racemes stood out from
+  upright twig ends like bristles. Hung plumb after the leaves were laid, three in
+  four met a leaf and dropped out (3 900 triangles of 17 600). They now take their
+  room before the leaves, as a panicle does: `strings` pushes a `Bearer` with
+  `aside: PLUMB` in the planning pass, `mosaic::stand` gives it room within five
+  degrees of plumb or none, and the leaves keep clear. `Bearer::aside` is how far a
+  bearer may turn for room; panicles, corymbs and cymes keep `ASIDE_MOST`. A raceme
+  whose plumb line runs into its own steep twig drops out: four in ten fewer hang
+  than with the old 36 degrees. On the built tree all hang within 12 degrees and nine
+  in ten within 6, since a twig carries its racemes along as it bends under its load. A real
+  raceme on a steep shoot hangs beside it on an arched stalk; a card with a bend
+  would model that, at twice the triangles.
+- `stand` tested each bearer against all wood, which took 18 s for the locust's
+  thousands. `Cells` files wood and rooms in a grid of half-metre cells and a bearer
+  asks only the cells it reaches: 3 s, and the same result for every plant.
+- `BarkStyle::Roped` is `Netted` with seven thick ridges that lean both ways alike,
+  rise to a rough crest and wander more. With five flat-topped ridges and strong
+  cross-cracks it read as planks with worm tracks. `young_wood` 0.8 and `young_bark`
+  0.04 give the twigs and the young stem their smooth brown skin.
+- `gnarl` is 1.8, and the editor's slider goes to 2.5 for it (was 1.5).
+- The first skeleton was wrong, and the user saw it in the pictures: branches like
+  needles, forks unlike the tree's, racemes out of place. Three causes. An axis ran
+  on past its last fork and `Taper::forked` thinned it to 3% there, so every branch
+  ended in a spike some metres long. A child's foot was at least `trunk_radius * 0.02`,
+  so a twig was a cone 14 mm thick at the foot. Every fork opened 30 degrees and
+  `upward` 0.65 pulled all of it up: a broom. A black locust grows by sympodia: the
+  tip of a shoot dies in autumn and the bud below grows on, so each axis is a chain of
+  pieces that turn at every node.
+- `WoodyParams::zigzag` models that. An axis turns at each of its joints by `ZIGZAG`
+  (0.35) of `branch_angle`, away from where it turned last. A branch leaves at a joint,
+  on the outside of the bend, so axis and branch part like the arms of a fork; the
+  last branch leaves at the very tip. The axis keeps the thickness its last fork
+  needs to the end (`taper.radius(t.min(0.999))`), and a twig tapers to `STOUT_TIP`
+  0.45 of its foot from a foot of at least `STOUT_TWIG` 2 mm, with half the kink
+  (`TWIG_KINK`). Limbs get 1.5 times the joints (`ZIGZAG_JOINTS`). At 0 nothing
+  changes for any other plant. `ZIGZAG` 0.5 with the plain joint count drew
+  ruler-straight limbs between right-angled elbows. Twigs 4 mm thick with full kinks
+  read as wire.
+- The last branch of a sympodial axis leaves at its end joint. Left to where its
+  number fell, it often left one joint earlier, and the axis stuck out past it as a
+  stub: 4 cm thick and a metre long on the stem.
+- Skeleton now: a 10.5 m stem, four `branches` from `branch_start` 0.3 at 60 degrees,
+  `limbs` 1.6, `upward` 0.55, `zigzag` 1.0, `gnarl` 1.8, `leader` 0.3, five `levels`
+  with `branch_falloff` 1.2 and `ramify` 0.9, `branch_length` 0.6. With `upward` 0.3
+  and `limbs` 2.0 the crown was 12.3 by 14.6 m on a tree of 14.8 m, and 16.6 by 18.7 m
+  when old; published is 6 to 11 m. Width is what holds 98% of the points. Shorter
+  branches (`branch_length` 0.52) narrowed it to 10.7 m and dropped 60 000 triangles of
+  leaf; steeper limbs kept the leaves. The grown crown is 9.5 by 10.8 m, the old one
+  13.2 by 14.2 m.
+- A sympodial limb carries no leaves where it is thicker than `YOUNG_SHOOT` (8 mm):
+  those leaves stood in the bark of the stem. The planner's wood includes the ridges
+  of the bark (`rough`) on such a tree. A further 2 mm about all wood cleared the last
+  leaves from the twigs and took 46% of the old tree's leaves, whose stalks are
+  short: taken out.
+- The last twigs have two joints, as the rowan's (`corymb > 0 || raceme > 0`), and
+  they are blunt, so `tube_sunk` draws them: 13 triangles each where the pointed twig
+  of the first version had 9.
+- Ages: a whip of 2.0 m, narrow at 7.2 m (`branch_angle` 35, `upward` 0.7, six
+  `branches`), 15.9 m grown, 20.5 m old. Past maturity the stem grows by 1.29 and
+  `limbs` fall to 0.92 of the preset's. `dead` ends at 0.01: at 0.03 the old tree of
+  seed 7 had fewer triangles and less leaf than the tree of 0.85. The rule that holds
+  `ramify` at the preset's value looks like a no-op and is not: without it the
+  general rule raises `ramify` on old trees and the tree of 0.85 outweighs the old
+  one.
+- Counts at seed 1: age 0 2.0 m, 2 600 triangles; 0.25 7.2 m, 11 800; 0.4 10.4 m,
+  53 700; 0.55 13.0 m, 108 900; 0.7 15.9 m, 163 000; 0.85 19.6 m, 208 900; 1 20.5 m,
+  226 100 (4 s to build). Seeds 7 and 23 are 158 500 and 136 200 grown, 221 300 and
+  195 400 when old. Grown tree by part: leaves 88 400 (8 each), twigs 50 100, other
+  wood 12 900, racemes 9 900 (4 each), spines 1 600. Levels at 0.7: 163 000, 113 700,
+  85 300, 78 000. With pods in place of racemes: 159 800. The first version had
+  172 900 grown: the blunt twigs cost 9 000, and the leaves are 15 800 fewer.
+- Beside the winter photo the limbs are thinner and fewer than an old open-grown
+  tree's, and the twigs sparser. From afar the crown in flower reads green with white
+  in it; the park photo is white all over.
+- With the new skeleton two leaves crossed on seeds 6 and 23 (age 0.7): a stalk
+  through another leaf's midrib, and a midrib through a leaflet next to the fold. The
+  buds stood where the planner had them, so it was the planner. `Sheet::touches`
+  looks at a line every 2 cm (`Stance::step`) and at the sign of its height over the
+  blade from one look to the next. Over a folded blade both looks can be above the
+  two faces while the line passes through the ridge between them. With `Habit::fine`
+  it looks three more times between two looks that are within a centimetre of the
+  blade. On for `LeafShape::PinnateRound` alone: the ash and the rowan fold the same
+  way and have the same hole, and switching it on moves some of their leaves and
+  needs their snapshot blessed.
+- Seeds 1 to 10 at ages 0.25 and 0.7: no two leaves cross, and wood goes through at
+  most one leaf in 1 500 (it was 2 000 with pointed twigs), or through one leaf of a
+  young tree (seed 9). Part of it is the miss "The rowan" describes (`SEATED`); the
+  rest is not found.
+
+The horse chestnut (a tree preset) is the fourth tree with a card per leaf. It brought
+upright panicles at the twig ends (`WoodyParams::candle`, `TextureSpec::Candle`,
+`MeshData::stood_card`), branch ends that turn up (`upturn`) and a least twig radius
+(`twig_radius`). It stands in May, in flower. With three leaves to a flat card of
+0.7 m it was a 12 m pole with sheets on it.
+
+- Published (sources in `target/review/pr53/refs/horse-chestnut/morphology.md` on the
+  machine that did the work, and in the pull request): 25 m as a rule; town trees of
+  20 cm trunk are 8 to 9 m tall and 5.6 m wide, of 50 cm 14.6 by 9.9 m, of 100 cm
+  21.4 by 15.1 m, and old park trees are as wide as tall. The bole parts at 1.5 to
+  6.7 m into three or four great stems; limbs sweep down and turn up at the ends.
+  Leaves and branches opposite. A flowering shoot ends in its panicle and forks below
+  it. Twigs 6 to 7 mm thick. Five to seven obovate leaflets of 10 to 25 cm with a
+  wedge foot, an abrupt point and 24 or more pairs of veins, on a stalk of 7 to 20 cm;
+  pale beneath. Panicle 15 to 30 cm by 10, erect, 100 to 300 white flowers of 2 cm
+  with a blotch that turns from yellow to red. One to five spiny green capsules of 5
+  to 8 cm to a panicle. Old bark dark grey-brown, in long scales that lift at both
+  ends; young bark smooth.
+- The leaf is `Relief::of`'s fan for `Cut::Full`: a hub, the tip of the middle
+  leaflet, a pair of knots for each of three side leaflets and one pair beyond the
+  last (`FAN_BEYOND`, `FAN_PAST`). Eight faces, each its own part, so the blade
+  creases along every midrib and the leaflets droop one by one. With its stalk a leaf
+  is 14 triangles; the first fan had 14 faces and cost 20.
+- The leaflet (`Blade::Obovate`) was first a spindle, widest near the middle, with a
+  point of 12% of its length that read as a taper, and the user called the shape off.
+  A real leaflet is a wedge with near straight sides from a narrow foot, widest about
+  two thirds up, then rounded, with a short point set on the end. It is now the
+  lesser of a wedge (`(a / 0.62)^1.35`) and a dome over the last third, their corner
+  rounded by `OBOVATE_SHOULDER`, and `OBOVATE_POINT` on the end. Its teeth are double.
+  Leaflets are half as wide as long (`PALM_WIDE`) and the five large ones stand 40
+  degrees apart, so their broad ends touch or overlap as in the photos.
+- Where two leaflets overlap, a place shows the upper one (the middle leaflet on top,
+  those at the foot below), and the lower one is darkened beside the upper one's edge
+  (`PALM_SHADE`). Taking the leaflet a place lies deepest in, as `compound()` does,
+  merged the overlap into one blob without an edge.
+- `PALM_OUTLINE` was refitted to the wider leaf, and
+  `a_single_palmate_leaf_lies_within_its_outline` checks that no part of the leaf
+  shows beyond the outline or beside the mesh. The mesh's knots are measured from the
+  hub, the picture from the card's foot.
+- `Phyllotaxis::Opposite` with `zigzag`: the sympodial rule turned every bud about
+  the parent, and the second branch of a pair stood 70 to 110 degrees round from the
+  first. Opposite buds now keep their decussate directions at the nodes along an
+  axis, and the sympodial rule acts at the end fork only, on both buds of the last
+  pair (`slot == last`).
+- Skeleton: zigzag 1.0 with the locust's or the ash's counts gave needle twigs, narrow
+  vases and poles over fifteen trials. The linden's counts made the first closed dome:
+  four `levels`, `branch_falloff` 0.62, fourteen `branches`, `ramify` 1.35, with
+  `zigzag` 0.3 for the end forks. `upturn` adds `Y × upturn × (level / levels)² × t²`
+  to a branch's heading, so the last two orders curve up over their length and the
+  limbs do not. With the cube of the level it moved the mean leaf by 9 cm.
+- The last twigs have two joints, as the rowan's and the locust's
+  (`candle > 0`), and `twig_radius` 6 mm is their floor under `zigzag`.
+- A candle's card leans its normals up (`stood_card`, lean +0.6) where a hung
+  raceme's lean down, or the panicle is lit from below. The planner stands it as it
+  does a rowan's head (`Bearer`, `stand`), within `CANDLE_LEAN` of plumb.
+- Conkers never grew at first: `stand` keeps a bearer `reach` clear of all wood from
+  0.3 of its length on, and a fruit 2.6 cm from the end of its own twig is not. The
+  stalk is now 12 cm (`CONKER_STALK`) and the reach 0.8 of a fruit. Two or three
+  fruits sat 1.17 radii from the stalk's end and floated; they sit at 0.86.
+- Bark is `Flaked` in grey-brown with `young_bark` under 6 cm, so the bole alone
+  shows plates. `Scaly` read as dark tiles.
+- Ages: a whip of 2.1 m, 6.8 by 4.6 m young (`branch_angle` 50, `upward` 0.5,
+  `crown_taper` 0.7, eight `branches`), 14.4 by 13.6 m grown, 19.1 by 18.6 m old.
+  Past maturity `limbs` fall to 0.96 of the preset's and `ramify` to 0.9: with
+  `limbs` at 1.12 the old tree was 21 by 22 m and 398 000 triangles, and with `ramify`
+  at 0.8 it carried less leaf than the tree of 0.85. Leaves are 1.3 of the preset's
+  size on a sapling and 0.97 on an old tree.
+- Every level of detail grew the plant again and laid its leaves again, 2 to 6 s a
+  time for the four trees with a card for each leaf, and every time the planner was
+  asked the same thing and gave the same plan. `woody::build` now keeps the last plan
+  with what it was laid for (`LAID`, one to a thread) and gives it back when the next
+  call asks the same. An export with four levels went from 21 s to 4 s for the horse
+  chestnut and from 53 s to 7 s for the ash, and the generator's tests from 20 to 10
+  minutes here. The snapshot did not change. On the CI's macOS runner the tests job
+  had been cancelled at its 60 minutes on every pull request since the ash; its limit
+  is now 90.
+- A review of the four trees found five defects, each with a test now:
+  - The underside of the leaf was the currant's: `veined_below()` listed
+    `PalmateCompound` and `draw` had no picture for it. `palm_below` draws the stalk,
+    the seven midribs and the side veins, which are the ribs of the blade from below.
+    They fade out 1.5 texels from their middle at 512: at the ash's widths they were
+    rows of dots.
+  - A card of several horse chestnut leaves (`spray` above 1) was as pale below as a
+    single leaf and had no veins there. It is in `pale_below`'s list of such cards now.
+  - With `leaves` off the tree had no candles and no conkers: without a plan of
+    leaves `candle()` and `corymb()` draw nothing, and the plan was laid for leaves,
+    panicles and shed twigs only. A plant with heads or candles now has its leaves
+    placed whether it shows them or not, so the same twigs bear either way. The rowan
+    kept its berries by chance, its `shed` being above `mosaic::DARKEST`.
+  - A panicle, a head and a candle of one twig end asked for room under one key and
+    were drawn into one part with one picture. A twig end now bears one kind:
+    `panicle` or `cyme` before `corymb` before `candle` (`woody::corymbs`,
+    `woody::candles`).
+  - `mosaic::stand` did not file the room of what hangs (a cyme, a head of berries)
+    among the cells that what stands looks through, so a panicle could stand through
+    a cyme's fruits on a plant with both.
+- Counts at seed 1: age 0 2.1 m, 2 600 triangles; 0.25 6.8 m, 27 800; 0.4 9.1 m,
+  44 900; 0.55 12.0 m, 162 100; 0.7 14.4 m, 235 600; 0.85 18.2 m, 315 500; 1 19.1 m,
+  331 900. Seeds 7 and 23 are 232 200 and 214 500 grown, 345 200 and 327 100 when
+  old. Grown tree by part: leaves 149 000 (14 each), wood 80 900, candles 5 700 (4
+  each). Levels at 0.7: 235 600, 145 300, 107 500, 96 600. With conkers in place of
+  candles: 246 500.
+- Beside the photos the crown in leaf is more open than a park tree's, which shows no
+  sky through it and reaches the ground; the stem runs further up into the crown;
+  limbs and twigs are fewer and thinner than the winter photo's; and from afar the
+  candles are specks where the photo is white all over.
+- Seeds 1, 7 and 23 at ages 0.25 and 0.7: no two leaves cross, and wood goes through
+  at most one leaf in 300.
+
 Palms (`frond.rs`) plan the crown before the trunk, because the trunk bends under it:
 fronds and coconuts are drawn into `Frond` and `Nut` lists first, in the order the
 random numbers were always drawn, then the trunk is bent and everything is built. Dead
@@ -1593,6 +2023,54 @@ of it: `Builder::part()` sets `MeshData.form`, which `leaf()` reads.
   gradient, with colour and amount in the material's `extras.verdant.tint`. A plant's
   stored parameters name every look setting, so a test that searches the whole file
   for "iridescence" finds it in a plain oak: search `materials` and `meshes`.
+
+## Compound leaves
+
+`LeafShape::PinnatePointed`, `PinnateNarrow`, `PinnateRound` and `PalmateCompound`
+(`texture.rs`) are whole compound leaves on one card: `compound()` draws a stalk with pairs of leaflets
+(a `Leaflets` layout: `ASH`, `ROWAN`, `ROBINIA`), `palmate()` seven from a hub, both
+through `leaflet()` (a `Blade` outline with teeth and side veins). They are textures
+only: the generators know nothing of them and draw no other numbers.
+
+- **The names.** `LeafShape::Pinnate` is the dog rose's shoot and `LeafShape::Palmate`
+  the currant's lobed leaf, so the ash's and the horse chestnut's leaves are
+  `PinnatePointed` and `PalmateCompound`.
+- **Random recipes pick from the first five shapes of `LeafShape::BROAD`**, the simple
+  ones, as before (`RANDOM_LEAVES`); the panel's lists use `LeafShape::LEAVES`, which is
+  `BROAD` and then `COMPOUND`.
+- **Only one leaflet's veins show.** Each pixel takes the outline and veins of the
+  leaflet it lies deepest in. Taking the nearest vein of any leaflet drew a cross-hatch
+  where the palmate leaflets overlap.
+- **One leaf to a card was too sparse.** With `leaf_spray` 1 the four presets' crowns
+  were a few specks, and the horse chestnut used three to a card. All four have since
+  got a card per leaf laid by the planner (`leaf_stalk`, see "The ash", "The rowan",
+  "The black locust" and "The horse chestnut" under "How woody plants are built").
+- **A wide card on a sapling.** The terminal card of a twig hangs from the twig's
+  pointed end by the middle of its foot edge. Wind is not linear across a card, so
+  that middle leaves the point by about the square of the card's width. A sapling's
+  card is the smaller of `leaf_size × 0.3` and `height × 0.024`; for the older presets
+  that is at most 0.156 m (the Lantern tree). The horse chestnut's first 0.95 m card
+  made 0.24 m and came loose at age 0, wind 2.5 (seed 1), and so did 0.8 m (the same
+  0.24 m sapling card); 0.7 m passed. A sapling tree's card is now also no larger than
+  `SAPLING_CARD` (0.16 m, `age.rs`), above every older preset's, so none of them
+  changed. The four compound-leaf trees then hold at age 0 over seeds 1–40, levels 0
+  and 3, in still air and wind 2.5 (`AGE=0 PROBE=...` in a loop). An override by name
+  for the horse chestnut alone was tried first and dropped: the ash's and robinia's
+  sapling cards (0.24 and 0.21 m) sat on the same edge, and so does any file with a
+  large card.
+- **Card area per metre of twig.** Leaf weight and drag go by card area
+  (`leaf_size² × aspect × leaf_density`), not by how much of the card is leaf. The
+  horse chestnut at 0.95 m and density 9 carried 7.3 m² of card per metre of twig
+  (the linden 1.1, the elm 2.7), its limbs swung far, and its voxel level stretched
+  past the limit (`voxels_are_the_same_plant_with_less`, 0.52 at most on seed 57;
+  the older trees stayed under 0.13 over seeds 1–60). Only the wide check found it;
+  0.7 m at density 11 still failed seed 41. At 0.7 m and density 8 (3.5; the robinia
+  carries 4.4) all 100 seeds pass at six levels. Cards of three
+  compound leaves cover 8 to 18% of the card, about what three simple leaves do
+  (10 to 34%), so a weight by coverage would not have helped.
+- The `swatches` test writes the four textures (`leaf-pinnate-ash` and so on).
+- The forest example's woody scenes pick from every tree preset, so the four new
+  trees changed their mix of species; its timings above were measured before.
 
 ## Organs
 
@@ -2058,11 +2536,12 @@ further in the wind, an old crown shades itself and sheds more.
     an order's emergence): it thinned every sapling to a third of its leaves
     and changed every tree between its preset ages, so it went.
   - Plants with single leaves on stalks are left out (`handing_over`): the
-    redcurrant, the bramble and the spindle bring an order out in one step, as
-    before. Every branch of theirs bears leaves and stores one piece of foliage
-    to a leaf, and the light pass here counts three to a twig. Without the
-    limit the spindle at seed 7 changed at its own age. Extending the handover
-    to them means doing it in `single_leaves` and the `Mosaic`.
+    redcurrant, the bramble, the spindle, the ash, the rowan, the black locust
+    and the horse chestnut bring an order out in one step, as before. Every
+    branch of theirs bears leaves and stores one piece of foliage to a leaf, and
+    the light pass here counts three to a twig. Without the limit the spindle at
+    seed 7 changed at its own age. Extending the handover to them means doing it
+    in `single_leaves` and the `Mosaic`.
   - A shoot that has not started is grown as if shed, so branch numbers and
     random numbers stay put while its siblings come out. Skipping it instead
     renumbers every later branch, and the limbs that die or break (chosen by
@@ -2071,11 +2550,14 @@ further in the wind, an old crown shades itself and sheds more.
     shoots' foliage is filed under the branch, and `shed_bare_branches` keeps a
     branch shed by its own foliage shed. Judging the stubs one by one shed more
     of them than the finished order loses, and the leaf mass dipped mid-way.
-  - The rise across an order is as large as before, only spread over about
-    0.05 of age: at steps of 0.05 the numbers look as they did. At steps of
-    0.01 the worst triangle step of the oak, birch, beech, hornbeam, linden
-    and elm (seed 1) fell from between ×2.0 and ×3.3 to between ×1.2 and ×1.6. `a_new_order_of_branches_comes_out_gradually` holds a beech
-    and a linden to it.
+  - The rise across an order is as large as before, only spread over about 0.05
+    of age: at steps of 0.05 the numbers look as they did. At steps of 0.01 the
+    worst triangle step of the oak, birch, beech, hornbeam, linden and elm (seed
+    1) fell from between ×2.0 and ×3.3 to between ×1.2 and ×1.6.
+    `a_new_order_of_branches_comes_out_gradually` holds a beech, a linden and a
+    hornbeam hedge to it. The hedge needed nothing of its own: its shoots are
+    cut by the shears as they come out, and between ages 0.30 and 0.31 the
+    privet hedge went from 36,900 triangles to 68,700, now over nine such steps.
   - Twigs under 2% of the trunk are still skipped, so an order of them takes
     its branches' leaves and gives none back: an old maple falls from 14 kg to
     12 kg past age 0.72, as it did, now across the handover. The alder's
@@ -2097,6 +2579,8 @@ further in the wind, an old crown shades itself and sheds more.
 - **More side branches** (`WoodyParams::ramify`, default 1, `x * 1.0` keeps the old
   count bit for bit): multiplies the branch count of every branch but the stems, so
   the limbs off the trunk keep their number and places. Old trees 1.35, bushes 1.25.
+  `branch_falloff` (default 0.62, the old constant) sets how the count falls from one
+  order to the next and does not age; see "The ash".
 - **Organs age too** (`organs()` in `age.rs`, for trees and bushes, only for an
   organ that is on). A sapling's twig ends, strings, thorns and bristles are
   `young` (0.3 tree, 0.5 bush) of their size, a twig end no longer than a fifth of
@@ -2147,6 +2631,151 @@ further in the wind, an old crown shades itself and sheds more.
   saplings at least 1.5 times as slender, nothing borne by a sapling.
   `every_age_holds_together` grows every aging preset at `VERDANT_AGES` (0, 0.2, 1)
   and checks floating parts and its last level.
+
+## Seasons
+
+`plant/season.rs`. `Seasons` sits beside `look` on every parameter struct (not inside
+`PlantLook`: presets carry their autumn colours, and a look that is not default
+counts as styled). `Season::Summer` is the default and changes nothing.
+
+- **Laid on afterwards.** No generator reads the season. `generate` grows the summer
+  plant, shades the crown with the summer leaves, then `Plant::lay_season` repaints
+  or drops parts by name (`Seasons::change`); `at_lod` does the same per level. The
+  height, wind response, glow, tint and shade come from the summer plant, so every
+  part that stays is the same mesh to the bit. That is the point: the export of the
+  seasons shares one buffer. Do not let a season reach the growers or the per-vertex
+  data (a tint, a sway weight, the height that `bake_bend` divides by), or it breaks.
+- **Cards** are laid from the summer parts; `cards::lay` gives the season's textures
+  to the atlas sources and leaves the dropped parts' triangles out of the bake.
+- **Voxels** pick their cells and their palette slots from the summer colours, and
+  only the slot colours are the season's mean (`Source::season`, `Fill::turned`).
+  Quantising the season's colours directly gave other slots, other texture
+  coordinates, and a buffer that could not be shared. What the season takes off
+  gives the season's colour nothing (`Seasonal::Gone`, `Fill::turned_weight`): a
+  bare plant's voxels take the colour of the bark in them, or the plant's bark where
+  there is none, and an autumn cherry's voxels no pink of its blossoms. Dropping a
+  bare plant's voxels was tried first and was wrong: at a voxel level the clusters'
+  branches are not drawn, the voxels stand for them, and the far level was a trunk
+  with stubs (a larch a bare pole) next to the bare branches of the card level.
+- **Crown shade** of every level is the summer crown's: `generate` keeps it in
+  `Plant::summer_crown` before laying the season, so `at_lod` never grows the
+  summer plant again. `Plant::season_took` names the parts the season took off; the
+  panel keeps their Glow and Look controls with it.
+- **Mass** is weighed again (`weigh`) after the season on the full plant; lower levels
+  take the full plant's as before.
+- `export::write_seasons` matches each season's parts to the summer's in order by
+  name and `MeshData::same_vertices`, and fails rather than write a file that
+  would not fit the buffer. `glb_levels` and the season export share `gltf()`; a
+  `.glb`'s binary chunk and its JSON, but for the `seasons` the stored spec now
+  carries, are what they were (checked against main for eight plants: the oak with
+  cards and voxels, the Lantern tree with collision, a berry bush with crown shade,
+  the Glassleaf tree, a carded spruce, a recipe with wind as colour, a tulip). Unused
+  accessors (the parts a season took off) stay in the autumn and winter files; a
+  validator notes them and that is all.
+- Tests: `seasons_change_colours_and_take_parts_off_never_the_shape` (every preset,
+  four levels with cards and voxels: what goes, what stays, which fruit stays, herbs
+  dried), `bare_plants_hold_together` (with a voxel level),
+  `seasons_share_one_buffer`. With the season added, the stored preset hashes on this
+  machine were the same as main's, line for line.
+- Autumn takes the blossoms off (flower group), on trees and herbs: a cherry in
+  blossom or a tulip in flower among turned leaves looked wrong. The default winter
+  colour of herbs is a dark straw brown: the first, paler one (0.6, 0.52, 0.38) read
+  silvery white on tulip leaves and ferns in the day scene.
+- **Wood that stands on a leaf card goes with the card.** The stalk of a single
+  blossom starts behind its leaf card, not on wood (`flowers` in `woody.rs`). In the
+  `bark` part it stayed when the leaves fell and hung in the air: the dog rose, seed
+  7, failed `bare_plants_hold_together` with 9,990 triangles. A season can only drop
+  whole parts, so the stalks are a part of their own, `season::FLOWER_STALKS`, drawn
+  with the bark's picture, in the wood group for glow, and dropped with the blossom
+  from autumn on. Moving them changed the dog rose's stored hashes and nothing it
+  draws in summer. Anything new that hangs from a card needs a part a season can drop.
+- Since the exported file became part of the stored hashes, every preset's fourth hash
+  changed with `seasons` in the stored spec; the first three did not, but for the dog
+  rose.
+- The four trees with a card for each leaf (ash, rowan, black locust, horse chestnut)
+  came to main after the seasons were written and needed no code of their own: a leaf's
+  stalk is on its card and falls with it. The stalks of candles, racemes and heads of
+  berries stand on wood, in the bark's part, so they stay when the blossoms or fruits
+  go. Looked at close up at seed 1, they read as twigs.
+- Not done: spring (fresh leaves, blossom), snow, marcescent leaves (young beech and
+  oak keep brown leaves through winter), and leaves varying in colour across one
+  crown: a part has one picture, and splitting it would change the geometry.
+
+## Hedges
+
+`plant/hedge.rs`, `WoodyParams::clip` (`ClipShape::Off` by default: an unclipped
+plant runs the old code path, `walk` with the branch's own length, and the stored
+hashes hold).
+
+- **Cut by halving.** `grow` walks a branch as before, inside a closure (`walk`) that
+  draws the same numbers however long the branch is. With `Shears`, walks on clones
+  of the branch's generator halve the length (`CUTS`, 10 times) until every joint past
+  the foot lies inside the body less `inset` (a third of a leaf card), then the branch
+  is walked for real. A cut branch is at least `SHORTEST_CUT`. The cut differs between
+  passes (sag, light), which is safe: it changes no count of children or of draws on
+  anything but the twig's own generator.
+  `walk` also returns the turns of a sympodial axis (`kinks`): the branches at a node
+  leave by them, so they have to come from the walk that is drawn. Anything new that
+  the loop records for later goes the same way.
+- **What grows from a cut branch keeps its length.** Children use `b.length` (the
+  uncut length), so they reach the surface and are cut in turn; a cut twig keeps
+  `leaf_nodes(b)` of its uncut length, its leaves crowded on the stub. That is the
+  dense skin. Organs along a branch use the cut length.
+- **Stems stand clear of the surface.** A stem on the edge of the body, or leaning out
+  of it, was cut back to centimetres and its limbs left it at the ground:
+  `bush_stems_lean_with_the_plant_and_do_not_swing` counts anything under 2% of the
+  height as a stem and found it swinging. The row ends `Shears::room` inside the
+  ends, and a stem's lean is cut by 0.6 until its point twice `room` below the top
+  is inside by half of that (tested at 0.9 of the height, the top's own margin ruled
+  out every lean and all stems stood upright). `branch_start` 0.06 on the presets
+  keeps limbs off the ground.
+- **Inset.** The wood ends a third of a leaf card inside the body, at most half of
+  the top's half width (or a narrow body would hold no wood), 0.02 m on a plant
+  without leaves. A cut shoot is at least three times as long as its collar is
+  thick, as a broken limb is, so it comes out of the wood it leaves.
+- **Stiff wood.** With the first presets' flexibility (1.1, the Privet bush's; shrubs
+  start from 1.5) the privet hedge's bark was drawn
+  out by 0.25 at most in wind 2.5 (`limbs_are_not_drawn_out_in_wind` allows 0.2): the
+  leaves of a full shoot weigh on a stub. The presets use 0.35, and a clipped hedge
+  barely moves in wind anyway.
+- **Leaves on the skin.** `foliage` takes the body's normal as the outward direction,
+  flattens a leaf pointing out of the body by `FLATTEN`, and shades leaves away from
+  `Shears::core` (the middle of the body) instead of the crown centre. The leaves of
+  the sides stand upright, so their floor is raised by half the card's width; at
+  0.02 the full level's leaves reached 8 cm under the ground.
+- **Leaves at lower levels.** A bush's leaves grow up to threefold at a lower level
+  (no `LONGEST_LEAF`); on a hedge the lowest level stood a metre out of its body.
+  A clipped plant's leaves are grown to `CLIPPED_LEAF_GROWTH` (1.6) of their card at
+  most.
+- **Triangles.** Wood is most of a hedge: the first privet hedge (ramify 2, leaf cards
+  of 0.16 m) was 145 000 triangles at full detail, 60 000 of them bark at a later try.
+  The presets (`levels` 3, `ramify` 1.3, cards of 0.2 and 0.24 m) are about 77 000 and
+  75 000; a single Privet bush is 70 000. Two orders with more side shoots were worse:
+  twigs keep the leaves (and so the joints) of their uncut length.
+- **Leafy to the ground.** With the shrubs' round crown (`crown_taper` 0, the lowest
+  limbs shortest) and the first presets' limbs leaving at 55° (`upward` 0.4 and
+  0.45), the lower third of both
+  hedges was bare stems under a leafy box, a row of standards rather than a hedge.
+  A conical crown (`crown_taper` 1, the lowest limbs longest) with limbs leaving at 65°
+  and `upward` 0.15 reaches the lower sides, and costs fewer triangles.
+- **Seen and left:** in winter the hornbeam is a row of bare stems with short twigs;
+  the cut stubs are too fine to show the body, and a real one would keep its brown
+  leaves. The voxel level is scattered cubes, as on every bush.
+- **Age.** A hedge's `stems` and `stem_spread` do not age (a row is planted at once);
+  its height goes from 0.35 to 1.1 of its own and `clip.width` from 0.5 to 1.2.
+  These ranges are written into the bush presets that are clipped
+  (`give_presets_growth`); a tree or bush clipped in the panel or a file keeps the
+  ranges of its unclipped preset. A body shorter than it is wide is as long as wide.
+- **Tests**: `a_hedge_is_clipped_to_one_body` (nothing but leaves outside the body,
+  no leaf under the ground, lower levels' leaves within two cards of it, and leaves
+  near the surface over 90% of 20 cm cells of both sides and the top),
+  `a_young_hedge_is_lower_and_narrower`, `files_from_before_hedges_grow_what_they_did`,
+  the unit tests in `hedge.rs`, and every test that walks the presets.
+- **Stems thick enough for cut shoots.** A cut twig keeps the leaves of its full length,
+  so a hedge's stems carry more leaf than an open bush's. With main's stem limits
+  (`stems_stand_by_what_they_carry`) the Privet hedge's 22 mm stems were thickened to
+  27 mm by `generate`; the preset asks for 28 mm. A new clipped preset needs the same
+  check at its own age.
 
 ## Remains
 
@@ -2595,6 +3224,10 @@ that isn't obvious:
   are off by default; shadow proxies take about two thirds off that (see "Shadow
   proxies" above, measured on a busy machine). `NANITE_PLAN.md` is the plan (opaque
   needles, shared parts, bone wind).
+- **A tree of single leaves keeps every leaf at lower levels.** The ash's levels at
+  age 0.7 are 337 000, 219 000, 152 000 and 137 000 triangles (the elm's 156 000 to
+  56 000): the wood thins out, and a leaf goes from 9 triangles to 5 and 3, but none is
+  left out. Its card and voxel levels are as cheap as any tree's.
 - **Grass, flowers, ferns and recipes don't age.** `PlantParams::growth` is `None`
   for them. Enums don't age either: a birch is white from its first year, and no
   range turns smooth bark into furrowed.

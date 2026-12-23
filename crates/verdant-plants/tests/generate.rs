@@ -692,6 +692,11 @@ fn probe() {
     if let Ok(age) = std::env::var("AGE") {
         spec.params.growth_mut().expect("this kind ages").age = age.parse().unwrap();
     }
+    // `SEASON=winter` shows it in that season.
+    if let Ok(season) = std::env::var("SEASON") {
+        spec.params.seasons_mut().season =
+            verdant_plants::plant::Season::from_slug(&season).expect("season");
+    }
     let level: usize = f[4].parse().unwrap();
     let plant = generate_lods(&spec, lod_count()).swap_remove(level).1;
     let (strength, time): (f32, f32) = (f[5].parse().unwrap(), f[6].parse().unwrap());
@@ -2766,6 +2771,25 @@ fn swatches() {
             cells,
         };
         save(name, &spec, &paint, GlowPattern::Veins);
+    }
+    for shape in LeafShape::COMPOUND {
+        let spec = TextureSpec::Leaf {
+            shape,
+            color: [0.16, 0.36, 0.08],
+            accent: [0.3, 0.46, 0.12],
+            spray: 1,
+        };
+        let name = shape.label().to_lowercase();
+        let name: String = name
+            .chars()
+            .filter(|c| c.is_alphanumeric() || *c == ' ')
+            .collect();
+        save(
+            &format!("leaf-{}", name.replace(' ', "-")),
+            &spec,
+            &Paint::default(),
+            GlowPattern::Veins,
+        );
     }
 }
 
@@ -6297,20 +6321,24 @@ fn an_old_tree_grows_on() {
 /// shoots start one after another, and the branches they leave keep their leaves and
 /// hand them over as the shoots lengthen. Before that the order appeared as a crowd of
 /// stubs: between ages 0.44 and 0.45 a linden's leaves went from 85 kg to 131 kg and
-/// its triangles from 74,000 to 180,000.
+/// its triangles from 74,000 to 180,000. A clipped hedge does the same, its shoots cut.
 #[test]
 fn a_new_order_of_branches_comes_out_gradually() {
-    for word in ["beech", "linden"] {
-        let preset = PlantKind::Tree
+    for (kind, word, from) in [
+        (PlantKind::Tree, "beech", 0.4),
+        (PlantKind::Tree, "linden", 0.4),
+        (PlantKind::Bush, "hornbeam hedge", 0.28),
+    ] {
+        let preset = kind
             .presets()
             .iter()
             .position(|name| name.to_lowercase().contains(word))
-            .unwrap_or_else(|| panic!("no {word} among the trees"));
+            .unwrap_or_else(|| panic!("no {word} among the {} presets", kind.label()));
         for seed in [1, 7] {
             let mut last: Option<(f32, usize)> = None;
             for step in 0..=12 {
-                let age = 0.4 + 0.01 * step as f32;
-                let plant = generate(&aged(PlantKind::Tree, preset, seed, age));
+                let age = from + 0.01 * step as f32;
+                let plant = generate(&aged(kind, preset, seed, age));
                 let now = (plant.mass.leaves, plant.triangle_count());
                 if let Some(before) = last {
                     assert!(
@@ -7690,4 +7718,1026 @@ fn a_spindle_grows_from_a_seedling_to_a_tall_bush() {
             "seed {seed}: {old} triangles when old, {mature} when grown"
         );
     }
+}
+
+/// The rowan among the tree presets.
+const ROWAN: usize = 18;
+
+/// A rowan as its preset stands, changed by `change`.
+fn rowan(seed: u32, change: impl Fn(&mut verdant_plants::plant::WoodyParams)) -> Plant {
+    let mut spec = PlantSpec::preset(PlantKind::Tree, ROWAN, seed);
+    let PlantParams::Tree(p) = &mut spec.params else {
+        panic!("a tree")
+    };
+    change(p);
+    generate(&spec)
+}
+
+/// A rowan's berries hang in heads at the ends of its twigs in the light, and its flowers
+/// stand there when they are switched on. Both stay on, near and far, in a storm.
+#[test]
+fn a_rowan_bears_heads_at_its_twig_ends() {
+    for seed in seeds() {
+        let fruit = rowan(seed, |_| ());
+        assert!(fruit.mass.fruits > 5.0 && fruit.mass.flowers == 0.0);
+        let bloom = rowan(seed, |p| (p.flowers, p.fruits) = (true, false));
+        assert!(bloom.mass.flowers > 0.0 && bloom.mass.fruits == 0.0);
+        let both = rowan(seed, |p| p.flowers = true);
+        assert!(both.mass.flowers > 0.0 && both.mass.fruits > 0.0);
+        let strung = rowan(seed, |p| p.corymb = 0.0);
+        assert!(strung.mass.fruits > 0.0, "seed {seed}: strings, not heads");
+        // The heads are out in the light: further from the stem than the leaves are.
+        let out = |name: &str| {
+            let at = &part(&fruit, name).positions;
+            at.iter().map(|p| p[0].hypot(p[2])).sum::<f32>() / at.len() as f32
+        };
+        assert!(
+            out("fruits") > out("leaves"),
+            "seed {seed}: heads {:.2} m out, leaves {:.2} m",
+            out("fruits"),
+            out("leaves")
+        );
+        for (level, lod) in Lod::levels(lod_count()).iter().enumerate() {
+            for plant in [fruit.at_lod(lod), bloom.at_lod(lod)] {
+                for (strength, time) in [(0.0, 0.0), (2.5, 1.7)] {
+                    let floating = floating_parts(&plant, strength, time);
+                    assert!(
+                        floating.is_empty(),
+                        "seed {seed}, level {level}, wind {strength}: {floating:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// No leaf of a rowan goes through another leaf, and next to none through a branch, a twig
+/// or the stalk of a head of berries: one leaf in five thousand may touch wood, most often
+/// its own twig with its lowest leaflets, where it lies back along the twig.
+#[test]
+fn a_rowans_leaves_cut_through_nothing() {
+    for seed in seeds() {
+        for age in [0.25, 0.7] {
+            let plant = rowan(seed, |p| p.growth.age = age);
+            let leaf = plant.parts.iter().find(|p| p.name == "leaves");
+            let picture =
+                verdant_plants::texture::render(&leaf.expect("leaves").material.texture, 512);
+            let on_leaf = |patch: &Patch, p: V3| painted(&picture, patch, p);
+            let others: Vec<Patch> = plant
+                .parts
+                .iter()
+                .filter(|p| !p.material.thin)
+                .flat_map(|p| faces(&p.mesh))
+                .collect();
+            let (stalks, blades) = stalks_and_blades(&plant);
+            let all: Vec<&Patch> = blades.iter().chain(&stalks).collect();
+            let of = leaf_of(&all);
+            let place = format!("seed {seed}, age {age}");
+            // Eight triangles to a blade.
+            let leaves = blades.len() / 8;
+            let touched = std::cell::RefCell::new(std::collections::HashSet::new());
+            let hits = cuts(&blades, &others, |i, _, p| {
+                let on = on_leaf(&blades[i], p);
+                if on {
+                    touched.borrow_mut().insert(of[i]);
+                }
+                on
+            });
+            let touched = touched.into_inner().len();
+            assert!(
+                touched * 5000 <= leaves,
+                "{place}: wood through {touched} of {leaves} leaves, {:?}",
+                hits[0]
+            );
+            let hits = cuts(&blades, &blades, |i, j, p| {
+                i < j && of[i] != of[j] && on_leaf(&blades[i], p) && on_leaf(&blades[j], p)
+            });
+            assert!(
+                hits.is_empty(),
+                "{place}: {} leaves cross, {:?}",
+                hits.len(),
+                hits[0]
+            );
+        }
+    }
+}
+
+/// A rowan starts as a whip without fruit and grows into a round crown on a short stem.
+#[test]
+fn a_rowan_grows_from_a_whip_to_a_round_crown() {
+    for seed in [1, 7, 23] {
+        let grown: Vec<Plant> = [0.0, 0.25, 0.45, 0.7, 1.0]
+            .map(|age| generate(&aged(PlantKind::Tree, ROWAN, seed, age)))
+            .into();
+        let heights: Vec<f32> = grown.iter().map(|p| p.height).collect();
+        assert!(
+            heights.windows(2).all(|w| w[1] > w[0])
+                && (0.8..1.6).contains(&heights[0])
+                && (9.0..12.0).contains(&heights[4]),
+            "seed {seed}: heights {heights:.2?}"
+        );
+        let leaves: Vec<f32> = grown.iter().map(|p| p.mass.leaves).collect();
+        assert!(
+            leaves.windows(2).all(|w| w[1] > w[0]),
+            "seed {seed}: leaves {leaves:.2?}"
+        );
+        assert_eq!(grown[0].mass.fruits, 0.0, "seed {seed}: a whip's berries");
+        assert!(grown[3].mass.fruits > 20.0 * grown[1].mass.fruits);
+        let (mature, old) = (grown[3].triangle_count(), grown[4].triangle_count());
+        assert!(
+            old < mature * 2,
+            "seed {seed}: {old} triangles when old, {mature} when grown"
+        );
+    }
+}
+
+/// The black locust among the tree presets.
+const LOCUST: usize = 19;
+
+/// A black locust as its preset stands, changed by `change`.
+fn locust(seed: u32, change: impl Fn(&mut verdant_plants::plant::WoodyParams)) -> Plant {
+    let mut spec = PlantSpec::preset(PlantKind::Tree, LOCUST, seed);
+    let PlantParams::Tree(p) = &mut spec.params else {
+        panic!("a tree")
+    };
+    change(p);
+    generate(&spec)
+}
+
+/// A black locust hangs racemes of flowers from its twigs all over the crown, and
+/// bunches of pods in their place when those are switched on. Both are pictures with
+/// gaps in them, and both stay on, near and far, in a storm.
+#[test]
+fn a_black_locust_hangs_racemes_and_pods() {
+    for seed in seeds() {
+        let bloom = locust(seed, |_| ());
+        assert!(bloom.mass.flowers > 0.5 && bloom.mass.fruits == 0.0);
+        let pods = locust(seed, |p| (p.flowers, p.fruits) = (false, true));
+        assert!(pods.mass.fruits > 0.5 && pods.mass.flowers == 0.0);
+        let none = locust(seed, |p| p.raceme = 0.0);
+        assert_eq!(
+            none.mass.flowers, 0.0,
+            "seed {seed}: flowers without racemes"
+        );
+        // A currant's strings hang from the old wood low in the bush. These hang as
+        // high as the leaves do.
+        let high = |plant: &Plant, name: &str| {
+            let at = &part(plant, name).positions;
+            at.iter().map(|p| p[1]).sum::<f32>() / at.len() as f32
+        };
+        for (plant, name) in [(&bloom, "flowers"), (&pods, "fruits")] {
+            let (hung, leaves) = (high(plant, name), high(plant, "leaves"));
+            assert!(
+                hung > 0.9 * leaves,
+                "seed {seed}: {name} at {hung:.2} m, leaves at {leaves:.2} m"
+            );
+            let spec = &plant
+                .parts
+                .iter()
+                .find(|p| p.name == name)
+                .unwrap()
+                .material;
+            let picture = verdant_plants::texture::render(&spec.texture, 128);
+            let covered = picture.rgba.chunks(4).filter(|p| p[3] > 127).count();
+            let share = covered as f32 / (128.0 * 128.0);
+            assert!(
+                picture.masked && (0.1..0.7).contains(&share),
+                "seed {seed}: the picture of the {name} covers {share:.2} of its card"
+            );
+        }
+        for (level, lod) in Lod::levels(lod_count()).iter().enumerate() {
+            for plant in [bloom.at_lod(lod), pods.at_lod(lod)] {
+                for (strength, time) in [(0.0, 0.0), (2.5, 1.7)] {
+                    let floating = floating_parts(&plant, strength, time);
+                    assert!(
+                        floating.is_empty(),
+                        "seed {seed}, level {level}, wind {strength}: {floating:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// A black locust's spines stand in pairs at the foot of a leaf, three triangles each.
+/// A young tree is armed at most of its leaves, a grown one at few, and only the
+/// nearest level of detail draws them.
+#[test]
+fn a_black_locust_is_armed_when_young() {
+    for seed in seeds() {
+        let armed = |plant: &Plant| {
+            let spines = part(plant, "thorns").triangle_count();
+            assert_eq!(spines % 6, 0, "seed {seed}: pairs of three-sided spines");
+            // Eight triangles to a blade.
+            let blades = stalks_and_blades(plant).1.len() / 8;
+            (spines / 6) as f32 / blades as f32
+        };
+        let young = armed(&locust(seed, |p| p.growth.age = 0.25));
+        let grown = locust(seed, |_| ());
+        let old = armed(&grown);
+        assert!(
+            young > 0.5 && old < 0.15 && old > 0.0,
+            "seed {seed}: pairs to a leaf, young {young:.2}, grown {old:.2}"
+        );
+        let far = grown.at_lod(&Lod::levels(lod_count().max(2))[1]);
+        assert!(
+            far.parts.iter().all(|p| p.name != "thorns"),
+            "seed {seed}: spines at the second level of detail"
+        );
+        let bare = locust(seed, |p| p.organs.thorns.at_leaves = 0.0);
+        assert!(bare.parts.iter().all(|p| p.name != "thorns"));
+    }
+}
+
+/// No leaf of a black locust goes through another leaf, and next to none through a
+/// branch or a twig: one leaf in 1 500 may touch wood, or one on a tree with fewer.
+#[test]
+fn a_black_locusts_leaves_cut_through_nothing() {
+    for seed in seeds() {
+        for age in [0.25, 0.7] {
+            let plant = locust(seed, |p| p.growth.age = age);
+            let leaf = plant.parts.iter().find(|p| p.name == "leaves");
+            let picture =
+                verdant_plants::texture::render(&leaf.expect("leaves").material.texture, 512);
+            let on_leaf = |patch: &Patch, p: V3| painted(&picture, patch, p);
+            let others: Vec<Patch> = plant
+                .parts
+                .iter()
+                .filter(|p| !p.material.thin && p.name != "thorns")
+                .flat_map(|p| faces(&p.mesh))
+                .collect();
+            let (stalks, blades) = stalks_and_blades(&plant);
+            let all: Vec<&Patch> = blades.iter().chain(&stalks).collect();
+            let of = leaf_of(&all);
+            let place = format!("seed {seed}, age {age}");
+            // Eight triangles to a blade.
+            let leaves = blades.len() / 8;
+            let touched = std::cell::RefCell::new(std::collections::HashSet::new());
+            let hits = cuts(&blades, &others, |i, _, p| {
+                let on = on_leaf(&blades[i], p);
+                if on {
+                    touched.borrow_mut().insert(of[i]);
+                }
+                on
+            });
+            let touched = touched.into_inner().len();
+            assert!(
+                touched * 1500 <= leaves.max(1500),
+                "{place}: wood through {touched} of {leaves} leaves, {:?}",
+                hits[0]
+            );
+            let hits = cuts(&blades, &blades, |i, j, p| {
+                i < j && of[i] != of[j] && on_leaf(&blades[i], p) && on_leaf(&blades[j], p)
+            });
+            assert!(
+                hits.is_empty(),
+                "{place}: {} leaves cross, {:?}",
+                hits.len(),
+                hits[0]
+            );
+        }
+    }
+}
+
+/// A black locust's racemes hang plumb under the twigs, as they do on the tree: no card
+/// leans more than a few degrees. Its limbs turn at every fork (`zigzag`), and the
+/// tree is another one without that.
+#[test]
+fn a_black_locusts_racemes_hang_plumb() {
+    for seed in seeds() {
+        let plant = locust(seed, |_| ());
+        // Four triangles to a raceme.
+        let triangles = faces(part(&plant, "flowers"));
+        let cards: Vec<&[Patch]> = triangles.chunks(4).collect();
+        // The way from the end of a card's picture to its start, by the corners there.
+        let plumb = |card: &&[Patch]| {
+            let corners = || card.iter().flat_map(|(p, uv)| p.iter().zip(uv));
+            let (low, high) = corners().fold((f32::MAX, f32::MIN), |(low, high), (_, uv)| {
+                (low.min(uv[1]), high.max(uv[1]))
+            });
+            let middle = |v: f32| {
+                let at: Vec<V3> = corners()
+                    .filter(|(_, uv)| (uv[1] - v).abs() < 1e-4)
+                    .map(|(p, _)| *p)
+                    .collect();
+                mul(
+                    at.iter().fold([0.0; 3], |sum, p| add(sum, *p)),
+                    1.0 / at.len() as f32,
+                )
+            };
+            let along = sub(middle(high), middle(low));
+            along[1].abs() / dot(along, along).sqrt().max(1e-12)
+        };
+        // Within six degrees, but for the few that a twig carried along as it bent
+        // under its load: those within twelve.
+        let leaning = cards.iter().filter(|c| plumb(c) < 0.9945).count();
+        let most = cards.iter().map(plumb).fold(1.0, f32::min);
+        assert!(
+            cards.len() > 1000 && leaning * 10 <= cards.len() && most > 0.978,
+            "seed {seed}: {leaning} of {} racemes lean, the most by {:.1} degrees",
+            cards.len(),
+            most.acos().to_degrees()
+        );
+        let straight = locust(seed, |p| p.zigzag = 0.0);
+        assert_ne!(
+            straight.triangle_count(),
+            plant.triangle_count(),
+            "seed {seed}: zigzag changes nothing"
+        );
+    }
+}
+
+/// A black locust starts as a whip of two metres without flowers and grows into a
+/// loose crown on crooked limbs, over twenty metres tall in old age. It never shrinks.
+#[test]
+fn a_black_locust_grows_from_a_whip_to_an_open_crown() {
+    for seed in [1, 7, 23] {
+        let grown: Vec<Plant> = [0.0, 0.25, 0.45, 0.7, 0.85, 1.0]
+            .map(|age| generate(&aged(PlantKind::Tree, LOCUST, seed, age)))
+            .into();
+        let heights: Vec<f32> = grown.iter().map(|p| p.height).collect();
+        assert!(
+            heights.windows(2).all(|w| w[1] > w[0])
+                && (1.5..2.5).contains(&heights[0])
+                && (14.0..19.0).contains(&heights[3])
+                && (19.0..26.0).contains(&heights[5]),
+            "seed {seed}: heights {heights:.2?}"
+        );
+        let leaves: Vec<f32> = grown.iter().map(|p| p.mass.leaves).collect();
+        assert!(
+            leaves.windows(2).all(|w| w[1] > w[0]),
+            "seed {seed}: leaves {leaves:.2?}"
+        );
+        let triangles: Vec<usize> = grown.iter().map(|p| p.triangle_count()).collect();
+        assert!(
+            triangles.windows(2).all(|w| w[1] > w[0]) && triangles[5] < triangles[3] * 2,
+            "seed {seed}: triangles {triangles:?}"
+        );
+        assert_eq!(grown[0].mass.flowers, 0.0, "seed {seed}: a whip's flowers");
+        assert!(grown[3].mass.flowers > 20.0 * grown[1].mass.flowers);
+    }
+}
+
+const CHESTNUT: usize = 20;
+
+/// A horse chestnut as its preset stands, changed by `change`.
+fn chestnut(seed: u32, change: impl Fn(&mut verdant_plants::plant::WoodyParams)) -> Plant {
+    let mut spec = PlantSpec::preset(PlantKind::Tree, CHESTNUT, seed);
+    let PlantParams::Tree(p) = &mut spec.params else {
+        panic!("a tree")
+    };
+    change(p);
+    generate(&spec)
+}
+
+/// A horse chestnut stands its panicles upright on the ends of the twigs in the light,
+/// above the leaves, and hangs conkers there when those are switched on. Both stay on,
+/// near and far, in a storm.
+#[test]
+fn a_horse_chestnut_stands_candles_on_its_twig_ends() {
+    for seed in seeds() {
+        let bloom = chestnut(seed, |_| ());
+        assert!(bloom.mass.flowers > 0.5 && bloom.mass.fruits == 0.0);
+        let conkers = chestnut(seed, |p| (p.flowers, p.fruits) = (false, true));
+        assert!(conkers.mass.fruits > 0.5 && conkers.mass.flowers == 0.0);
+        // Four triangles to a candle.
+        let triangles = faces(part(&bloom, "flowers"));
+        let cards: Vec<&[Patch]> = triangles.chunks(4).collect();
+        // How steeply a card's picture rises from its start to its end.
+        let rise = |card: &&[Patch]| {
+            let corners = || card.iter().flat_map(|(p, uv)| p.iter().zip(uv));
+            let (low, high) = corners().fold((f32::MAX, f32::MIN), |(low, high), (_, uv)| {
+                (low.min(uv[1]), high.max(uv[1]))
+            });
+            let middle = |v: f32| {
+                let at: Vec<V3> = corners()
+                    .filter(|(_, uv)| (uv[1] - v).abs() < 1e-4)
+                    .map(|(p, _)| *p)
+                    .collect();
+                mul(
+                    at.iter().fold([0.0; 3], |sum, p| add(sum, *p)),
+                    1.0 / at.len() as f32,
+                )
+            };
+            let along = sub(middle(high), middle(low));
+            along[1] / dot(along, along).sqrt().max(1e-12)
+        };
+        // Within thirty degrees of plumb, but for the few that a twig carried along as
+        // it bent: none of them below forty-five.
+        let leaning = cards.iter().filter(|c| rise(c) < 0.866).count();
+        let least = cards.iter().map(rise).fold(1.0, f32::min);
+        assert!(
+            cards.len() > 400 && leaning * 20 <= cards.len() && least > 0.7,
+            "seed {seed}: {leaning} of {} candles lean, the most by {:.1} degrees",
+            cards.len(),
+            least.acos().to_degrees()
+        );
+        let high = |plant: &Plant, name: &str| {
+            let at = &part(plant, name).positions;
+            at.iter().map(|p| p[1]).sum::<f32>() / at.len() as f32
+        };
+        let (candles, leaves) = (high(&bloom, "flowers"), high(&bloom, "leaves"));
+        assert!(
+            candles > leaves,
+            "seed {seed}: candles at {candles:.2} m, leaves at {leaves:.2} m"
+        );
+        let picture = verdant_plants::texture::render(
+            &bloom
+                .parts
+                .iter()
+                .find(|p| p.name == "flowers")
+                .unwrap()
+                .material
+                .texture,
+            128,
+        );
+        let covered = picture.rgba.chunks(4).filter(|p| p[3] > 127).count();
+        let share = covered as f32 / (128.0 * 128.0);
+        assert!(
+            picture.masked && (0.1..0.7).contains(&share),
+            "seed {seed}: the picture of a candle covers {share:.2} of its card"
+        );
+        for (level, lod) in Lod::levels(lod_count()).iter().enumerate() {
+            for plant in [bloom.at_lod(lod), conkers.at_lod(lod)] {
+                for (strength, time) in [(0.0, 0.0), (2.5, 1.7)] {
+                    let floating = floating_parts(&plant, strength, time);
+                    assert!(
+                        floating.is_empty(),
+                        "seed {seed}, level {level}, wind {strength}: {floating:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// No leaf of a horse chestnut goes through another leaf, and few through a branch or
+/// a twig: one leaf in 300 may touch wood, or one on a tree with fewer.
+#[test]
+fn a_horse_chestnuts_leaves_cut_through_nothing() {
+    for seed in seeds() {
+        for age in [0.25, 0.7] {
+            let plant = chestnut(seed, |p| p.growth.age = age);
+            let leaf = plant.parts.iter().find(|p| p.name == "leaves");
+            let picture =
+                verdant_plants::texture::render(&leaf.expect("leaves").material.texture, 512);
+            let on_leaf = |patch: &Patch, p: V3| painted(&picture, patch, p);
+            let others: Vec<Patch> = plant
+                .parts
+                .iter()
+                .filter(|p| !p.material.thin)
+                .flat_map(|p| faces(&p.mesh))
+                .collect();
+            let (stalks, blades) = stalks_and_blades(&plant);
+            let all: Vec<&Patch> = blades.iter().chain(&stalks).collect();
+            let of = leaf_of(&all);
+            let place = format!("seed {seed}, age {age}");
+            // Eight triangles to a blade.
+            let leaves = blades.len() / 8;
+            let touched = std::cell::RefCell::new(std::collections::HashSet::new());
+            let hits = cuts(&blades, &others, |i, _, p| {
+                let on = on_leaf(&blades[i], p);
+                if on {
+                    touched.borrow_mut().insert(of[i]);
+                }
+                on
+            });
+            let touched = touched.into_inner().len();
+            assert!(
+                touched * 300 <= leaves.max(300),
+                "{place}: wood through {touched} of {leaves} leaves, {:?}",
+                hits[0]
+            );
+            let hits = cuts(&blades, &blades, |i, j, p| {
+                i < j && of[i] != of[j] && on_leaf(&blades[i], p) && on_leaf(&blades[j], p)
+            });
+            assert!(
+                hits.is_empty(),
+                "{place}: {} leaves cross, {:?}",
+                hits.len(),
+                hits[0]
+            );
+        }
+    }
+}
+
+/// A horse chestnut starts as a whip of two metres without flowers, taller than wide
+/// while young, and grows into a dome as wide as it is tall, some twenty metres high in
+/// old age. It never shrinks, and its leaves are largest on the young tree.
+#[test]
+fn a_horse_chestnut_grows_from_a_whip_to_a_dome() {
+    for seed in [1, 7, 23] {
+        let grown: Vec<Plant> = [0.0, 0.25, 0.45, 0.7, 0.85, 1.0]
+            .map(|age| generate(&aged(PlantKind::Tree, CHESTNUT, seed, age)))
+            .into();
+        let heights: Vec<f32> = grown.iter().map(|p| p.height).collect();
+        assert!(
+            heights.windows(2).all(|w| w[1] > w[0])
+                && (1.5..3.0).contains(&heights[0])
+                && (11.5..16.5).contains(&heights[3])
+                && (17.0..24.0).contains(&heights[5]),
+            "seed {seed}: heights {heights:.2?}"
+        );
+        let leaves: Vec<f32> = grown.iter().map(|p| p.mass.leaves).collect();
+        assert!(
+            leaves.windows(2).all(|w| w[1] > w[0]),
+            "seed {seed}: leaves {leaves:.2?}"
+        );
+        let triangles: Vec<usize> = grown.iter().map(|p| p.triangle_count()).collect();
+        assert!(
+            triangles.windows(2).all(|w| w[1] > w[0]) && triangles[5] < triangles[3] * 2,
+            "seed {seed}: triangles {triangles:?}"
+        );
+        // The crown's width, the mean of its two spans.
+        let wide = |plant: &Plant| {
+            let at = &part(plant, "leaves").positions;
+            let span = |k: usize| {
+                let (low, high) = at.iter().fold((f32::MAX, f32::MIN), |(low, high), p| {
+                    (low.min(p[k]), high.max(p[k]))
+                });
+                high - low
+            };
+            (span(0) + span(2)) / 2.0
+        };
+        let widths: Vec<f32> = grown.iter().map(wide).collect();
+        assert!(
+            widths.windows(2).all(|w| w[1] > w[0])
+                && widths[1] < 0.95 * heights[1]
+                && widths[3] > 0.85 * heights[3]
+                && widths[5] > 0.8 * heights[5],
+            "seed {seed}: widths {widths:.2?}, heights {heights:.2?}"
+        );
+        assert_eq!(grown[0].mass.flowers, 0.0, "seed {seed}: a whip's flowers");
+        assert!(grown[3].mass.flowers > 20.0 * grown[1].mass.flowers);
+        // A blade is eight triangles, so leaf mass to a blade tells its size.
+        let blade =
+            |plant: &Plant| plant.mass.leaves / (stalks_and_blades(plant).1.len() / 8) as f32;
+        assert!(
+            blade(&grown[1]) > blade(&grown[3]) && blade(&grown[3]) > blade(&grown[5]),
+            "seed {seed}: leaves do not shrink with age"
+        );
+    }
+}
+
+/// The ends of a horse chestnut's outer branches turn up (`upturn`), so its leaves
+/// stand higher with that than without, and its last twigs are stout (`twig_radius`).
+#[test]
+fn a_horse_chestnuts_branch_ends_turn_up() {
+    for seed in seeds() {
+        let high = |plant: &Plant| {
+            let at = &part(plant, "leaves").positions;
+            at.iter().map(|p| p[1]).sum::<f32>() / at.len() as f32
+        };
+        let (turned, level) = (
+            high(&chestnut(seed, |_| ())),
+            high(&chestnut(seed, |p| p.upturn = 0.0)),
+        );
+        assert!(
+            turned > level + 0.04,
+            "seed {seed}: leaves at {turned:.2} m, {level:.2} m without the turn"
+        );
+        let wood = |plant: &Plant| plant.mass.wood;
+        assert!(
+            wood(&chestnut(seed, |_| ())) > wood(&chestnut(seed, |p| p.twig_radius = 0.0)),
+            "seed {seed}: thin twigs weigh as much"
+        );
+    }
+}
+
+/// A twig end bears one kind of head, and the part they are drawn in has one picture:
+/// a rowan that is given candles as well is the rowan it was.
+#[test]
+fn a_twig_end_bears_one_kind_of_head() {
+    for seed in seeds() {
+        let plain = rowan(seed, |_| ());
+        let both = rowan(seed, |p| p.candle = 0.2);
+        assert_eq!(
+            (both.triangle_count(), both.mass.fruits),
+            (plain.triangle_count(), plain.mass.fruits),
+            "seed {seed}: candles on a rowan's heads"
+        );
+    }
+}
+
+/// The heads and candles at the twig ends stay where they are when the plant is drawn
+/// without its leaves, as the panicles of a bramble do: on the twigs that had the light
+/// to keep a leaf.
+#[test]
+fn heads_stay_on_a_plant_drawn_without_its_leaves() {
+    for seed in seeds() {
+        let bloom = chestnut(seed, |_| ());
+        let bare = chestnut(seed, |p| p.leaves = false);
+        assert!(
+            bare.mass.leaves == 0.0 && bare.mass.flowers > 0.5 * bloom.mass.flowers,
+            "seed {seed}: {:.2} kg of candles without leaves, {:.2} kg with",
+            bare.mass.flowers,
+            bloom.mass.flowers
+        );
+        let conkers = chestnut(seed, |p| {
+            (p.leaves, p.flowers, p.fruits) = (false, false, true)
+        });
+        assert!(
+            conkers.mass.fruits > 0.5,
+            "seed {seed}: {:.2} kg of conkers without leaves",
+            conkers.mass.fruits
+        );
+        // A rowan that keeps its shaded twigs, and so has no other use for its leaves'
+        // places.
+        let berries = rowan(seed, |p| (p.leaves, p.shed) = (false, 0.05));
+        assert!(
+            berries.mass.leaves == 0.0 && berries.mass.fruits > 5.0,
+            "seed {seed}: {:.2} kg of berries without leaves",
+            berries.mass.fruits
+        );
+        for plant in [&bare, &conkers, &berries] {
+            let floating = floating_parts(plant, 2.5, 1.7);
+            assert!(floating.is_empty(), "seed {seed}: {floating:?}");
+        }
+    }
+}
+
+/// Every preset of every kind in `season`, at every level of `levels` (summer first).
+fn in_season(
+    kind: PlantKind,
+    preset: usize,
+    seed: u32,
+    season: verdant_plants::plant::Season,
+    levels: &[Lod],
+) -> Vec<Plant> {
+    let mut spec = PlantSpec::preset(kind, preset, seed);
+    spec.params.seasons_mut().season = season;
+    let full = generate(&spec);
+    levels.iter().map(|lod| full.at_lod(lod)).collect()
+}
+
+#[test]
+fn seasons_change_colours_and_take_parts_off_never_the_shape() {
+    use verdant_plants::plant::{LeafHabit, Season};
+    let mut failures = Vec::new();
+    for kind in PlantKind::ALL {
+        // Voxels for the kinds that have them, on their last level; cards before it.
+        let levels = Lod::levels_for(4, true, kind.has_cards());
+        for (i, name) in kind.presets().iter().enumerate() {
+            let summer = in_season(kind, i, 7, Season::Summer, &levels);
+            let habit = PlantSpec::preset(kind, i, 7)
+                .params
+                .seasons()
+                .habit
+                .of(kind);
+            for season in [Season::Autumn, Season::Winter] {
+                let other = in_season(kind, i, 7, season, &levels);
+                for (level, (s, o)) in summer.iter().zip(&other).enumerate() {
+                    let what = format!("{} / {name} / {season:?} / level {level}", kind.label());
+                    // Every part that stays is the summer one's, in the same order.
+                    let mut next = 0;
+                    for part in &o.parts {
+                        match (next..s.parts.len()).find(|&j| {
+                            s.parts[j].name == part.name
+                                && s.parts[j].mesh.same_vertices(&part.mesh)
+                        }) {
+                            Some(j) => next = j + 1,
+                            None => failures.push(format!("{what}: '{}' moved", part.name)),
+                        }
+                    }
+                    let names = |p: &Plant| p.parts.iter().map(|p| p.name).collect::<Vec<_>>();
+                    // Autumn takes only the blossoms off, and the stalks of single
+                    // ones with them; an evergreen nothing.
+                    let kept = |p: &Plant| {
+                        p.parts
+                            .iter()
+                            .map(|p| p.name)
+                            .filter(|n| {
+                                habit == LeafHabit::Evergreen
+                                    || !matches!(
+                                        *n,
+                                        "flowers"
+                                            | "umbels"
+                                            | "petals"
+                                            | "centres"
+                                            | "flower stalks"
+                                    )
+                            })
+                            .collect::<Vec<_>>()
+                    };
+                    let autumn_or_evergreen =
+                        season == Season::Autumn || habit == LeafHabit::Evergreen;
+                    if autumn_or_evergreen && kept(o) != kept(s) {
+                        failures.push(format!(
+                            "{what}: parts {:?} became {:?}",
+                            names(s),
+                            names(o)
+                        ));
+                    }
+                    if habit == LeafHabit::Evergreen
+                        && s.parts
+                            .iter()
+                            .zip(&o.parts)
+                            .any(|(a, b)| a.material.texture != b.material.texture)
+                    {
+                        failures.push(format!("{what}: an evergreen changed colour"));
+                    }
+                    let blossoms = ["flowers", "umbels", "petals", "centres"];
+                    if habit != LeafHabit::Evergreen
+                        && let Some(left) = names(o).into_iter().find(|n| blossoms.contains(n))
+                    {
+                        failures.push(format!("{what}: blossoms over, but '{left}' is left"));
+                    }
+                    // Voxels stand for the small branches too: they stay in every season.
+                    if names(s).contains(&"voxels") && !names(o).contains(&"voxels") {
+                        failures.push(format!("{what}: the voxels went"));
+                    }
+                    if season == Season::Winter && habit == LeafHabit::Deciduous {
+                        let fallen = [
+                            "leaves",
+                            "yellowing leaves",
+                            "dead leaves",
+                            "needles",
+                            "dead needles",
+                        ];
+                        let left: Vec<_> = names(o)
+                            .into_iter()
+                            .filter(|n| fallen.contains(n))
+                            .collect();
+                        if !left.is_empty() {
+                            failures.push(format!("{what}: bare, but still has {left:?}"));
+                        }
+                        let stays = PlantSpec::preset(kind, i, 7).params.seasons().fruit_stays;
+                        let had = names(s).contains(&"fruits");
+                        if had && names(o).contains(&"fruits") != stays {
+                            failures.push(format!(
+                                "{what}: fruit should {}",
+                                if stays { "stay" } else { "fall" }
+                            ));
+                        }
+                    }
+                    // Herbs stand on dry in winter: what stays of their leaves is
+                    // another colour.
+                    if season == Season::Winter && habit == LeafHabit::Withering {
+                        for part in &o.parts {
+                            let dries =
+                                matches!(part.name, "leaves" | "blades" | "fronds" | "stems");
+                            let summer = s.parts.iter().find(|p| p.name == part.name);
+                            if dries
+                                && summer
+                                    .is_some_and(|p| p.material.texture == part.material.texture)
+                            {
+                                failures.push(format!("{what}: '{}' did not dry", part.name));
+                            }
+                        }
+                    }
+                }
+                // Autumn turns the leaves of every plant that is not evergreen.
+                if season == Season::Autumn
+                    && habit != LeafHabit::Evergreen
+                    && let Some(green) = summer[0]
+                        .parts
+                        .iter()
+                        .find(|p| matches!(p.name, "leaves" | "needles" | "blades" | "fronds"))
+                    && other[0]
+                        .parts
+                        .iter()
+                        .find(|p| p.name == green.name)
+                        .is_none_or(|turned| turned.material.texture == green.material.texture)
+                {
+                    failures.push(format!(
+                        "{} / {name}: autumn left the leaves green",
+                        kind.label()
+                    ));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn bare_plants_hold_together() {
+    use verdant_plants::plant::Season;
+    // Cards on the levels before the last, voxels on the last.
+    let levels = Lod::levels_for(4, true, true);
+    let mut failures = Vec::new();
+    for kind in [PlantKind::Tree, PlantKind::Bush, PlantKind::Conifer] {
+        for i in 0..kind.presets().len() {
+            for (level, plant) in in_season(kind, i, 7, Season::Winter, &levels)
+                .iter()
+                .enumerate()
+            {
+                for (strength, time) in [(0.0, 0.0), (2.5, 1.7)] {
+                    let floating = floating_parts(plant, strength, time);
+                    if !floating.is_empty() {
+                        failures.push(format!(
+                            "{} / {} / level {level}, wind {strength}: {floating:?}",
+                            kind.label(),
+                            kind.presets()[i]
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn seasons_share_one_buffer() {
+    let dir = scratch("seasons");
+    let spec = PlantSpec::preset(PlantKind::Tree, 0, 1);
+    let options = ExportOptions {
+        lods: 3,
+        cards: true,
+        texture_size: 64,
+        ..ExportOptions::default()
+    };
+    let written = verdant_plants::export::write_seasons(&spec, &dir, "oak", &options).unwrap();
+    let bin = std::fs::read(dir.join("oak.bin")).unwrap();
+    let mut accessors = None;
+    for season in ["summer", "autumn", "winter"] {
+        let path = dir.join(format!("oak_{season}.gltf"));
+        assert!(written.contains(&path));
+        let root: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(root["buffers"][0]["uri"], "oak.bin");
+        assert_eq!(root["buffers"][0]["byteLength"], bin.len());
+        // One set of accessors into one buffer for every season.
+        match &accessors {
+            None => accessors = Some(root["accessors"].clone()),
+            Some(a) => assert_eq!(*a, root["accessors"], "{season}"),
+        }
+        for image in root["images"].as_array().unwrap() {
+            assert!(dir.join(image["uri"].as_str().unwrap()).exists());
+        }
+        let leaves = root["meshes"][0]["primitives"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| {
+                root["materials"][p["material"].as_u64().unwrap() as usize]["name"] == "leaves"
+            })
+            .count();
+        assert_eq!(leaves, if season == "winter" { 0 } else { 1 }, "{season}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The hedge presets: index and name.
+fn hedges() -> Vec<(usize, &'static str)> {
+    PlantKind::Bush
+        .presets()
+        .iter()
+        .enumerate()
+        .filter(
+            |(i, _)| match PlantSpec::preset(PlantKind::Bush, *i, 1).params {
+                PlantParams::Bush(p) => p.clip.on(),
+                _ => false,
+            },
+        )
+        .map(|(i, name)| (i, *name))
+        .collect()
+}
+
+#[test]
+fn a_hedge_is_clipped_to_one_body() {
+    let found = hedges();
+    assert!(found.len() >= 2, "{found:?}");
+    for (i, name) in found {
+        for seed in seeds() {
+            let spec = PlantSpec::preset(PlantKind::Bush, i, seed);
+            let PlantParams::Bush(p) = &spec.params else {
+                unreachable!()
+            };
+            let (length, height, clip) = (p.clip.length, p.height, p.clip);
+            // Half the width across the row at height `y`, as the body narrows.
+            let across =
+                |y: f32| clip.width * 0.5 * (1.0 - clip.batter * (y / height).clamp(0.0, 1.0));
+            let plant = generate(&spec);
+            // The wood stays inside the body; the leaves on the cut shoots reach out
+            // over it by no more than a leaf.
+            for part in &plant.parts {
+                let reach = if part.name.contains("leaves") {
+                    p.leaf_size * 1.2
+                } else {
+                    0.02
+                };
+                for v in &part.mesh.positions {
+                    assert!(
+                        v[0].abs() <= length * 0.5 + reach
+                            && v[2].abs() <= across(v[1]) + reach
+                            && v[1] <= height + reach,
+                        "{name} seed {seed}: {} at {v:?} is outside the hedge",
+                        part.name
+                    );
+                    // Leaves stand upright on the sides and lie flat at the foot.
+                    assert!(
+                        v[1] > -0.05,
+                        "{name} seed {seed}: {} at {v:?} is under the ground",
+                        part.name
+                    );
+                }
+            }
+            // A lower level grows its leaves to cover for the rest, never far out of
+            // the body.
+            for (_, level) in generate_lods(&spec, 4).iter().skip(1) {
+                for part in level.parts.iter().filter(|p| p.name.contains("leaves")) {
+                    let reach = p.leaf_size * 2.0;
+                    for v in &part.mesh.positions {
+                        assert!(
+                            v[0].abs() <= length * 0.5 + reach
+                                && v[2].abs() <= across(v[1]) + reach
+                                && v[1] <= height + reach,
+                            "{name} seed {seed}: a lower level's leaf at {v:?} is outside"
+                        );
+                    }
+                }
+            }
+            // It is one body, not a row of bushes: leaves cover both sides and the top
+            // in cells of 20 cm, near the surface.
+            let leaves = part(&plant, "leaves");
+            let cell = 0.2;
+            let (nx, ny, nz) = (
+                ((length - 0.5) / cell) as usize,
+                ((height * 0.75) / cell) as usize,
+                ((across(height) * 2.0 - 0.2) / cell).max(1.0) as usize,
+            );
+            let mut sides = [vec![false; nx * ny], vec![false; nx * ny]];
+            let mut top = vec![false; nx * nz];
+            for v in &leaves.positions {
+                let x = ((v[0] + length * 0.5 - 0.25) / cell).floor();
+                if x < 0.0 || x >= nx as f32 {
+                    continue;
+                }
+                let y = ((v[1] - height * 0.2) / cell).floor();
+                if y >= 0.0 && y < ny as f32 && v[2].abs() > across(v[1]) - 0.25 {
+                    let side = usize::from(v[2] > 0.0);
+                    sides[side][y as usize * nx + x as usize] = true;
+                }
+                // The band along the top is centred on the row.
+                let z = ((v[2] + nz as f32 * cell * 0.5) / cell).floor();
+                if z >= 0.0 && z < nz as f32 && v[1] > height - 0.25 {
+                    top[z as usize * nx + x as usize] = true;
+                }
+            }
+            let share = |cells: &[bool]| {
+                cells.iter().filter(|&&c| c).count() as f32 / cells.len().max(1) as f32
+            };
+            for (what, cells) in [
+                ("one side", &sides[0]),
+                ("the other side", &sides[1]),
+                ("the top", &top),
+            ] {
+                assert!(
+                    share(cells) > 0.9,
+                    "{name} seed {seed}: {what} is covered in {:.0}% of its cells",
+                    share(cells) * 100.0
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_young_hedge_is_lower_and_narrower() {
+    for (i, name) in hedges() {
+        let young = generate(&aged(PlantKind::Bush, i, 7, 0.1));
+        let grown = generate(&PlantSpec::preset(PlantKind::Bush, i, 7));
+        let width = |plant: &Plant| {
+            plant
+                .parts
+                .iter()
+                .flat_map(|p| &p.mesh.positions)
+                .map(|v| v[2].abs())
+                .fold(0.0f32, f32::max)
+        };
+        assert!(young.height < grown.height * 0.75, "{name}");
+        assert!(width(&young) < width(&grown), "{name}");
+        // The row is planted all at once: as long young as grown.
+        let long = |plant: &Plant| {
+            plant
+                .parts
+                .iter()
+                .filter(|p| p.name == "bark")
+                .flat_map(|p| &p.mesh.positions)
+                .map(|v| v[0].abs())
+                .fold(0.0f32, f32::max)
+        };
+        assert!(long(&young) > long(&grown) * 0.8, "{name}");
+    }
+}
+
+#[test]
+fn files_from_before_hedges_grow_what_they_did() {
+    let spec = PlantSpec::preset(PlantKind::Bush, 1, 7);
+    let mut json: serde_json::Value = serde_json::from_str(&spec.to_json()).unwrap();
+    let params = json["params"]["Bush"].as_object_mut().unwrap();
+    assert!(params.remove("clip").is_some());
+    let old = PlantSpec::from_json(&json.to_string()).unwrap();
+    assert_eq!(old, spec);
+    assert!(same(&generate(&old), &generate(&spec)));
+    // Part of the clip is enough: the rest is as by default.
+    json["params"]["Bush"]["clip"] = serde_json::json!({ "shape": "hedge", "width": 1.5 });
+    let PlantParams::Bush(p) = PlantSpec::from_json(&json.to_string()).unwrap().params else {
+        panic!("a bush")
+    };
+    assert!(p.clip.on());
+    assert_eq!(p.clip.width, 1.5);
+    assert_eq!(p.clip.length, verdant_plants::plant::Clip::default().length);
 }

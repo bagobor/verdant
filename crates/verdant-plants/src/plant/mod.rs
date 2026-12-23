@@ -19,19 +19,23 @@ mod conifer;
 mod flower;
 mod frond;
 mod grass;
+mod hedge;
 mod light;
 mod mosaic;
 mod organs;
 pub mod recipe;
 mod remains;
+pub mod season;
 pub(crate) mod voxels;
 mod woody;
 
 pub use age::{AgeRange, Growth};
 pub use cards::CardAtlas;
 pub use collision::{Capsule, Collision, CollisionOptions, Sphere};
+pub use hedge::{Clip, ClipShape};
 pub use organs::{Beard, Flesh, Fringe, OrganKind, Organs, Strands, Thorns, TipOrgan};
 pub use recipe::{Attach, AxisRule, Grows, LeafRule, Place, RecipeParams};
+pub use season::{LeafHabit, Season, Seasons};
 pub use voxels::{Brick, BrickLevel, Bricks, VoxelPalette};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -139,6 +143,8 @@ impl PlantKind {
                 "Broom",
                 "Bilberry",
                 "Spindle",
+                "Privet hedge",
+                "Hornbeam hedge",
             ],
             PlantKind::Tree => &[
                 "Oak",
@@ -158,6 +164,10 @@ impl PlantKind {
                 "Alder",
                 "Lombardy poplar",
                 "Elm",
+                "Ash",
+                "Rowan",
+                "Black locust",
+                "Horse chestnut",
             ],
             PlantKind::Conifer => &[
                 "Spruce",
@@ -206,6 +216,7 @@ impl PlantKind {
             PlantKind::Recipe => PlantParams::Recipe(RecipeParams::preset(i)),
         };
         age::give_presets_growth(self, i, &mut params);
+        season::give_presets_seasons(self, i, &mut params);
         params
     }
 }
@@ -314,6 +325,32 @@ impl PlantParams {
             PlantParams::Palm(p) => &p.look,
             PlantParams::Fern(p) => &p.look,
             PlantParams::Recipe(p) => &p.look,
+        }
+    }
+
+    /// The season it is shown in; a season changes colours and takes parts off,
+    /// never the shape of what stays.
+    pub fn seasons(&self) -> &Seasons {
+        match self {
+            PlantParams::Grass(p) => &p.seasons,
+            PlantParams::Flower(p) => &p.seasons,
+            PlantParams::Bush(p) | PlantParams::Tree(p) => &p.seasons,
+            PlantParams::Conifer(p) => &p.seasons,
+            PlantParams::Palm(p) => &p.seasons,
+            PlantParams::Fern(p) => &p.seasons,
+            PlantParams::Recipe(p) => &p.seasons,
+        }
+    }
+
+    pub fn seasons_mut(&mut self) -> &mut Seasons {
+        match self {
+            PlantParams::Grass(p) => &mut p.seasons,
+            PlantParams::Flower(p) => &mut p.seasons,
+            PlantParams::Bush(p) | PlantParams::Tree(p) => &mut p.seasons,
+            PlantParams::Conifer(p) => &mut p.seasons,
+            PlantParams::Palm(p) => &mut p.seasons,
+            PlantParams::Fern(p) => &mut p.seasons,
+            PlantParams::Recipe(p) => &mut p.seasons,
         }
     }
 
@@ -608,6 +645,10 @@ pub struct GrassParams {
     /// Colour gradients, iridescence, translucency and leaf shaping; plain unless set.
     #[serde(default)]
     pub look: PlantLook,
+    /// The season it is shown in and how it goes through the year: summer, the
+    /// plant as it grows, unless set.
+    #[serde(default)]
+    pub seasons: Seasons,
 }
 
 impl Default for GrassParams {
@@ -615,6 +656,7 @@ impl Default for GrassParams {
         Self {
             glow: PlantGlow::default(),
             look: PlantLook::default(),
+            seasons: Seasons::default(),
             blades: 60,
             height: 0.45,
             height_variation: 0.45,
@@ -877,6 +919,10 @@ pub struct FlowerParams {
     /// Colour gradients, iridescence, translucency and leaf shaping; plain unless set.
     #[serde(default)]
     pub look: PlantLook,
+    /// The season it is shown in and how it goes through the year: summer, the
+    /// plant as it grows, unless set.
+    #[serde(default)]
+    pub seasons: Seasons,
 }
 
 impl Default for FlowerParams {
@@ -884,6 +930,7 @@ impl Default for FlowerParams {
         Self {
             glow: PlantGlow::default(),
             look: PlantLook::default(),
+            seasons: Seasons::default(),
             stems: 5,
             height: 0.42,
             height_variation: 0.3,
@@ -1178,6 +1225,11 @@ pub struct WoodyParams {
     pub levels: u32,
     /// Branches leaving the trunk; each further level has fewer.
     pub branches: u32,
+    /// The share of its parent's number of branches that each further level has. At
+    /// 0.62 a limb carries many side branches and each of them few. At 1 every limb
+    /// forks as often as the trunk does: a few stout forks, one after the other, as
+    /// on an ash.
+    pub branch_falloff: f32,
     /// How many side branches every limb carries, against the preset's: 1.5 is half as
     /// many again. The limbs leaving the trunk keep their number and places.
     pub ramify: f32,
@@ -1195,8 +1247,25 @@ pub struct WoodyParams {
     pub limbs: f32,
     /// How crooked the wood grows.
     pub gnarl: f32,
+    /// How far an axis turns at each of its nodes, as one whose tip dies every year and
+    /// whose next bud grows on (a sympodium, as a black locust's). At 1 it turns by a
+    /// third of `branch_angle`, away from the branch that leaves there, so that the two
+    /// part like a fork. The branches then leave at the bends and the last of them at
+    /// the very end, and a twig stays stout to its blunt tip. 0: an axis grows on
+    /// straight past its branches and runs out to a point.
+    #[serde(default)]
+    pub zigzag: f32,
     /// Positive: branches turn up towards the light. Negative: they weep.
     pub upward: f32,
+    /// How sharply the ends of the outer branches turn up: the pull to the sky grows
+    /// towards the end of a twig, and is next to nothing on the limbs. A horse
+    /// chestnut's lower limbs sweep down and turn up at their ends. 0: none.
+    #[serde(default)]
+    pub upturn: f32,
+    /// The least radius of a last twig at its foot, metres, on a plant with `zigzag`:
+    /// plants with large leaves have stout twigs. 0: two millimetres.
+    #[serde(default)]
+    pub twig_radius: f32,
     /// How strongly the branches compete for light: those in the shade of the rest of
     /// the crown stay shorter than their siblings and turn towards where it is
     /// brighter. 0 grows every branch alike.
@@ -1329,6 +1398,34 @@ pub struct WoodyParams {
     /// `flower_head` the most fruits and flowers of a cyme. 0: none.
     #[serde(default)]
     pub cyme: f32,
+    /// On a plant with `leaf_stalk`: the length, metres, of the stalks of the heads of
+    /// berries or flowers that end its twigs, as a rowan's. Each head is drawn whole on one
+    /// domed card: `fruit_cluster` berries that hang under the end of the stalk and face
+    /// out of the crown, or a head of flowers `flower_size` across that stands on it.
+    /// `fruit_density` and `flower_density` are the share of the twigs in full light that
+    /// bear, and the leaves keep clear of the heads. A twig end bears one kind of head:
+    /// with `panicle` or `cyme` the plant has those and no heads. 0: none.
+    #[serde(default)]
+    pub corymb: f32,
+    /// On a plant with `leaf_stalk`: the length, metres, of the racemes of flowers that
+    /// hang from the leaf axils of its twigs all over the crown, as a black locust's:
+    /// `flower_head` pea flowers `flower_size` long to a raceme, each a broad petal
+    /// that stands over two wings and a keel, with a blotch of `flower_centre` at its
+    /// foot. Its fruits are flat pods, `fruit_size` wide and `fruit_length` times as
+    /// long, that hang `fruit_cluster` to a bunch in the same places. `flower_density`
+    /// and `fruit_density` count the racemes and the bunches at a leaf. 0: none.
+    #[serde(default)]
+    pub raceme: f32,
+    /// On a plant with `leaf_stalk`: the height, metres, of the panicles of flowers that
+    /// end its twigs, as a horse chestnut's: a candle of `flower_head` flowers, each
+    /// `flower_size` across, that stands upright on the end of a twig in the light
+    /// whichever way the twig points. `flower_density` is the share of those twigs
+    /// that bear, and the leaves keep clear of the candles. Its fruits hang in the same
+    /// places, up to `fruit_cluster` of them on what is left of the stalk
+    /// (`fruit_density`). With `corymb`, `panicle` or `cyme` the plant has those and no
+    /// candles. 0: none.
+    #[serde(default)]
+    pub candle: f32,
     pub fruit_color: Rgb,
     pub fruit_blush: Rgb,
 
@@ -1339,10 +1436,17 @@ pub struct WoodyParams {
     /// Colour gradients, iridescence, translucency and leaf shaping; plain unless set.
     #[serde(default)]
     pub look: PlantLook,
+    /// The season it is shown in and how it goes through the year: summer, the
+    /// plant as it grows, unless set.
+    #[serde(default)]
+    pub seasons: Seasons,
     /// Pods, curls, thorns, bristles, hanging strings, swollen wood and strand trunks;
     /// none unless set.
     #[serde(default)]
     pub organs: Organs,
+    /// Clipped into a hedge: the shoots are cut back to one body every year and
+    /// sprout densely below the cuts. Not clipped unless set.
+    pub clip: Clip,
     /// How far the last order of branches has grown, 0 to 1: a young plant's newest
     /// shoots are still short. 1 (the default) grows them to full length. Below 0.3
     /// the order is still coming out: its shoots start one after another, and the
@@ -1364,7 +1468,9 @@ impl Default for WoodyParams {
         Self {
             glow: PlantGlow::default(),
             look: PlantLook::default(),
+            seasons: Seasons::default(),
             organs: Organs::default(),
+            clip: Clip::default(),
             shoots: 1.0,
             growth: Growth::default(),
             wood: Wood::default(),
@@ -1375,6 +1481,7 @@ impl Default for WoodyParams {
             arch: 0.0,
             levels: 3,
             branches: 8,
+            branch_falloff: 0.62,
             ramify: 1.0,
             branch_start: 0.3,
             branch_angle: 52.0,
@@ -1382,6 +1489,7 @@ impl Default for WoodyParams {
             branch_length: 0.62,
             limbs: 1.0,
             gnarl: 0.55,
+            zigzag: 0.0,
             upward: 0.45,
             light: 0.7,
             shed: 0.12,
@@ -1424,6 +1532,11 @@ impl Default for WoodyParams {
             fruit_seat: 0.0,
             panicle: 0.0,
             cyme: 0.0,
+            corymb: 0.0,
+            raceme: 0.0,
+            candle: 0.0,
+            upturn: 0.0,
+            twig_radius: 0.0,
             fruit_color: [0.8, 0.1, 0.08],
             fruit_blush: [0.75, 0.75, 0.2],
         }
@@ -1841,6 +1954,7 @@ impl WoodyParams {
                         color: [0.62, 0.22, 0.14],
                         hook: 0.0,
                         shed_at: 0.0,
+                        at_leaves: 0.0,
                     },
                     beard: Beard {
                         density: 2.0,
@@ -2127,6 +2241,277 @@ impl WoodyParams {
                 young_bark: 0.04,
                 ..Self::default()
             },
+            // Ash: a short bole that parts into eight limbs, which rise at about 50
+            // degrees, outgrow it (`limbs`) and fork a few times each under a broad, open
+            // dome. Every order forks about as often as the trunk does (`branch_falloff`
+            // over 1), so a limb stays stout up to its forks, where the default hangs it
+            // with thin side branches. The wood is crooked and the ends turn up. Branches
+            // and leaves stand in opposite pairs. The twigs are few and
+            // stout, and the leaves stand at the outside of the crown, where the light is:
+            // an ash sheds what is shaded (`shed` is also the least light a leaf is laid
+            // in), and its inside is bare wood. A leaf is a stalk
+            // with eleven lance-shaped leaflets that arches out, its leaflets in a V in
+            // the sun and hanging in the shade, a card of its own that finds its place
+            // in the light (see `leaf_stalk`). Old bark is a net
+            // of grey ridges; young stems and the twigs are smooth and grey-green.
+            17 => Self {
+                arrangement: Phyllotaxis::Opposite,
+                wood: Wood {
+                    density: 950.0,
+                    // Ash is stiff timber, about 12 GPa. With ordinary wood the long
+                    // limbs swung far enough to pull the voxel level out of shape.
+                    flexibility: 0.75,
+                    strength: 60.0,
+                    bark_base: 0.02,
+                    bark_top: 0.001,
+                    bark_falloff: 1.5,
+                    ..Wood::default()
+                },
+                height: 11.0,
+                trunk_radius: 0.34,
+                levels: 5,
+                branches: 8,
+                branch_falloff: 1.05,
+                branch_start: 0.34,
+                branch_angle: 52.0,
+                branch_length: 0.7,
+                limbs: 1.8,
+                gnarl: 0.9,
+                leader: 0.5,
+                upward: 0.5,
+                crown_taper: 0.5,
+                ramify: 0.5,
+                shed: 0.12,
+                light: 0.0,
+                bark: BarkStyle::Netted,
+                bark_color: [0.56, 0.54, 0.47],
+                young_bark: 0.07,
+                leaf_shape: LeafShape::PinnatePointed,
+                leaf_spray: 1,
+                leaf_size: 0.3,
+                leaf_stalk: 0.03,
+                leaf_density: 13.0,
+                leaf_color: [0.12, 0.27, 0.1],
+                leaf_accent: [0.24, 0.38, 0.14],
+                leaf_droop: 0.3,
+                young_wood: 0.0,
+                ..Self::default()
+            },
+            // Rowan (Sorbus aucuparia) in September: a small tree whose short trunk parts
+            // low into many limbs that rise steeply and then spread, under a round crown
+            // as wide as it is high, narrow and upright when young. Every leaf, 18 cm long with fifteen oblong, toothed
+            // leaflets, has a card and a place in the light of its own (see
+            // `leaf_stalk`). The twigs in the sun end in a head of about eighty scarlet
+            // berries (see `corymb`); in May the same twigs carry heads of cream-white
+            // flowers. The bark is smooth and silver-grey.
+            18 => Self {
+                wood: Wood {
+                    density: 750.0,
+                    flexibility: 0.6,
+                    strength: 50.0,
+                    bark_base: 0.006,
+                    bark_top: 0.001,
+                    bark_falloff: 1.5,
+                    ..Wood::default()
+                },
+                height: 5.6,
+                trunk_radius: 0.12,
+                levels: 4,
+                branches: 11,
+                branch_falloff: 0.8,
+                branch_start: 0.16,
+                branch_angle: 44.0,
+                branch_length: 0.6,
+                limbs: 1.5,
+                gnarl: 0.7,
+                leader: 0.3,
+                upward: 0.5,
+                crown_taper: 0.45,
+                ramify: 1.05,
+                shed: 0.09,
+                light: 0.0,
+                bark: BarkStyle::Lenticelled,
+                bark_color: [0.6, 0.58, 0.53],
+                leaf_shape: LeafShape::PinnateNarrow,
+                leaf_spray: 1,
+                leaf_size: 0.18,
+                leaf_stalk: 0.02,
+                leaf_density: 14.0,
+                leaf_color: [0.16, 0.36, 0.1],
+                leaf_accent: [0.3, 0.46, 0.14],
+                leaf_droop: 0.25,
+                // Flowers are off: the preset stands in September.
+                flowers: false,
+                flower_density: 0.8,
+                flower_size: 0.11,
+                flower_petals: 5,
+                flower_head: 100,
+                flower_color: [0.97, 0.96, 0.88],
+                flower_centre: [0.86, 0.82, 0.5],
+                fruits: true,
+                fruit_density: 1.5,
+                fruit_size: 0.009,
+                fruit_cluster: 80,
+                fruit_color: [0.86, 0.2, 0.05],
+                fruit_blush: [0.95, 0.42, 0.1],
+                corymb: 0.06,
+                ..Self::default()
+            },
+            // Black locust (Robinia pseudoacacia): a bent trunk that parts three or four
+            // metres up into a few stout limbs under a loose, irregular crown. A shoot's
+            // tip dies every autumn and a side bud grows on, so every axis turns at each
+            // fork (`zigzag`): the limbs wind, the forks open 60 degrees, the side
+            // branches stand out level and crooked, and a twig ends blunt. The foliage
+            // is in clumps at the ends of the branches. Every leaf, 28 cm long
+            // with nineteen smooth-edged elliptic leaflets, has a card and a place in
+            // the light of its own (see `leaf_stalk`). Racemes of white pea flowers hang
+            // plumb under the twigs all over the crown (`raceme`), bunches of flat brown pods
+            // when `fruits` is on, and the young tree carries a pair of spines at the
+            // foot of a leaf. The bark is thick, with deep furrows between ridges that
+            // fork and join like rope.
+            19 => Self {
+                wood: Wood {
+                    density: 1050.0,
+                    flexibility: 0.75,
+                    strength: 70.0,
+                    bark_base: 0.035,
+                    bark_top: 0.002,
+                    bark_falloff: 1.5,
+                    ..Wood::default()
+                },
+                height: 10.5,
+                trunk_radius: 0.34,
+                levels: 5,
+                branches: 4,
+                branch_falloff: 1.2,
+                branch_start: 0.3,
+                // A fork opens 60 degrees, and the axis turns at every one.
+                branch_angle: 60.0,
+                branch_length: 0.6,
+                limbs: 1.6,
+                gnarl: 1.8,
+                zigzag: 1.0,
+                leader: 0.3,
+                upward: 0.55,
+                crown_taper: 0.4,
+                ramify: 0.9,
+                shed: 0.08,
+                light: 0.0,
+                bark: BarkStyle::Roped,
+                // Twigs are smooth and red-brown, and a stem keeps that skin until it
+                // is a hand thick.
+                young_wood: 0.8,
+                young_bark: 0.04,
+                bark_color: [0.52, 0.48, 0.43],
+                leaf_shape: LeafShape::PinnateRound,
+                leaf_spray: 1,
+                leaf_size: 0.28,
+                leaf_stalk: 0.02,
+                leaf_density: 16.0,
+                leaf_color: [0.24, 0.42, 0.12],
+                leaf_accent: [0.34, 0.5, 0.17],
+                leaf_droop: 0.3,
+                // Racemes 15 cm long of some twenty flowers, each 2 cm, in May and June.
+                flowers: true,
+                raceme: 0.18,
+                flower_density: 1.0,
+                flower_size: 0.02,
+                flower_head: 22,
+                flower_color: [0.97, 0.96, 0.9],
+                flower_centre: [0.85, 0.82, 0.35],
+                // The pods, 8 cm by 1.3, ripen brown in autumn and hang on through winter.
+                fruits: false,
+                fruit_density: 0.25,
+                fruit_size: 0.013,
+                fruit_length: 6.5,
+                fruit_cluster: 5,
+                fruit_color: [0.5, 0.34, 0.2],
+                fruit_blush: [0.68, 0.52, 0.33],
+                organs: Organs {
+                    // A pair of spines at the foot of a leaf, on vigorous young shoots.
+                    thorns: Thorns {
+                        density: 0.0,
+                        length: 0.013,
+                        width: 0.005,
+                        color: [0.42, 0.2, 0.15],
+                        at_leaves: 0.015,
+                        ..Thorns::default()
+                    },
+                    ..Organs::default()
+                },
+                ..Self::default()
+            },
+            // Horse chestnut (Aesculus hippocastanum) in May: a short thick bole whose
+            // stem soon thins among fourteen great limbs in opposite pairs, under a
+            // dense dome some 15 m high and 13 m wide. The lower limbs sweep out and
+            // sag, and every branch ends in a fork of two (`zigzag` with opposite
+            // buds), in stout twigs that turn up at their ends (`twig_radius`,
+            // `upturn`). A leaf is a hand of seven obovate, toothed leaflets, 20 cm
+            // the longest, on a stalk as long, drooping like a half-open umbrella: each
+            // has a card and a place in the light of its own (see `leaf_stalk`). The
+            // twigs in the light end in an upright candle of white flowers blotched
+            // yellow and red (see `candle`); in September the same twigs hang with
+            // green spiny conkers (`fruits`). Old bark is grey-brown plates of thin
+            // scales that lift at their rims; young stems are smooth.
+            20 => Self {
+                arrangement: Phyllotaxis::Opposite,
+                wood: Wood {
+                    density: 800.0,
+                    flexibility: 0.9,
+                    strength: 45.0,
+                    bark_base: 0.02,
+                    bark_top: 0.001,
+                    bark_falloff: 1.5,
+                    ..Wood::default()
+                },
+                height: 9.0,
+                trunk_radius: 0.33,
+                levels: 4,
+                branches: 14,
+                branch_falloff: 0.62,
+                branch_start: 0.3,
+                branch_angle: 64.0,
+                branch_length: 0.56,
+                limbs: 1.35,
+                gnarl: 0.7,
+                leader: 0.2,
+                upward: 0.1,
+                upturn: 1.6,
+                crown_taper: 0.35,
+                ramify: 1.35,
+                zigzag: 0.3,
+                twig_radius: 0.006,
+                shed: 0.05,
+                light: 0.3,
+                bark: BarkStyle::Flaked,
+                bark_color: [0.45, 0.4, 0.36],
+                young_bark: 0.06,
+                leaf_shape: LeafShape::PalmateCompound,
+                leaf_spray: 1,
+                leaf_size: 0.33,
+                leaf_stalk: 0.14,
+                leaf_density: 8.5,
+                leaf_color: [0.17, 0.36, 0.08],
+                leaf_accent: [0.27, 0.43, 0.11],
+                leaf_droop: 1.0,
+                flowers: true,
+                flower_density: 0.9,
+                flower_size: 0.02,
+                flower_petals: 5,
+                flower_head: 60,
+                flower_color: [0.97, 0.95, 0.9],
+                flower_centre: [0.84, 0.2, 0.3],
+                candle: 0.22,
+                // Fruits are off: in September the same twigs carry them.
+                fruits: false,
+                fruit_density: 0.2,
+                fruit_size: 0.055,
+                fruit_length: 1.0,
+                fruit_cluster: 3,
+                fruit_color: [0.42, 0.55, 0.16],
+                fruit_blush: [0.5, 0.42, 0.2],
+                ..Self::default()
+            },
             _ => Self::default(),
         }
     }
@@ -2387,6 +2772,7 @@ impl WoodyParams {
                         color: [0.36, 0.3, 0.26],
                         hook: 0.0,
                         shed_at: 0.02,
+                        at_leaves: 0.0,
                     },
                     ..Organs::default()
                 },
@@ -2422,6 +2808,7 @@ impl WoodyParams {
                         color: [0.2, 0.17, 0.16],
                         hook: 0.0,
                         shed_at: 0.0,
+                        at_leaves: 0.0,
                     },
                     ..Organs::default()
                 },
@@ -2488,6 +2875,7 @@ impl WoodyParams {
                         color: [0.47, 0.35, 0.25],
                         hook: 1.0,
                         shed_at: 0.0,
+                        at_leaves: 0.0,
                     },
                     ..Organs::default()
                 },
@@ -2783,6 +3171,7 @@ impl WoodyParams {
                         color: [0.55, 0.25, 0.22],
                         hook: 0.8,
                         shed_at: 0.0,
+                        at_leaves: 0.0,
                     },
                     ..Organs::default()
                 },
@@ -2895,6 +3284,88 @@ impl WoodyParams {
                 cyme: 0.025,
                 ..base
             },
+            // Privet hedge: privet planted in a row, three plants to a metre, and
+            // clipped to a box a little narrower at the top, its edges rounded.
+            21 => Self {
+                clip: Clip {
+                    shape: ClipShape::Hedge,
+                    length: 4.0,
+                    width: 0.8,
+                    batter: 0.15,
+                    round: 0.25,
+                },
+                arrangement: Phyllotaxis::Opposite,
+                height: 1.6,
+                // 22 mm did not carry the leaves crowded on its cut shoots: `generate`
+                // thickened it to 27 mm (`stems_stand_by_what_they_carry`).
+                trunk_radius: 0.028,
+                stems: 12,
+                stem_spread: 20.0,
+                levels: 3,
+                branches: 6,
+                ramify: 1.3,
+                // Leafy to the foot, with limbs that leave low and spread wide.
+                branch_start: 0.06,
+                branch_angle: 65.0,
+                branch_length: 0.8,
+                // The lowest limbs are the longest and reach out level, so that the
+                // sides are in leaf down to the ground.
+                crown_taper: 1.0,
+                upward: 0.15,
+                // The sides get the light; the clipped skin shades the inside.
+                light: 0.4,
+                shed: 0.05,
+                bark_color: [0.4, 0.38, 0.34],
+                leaf_shape: LeafShape::Lanceolate,
+                leaf_size: 0.2,
+                leaf_density: 12.0,
+                leaf_color: [0.08, 0.26, 0.07],
+                leaf_accent: [0.14, 0.32, 0.1],
+                // Cut every year, the shoots are short and the twigs of the skin hold
+                // one another: a clipped hedge hardly moves in the wind.
+                wood: Wood {
+                    flexibility: 0.35,
+                    ..base.wood
+                },
+                ..base
+            },
+            // Hornbeam hedge: a tall garden hedge cut with a steep batter, wide at the
+            // foot so that its lower sides stay in leaf, the top nearly flat.
+            22 => Self {
+                clip: Clip {
+                    shape: ClipShape::Hedge,
+                    length: 5.0,
+                    width: 1.0,
+                    batter: 0.3,
+                    round: 0.1,
+                },
+                height: 2.2,
+                trunk_radius: 0.03,
+                stems: 12,
+                stem_spread: 20.0,
+                levels: 3,
+                branches: 6,
+                ramify: 1.3,
+                branch_start: 0.06,
+                branch_angle: 65.0,
+                branch_length: 0.8,
+                crown_taper: 1.0,
+                upward: 0.15,
+                gnarl: 0.5,
+                light: 0.4,
+                shed: 0.05,
+                bark_color: [0.5, 0.5, 0.46],
+                leaf_shape: LeafShape::Ovate,
+                leaf_size: 0.24,
+                leaf_density: 10.0,
+                leaf_color: [0.16, 0.36, 0.08],
+                leaf_accent: [0.28, 0.46, 0.12],
+                wood: Wood {
+                    flexibility: 0.35,
+                    ..base.wood
+                },
+                ..base
+            },
             _ => base,
         }
     }
@@ -2937,6 +3408,10 @@ pub struct ConiferParams {
     /// Colour gradients, iridescence, translucency and leaf shaping; plain unless set.
     #[serde(default)]
     pub look: PlantLook,
+    /// The season it is shown in and how it goes through the year: summer, the
+    /// plant as it grows, unless set.
+    #[serde(default)]
+    pub seasons: Seasons,
     /// How the crown is built: rings of branches up a leader, or a pine's few long limbs.
     pub habit: ConiferHabit,
     /// The share of branches lost or dead, 0 (a whole crown, the default) to 1. Dead
@@ -3069,6 +3544,7 @@ impl Default for ConiferParams {
         Self {
             glow: PlantGlow::default(),
             look: PlantLook::default(),
+            seasons: Seasons::default(),
             // Softwood: light, with scaly bark that stays fairly thick up the trunk.
             wood: Wood {
                 density: 850.0,
@@ -3426,6 +3902,10 @@ pub struct PalmParams {
     /// Colour gradients, iridescence, translucency and leaf shaping; plain unless set.
     #[serde(default)]
     pub look: PlantLook,
+    /// The season it is shown in and how it goes through the year: summer, the
+    /// plant as it grows, unless set.
+    #[serde(default)]
+    pub seasons: Seasons,
     /// How the plant changes with age, from a sapling to a very old plant.
     pub growth: Growth,
 }
@@ -3435,6 +3915,7 @@ impl Default for PalmParams {
         Self {
             glow: PlantGlow::default(),
             look: PlantLook::default(),
+            seasons: Seasons::default(),
             // Palm trunks are fibrous: they bend a long way, and have a thin, even rind.
             wood: Wood {
                 density: 700.0,
@@ -3550,6 +4031,10 @@ pub struct FernParams {
     /// Colour gradients, iridescence, translucency and leaf shaping; plain unless set.
     #[serde(default)]
     pub look: PlantLook,
+    /// The season it is shown in and how it goes through the year: summer, the
+    /// plant as it grows, unless set.
+    #[serde(default)]
+    pub seasons: Seasons,
 }
 
 impl Default for FernParams {
@@ -3557,6 +4042,7 @@ impl Default for FernParams {
         Self {
             glow: PlantGlow::default(),
             look: PlantLook::default(),
+            seasons: Seasons::default(),
             fronds: 14,
             frond_length: 0.75,
             length_variation: 0.3,
@@ -4319,7 +4805,13 @@ impl GlowGroup {
     /// The group of the part called `name`.
     pub fn of(name: &str) -> Option<GlowGroup> {
         match name {
-            "bark" | "dead wood" | "stems" | "thorns" | "beards" | "twigs" => Some(GlowGroup::Wood),
+            "bark"
+            | "dead wood"
+            | "stems"
+            | "thorns"
+            | "beards"
+            | "twigs"
+            | season::FLOWER_STALKS => Some(GlowGroup::Wood),
             "leaves" | "yellowing leaves" | "dead leaves" | "blades" | "fronds" | "needles"
             | "dead needles" | "hairs" | "moss" => Some(GlowGroup::Leaves),
             "flowers" | "umbels" | "petals" | "centres" => Some(GlowGroup::Flowers),
@@ -4689,6 +5181,22 @@ pub struct Plant {
     pub(crate) wood: Vec<Vec<(Vec3, f32)>>,
     /// Where a felled or fallen plant lies, for its levels of detail.
     pub(crate) pose: Option<remains::Pose>,
+    /// The names of the parts the plant's season took off (see [`season`]); empty in
+    /// summer.
+    pub season_took: Vec<&'static str>,
+    /// The light in the crown of the full plant in summer, which shades its lower
+    /// levels in every season; kept only outside summer and with crown shade.
+    pub(crate) summer_crown: Option<SummerCrown>,
+}
+
+/// [`Plant::summer_crown`].
+#[derive(Clone)]
+pub(crate) struct SummerCrown(std::sync::Arc<light::Canopy>);
+
+impl std::fmt::Debug for SummerCrown {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SummerCrown")
+    }
 }
 
 impl Plant {
@@ -4732,11 +5240,44 @@ impl Plant {
             stature: self.stature,
             ..grow(&self.spec, lod, Some(self.height), self.pose)
         };
-        // Every level is shaded by the crown of the full plant.
-        if let Some(canopy) = self.crown() {
-            level.shade_crown(&canopy);
+        // Every level is shaded by the crown of the full plant: in winter too, so
+        // that the shade on what stays is the summer's, as its shape is.
+        match &self.summer_crown {
+            Some(SummerCrown(canopy)) => level.shade_crown(canopy),
+            None => {
+                if let Some(canopy) = self.crown() {
+                    level.shade_crown(&canopy);
+                }
+            }
         }
+        level.lay_season();
         level
+    }
+
+    /// Lays the plant's season on its finished parts (see [`season`]): pictures in
+    /// the season's colours, and what it takes off left out. Every part that stays
+    /// keeps its mesh.
+    fn lay_season(&mut self) {
+        let seasons = self.spec.params.seasons();
+        if seasons.is_summer() {
+            return;
+        }
+        let kind = self.spec.kind();
+        let mut took = Vec::new();
+        self.parts.retain_mut(|part| {
+            match seasons.change(kind, part.name, &part.material.texture) {
+                season::Change::Keep => true,
+                season::Change::Paint(texture) => {
+                    part.material.texture = texture;
+                    true
+                }
+                season::Change::Drop => {
+                    took.push(part.name);
+                    false
+                }
+            }
+        });
+        self.season_took = took;
     }
 
     /// The light in the crown, from the foliage of this plant; `None` when the plant
@@ -5174,8 +5715,16 @@ pub fn generate(spec: &PlantSpec) -> Plant {
     if let (Some(asked), Some(grown)) = (asked, plant.spec.params.trunk_radius()) {
         plant.stature.thickened = grown / asked.max(1e-6);
     }
+    // The crown shades the plant as it stands in summer, whatever the season.
     if let Some(canopy) = plant.crown() {
         plant.shade_crown(&canopy);
+    }
+    if !plant.spec.params.seasons().is_summer() {
+        // Still the summer plant: its crown shades the lower levels.
+        plant.summer_crown = plant.crown().map(|c| SummerCrown(std::sync::Arc::new(c)));
+        plant.lay_season();
+        // What the season took off weighs nothing now.
+        plant.mass = weigh(&plant.spec, &plant.parts);
     }
     plant
 }
@@ -5287,14 +5836,24 @@ fn grow_with(
     let mut builder = Builder {
         lod: *lod,
         look: *spec.params.look(),
-        longest_leaf: match (&spec.params, full_height) {
-            (PlantParams::Tree(_) | PlantParams::Recipe(_), Some(height)) => {
-                Some(height * LONGEST_LEAF)
+        longest_leaf: {
+            let tree = match (&spec.params, full_height) {
+                (PlantParams::Tree(_) | PlantParams::Recipe(_), Some(height)) => {
+                    Some(height * LONGEST_LEAF)
+                }
+                (PlantParams::Bush(p), Some(height)) if p.leaf_stalk > 0.0 => {
+                    Some(height * LONGEST_LEAF)
+                }
+                _ => None,
+            };
+            // A clipped plant's leaves stay near its surface at every level.
+            match &spec.params {
+                PlantParams::Tree(p) | PlantParams::Bush(p) if p.clip.on() => {
+                    let clipped = p.leaf_size * hedge::CLIPPED_LEAF_GROWTH;
+                    Some(tree.map_or(clipped, |tree| tree.min(clipped)))
+                }
+                _ => tree,
             }
-            (PlantParams::Bush(p), Some(height)) if p.leaf_stalk > 0.0 => {
-                Some(height * LONGEST_LEAF)
-            }
-            _ => None,
         },
         single_leaves: spec.params.single_leaves(),
         cards: (spec.kind().has_cards() && lod.cards > 0 && !lod.voxels)
@@ -5416,6 +5975,25 @@ fn grow_with(
         }
         height = height.max(0.01);
     }
+    let mass = weigh(spec, &parts);
+    Plant {
+        spec: spec.clone(),
+        parts,
+        height,
+        radius,
+        wind,
+        mass,
+        stature,
+        bricks,
+        wood,
+        pose,
+        season_took: Vec::new(),
+        summer_crown: None,
+    }
+}
+
+/// What the parts of a plant of `spec` weigh, by kind of part.
+fn weigh(spec: &PlantSpec, parts: &[Part]) -> Mass {
     let wood_density = match &spec.params {
         PlantParams::Bush(p) | PlantParams::Tree(p) => p.wood.density,
         PlantParams::Conifer(p) => p.wood.density,
@@ -5429,7 +6007,7 @@ fn grow_with(
         _ => LEAF_KG_PER_M2,
     };
     let mut mass = Mass::default();
-    for part in &parts {
+    for part in parts {
         let volume = part.mesh.volume;
         let area = if part.material.thin {
             part.mesh.area()
@@ -5454,12 +6032,15 @@ fn grow_with(
             | TextureSpec::Blossom { .. }
             | TextureSpec::Cross { .. }
             | TextureSpec::Strig { petals: 1.., .. }
+            | TextureSpec::Raceme { .. }
+            | TextureSpec::Candle { .. }
             | TextureSpec::Centre { .. } => {
                 mass.flowers += area * FLOWER_KG_PER_M2 + volume * GREEN_KG_PER_M3 * 0.5
             }
             TextureSpec::Fruit { .. }
             | TextureSpec::Berries { .. }
             | TextureSpec::Strig { .. }
+            | TextureSpec::Pods { .. }
             | TextureSpec::Drupes { .. }
             | TextureSpec::Capsules { .. } => mass.fruits += volume * FRUIT_KG_PER_M3,
             // What cards show is weighed with the full plant, see `Plant::at_lod`.
@@ -5468,18 +6049,7 @@ fn grow_with(
             TextureSpec::EndGrain { .. } => {}
         }
     }
-    Plant {
-        spec: spec.clone(),
-        parts,
-        height,
-        radius,
-        wind,
-        mass,
-        stature,
-        bricks,
-        wood,
-        pose,
-    }
+    mass
 }
 
 #[cfg(test)]
