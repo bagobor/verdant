@@ -9,7 +9,9 @@ use glam::{Quat, Vec2, Vec3};
 use super::{
     Builder, FLOWER_KG_PER_M2, FRUIT_KG_PER_M3, GRAVITY, GREEN_KG_PER_M3, Glow, LEAF_KG_PER_M2,
     Look, MaterialSpec, Phyllotaxis, Taper, WindResponse, WoodyParams, add_bark, bark_material,
-    detailed, leaf_material,
+    detailed,
+    hedge::{OVERSHOOT, SHORTEST_CUT, Shears},
+    leaf_material,
     light::{Canopy, Foliage},
     mosaic::{self, Bearer, Blade, Habit, Mosaic, Near, Site},
     organs, season, skin_material,
@@ -189,6 +191,11 @@ struct Fate {
     shed: bool,
 }
 
+/// How often a cut shoot is halved and tried again before it is cut where it fits.
+const CUTS: u32 = 10;
+/// How far a hedge's leaves turn from pointing out of it to lying along its surface.
+const FLATTEN: f32 = 0.8;
+
 /// What one pass over the plant found out.
 struct Grown {
     loads: Vec<Load>,
@@ -304,6 +311,8 @@ struct Grower<'a> {
     /// How many of them are left out because they grew from a broken branch: their
     /// leaves shade nothing.
     broken: u32,
+    /// The body a hedge is clipped to, if it is clipped.
+    shears: Option<Shears>,
 }
 
 struct Branch {
@@ -568,10 +577,41 @@ fn pass(
         muted,
         unseen: muted,
         broken: 0,
+        shears: Shears::new(&p.clip, p.height, p.leaf_size, p.leaves),
     };
+    let shears = grower.shears;
     for s in 0..stems {
         let mut r = rng.fork();
-        let (start, dir, length) = if bushy && p.panicle > 0.0 {
+        let (start, dir, length) = if let Some(shears) = &shears {
+            // A hedge is a row: its stems are planted along it, and lean every way.
+            let a = s as f32 * GOLDEN_ANGLE + r.signed() * 0.3;
+            let outward = Vec3::new(a.cos(), 0.0, a.sin());
+            let mut lean = p.stem_spread.to_radians() * r.range(0.45, 1.0);
+            // The row ends a little inside the ends of the hedge: a stem planted on
+            // its edge would be cut back at once, and its limbs would leave it at the
+            // ground.
+            let row = (shears.length() * 0.5 - shears.room()).max(0.0);
+            let gap = row * 2.0 / stems as f32;
+            let foot = shears.keep_in(Vec3::new(
+                (-row + (s as f32 + 0.5 + 0.25 * a.sin()) * gap).clamp(-row, row),
+                0.0,
+                a.cos() * shears.width() * 0.1,
+            ));
+            // So would a stem leaning out of a side or an end: each leans only so far
+            // that it stays inside up to where the top's own margin begins (tested
+            // higher, the top itself rules every lean out).
+            let reach = (p.height - shears.room() * 2.0).max(p.height * 0.5);
+            let mut dir = Vec3::Y * lean.cos() + outward * lean.sin();
+            for _ in 0..8 {
+                if shears.holds_by(foot + dir * reach, shears.room() * 0.5) {
+                    break;
+                }
+                lean *= 0.6;
+                dir = Vec3::Y * lean.cos() + outward * lean.sin();
+            }
+            // They grow on past its top, and are cut there.
+            (foot, dir, p.height * r.range(0.7, 1.0) * OVERSHOOT)
+        } else if bushy && p.panicle > 0.0 {
             cane(p, s, stems, &mut r)
         } else if bushy {
             let a = s as f32 * GOLDEN_ANGLE + r.signed() * 0.3;
@@ -765,13 +805,6 @@ impl Grower<'_> {
         let sides = detailed(sides, self.detail, 3);
         let bushy = p.stems > 1;
 
-        // Walk the branch: it wanders, and turns towards (or away from) the sky.
-        let mut dir = b.dir;
-        let mut pos = b.start;
-        let mut path = Vec::with_capacity(segments as usize + 1);
-        let mut dirs = Vec::with_capacity(segments as usize + 1);
-        let mut wood = Vec::with_capacity(segments as usize + 1);
-        let step = b.length / segments as f32;
         // A sympodial axis turns at every node, to one side and then to the other. Which
         // way it turned there, and by how much, for the branches that leave the node.
         let zigzag = if arched || b.cane {
@@ -779,111 +812,157 @@ impl Grower<'_> {
         } else {
             p.zigzag.max(0.0)
         };
-        let mut kinks = vec![(Vec3::ZERO, 0.0f32); segments as usize + 1];
-        let mut turned = Vec3::ZERO;
         let floor = p.height * 0.03
             + if p.leaves {
                 p.leaf_size * (0.3 + p.leaf_droop * 0.6).min(1.0)
             } else {
                 0.0
             };
-        for i in 0..=segments {
-            let t = i as f32 / segments as f32;
-            let mut radius = foot
-                * match &taper {
-                    // A broken branch ends where it broke, nearly as thick as it was.
-                    _ if b.broken => 1.0 - 0.3 * t,
-                    // A sympodial axis ends in its last fork, as thick as that needs.
-                    Some(taper) if zigzag > 0.0 && !last_level => taper.radius(t.min(0.999)),
-                    Some(taper) => taper.radius(t),
-                    None => (1.0 - t).powf(0.75).max(0.08),
-                };
-            if b.level == 0 && !bushy {
-                // Root flare.
-                radius *= 1.0 + 0.7 * (-t * 14.0).exp();
-            }
-            path.push(TubePoint {
-                pos,
-                radius,
-                sway: 0.0,
-                limb: Limb::ZERO,
-            });
-            dirs.push(dir);
-            wood.push(radius);
-            if zigzag > 0.0 && i > 0 && i < segments {
-                // Away from where it turned last, give or take.
-                let from = (-turned).reject_from_normalized(dir).normalize_or_zero();
-                let from = if from == Vec3::ZERO {
-                    Quat::from_axis_angle(dir, r.f32() * TAU) * dir.any_orthonormal_vector()
+        // Walk the branch: it wanders, and turns towards (or away from) the sky. Every
+        // walk draws the same numbers, however long the branch.
+        let walk = |length: f32, r: &mut Rng| {
+            let mut dir = b.dir;
+            let mut pos = b.start;
+            let mut path = Vec::with_capacity(segments as usize + 1);
+            let mut dirs = Vec::with_capacity(segments as usize + 1);
+            let mut wood = Vec::with_capacity(segments as usize + 1);
+            let step = length / segments as f32;
+            let mut kinks = vec![(Vec3::ZERO, 0.0f32); segments as usize + 1];
+            let mut turned = Vec3::ZERO;
+            for i in 0..=segments {
+                let t = i as f32 / segments as f32;
+                let mut radius = foot
+                    * match &taper {
+                        // A broken branch ends where it broke, nearly as thick as it was.
+                        _ if b.broken => 1.0 - 0.3 * t,
+                        // A sympodial axis ends in its last fork, as thick as that needs.
+                        Some(taper) if zigzag > 0.0 && !last_level => taper.radius(t.min(0.999)),
+                        Some(taper) => taper.radius(t),
+                        None => (1.0 - t).powf(0.75).max(0.08),
+                    };
+                if b.level == 0 && !bushy {
+                    // Root flare.
+                    radius *= 1.0 + 0.7 * (-t * 14.0).exp();
+                }
+                path.push(TubePoint {
+                    pos,
+                    radius,
+                    sway: 0.0,
+                    limb: Limb::ZERO,
+                });
+                dirs.push(dir);
+                wood.push(radius);
+                if zigzag > 0.0 && i > 0 && i < segments {
+                    // Away from where it turned last, give or take.
+                    let from = (-turned).reject_from_normalized(dir).normalize_or_zero();
+                    let from = if from == Vec3::ZERO {
+                        Quat::from_axis_angle(dir, r.f32() * TAU) * dir.any_orthonormal_vector()
+                    } else {
+                        Quat::from_axis_angle(dir, r.signed() * ZIGZAG_SWING) * from
+                    };
+                    // A stem turns less the straighter its leader grows.
+                    // A twig kinks a little at each bud; the elbows come with the years.
+                    let stiff = if b.level == 0 {
+                        1.0 - p.leader.clamp(0.0, 1.0)
+                    } else if last_level {
+                        TWIG_KINK
+                    } else {
+                        1.0
+                    };
+                    let turn =
+                        zigzag * ZIGZAG * p.branch_angle.to_radians() * r.range(0.6, 1.2) * stiff;
+                    kinks[i as usize] = (from, turn);
+                    turned = from;
+                    dir = (dir * turn.cos() + from * turn.sin()).normalize_or(dir);
+                }
+                let wander = r.unit_vec3()
+                    * p.gnarl
+                    * if b.level == 0 {
+                        0.12 * (1.0 - p.leader.clamp(0.0, 1.0))
+                    } else {
+                        0.3
+                    };
+                let tropism = if arched {
+                    Vec3::ZERO
+                } else if b.level == 0 {
+                    Vec3::Y * 0.12
                 } else {
-                    Quat::from_axis_angle(dir, r.signed() * ZIGZAG_SWING) * from
+                    // Weeping trees hold their limbs up and let the twigs hang.
+                    let weep = if p.upward < 0.0 {
+                        (b.level as f32 / p.levels.max(1) as f32).powi(2)
+                    } else {
+                        1.0
+                    };
+                    // The ends of the outer branches turn up to the light, see `upturn`.
+                    let outer = (b.level as f32 / p.levels.max(1) as f32).powi(2);
+                    Vec3::Y * p.upward * (0.22 + 0.1 * b.level as f32) * weep
+                        + Vec3::Y * p.upturn.max(0.0) * outer * t * t
                 };
-                // A stem turns less the straighter its leader grows.
-                // A twig kinks a little at each bud; the elbows come with the years.
-                let stiff = if b.level == 0 {
-                    1.0 - p.leader.clamp(0.0, 1.0)
-                } else if last_level {
-                    TWIG_KINK
+                // Towards the light: away from the shade of the rest of the crown.
+                let light = match self.known.canopy {
+                    Some(canopy) if b.level > 0 => canopy.brighter(pos) * p.light * PHOTOTROPISM,
+                    _ => Vec3::ZERO,
+                };
+                dir = (dir + wander + tropism + light).normalize_or(dir);
+                if arched {
+                    // Stiff at its foot, a cane stands nearly straight and then bends more and
+                    // more towards its thin tip. A bramble's is limp and bends from the foot on.
+                    let bend = if caned { 2.0 * t } else { 3.0 * t * t };
+                    let turn = b.arch * (bend / segments as f32);
+                    dir = Quat::from_scaled_axis(turn) * dir;
+                }
+                // Sag: the weight further out bends the branch down. The curvature of a
+                // beam is M / (E I), with I = π r⁴ / 4 for a round one; a branch that
+                // already hangs straight down is not bent any further.
+                if let Some(load) = &load {
+                    let level_part = Vec2::new(dir.x, dir.z).length();
+                    let moment = GRAVITY * load.mass * load.arm * level_part * (1.0 - t).powi(3);
+                    dir = p.wood.sag(dir, moment, radius, step);
+                }
+                // Hanging branches trail above the ground instead of diving into it.
+                if (b.level > 0 || arched) && dir.y < 0.0 && pos.y + dir.y * step < floor {
+                    dir.y = ((floor - pos.y) / step).clamp(dir.y, 0.0);
+                    dir = dir.normalize_or(Vec3::X);
+                }
+                pos += dir * step;
+            }
+            (path, dirs, wood, kinks)
+        };
+        // A hedge is cut back: the branch ends where it would leave the clipped body.
+        // What grows from it is as long as it would have been, and is cut in turn.
+        let length = match &self.shears {
+            Some(shears) => {
+                let fits = |length: f32| {
+                    let (path, ..) = walk(length, &mut r.clone());
+                    path.iter().skip(1).all(|point| shears.holds(point.pos))
+                };
+                if fits(b.length) {
+                    b.length
                 } else {
-                    1.0
-                };
-                let turn =
-                    zigzag * ZIGZAG * p.branch_angle.to_radians() * r.range(0.6, 1.2) * stiff;
-                kinks[i as usize] = (from, turn);
-                turned = from;
-                dir = (dir * turn.cos() + from * turn.sin()).normalize_or(dir);
+                    let (mut lo, mut hi) = (0.0f32, b.length);
+                    for _ in 0..CUTS {
+                        let mid = (lo + hi) * 0.5;
+                        if fits(mid) {
+                            lo = mid;
+                        } else {
+                            hi = mid;
+                        }
+                    }
+                    // Never so short that it ends inside the wood it leaves.
+                    let stub = if b.collar.is_finite() {
+                        SHORTEST_CUT.max(b.collar * 3.0)
+                    } else {
+                        SHORTEST_CUT
+                    };
+                    lo.max(stub.min(b.length))
+                }
             }
-            let wander = r.unit_vec3()
-                * p.gnarl
-                * if b.level == 0 {
-                    0.12 * (1.0 - p.leader.clamp(0.0, 1.0))
-                } else {
-                    0.3
-                };
-            let tropism = if arched {
-                Vec3::ZERO
-            } else if b.level == 0 {
-                Vec3::Y * 0.12
-            } else {
-                // Weeping trees hold their limbs up and let the twigs hang.
-                let weep = if p.upward < 0.0 {
-                    (b.level as f32 / p.levels.max(1) as f32).powi(2)
-                } else {
-                    1.0
-                };
-                // The ends of the outer branches turn up to the light, see `upturn`.
-                let outer = (b.level as f32 / p.levels.max(1) as f32).powi(2);
-                Vec3::Y * p.upward * (0.22 + 0.1 * b.level as f32) * weep
-                    + Vec3::Y * p.upturn.max(0.0) * outer * t * t
-            };
-            // Towards the light: away from the shade of the rest of the crown.
-            let light = match self.known.canopy {
-                Some(canopy) if b.level > 0 => canopy.brighter(pos) * p.light * PHOTOTROPISM,
-                _ => Vec3::ZERO,
-            };
-            dir = (dir + wander + tropism + light).normalize_or(dir);
-            if arched {
-                // Stiff at its foot, a cane stands nearly straight and then bends more and
-                // more towards its thin tip. A bramble's is limp and bends from the foot on.
-                let bend = if caned { 2.0 * t } else { 3.0 * t * t };
-                let turn = b.arch * (bend / segments as f32);
-                dir = Quat::from_scaled_axis(turn) * dir;
-            }
-            // Sag: the weight further out bends the branch down. The curvature of a
-            // beam is M / (E I), with I = π r⁴ / 4 for a round one; a branch that
-            // already hangs straight down is not bent any further.
-            if let Some(load) = &load {
-                let level_part = Vec2::new(dir.x, dir.z).length();
-                let moment = GRAVITY * load.mass * load.arm * level_part * (1.0 - t).powi(3);
-                dir = p.wood.sag(dir, moment, radius, step);
-            }
-            // Hanging branches trail above the ground instead of diving into it.
-            if (b.level > 0 || arched) && dir.y < 0.0 && pos.y + dir.y * step < floor {
-                dir.y = ((floor - pos.y) / step).clamp(dir.y, 0.0);
-                dir = dir.normalize_or(Vec3::X);
-            }
-            pos += dir * step;
-        }
+            None => b.length,
+        };
+        let (mut path, dirs, wood, kinks) = walk(length, r);
+        // Which way the axis turned last: `kinks` holds its turns joint by joint.
+        let turned = kinks[segments as usize - 1].0;
+        let step = length / segments as f32;
         let around = (b.radius / p.trunk_radius.max(1e-4) * 3.0)
             .round()
             .clamp(1.0, if caned { 1.0 } else { 3.0 });
@@ -1139,7 +1218,7 @@ impl Grower<'_> {
                     self.detail,
                     &mut dice.fringe,
                     self.out,
-                    b.length,
+                    length,
                     &socket,
                 ));
             }
@@ -1149,7 +1228,7 @@ impl Grower<'_> {
                     self.detail,
                     &mut dice.thorns,
                     self.out,
-                    b.length,
+                    length,
                     &socket,
                     &clear,
                     seed,
@@ -1163,7 +1242,7 @@ impl Grower<'_> {
                     self.detail,
                     &mut dice.beards,
                     self.out,
-                    b.length,
+                    length,
                     &socket,
                     floor,
                     seed,
@@ -1913,7 +1992,18 @@ impl Grower<'_> {
             let mut dir = Quat::from_axis_angle(hinge, spread) * twig;
             // Hanging foliage follows gravity rather than the twig.
             dir = (dir - Vec3::Y * p.leaf_droop * 0.6).normalize_or(dir);
-            let outward = (pos - self.crown_centre).normalize_or(Vec3::Y);
+            let outward = match &self.shears {
+                Some(shears) => {
+                    // A clipped hedge's leaves lie along its surface and face out of it.
+                    let out = shears.normal(pos);
+                    let across = dir.dot(out);
+                    if across > 0.0 {
+                        dir = (dir - out * across * FLATTEN).normalize_or(dir);
+                    }
+                    out
+                }
+                None => (pos - self.crown_centre).normalize_or(Vec3::Y),
+            };
             let side = Vec3::new(outward.x, 0.0, outward.z);
             if p.leaf_rise > 0.0 {
                 let stand = (Vec3::Y + side * STANDING_LEAN).normalize();
@@ -1974,7 +2064,10 @@ impl Grower<'_> {
                 let tip = self.sway(swing + LEAF_SWING * length);
                 let loose = r.unit_vec3() * 0.35;
                 let sky = Vec3::Y * 0.8 + outward * 0.6;
-                let facing = if p.leaf_rise > 0.0 {
+                let facing = if self.shears.is_some() {
+                    // A hedge's leaves face out of it.
+                    (Vec3::Y * 0.3 + outward + loose).normalize()
+                } else if p.leaf_rise > 0.0 {
                     let out = side.normalize_or(outward) + Vec3::Y * 0.35;
                     (sky.lerp(out, p.leaf_rise) + loose * 1.6).normalize_or(out)
                 } else {
@@ -2026,8 +2119,13 @@ impl Grower<'_> {
                         segments,
                         wind: shoot.wind,
                         sway_gain: tip - sway,
-                        puff: Some((self.crown_centre, 0.65)),
-                        floor: Some(0.02),
+                        puff: Some((self.shears.map_or(self.crown_centre, |s| s.core(pos)), 0.65)),
+                        // A hedge's leaves stand upright on its sides: half the card's
+                        // width hangs below its midrib.
+                        floor: Some(match self.shears {
+                            Some(_) => 0.02 + length * leaf_aspect * 0.5,
+                            None => 0.02,
+                        }),
                         ..Leaf::default()
                     });
                 let (length, segments) = built.unwrap_or((0.0, 1));
