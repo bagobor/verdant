@@ -869,6 +869,174 @@ fn tree(p: &WoodyParams, name: &str) -> Vec<AgeRange> {
                 set(&mut ranges, r);
             }
         }
+        // A young ash is a straight pole with a few pairs of steep branches and large
+        // leaves. With the years the limbs outgrow the leader, lean out and fork, the
+        // crown opens into a broad dome, and a very old tree is as broad as it is tall.
+        // `ramify` stays what it is: ranged, the tree of age 0.55 was heavier than the
+        // grown one.
+        "Ash" => {
+            for r in [
+                through(late(range("height", h * 0.19, h * 1.15), SLOWING), h * 0.5),
+                // Old trees are over a metre through; a young one is a pole.
+                curved("trunk_radius", h * 0.19 / 60.0, p.trunk_radius * 1.9, 2.4),
+                // The limbs are a leader's side branches at first and outgrow it.
+                through(
+                    late(range("limbs", 1.0, p.limbs * 1.05), CROWN_SLOWING),
+                    1.25,
+                ),
+                range("leader", 1.0, p.leader * 0.6),
+                range("branches", 10.0, p.branches as f32),
+                late(range("branch_start", 0.36, 0.3), CROWN_SLOWING),
+                late(range("branch_angle", 36.0, 60.0), CROWN_SLOWING),
+                late(range("upward", 0.6, 0.42), CROWN_SLOWING),
+                late(range("branch_length", 0.5, 0.74), CROWN_SLOWING),
+                late(range("crown_taper", 1.0, 0.4), CROWN_SLOWING),
+                range("gnarl", p.gnarl * 0.3, p.gnarl * 1.2),
+                late(range("levels", 1.35, p.levels as f32), CROWN_SLOWING),
+                range("ramify", p.ramify, p.ramify),
+                range("shed", p.shed * 0.5, p.shed),
+                // Leaves are largest on the young tree and smallest on the old one.
+                through(
+                    range("leaf_size", p.leaf_size * 1.2, p.leaf_size * 0.9),
+                    p.leaf_size * 1.1,
+                ),
+                late(range("dead", 0.0, p.dead.max(0.06)), 2.5),
+                range("broken", 0.0, 0.0),
+                late(range("withered", 0.0, p.withered.max(0.03)), 3.0),
+            ] {
+                set(&mut ranges, r);
+            }
+        }
+        // A young rowan is narrow and upright, a leader with steep side branches. The
+        // limbs outgrow the leader, the fruit bends them out year after year, and an old
+        // tree is nearly round, on a short crooked trunk. It grows fast for twenty
+        // years and is old at eighty.
+        "Rowan" => {
+            for r in [
+                through(late(range("height", h * 0.2, h * 1.18), SLOWING), h * 0.58),
+                // 40 cm through at eighty years; a young one is a pole.
+                curved("trunk_radius", h * 0.2 / 60.0, p.trunk_radius * 1.7, 2.2),
+                through(late(range("limbs", 1.0, p.limbs), CROWN_SLOWING), 1.1),
+                range("leader", 1.0, p.leader * 0.5),
+                range("branches", 8.0, p.branches as f32),
+                range("branch_start", p.branch_start, p.branch_start),
+                late(
+                    range("branch_angle", 24.0, p.branch_angle + 4.0),
+                    CROWN_SLOWING,
+                ),
+                late(range("upward", 0.65, 0.3), CROWN_SLOWING),
+                late(range("branch_length", 0.45, p.branch_length), CROWN_SLOWING),
+                late(
+                    range("crown_taper", 1.0, p.crown_taper * 0.7),
+                    CROWN_SLOWING,
+                ),
+                range("gnarl", p.gnarl * 0.4, p.gnarl * 1.4),
+                late(range("levels", 1.35, p.levels as f32), CROWN_SLOWING),
+                // An old crown opens: fewer twigs to a branch, and none kept in its shade.
+                // It opens as fast as it widens, or the tree of 0.85 outweighs the old one.
+                late(range("ramify", p.ramify, p.ramify * 0.95), SLOWING),
+                late(range("shed", p.shed, p.shed + 0.02), SLOWING),
+                // Leaves are largest on the young tree and smallest on the old one.
+                through(
+                    range("leaf_size", p.leaf_size * 1.2, p.leaf_size * 0.95),
+                    p.leaf_size * 1.1,
+                ),
+                late(range("dead", 0.0, p.dead.max(0.05)), 2.5),
+                range("broken", 0.0, 0.0),
+                late(range("withered", 0.0, p.withered.max(0.03)), 3.0),
+            ] {
+                set(&mut ranges, r);
+            }
+        }
+        // A black locust shoots up: two metres in its first year, twelve in ten, done at
+        // thirty to forty. A young one is narrow and upright, a pole with steep
+        // branches; then the limbs outgrow the leader and the crown turns loose and
+        // irregular. Old trees are scraggly, and their dead branches stay on.
+        "Black locust" => {
+            for r in [
+                through(late(range("height", h * 0.175, h * 1.29), SLOWING), h * 0.6),
+                // Over a metre through in old age; a young one is a pole.
+                curved("trunk_radius", h * 0.2 / 60.0, p.trunk_radius * 1.8, 2.3),
+                through(
+                    late(range("limbs", 1.0, p.limbs * 0.92), CROWN_SLOWING),
+                    1.25,
+                ),
+                range("leader", 1.0, p.leader * 0.5),
+                range("branches", 6.0, p.branches as f32),
+                late(range("branch_start", 0.3, p.branch_start), CROWN_SLOWING),
+                late(
+                    range("branch_angle", 35.0, p.branch_angle + 2.0),
+                    CROWN_SLOWING,
+                ),
+                late(range("upward", 0.7, p.upward), CROWN_SLOWING),
+                late(range("branch_length", 0.45, p.branch_length), CROWN_SLOWING),
+                late(range("crown_taper", 1.0, 0.2), CROWN_SLOWING),
+                range("gnarl", p.gnarl * 0.5, p.gnarl * 1.15),
+                late(range("levels", 1.35, p.levels as f32), CROWN_SLOWING),
+                // An old crown stays as open as the grown one: other trees branch more.
+                late(range("ramify", p.ramify, p.ramify), SLOWING),
+                range("shed", p.shed * 0.5, p.shed),
+                // Leaves are largest on the young tree and smallest on the old one.
+                through(
+                    range("leaf_size", p.leaf_size * 1.2, p.leaf_size * 0.95),
+                    p.leaf_size * 1.1,
+                ),
+                // Spines arm the young tree and its strong shoots. An old crown has few.
+                through(
+                    range(
+                        "organs.thorns.at_leaves",
+                        1.0,
+                        p.organs.thorns.at_leaves * 0.4,
+                    ),
+                    0.8,
+                ),
+                late(range("dead", 0.0, p.dead.max(0.01)), 2.5),
+                range("broken", 0.0, 0.0),
+                late(range("withered", 0.0, p.withered.max(0.03)), 3.0),
+            ] {
+                set(&mut ranges, r);
+            }
+        }
+        // A young horse chestnut is a straight stem with a few pairs of stout branches
+        // and the largest leaves it will ever have, taller than it is wide. It grows
+        // 60 to 90 cm a year at first. The stem then parts low into great limbs
+        // that outgrow it, sweep out and down and turn up at the ends, and an old park
+        // tree is as wide as it is tall, on a trunk a metre and a half through.
+        "Horse chestnut" => {
+            for r in [
+                through(late(range("height", h * 0.2, h * 1.45), SLOWING), h * 0.55),
+                curved("trunk_radius", h * 0.2 / 50.0, p.trunk_radius * 1.7, 2.3),
+                through(
+                    late(range("limbs", 1.0, p.limbs * 0.96), CROWN_SLOWING),
+                    p.limbs * 1.15,
+                ),
+                range("leader", 1.0, p.leader * 0.5),
+                range("branches", 8.0, p.branches as f32),
+                late(range("branch_start", 0.3, p.branch_start), CROWN_SLOWING),
+                late(
+                    range("branch_angle", 50.0, p.branch_angle + 6.0),
+                    CROWN_SLOWING,
+                ),
+                late(range("upward", 0.5, p.upward), CROWN_SLOWING),
+                late(range("branch_length", 0.5, p.branch_length), CROWN_SLOWING),
+                late(range("crown_taper", 0.7, p.crown_taper), CROWN_SLOWING),
+                range("gnarl", p.gnarl * 0.4, p.gnarl * 1.2),
+                late(range("levels", 1.35, p.levels as f32), CROWN_SLOWING),
+                // An old tree has fewer twigs to a branch, and its crown is bare inside.
+                range("ramify", p.ramify * 1.1, p.ramify * 0.9),
+                range("shed", p.shed * 0.5, p.shed * 1.6),
+                // Leaves are largest on the young tree and smallest on the old one.
+                through(
+                    range("leaf_size", p.leaf_size * 1.3, p.leaf_size * 0.97),
+                    p.leaf_size * 1.15,
+                ),
+                late(range("dead", 0.0, p.dead.max(0.04)), 2.5),
+                range("broken", 0.0, 0.0),
+                late(range("withered", 0.0, p.withered.max(0.03)), 3.0),
+            ] {
+                set(&mut ranges, r);
+            }
+        }
         // An old apple is low and broad, its limbs crooked and propped.
         "Apple tree" => {
             set(
