@@ -144,23 +144,34 @@ const STILL_YELLOW: (f32, f32) = (0.6, 0.3);
 const ARCH_TURN: f32 = 2.6;
 /// The shortest a young shoot is drawn, as a share of its full length: shorter ones
 /// would be leaves on a point.
-const SHORTEST_SHOOT: f32 = 0.1;
+pub(super) const SHORTEST_SHOOT: f32 = 0.1;
 /// A new order of shoots has all the crown's leaves once the shoots are this far
 /// out (see `WoodyParams::shoots`). Until then the order comes out: its shoots start
 /// one after another and the branches they leave still hold leaves.
-const HANDED_OVER: f32 = 0.3;
+pub(super) const HANDED_OVER: f32 = 0.3;
 /// The last shoot of a branch starts this far through the handing over.
 const SHOOT_STAGGER: f32 = 0.7;
 const SHOOT_SEED: u64 = 0x5348_4f4f_5453;
 
 /// Whether the plant's last order of branches is coming out (see `HANDED_OVER`). A
-/// plant with single leaves on stalks is left as it was: every branch of it bears
-/// leaves of its own, one piece of foliage to a leaf, and brings out an order in
-/// one step.
+/// thicket of canes has none to hand over: its side shoots grow in one summer, out of
+/// canes that have lost their leaves.
 fn handing_over(p: &WoodyParams) -> bool {
-    p.shoots < HANDED_OVER && p.leaf_stalk <= 0.0
+    p.shoots < HANDED_OVER && !(p.leaf_stalk > 0.0 && p.panicle > 0.0)
 }
 const LENT_SEED: u64 = 0x4c45_4e54;
+
+/// Which of its buds a branch bears single leaves from.
+#[derive(Clone, Copy, PartialEq)]
+enum Buds {
+    /// A twig's, all along it.
+    Twig,
+    /// A stem's or a limb's, on what it grew this year. While its last order of shoots
+    /// comes out it has this share of them.
+    Year(f32),
+    /// Those it had as a twig, of which it still holds this share for its shoots.
+    Lent(f32),
+}
 
 /// The push of a fresh breeze (wind of strength 1, about 10 m/s) on what stands square
 /// to it: ½ ρ v² with air at 1.2 kg/m³, N/m².
@@ -1281,16 +1292,15 @@ impl Grower<'_> {
         if last_level && p.leaf_stalk > 0.0 {
             if !b.dead {
                 let drawn = straight.as_deref();
-                let (leaves, catch) = self.single_leaves(b, index, &at, drawn, r);
+                let (leaves, catch) = self.single_leaves(b, index, Buds::Twig, &at, drawn, r);
                 weight.merge(leaves);
                 drag.merge(catch);
                 if p.panicle > 0.0 {
                     self.panicle(b, index, &at, drawn, (&mut weight, &mut drag));
                 }
-                if corymbs(p) {
-                    self.corymb(b, index, &at, drawn, (&mut weight, &mut drag));
-                } else if candles(p) {
-                    self.candle(b, index, &at, drawn, (&mut weight, &mut drag));
+                // While its order comes out some shoots bear a head already.
+                if b.leaves + b.dither >= 1.0 {
+                    self.head(b, index, &at, drawn, (&mut weight, &mut drag));
                 }
             }
             self.loads[index] = Load {
@@ -1381,7 +1391,22 @@ impl Grower<'_> {
         // the branch and its shoots are the one twig it was, shed or kept together.
         let coming = b.level + 1 >= p.levels && handing_over(p);
         let mut lent = 0.0;
-        if coming && !b.broken {
+        // How far its shoots have come out, on the whole.
+        let mut handed = 1.0;
+        if coming && !b.broken && p.leaf_stalk > 0.0 {
+            handed = (0..count).map(|k| self.shoot_out(index, k).0).sum::<f32>() / count as f32;
+            lent = 1.0 - handed;
+            if !b.dead {
+                // The buds it had as a twig, from the numbers it drew for them then.
+                let buds = Buds::Lent(lent);
+                let (leaves, catch) = self.single_leaves(b, index, buds, &at, None, &mut r.clone());
+                weight.merge(leaves);
+                drag.merge(catch);
+                if self.shoot_out(index, count).1 < lent {
+                    self.head(b, index, &at, None, (&mut weight, &mut drag));
+                }
+            }
+        } else if coming && !b.broken {
             let out = (0..count).map(|k| self.shoot_out(index, k).0).sum::<f32>() / count as f32;
             let whole = self.whole_nodes(b.length);
             let mut dice = Rng::new(
@@ -1690,7 +1715,7 @@ impl Grower<'_> {
         // A cane that bears has lost its own by then.
         let leafy = p.panicle <= 0.0 || b.cane;
         if p.leaf_stalk > 0.0 && !b.dead && !b.broken && leafy {
-            let (leaves, catch) = self.single_leaves(b, index, &at, None, r);
+            let (leaves, catch) = self.single_leaves(b, index, Buds::Year(handed), &at, None, r);
             weight.merge(leaves);
             drag.merge(catch);
         }
@@ -1760,6 +1785,16 @@ impl Grower<'_> {
 
     /// How many places along a twig carry leaves, blossoms and fruits.
     fn leaf_nodes(&self, b: &Branch) -> u32 {
+        let whole = self.twig_nodes(b);
+        if b.leaves >= 1.0 {
+            whole
+        } else {
+            (whole as f32 * b.leaves + b.dither).floor() as u32
+        }
+    }
+
+    /// [`Grower::leaf_nodes`] of `b` once it bears all its leaves.
+    fn twig_nodes(&self, b: &Branch) -> u32 {
         // A spur is short and carries its leaves in a tuft.
         // A young shoot has most of its leaves already, crowded on it before it
         // lengthens.
@@ -1768,12 +1803,7 @@ impl Grower<'_> {
         } else {
             b.length
         };
-        let whole = self.whole_nodes(length);
-        if b.leaves >= 1.0 {
-            whole
-        } else {
-            (whole as f32 * b.leaves + b.dither).floor() as u32
-        }
+        self.whole_nodes(length)
     }
 
     /// [`Grower::leaf_nodes`] of a twig `length` long that bears all its leaves.
@@ -1784,12 +1814,13 @@ impl Grower<'_> {
 
     /// Single leaves on stalks of their own along a branch, where the [`Mosaic`] has
     /// placed them, and the strings of berries or flowers that hang from its older wood.
-    /// A twig carries leaves all along, a stem or a limb on what it grew this year.
-    /// `drawn` is the path the branch is drawn along where that is not its own.
+    /// `buds` says which of the branch's buds they grow from. `drawn` is the path the
+    /// branch is drawn along where that is not its own.
     fn single_leaves(
         &mut self,
         b: &Branch,
         index: usize,
+        buds: Buds,
         at: &dyn Fn(f32) -> (Vec3, Vec3, f32, f32, Limb),
         drawn: Option<&[TubePoint]>,
         r: &mut Rng,
@@ -1797,7 +1828,12 @@ impl Grower<'_> {
         let p = self.p;
         let mut weight = Weight::default();
         let mut drag = Weight::default();
-        let spur = b.level >= p.levels;
+        let spur = !matches!(buds, Buds::Year(_));
+        // To the light pass a branch and its coming shoots are the one twig it was.
+        let twig = match b.parent {
+            Some(parent) if b.leaves < 1.0 => parent,
+            _ => index,
+        };
         let (first, nodes) = if spur {
             (TWIG_BARE, self.leaf_nodes(b))
         } else if b.cane {
@@ -1812,7 +1848,14 @@ impl Grower<'_> {
         let spin = r.f32() * TAU;
         // Leaves in pairs: two buds share a place, and the last two the tip.
         let paired = p.arrangement == Phyllotaxis::Opposite;
-        let nodes = if paired { nodes.div_ceil(2) * 2 } else { nodes };
+        let even = |nodes: u32| if paired { nodes.div_ceil(2) * 2 } else { nodes };
+        let nodes = even(nodes);
+        // A shoot on its way has the leaves of its tip first, the largest it will have.
+        let whole = if spur && b.leaves < 1.0 {
+            even(self.twig_nodes(b)).max(nodes)
+        } else {
+            nodes
+        };
         let mut shift = 0.0;
         for i in 0..nodes {
             let (slot, turn, level) = p.arrangement.place(i, false);
@@ -1834,13 +1877,14 @@ impl Grower<'_> {
             let left = nodes - 1 - i;
             let size = if spur && paired {
                 // The lowest pair of a shoot is the smallest, the last the largest.
-                r.range(0.85, 1.0) * (0.62 + 0.38 * (i / 2) as f32 / (nodes / 2 - 1).max(1) as f32)
+                let pair = (whole - nodes + i) / 2;
+                r.range(0.85, 1.0) * (0.62 + 0.38 * pair as f32 / (whole / 2 - 1).max(1) as f32)
             } else if spur && p.panicle > 0.0 {
                 // Smaller than a cane's, and smaller still up to the panicle.
                 r.range(0.8, 1.0) * (1.0 - 0.4 * i as f32 / nodes as f32)
             } else if spur {
                 // The first leaf of a spur stays small.
-                r.range(0.75, 1.0) * if i == 0 { 0.8 } else { 1.0 }
+                r.range(0.75, 1.0) * if whole - nodes + i == 0 { 0.8 } else { 1.0 }
             } else {
                 // The last ones of a shoot are still unfolding.
                 [0.45, 0.65, 0.85]
@@ -1856,12 +1900,22 @@ impl Grower<'_> {
             let number = (u64::from(self.seed) << 32)
                 ^ (index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
                 ^ u64::from(i).wrapping_mul(0xC2B2_AE3D_27D4_EB4F);
+            // A branch and its shoots hand their leaves over bud by bud.
+            let turn = || Rng::new(number ^ LENT_SEED).f32();
+            let (node, there) = match buds {
+                Buds::Twig => (i, true),
+                Buds::Year(share) => (i, share >= 1.0 || turn() < share),
+                Buds::Lent(share) => (i | mosaic::LENT, turn() < share),
+            };
+            if !there {
+                continue;
+            }
             let (withered, yellow) = self.withering(number, b.top);
             let seen = self.muted == self.unseen;
             if seen && self.known.mosaic.is_none() {
                 self.sites.push(Site {
                     twig: index,
-                    node: i,
+                    node,
                     pos,
                     // A bush's leaves keep the places they had on its thin shoots.
                     radius: if p.stems <= 1 { radius } else { 0.0 },
@@ -1887,13 +1941,13 @@ impl Grower<'_> {
                     self.foliage.push(Foliage {
                         pos,
                         area: full * full * aspect * LEAF_COVER * mosaic::KEPT,
-                        twig: index,
+                        twig,
                     });
                     self.swing = self.swing.max(swing + LEAF_SWING * full * 1.3);
                 }
                 // Until the leaves have their places, a share of the buds stands in.
                 let (blade, share) = match self.known.mosaic {
-                    Some(mosaic) => (mosaic.blade(index, i), 1.0),
+                    Some(mosaic) => (mosaic.blade(index, node), 1.0),
                     None => (None, mosaic::KEPT),
                 };
                 if blade.is_some() || self.known.mosaic.is_none() {
@@ -1915,7 +1969,7 @@ impl Grower<'_> {
             let fed = self.known.mosaic.is_none_or(|mosaic| mosaic.feeds(index));
             if spur && fed && p.cyme > 0.0 && 5 * i < 3 * nodes {
                 let mut own = Rng::new(number ^ CYME_SEED);
-                let bud = (index, i, pos, along, out);
+                let bud = (index, node, pos, along, out);
                 self.cyme(b, bud, seat, &mut own, (&mut weight, &mut drag));
             }
             let strung = p.panicle <= 0.0 && p.cyme <= 0.0 && p.corymb <= 0.0 && p.candle <= 0.0;
@@ -1923,7 +1977,7 @@ impl Grower<'_> {
                 let mut own = Rng::new(number ^ BERRY_SEED);
                 self.strings(
                     b,
-                    (index, i),
+                    (index, node),
                     (pos, seat),
                     &mut own,
                     (&mut weight, &mut drag),
@@ -2754,6 +2808,22 @@ impl Grower<'_> {
             } else {
                 mesh.diamond_in(centre, radii.x, -way, u_range, wind);
             }
+        }
+    }
+
+    /// The head at the end of a twig, of whichever kind the plant bears.
+    fn head(
+        &mut self,
+        b: &Branch,
+        index: usize,
+        at: &dyn Fn(f32) -> (Vec3, Vec3, f32, f32, Limb),
+        drawn: Option<&[TubePoint]>,
+        carried: (&mut Weight, &mut Weight),
+    ) {
+        if corymbs(self.p) {
+            self.corymb(b, index, at, drawn, carried);
+        } else if candles(self.p) {
+            self.candle(b, index, at, drawn, carried);
         }
     }
 

@@ -10,7 +10,7 @@
 //! finds none even then, or sits where hardly any light comes, was never worth its cost
 //! and is left out.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use glam::{Quat, Vec2, Vec3};
@@ -25,6 +25,7 @@ pub(super) struct Site {
     /// The branch it sits on, by the order in which branches are grown, and its number
     /// along that branch.
     pub twig: usize,
+    /// With [`LENT`] set for a bud the branch had as a twig.
     pub node: u32,
     pub pos: Vec3,
     /// How thick the branch is there, as its radius, on a tree: `pos` is on its middle
@@ -152,6 +153,10 @@ pub(super) const CROWN: Stance = Stance {
     step: 0.02,
 };
 
+/// Marks the buds a branch had as a twig and holds until its shoots have come out, among
+/// those it has as a branch. Its leaves are the ones the twig had.
+pub(super) const LENT: u32 = 1 << 31;
+
 pub(super) struct Mosaic {
     blades: HashMap<(usize, u32), Blade>,
     discs: Vec<Disc>,
@@ -159,8 +164,8 @@ pub(super) struct Mosaic {
     wood: Vec<Stretch>,
     /// Where the panicles and cymes point and how long they are, by their branch and bud.
     panicles: HashMap<(usize, u32), (Vec3, f32)>,
-    /// The most buds on one branch.
-    most: u32,
+    /// The branches that carry a leaf.
+    fed: HashSet<usize>,
     /// The highest bud.
     pub top: f32,
 }
@@ -233,7 +238,7 @@ impl Mosaic {
             sheets: Vec::with_capacity(sites.len()),
             wood: wood.clone(),
             panicles,
-            most: sites.iter().map(|s| s.node + 1).max().unwrap_or(0),
+            fed: HashSet::new(),
             top: sites.iter().map(|s| s.pos.y).fold(0.0, f32::max),
         };
         for (light, i) in order {
@@ -244,7 +249,7 @@ impl Mosaic {
             let mut r = Rng::new(
                 (u64::from(habit.seed) << 32)
                     ^ (site.twig as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
-                    ^ u64::from(site.node).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
+                    ^ u64::from(site.node & !LENT).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
                     ^ MOSAIC_SEED,
             );
             // The brighter side: up, and out of the crown on its flanks.
@@ -346,6 +351,7 @@ impl Mosaic {
                 }
                 if let Some((_, blade, disc, sheet)) = best {
                     mosaic.blades.insert((site.twig, site.node), blade);
+                    mosaic.fed.insert(site.twig);
                     mosaic.discs.push(disc);
                     mosaic.sheets.push(sheet);
                     break;
@@ -368,7 +374,7 @@ impl Mosaic {
 
     /// Whether branch `twig` carries any leaf.
     pub fn feeds(&self, twig: usize) -> bool {
-        (0..self.most).any(|node| self.blades.contains_key(&(twig, node)))
+        self.fed.contains(&twig)
     }
 
     /// The leaves and the wood that come within `reach` of `p`.

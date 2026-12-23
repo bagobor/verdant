@@ -14,6 +14,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::woody::{HANDED_OVER, SHORTEST_SHOOT};
 use super::{ConiferHabit, ConiferParams, PalmParams, PlantKind, PlantParams, WoodyParams};
 
 /// How a plant changes with age.
@@ -101,6 +102,11 @@ const CROWN_SLOWING: f32 = 0.7;
 /// The share of their full length that a new order of branches has when it comes
 /// out: the shortest shoot the grower draws.
 const FIRST_SHOOT: f32 = 0.1;
+
+/// How far back a tree looks for a limb it has lost, and how far ahead for the order of
+/// branches that will make up for it: about as long as an order takes to come out (see
+/// [`Growth::fuller`]).
+const LIMB_LOST: f32 = 0.05;
 
 /// How much earlier or later than `mature` one seed's plant matures, at most.
 const MATURITY_SPREAD: f32 = 0.04;
@@ -207,11 +213,30 @@ impl Growth {
         Ok(())
     }
 
+    /// The same growth, this much older.
+    fn at(&self, later: f32) -> Self {
+        Self {
+            age: self.age + later,
+            ..self.clone()
+        }
+    }
+
+    /// How much more a tree of `now` limbs branches until its new order is out, when it
+    /// had `then` limbs a little earlier and the shoots of the order are at `shoots` of
+    /// their length. The branches of every order are counted from the limbs, so a tree
+    /// with one limb fewer has a third to a half fewer twigs, and the new order has yet
+    /// to make up for them.
+    fn fuller(then: f32, now: f32, shoots: f32) -> f32 {
+        let to_come = (HANDED_OVER - shoots) / (HANDED_OVER - SHORTEST_SHOOT);
+        1.0 + ((then / now.max(1.0)).max(1.0) - 1.0) * to_come.clamp(0.0, 1.0).powi(2)
+    }
+
     /// Moves every number of `params` that has a range to its value at this age, for
     /// the plant grown from `seed`.
     fn apply(&self, params: &mut Value, seed: u32) {
         let mature = self.mature_for(seed);
         let mut levels = None;
+        let mut limbs = None;
         for range in &self.ranges {
             let Some(here) = path_mut(params, &range.path) else {
                 continue;
@@ -220,8 +245,13 @@ impl Growth {
                 continue;
             };
             let value = self.value_for(range, own as f32, mature);
+            if range.path == "branches" {
+                let before = self.at(-LIMB_LOST).value_for(range, own as f32, mature);
+                limbs = Some((before.round(), value.round()));
+            }
             if range.path == "levels" && params.get("shoots").is_some() {
-                levels = Some(value);
+                let soon = self.at(LIMB_LOST).value_for(range, own as f32, mature);
+                levels = Some((value, soon));
                 continue;
             }
             let here = path_mut(params, &range.path).expect("found above");
@@ -236,12 +266,17 @@ impl Growth {
         // A tree between two orders of branches: the last order is there, its shoots
         // still short. An order comes out once its shoots are as long as the shortest
         // the grower draws, not as a crowd of stubs the moment it begins.
-        if let Some(levels) = levels {
-            let whole = (levels.max(1.0) - FIRST_SHOOT).ceil().max(1.0);
+        if let Some((levels, soon)) = levels {
+            let orders = |levels: f32| (levels.max(1.0) - FIRST_SHOOT).ceil().max(1.0);
+            let whole = orders(levels);
             let grown = (levels.max(1.0) - (whole - 1.0)).clamp(0.0, 1.0);
             params["levels"] = Value::from(whole as u64);
-            let shoots = params["shoots"].as_f64().unwrap_or(1.0) as f32;
-            params["shoots"] = Value::from(shoots * grown);
+            let shoots = params["shoots"].as_f64().unwrap_or(1.0) as f32 * grown;
+            params["shoots"] = Value::from(shoots);
+            if let (Some((then, now)), Some(ramify)) = (limbs, params["ramify"].as_f64()) {
+                let out = if orders(soon) > whole { 0.0 } else { shoots };
+                params["ramify"] = Value::from(ramify as f32 * Self::fuller(then, now, out));
+            }
         }
         params["growth"]["mature"] = Value::from(self.age);
     }
