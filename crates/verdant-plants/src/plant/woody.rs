@@ -12,7 +12,7 @@ use super::{
     detailed, leaf_material,
     light::{Canopy, Foliage},
     mosaic::{self, Bearer, Blade, Habit, Mosaic, Near, Site},
-    organs, skin_material,
+    organs, season, skin_material,
 };
 use crate::{
     meshdata::{Leaf, Limb, ReliefLeaf, TubePoint, Wind, perpendicular},
@@ -2236,21 +2236,25 @@ impl Grower<'_> {
                 continue;
             }
             if stalked {
-                // From just behind the card, so that it stays on it in the wind.
+                // From just behind the card, so that it stays on it in the wind. A part
+                // of its own, in the bark's picture: it hangs from a leaf, so a season
+                // that takes the blossom or the leaves off takes it too (see `season`).
                 let foot = shoot_at - up * size * 0.12;
                 let stalk = [(foot, 0.0009), (centre + axis * rise, 0.0012)];
-                self.out.part("bark", || trunk_bark(p, self.seed)).tube(
-                    &stalk.map(|(pos, radius)| TubePoint {
-                        pos,
-                        radius,
-                        sway: wind.sway,
-                        limb,
-                    }),
-                    3,
-                    Vec2::new(1.0, self.bark_v),
-                    shoot.wind.phase,
-                    0.0,
-                );
+                self.out
+                    .part(season::FLOWER_STALKS, || trunk_bark(p, self.seed))
+                    .tube(
+                        &stalk.map(|(pos, radius)| TubePoint {
+                            pos,
+                            radius,
+                            sway: wind.sway,
+                            limb,
+                        }),
+                        3,
+                        Vec2::new(1.0, self.bark_v),
+                        shoot.wind.phase,
+                        0.0,
+                    );
             }
             self.out
                 .part("flowers", || MaterialSpec {
