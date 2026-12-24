@@ -231,8 +231,8 @@ pub(crate) fn cut(
     let mut top = MeshData::default();
     let mut bottom = MeshData::default();
     for face in loops(&crossings) {
-        cap(&mut top, &face, Vec3::Y, parted);
-        cap(&mut bottom, &face, Vec3::NEG_Y, parted);
+        cap(&mut top, &face, Vec3::Y, parted, None);
+        cap(&mut bottom, &face, Vec3::NEG_Y, parted, None);
     }
     stump.push(Part {
         name: PART,
@@ -833,8 +833,10 @@ fn wave(turn: f32, cells: u32, seed: u32, smooth: bool) -> f32 {
 }
 
 /// Closes the outline `points` with a face that looks towards `facing`, the growth
-/// rings of the end grain centred on it, shaped as `shape` says.
-fn cap(out: &mut MeshData, points: &[Vec3], facing: Vec3, shape: Shape) {
+/// rings of the end grain centred on it, shaped as `shape` says. A limb's `radius` there
+/// says how fine its splinters are: the outline is a little wider or narrower at every
+/// level of detail, and a lower level must not get the finer ones.
+fn cap(out: &mut MeshData, points: &[Vec3], facing: Vec3, shape: Shape, radius: Option<f32>) {
     let centre = points.iter().copied().sum::<Vec3>() / points.len() as f32;
     let reach = points
         .iter()
@@ -877,7 +879,8 @@ fn cap(out: &mut MeshData, points: &[Vec3], facing: Vec3, shape: Shape) {
     // Rings of points in from the edge, raised or sunk as the shape says; on a thick
     // trunk the edge is quartered, so that splinters are narrower than the faces of the
     // bark round them. A thin limb gets less.
-    let fine = reach > 0.1;
+    let thick = radius.unwrap_or(reach);
+    let fine = thick > 0.1;
     let edge: Vec<Vec3> = (0..rim.len())
         .flat_map(|k| {
             let (a, b) = (rim[k], rim[(k + 1) % rim.len()]);
@@ -902,7 +905,7 @@ fn cap(out: &mut MeshData, points: &[Vec3], facing: Vec3, shape: Shape) {
     });
     let out_to: &[f32] = if fine {
         &[1.0, 0.8, 0.6, 0.4, 0.2]
-    } else if reach > 0.04 {
+    } else if thick > 0.04 {
         &[1.0, 0.65, 0.3]
     } else {
         &[1.0, 0.5]
@@ -1044,8 +1047,8 @@ impl Break {
         }
     }
 
-    /// Takes off the tubes of `mesh` what broke off them, and closes each tube where it
-    /// now ends with a face in `ends`.
+    /// Takes off the tubes and spikes of `mesh` what broke off them, and closes each tube
+    /// where it now ends with a face in `ends`.
     fn strip(&self, mesh: &mut MeshData, ends: &mut MeshData) {
         let tubes: Vec<(u32, u32, Vec<(Vec3, f32)>)> = mesh
             .tube_layout()
@@ -1074,9 +1077,19 @@ impl Break {
                     // Only the rings round the break are cut across: a limb that curves
                     // back keeps its wood further down whole.
                     let near = (first + *ring as usize * k.saturating_sub(1)) as u32;
-                    breaks.insert(t, (point, along, near));
+                    breaks.insert(t, (point, along, near, path[k - 1].1));
                 }
                 Left::Nothing => gone[first..end].fill(true),
+            }
+        }
+        // Short shoots go whole. The part that stays with the stump goes with it.
+        for (range, foot) in &mesh.spikes {
+            let range = range.start as usize..range.end as usize;
+            let above = mesh.positions[range.clone()]
+                .iter()
+                .any(|p| p[1] >= self.level);
+            if *foot < self.thinnest && above {
+                gone[range].fill(true);
             }
         }
         let (mut rest, mut broken): (Vec<u32>, HashMap<usize, Vec<u32>>) =
@@ -1088,7 +1101,7 @@ impl Break {
             let owner = tube_of[t[0] as usize];
             if breaks
                 .get(&owner)
-                .is_some_and(|&(_, _, near)| t.iter().any(|&i| i >= near))
+                .is_some_and(|&(_, _, near, _)| t.iter().any(|&i| i >= near))
                 && t.iter().all(|&i| tube_of[i as usize] == owner)
             {
                 broken.entry(owner).or_default().extend_from_slice(t);
@@ -1099,7 +1112,7 @@ impl Break {
         let mut owners: Vec<usize> = broken.keys().copied().collect();
         owners.sort_unstable();
         for t in owners {
-            let (point, along, _) = breaks[&t];
+            let (point, along, _, radius) = breaks[&t];
             let plane = Plane {
                 normal: along,
                 offset: along.dot(point),
@@ -1107,7 +1120,7 @@ impl Break {
             let (kept, _, segments) = split(mesh, &broken[&t], plane);
             rest.extend(kept);
             for face in loops(&segments) {
-                cap(ends, &face, along, self.shape);
+                cap(ends, &face, along, self.shape, Some(radius));
             }
         }
         mesh.indices = rest;
@@ -1516,7 +1529,7 @@ mod tests {
             seed: 1,
             hinge: Vec3::ZERO,
         };
-        cap(&mut top, &faces[0], Vec3::Y, sawn);
+        cap(&mut top, &faces[0], Vec3::Y, sawn, None);
         // The face looks up.
         for t in top.indices.as_chunks::<3>().0.iter() {
             let [a, b, c] = [t[0], t[1], t[2]].map(|i| Vec3::from_array(top.positions[i as usize]));

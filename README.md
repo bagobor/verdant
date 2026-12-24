@@ -210,6 +210,20 @@ so they grow what they did.
 
 ![Close-ups of the Ash, Rowan, Black locust and Horse chestnut presets](docs/compound-leaves.png)
 
+### Leaves in tufts
+
+An oak crowds its leaves around the ends of its shoots. With the leaf shape `Lobed` each
+leaf is a blade of its own, four triangles creased along the midrib, and `leaf_spray`
+counts the leaves of a tuft instead of those on one card. The lowest leaves of a tuft are
+the largest and spread, the upper ones stand up, and a tuft in the shade has fewer, larger
+and flatter leaves. A leaf that would cut through a neighbour or its twig is turned, made
+smaller or left out. The lower levels keep fewer leaves and grow them. The **cleft** bark
+goes with it: upright ridges cracked into short plates, and a smooth silver-grey skin on
+young wood.
+
+A full oak is about 222 000 triangles, so plant it with its levels of detail, and
+with cards for the far ones.
+
 ### Clipped hedges
 
 A tree or bush can be clipped into a hedge (`clip` in a parameter file, the Clipping
@@ -509,7 +523,7 @@ the same plant with the same trunk and limbs, and a lower one has
 |---|---|---|---|---|
 | leaves kept | 100% | 49% | 24% | 12% |
 | shown while the plant is taller than (share of the screen height) | 50% | 20% | 8% | 1% |
-| oak, triangles | 8257 | 5767 | 4233 | 3279 |
+| oak, triangles | 222082 | 116477 | 81699 | 60413 |
 | spruce | 7621 | 4613 | 2591 | 1716 |
 | berry bush | 29160 | 15621 | 9404 | 5933 |
 | wheat | 5398 | 3762 | 2651 | 1864 |
@@ -550,7 +564,7 @@ each of them, so nothing comes off. Between those points a thin branch loses who
 rings, and a limb thick enough for it also loses single vertices to meshoptimizer's
 simplifier, which is held to the wind weights, normals and texture coordinates of the
 full mesh. That takes about a tenth of the triangles out of the last level of a tree
-or bush (oak 3697 to 3279, spruce 2052 to 1716) and nothing out of grass and flowers,
+or bush (spruce 2052 to 1716) and nothing out of grass and flowers,
 where every joint carries something.
 
 Every level, the full plant included, then goes through
@@ -578,7 +592,7 @@ distance, as Nanite's do. Trunk and limbs stay meshes.
 
 | triangles, LOD2 / LOD3 | without cards | with cards |
 |---|---|---|
-| oak | 4233 / 3279 | 2702 / 524 |
+| oak | 81699 / 60413 | 28262 / 5864 |
 | birch | 5642 / 4637 | 3334 / 616 |
 | willow | 5456 / 4148 | 2894 / 524 |
 | berry bush | 9404 / 5933 | 3491 / 2380 |
@@ -604,8 +618,8 @@ distance, as Nanite's do. Trunk and limbs stay meshes.
   the card's own space and its colours bled into the empty pixels around it so mipmaps
   keep no dark rims. Each tile is drawn at twice its size and averaged down, from the
   plant's textures at 512 pixels; the atlas is four times the texture size (2048 pixels
-  for the default 512). An export with cards takes about three times as long (0.7 s for
-  the oak).
+  for the default 512). An export with cards takes longer (9.4 s for the oak where it
+  is 4.9 s without).
 - In the file, the cards are one more part and material per carded level (`cards`,
   alpha-masked and double-sided, with its own atlas), and `extras.verdant.lods` gives
   each level's `cards` order (0 for none).
@@ -625,7 +639,7 @@ at a distance. With `--cards` as well, the level before the last keeps its cards
 
 | triangles, LOD3 | without | cards | voxels |
 |---|---|---|---|
-| oak | 3279 | 524 | 1368 |
+| oak | 60413 | 5864 | 10980 |
 | birch | 4637 | 616 | 776 |
 | willow | 4148 | 524 | 2944 |
 | berry bush | 5933 | 2380 | 4316 |
@@ -659,8 +673,9 @@ at a distance. With `--cards` as well, the level before the last keeps its cards
   A cube's far side lies in the shadow of its near side, so with shadows the crown
   loses the light that shines through leaves and comes out a third darker on the side
   away from the sun. Without them a crown is within a few per cent of the full plant
-  for the oak, thorn-moss tree and berry bush (mean brightness against the sky, from
-  both sides), and 14% and 26% brighter for the birch and the willow, whose open
+  for the thorn-moss tree and berry bush (mean brightness against the sky, from
+  both sides), 30 to 40% darker for the oak and the ash, whose separate leaves catch
+  light that a cube does not, and 14% and 26% brighter for the birch and the willow, whose open
   crowns show dark wood and shade between their leaves where the cubes are solid. A
   glTF file cannot say this, so an engine should leave the `voxels` part out of
   receiving shadows itself.
@@ -957,7 +972,7 @@ The ranges change the plant's proportions, and the grower does the rest:
   gains another order of branches and more side branches on every limb (the limbs off
   the trunk keep their places); its trunk keeps thickening evenly, to 2.4 times the
   preset's at 1, and the limbs with it. It sheds its shaded lower limbs, loses a few
-  to storms, and its wood grows crooked and its bark thick. The oak is about 45%
+  to storms, and its wood grows crooked and its bark thick. The oak is about 40%
   taller at 1 than at 0.7. Old conifers lose their lower branches and carry stubs on
   a bare trunk. An old pine stands on a tall bare trunk under a broad, flat-topped
   crown of a few long limbs that rise and spread level, as in an open pine stand. A
@@ -976,7 +991,7 @@ old apple is low and broad, and a cypress keeps its branches to the ground.
 ![An oak and a Scots pine at five ages](docs/age.png)
 
 An oak and a Scots pine at ages 0, 0.35, 0.7 (the preset), 0.85 and 1, each picture
-framed to the plant. The oak is 1.0, 4.6, 9.5, 12.5 and 14.2 m tall, the pine 1.9,
+framed to the plant. The oak is 1.5, 4.9, 9.0, 11.7 and 12.8 m tall, the pine 1.9,
 9.9, 17.4, 20.9 and 23.2 m.
 
 ### Seasons
@@ -1123,8 +1138,9 @@ The least values sit just under the thinnest presets (at its own age the linden 
 rose breaks at 21 m/s), so a preset at its own age is grown once and is bit for bit
 what it was. The limits bind on saplings and young plants whose crown fills out before
 the trunk does, and on trunk radii set by hand: an oak with its trunk radius set to
-1.6 cm grew a 10 cm stem that a wind of 12 m/s breaks, and now gets 13 cm. Limp wood buckles sooner, so a high flexibility thickens a tall trunk too:
-a 15 m oak of flexibility 10 needs a trunk radius of 0.34 m.
+1.6 cm gets a 27 cm stem that stands in a wind of 24 m/s. Limp wood buckles sooner, so a
+high flexibility thickens a tall trunk too: a 15 m oak of flexibility 10 needs a trunk
+radius of 0.36 m.
 
 Leaf area here is the area of the leaf cards, which overlap and stand in for several
 leaves each. It is several times a real crown's, so the 1.3 cm² is a number for this

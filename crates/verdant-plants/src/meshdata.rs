@@ -301,6 +301,8 @@ pub struct MeshData {
     pub(crate) anchors: Vec<Anchor>,
     /// The tubes in the mesh, in the order they were built.
     pub(crate) tubes: Vec<Tube>,
+    /// The spikes in the mesh: the vertices of each, and the radius of its foot.
+    pub(crate) spikes: Vec<(std::ops::Range<u32>, f32)>,
     /// Vertices of small solid shapes (fruits, seeds, flower centres), which are not
     /// simplified.
     pub(crate) fixed: Vec<u32>,
@@ -524,6 +526,7 @@ impl MeshData {
         self.strip_points = Vec::new();
         self.fixed.clear();
         self.tubes.clear();
+        self.spikes.clear();
         if self.indices.is_empty() {
             return;
         }
@@ -680,6 +683,7 @@ impl MeshData {
             *i = new[*i as usize];
         }
         self.tubes.clear();
+        self.spikes.clear();
         self.pinned.clear();
         self.fixed.clear();
         self.anchors.clear();
@@ -1190,6 +1194,7 @@ impl MeshData {
         for s in 0..sides {
             self.triangle(first + s, first + s + 1, point);
         }
+        self.spikes.push((first..point + 1, foot.radius));
     }
 
     /// A ribbon through `points`; `u` runs from `u_range.0` on the left edge to
@@ -1344,19 +1349,33 @@ impl MeshData {
     /// triangle with fewer than 3. It takes its colour from the midline of the leaf's
     /// picture between the two heights in `paint`, see
     /// [`crate::texture::LeafShape::stalk_paint`]. Its foot moves with the twig, in the
-    /// wind `held`.
+    /// wind `held`. With no `sides` the blade sits on the twig itself, at its joint.
+    ///
+    /// A level of detail that keeps fewer leaves grows those it keeps. Returns whether this
+    /// one is built.
     pub fn blade(
         &mut self,
         blade: &ReliefLeaf,
         (from, held): (Vec3, Wind),
         paint: (f32, f32),
         sides: u32,
-    ) {
-        if self.discards {
-            return;
+    ) -> bool {
+        if self.discards || !self.thinning.next() {
+            return false;
         }
+        let room = (self.thinning.longest / blade.length).max(1.0);
+        let blade = &ReliefLeaf {
+            length: blade.length * self.thinning.grow_length.min(room),
+            ..*blade
+        };
         let relief = blade.relief;
-        let heights = relief.heights(blade.pose);
+        let mut heights = relief.heights(blade.pose);
+        if sides == 0 {
+            // A flat card lies off its joint, where a stalk would end. Without one the
+            // blade itself has to reach the twig.
+            let off = relief.height(&heights, Vec2::ZERO);
+            heights.iter_mut().for_each(|h| *h -= off);
+        }
         let (dir, normal) = (blade.dir, blade.normal);
         let across = dir.cross(normal).normalize_or(perpendicular(dir));
         let place = |at: Vec2, height: f32| {
@@ -1420,6 +1439,9 @@ impl MeshData {
             pos: from,
             thick: false,
         });
+        if sides == 0 {
+            return true;
+        }
         let joint = place(Vec2::ZERO, relief.height(&heights, Vec2::ZERO));
         let along = (joint - from).normalize_or(Vec3::Y);
         let x = along.cross(Vec3::Y).normalize_or(perpendicular(along));
@@ -1466,6 +1488,7 @@ impl MeshData {
                 start + ring + next,
             );
         }
+        true
     }
 
     /// A leaf as [`MeshData::leaf`] builds it, shaped by `self.form`: a sheet several

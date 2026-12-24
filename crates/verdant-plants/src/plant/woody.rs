@@ -15,10 +15,11 @@ use super::{
     light::{Canopy, Foliage},
     mosaic::{self, Bearer, Blade, Habit, Mosaic, Near, Site},
     organs, season, skin_material,
+    tuft::{self, Kite, Stem, Tufts},
 };
 use crate::{
     meshdata::{Leaf, Limb, ReliefLeaf, TubePoint, Wind, perpendicular},
-    relief::{Cut, Relief},
+    relief::{Cut, Pose, Relief},
     rng::Rng,
     texture::{
         BarkStyle, CANDLE_WIDE, CAPSULES, PODS_LONG, PODS_WIDE, RACEME_WIDE, RIPENESS, Rgb,
@@ -76,6 +77,18 @@ const PLUMB: f32 = 0.09;
 const YOUNG_SHOOT: f32 = 0.008;
 /// The radius of such a twig at its foot at least, metres.
 const STOUT_TWIG: f32 = 0.002;
+/// How far an oak's limb swings aside from the way it goes, for a `gnarl` of 1, how much of
+/// that its stem does, how far through a swing (in radians) a joint takes it, at least and at
+/// most, how far the side it swings to turns from joint to joint, and how many more joints
+/// than another limb it needs for that.
+const CROOK: f32 = 0.5;
+const CROOKED_STEM: f32 = 0.25;
+const CROOK_PACE: (f32, f32) = (0.8, 1.7);
+const CROOK_TURN: f32 = 0.5;
+const CROOK_JOINTS: f32 = 1.5;
+/// How far the last branch of an oak's axis leans from the way the axis went, against the
+/// branches before it.
+const GOES_ON: f32 = 0.5;
 /// How far a twig turns at a bud, against an older axis at a node.
 const TWIG_KINK: f32 = 0.5;
 /// Share of a leaf card that is leaf: the rest of it is see-through.
@@ -160,6 +173,7 @@ fn handing_over(p: &WoodyParams) -> bool {
     p.shoots < HANDED_OVER && !(p.leaf_stalk > 0.0 && p.panicle > 0.0)
 }
 const LENT_SEED: u64 = 0x4c45_4e54;
+const TUFT_SEED: u64 = 0x5455_4654;
 
 /// Which of its buds a branch bears single leaves from.
 #[derive(Clone, Copy, PartialEq)]
@@ -322,10 +336,11 @@ struct Grower<'a> {
     sites: Vec<Site>,
     wood: Vec<mosaic::Stretch>,
     bearers: Vec<Bearer>,
-    /// How the blades of single leaves are cut at this level of detail, and those of three
-    /// leaflets.
+    /// How the blades of single leaves are cut at this level of detail, those of three
+    /// leaflets, and those of a tuft in the shade.
     relief: Relief,
     three: Relief,
+    shaded: Relief,
     /// The furthest any part swings, metres.
     swing: f32,
     /// How far the top of each stem is pushed over, metres, and how fast it swings, Hz.
@@ -340,6 +355,12 @@ struct Grower<'a> {
     broken: u32,
     /// The body a hedge is clipped to, if it is clipped.
     shears: Option<Shears>,
+    /// How many of the branches being grown right now the plant has shed. The rest of
+    /// `muted` is there and left out of this level of detail.
+    gone: u32,
+    /// Where the leaves of a plant that bears them in tufts lie.
+    tufts: Tufts,
+    near: Vec<Kite>,
 }
 
 struct Branch {
@@ -591,6 +612,7 @@ fn pass(
     let mut grower = Grower {
         p,
         three: relief.of_three(),
+        shaded: relief_of(p, Cut::Flat),
         relief,
         detail,
         seed,
@@ -611,6 +633,9 @@ fn pass(
         unseen: muted,
         broken: 0,
         shears: Shears::new(&p.clip, p.height, p.leaf_size, p.leaves),
+        gone: 0,
+        tufts: Tufts::new(p.leaf_size),
+        near: Vec::new(),
     };
     let shears = grower.shears;
     for s in 0..stems {
@@ -778,10 +803,17 @@ impl Grower<'_> {
         let taper = load.as_ref().and_then(|load| {
             if load.forks.is_empty() {
                 // A twig loses its leaves evenly from where they start to its tip.
-                let tip = if p.zigzag > 0.0 { STOUT_TIP } else { TIP_SHARE };
+                let stout = p.zigzag > 0.0 || p.leaf_shape.tufted();
+                let tip = if stout { STOUT_TIP } else { TIP_SHARE };
                 (load.pipes > 0.0).then(|| Taper::even(TWIG_BARE, tip))
             } else {
-                Taper::forked(&load.forks, TIP_SHARE)
+                // An oak's axis goes on as its last branch, no thicker at its end than that.
+                let end = if p.leaf_shape.tufted() {
+                    TIP_SHARE * 0.1
+                } else {
+                    TIP_SHARE
+                };
+                Taper::forked(&load.forks, end)
             }
         });
         let last_level = b.level >= p.levels;
@@ -799,6 +831,8 @@ impl Grower<'_> {
             // A sympodial limb winds: it has a node every metre or so.
             let winding = if p.zigzag > 0.0 && b.level + 2 < p.levels {
                 ZIGZAG_JOINTS
+            } else if p.leaf_shape.tufted() && b.level + 2 < p.levels {
+                CROOK_JOINTS
             } else {
                 1.0
             };
@@ -810,6 +844,11 @@ impl Grower<'_> {
             // that shows of them among their leaves. A black locust's kink at a bud, and
             // a horse chestnut's turn up once.
             segments = segments.min(2);
+        }
+        if last_level && p.leaf_shape.tufted() {
+            // Its tufts hide all but one bend of a twig, and a twig so short that it only
+            // bears the one on its end has none.
+            segments = segments.min(if self.leaf_nodes(b) > 1 { 2 } else { 1 });
         }
         if last_level && p.leaf_stalk <= 0.0 {
             // Leaves, blossoms and fruits sit in pairs at the joints of their twig: wind
@@ -864,6 +903,7 @@ impl Grower<'_> {
             let step = length / segments as f32;
             let mut kinks = vec![(Vec3::ZERO, 0.0f32); segments as usize + 1];
             let mut turned = Vec3::ZERO;
+            let (mut aside, mut swung) = (Vec3::ZERO, 0.0f32);
             for i in 0..=segments {
                 let t = i as f32 / segments as f32;
                 let mut radius = foot
@@ -871,7 +911,9 @@ impl Grower<'_> {
                         // A broken branch ends where it broke, nearly as thick as it was.
                         _ if b.broken => 1.0 - 0.3 * t,
                         // A sympodial axis ends in its last fork, as thick as that needs.
-                        Some(taper) if zigzag > 0.0 && !last_level => taper.radius(t.min(0.999)),
+                        Some(taper) if (zigzag > 0.0 || p.leaf_shape.tufted()) && !last_level => {
+                            taper.radius(t.min(0.999))
+                        }
                         Some(taper) => taper.radius(t),
                         None => (1.0 - t).powf(0.75).max(0.08),
                     };
@@ -959,7 +1001,30 @@ impl Grower<'_> {
                     dir.y = ((floor - pos.y) / step).clamp(dir.y, 0.0);
                     dir = dir.normalize_or(Vec3::X);
                 }
-                pos += dir * step;
+                // An oak's limb loses its end bud time and again, and a side bud goes on:
+                // it snakes to and fro about the way it is going, and gets there.
+                let ahead = if p.leaf_shape.tufted() && !last_level {
+                    let from = aside.reject_from_normalized(dir).normalize_or_zero();
+                    let from = if from == Vec3::ZERO {
+                        perpendicular(dir)
+                    } else {
+                        from
+                    };
+                    let turn = if i == 0 { TAU } else { CROOK_TURN };
+                    aside = Quat::from_axis_angle(dir, r.signed() * turn) * from;
+                    let stiff = if b.level == 0 { CROOKED_STEM } else { 1.0 };
+                    let crook = CROOK * p.gnarl * stiff * swung.sin();
+                    swung += r.range(CROOK_PACE.0, CROOK_PACE.1);
+                    let mut ahead = (dir + aside * crook).normalize_or(dir);
+                    if b.level > 0 && ahead.y < 0.0 && pos.y + ahead.y * step < floor {
+                        ahead.y = ((floor - pos.y) / step).clamp(ahead.y, 0.0);
+                        ahead = ahead.normalize_or(dir);
+                    }
+                    ahead
+                } else {
+                    dir
+                };
+                pos += ahead * step;
             }
             (path, dirs, wood, kinks)
         };
@@ -1312,11 +1377,7 @@ impl Grower<'_> {
         if last_level {
             // What the twig holds up to the light, whether or not the plant is in leaf.
             let nodes = self.leaf_nodes(b);
-            let area = nodes as f32
-                * p.leaf_size
-                * p.leaf_size
-                * leaf_card_aspect(p.leaf_shape, p.leaf_spray)
-                * LEAF_COVER;
+            let area = nodes as f32 * p.leaf_size * p.leaf_size * node_area(p) * LEAF_COVER;
             // What grows from a broken branch is not there to shade anything. A dead
             // twig still counts as it was when its limb grew: the crown took its shape
             // while it was alive, and dying takes only its leaves. While its order
@@ -1416,11 +1477,7 @@ impl Grower<'_> {
             );
             let nodes = (whole as f32 * (1.0 - out) + dice.f32()).floor() as u32;
             if nodes > 0 && self.broken == 0 {
-                let area = nodes as f32
-                    * p.leaf_size
-                    * p.leaf_size
-                    * leaf_card_aspect(p.leaf_shape, p.leaf_spray)
-                    * LEAF_COVER;
+                let area = nodes as f32 * p.leaf_size * p.leaf_size * node_area(p) * LEAF_COVER;
                 for t in [0.4, 0.7, 1.0] {
                     self.foliage.push(Foliage {
                         pos: at(t).0,
@@ -1467,7 +1524,14 @@ impl Grower<'_> {
                     ((t * segments as f32).round() as u32).clamp(from.min(segments), segments)
                 }
             });
-            let t = node.map_or(t, |node| node as f32 / segments as f32);
+            // An oak's axis loses itself in its last branch, which goes on from its end:
+            // past it the axis would stick out as a stub.
+            let goes_on = p.leaf_shape.tufted() && node.is_none() && slot == last;
+            let t = match node {
+                Some(node) => node as f32 / segments as f32,
+                None if goes_on => 1.0,
+                None => t,
+            };
             let (pos, parent_dir, radius, sway, limb) = at(t);
             let (spin, base) = turn_base(parent_dir, spin, level);
             let azimuth = spin + turn + cr.signed() * 0.35;
@@ -1475,7 +1539,8 @@ impl Grower<'_> {
                 // Branches near the top point more steeply upwards.
                 * (1.0 - 0.45 * tn * tn)
                 // Where the cone runs out to a point they stand about the leader.
-                * (1.0 - 0.6 * (p.crown_taper - 1.0).clamp(0.0, 1.0) * tn.powi(4));
+                * (1.0 - 0.6 * (p.crown_taper - 1.0).clamp(0.0, 1.0) * tn.powi(4))
+                * if goes_on { GOES_ON } else { 1.0 };
             let hinge = Quat::from_axis_angle(parent_dir, azimuth) * base;
             let mut dir = Quat::from_axis_angle(hinge, angle) * parent_dir;
             if let Some(node) = node {
@@ -1647,11 +1712,14 @@ impl Grower<'_> {
                     None => (radius * 0.62).min(foot * 0.55),
                 }
                 // A sympodial twig is as thick as its buds: a few millimetres on any tree.
-                .max(if zigzag > 0.0 && b.level + 1 >= p.levels {
-                    STOUT_TWIG.max(p.twig_radius)
-                } else {
-                    p.trunk_radius * 0.02
-                }),
+                // So is an oak's.
+                .max(
+                    if b.level + 1 >= p.levels && (zigzag > 0.0 || p.leaf_shape.tufted()) {
+                        STOUT_TWIG.max(p.twig_radius)
+                    } else {
+                        p.trunk_radius * 0.02
+                    },
+                ),
                 max_radius: radius * 0.9,
                 level: b.level + 1,
                 sway,
@@ -1688,6 +1756,7 @@ impl Grower<'_> {
                 self.muted += 1;
                 self.out.mute(true);
             }
+            self.gone += u32::from(shed);
             if b.broken {
                 self.broken += 1;
             }
@@ -1695,6 +1764,7 @@ impl Grower<'_> {
             if b.broken {
                 self.broken -= 1;
             }
+            self.gone -= u32::from(shed);
             if muted {
                 self.muted -= 1;
                 if self.muted == 0 {
@@ -2070,6 +2140,7 @@ impl Grower<'_> {
         let mesh = self
             .out
             .part(part, || leaf_material(p.leaf_shape, color, accent, 1));
+        // A plant of single leaves keeps them all at every level.
         mesh.blade(&leaf, seat, p.leaf_shape.stalk_paint(), sides);
         // Leaves are weighed by the area of their cards, of which the blade leaves out
         // the corners.
@@ -2210,7 +2281,18 @@ impl Grower<'_> {
                 shoot.wind.flutter *= LADEN_FLUTTER;
             }
 
-            if p.leaves {
+            if p.leaves && p.leaf_shape.tufted() {
+                let load = (&mut weight, &mut drag);
+                let stem = Stem {
+                    seat: pos,
+                    twig,
+                    dir,
+                    terminal,
+                    swing,
+                    top: b.top,
+                };
+                self.tuft(b, &stem, &shoot, outward, (shoot_seed, at), load);
+            } else if p.leaves {
                 let length = p.leaf_size * r.range(0.75, 1.2);
                 weight.add(
                     length * length * leaf_aspect * LEAF_KG_PER_M2,
@@ -2415,6 +2497,199 @@ impl Grower<'_> {
             }
         }
         (weight, drag)
+    }
+
+    /// The leaves of a tree that crowds them around the ends of its shoots, as an oak
+    /// does: `leaf_spray` of them on a short shoot from the side of the twig, or on the
+    /// end of the twig itself. They stand two turns to five leaves. The lowest are the
+    /// largest and spread or droop, those above are smaller and stand up from the middle,
+    /// and all turn their faces to the light. A leaf that would cut through one that is
+    /// there already, or through its own twig, is moved, made smaller or left out.
+    fn tuft(
+        &mut self,
+        b: &Branch,
+        stem: &Stem,
+        shoot: &Shoot,
+        outward: Vec3,
+        (number, at): (u64, &dyn Fn(f32) -> (Vec3, Vec3, f32, f32, Limb)),
+        (weight, drag): (&mut Weight, &mut Weight),
+    ) {
+        let p = self.p;
+        let size = p.leaf_size;
+        let mut r = Rng::new(number ^ TUFT_SEED);
+        let sky = (Vec3::Y * 0.8 + outward * 0.6).normalize_or(Vec3::Y);
+        let (withered, yellow) = self.withering(number, stem.top);
+        let dry = withered && !yellow;
+        // The shoot bends up to the light.
+        let axis = (stem.dir + sky * if stem.terminal { 0.35 } else { 0.55 }).normalize_or(sky);
+        let long = if stem.terminal {
+            0.0
+        } else {
+            size * r.range(tuft::SHOOT.0, tuft::SHOOT.1)
+        };
+        let end = stem.seat + axis * long;
+        let reach = stem.swing + LEAF_SWING * long;
+        let sway = self.sway(reach);
+        let foot_limb = shoot.wind.limb;
+        // The shoot turns about its foot in the wind, and is not drawn out.
+        let turned = |sway: f32| foot_limb.and(axis, sway - shoot.wind.sway);
+        let limb = turned(sway);
+        if long > 0.0 {
+            let radius = (size * tuft::STOUT).max(0.0008);
+            let (name, material) = self.bark_of(b);
+            self.out.part(name, material).spike(
+                TubePoint {
+                    pos: stem.seat,
+                    radius,
+                    sway: shoot.wind.sway,
+                    limb: foot_limb,
+                },
+                TubePoint {
+                    pos: end,
+                    radius: 0.0,
+                    sway,
+                    limb,
+                },
+                3,
+                Vec2::ONE,
+                shoot.wind.phase,
+            );
+        }
+        let step = if stem.terminal {
+            size * tuft::STEP
+        } else {
+            (size * tuft::STEP).min(long * 0.8)
+        };
+        let across = perpendicular(axis);
+        let beside = axis.cross(across);
+        let first = r.f32() * TAU;
+        let light = match self.known.canopy {
+            Some(canopy) => canopy.light_at(end),
+            None => 0.7,
+        };
+        // A shoot in the shade has fewer leaves, larger and flatter ones.
+        let shade = 1.0 - (light / tuft::SUNLIT).clamp(0.0, 1.0);
+        let count = p.leaf_spray.max(1) as f32 + r.below(3) as f32 - 1.0;
+        // So has a twig of an order that is still short.
+        let short = if b.level >= p.levels {
+            1.0 - p.shoots.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let count = count * (1.0 - tuft::SPARSE * shade) * (1.0 - tuft::SHORT * short);
+        let count = count.round().max(1.0) as u32;
+        let size = size * (1.0 + tuft::LARGER * shade);
+        let relief = if shade > tuft::FLAT {
+            &self.shaded
+        } else {
+            &self.relief
+        };
+        let (part, color, accent) = leaf_look(p, withered, yellow);
+        let card = leaf_card_aspect(p.leaf_shape, 1);
+        // The joint below the end of a twig of one or two stretches: `at` gives joints only.
+        let below = at(0.4);
+        let mut near = std::mem::take(&mut self.near);
+        self.tufts.around(end, &mut near);
+        for k in 0..count {
+            // 0 for the lowest leaf, 1 for the highest.
+            let up = k as f32 / (count - 1).max(1) as f32;
+            let azimuth = first + k as f32 * TAU * 0.4 + (k / 5) as f32 * TAU * 0.1;
+            let azimuth = azimuth + r.signed() * 0.2;
+            let open = tuft::OPEN.0 + (tuft::OPEN.1 - tuft::OPEN.0) * up + r.signed() * 0.16;
+            let own = size * (1.0 - 0.42 * up * up) * r.range(0.82, 1.14);
+            // It swings as the wood does where it sits: a twig's tip swings further.
+            let back = step * (1.0 - up);
+            let (foot, reach, limb) = if stem.terminal {
+                let share = (back / end.distance(below.0).max(1e-6)).min(1.0);
+                (
+                    end.lerp(below.0, share),
+                    reach + (below.3 - reach) * share,
+                    foot_limb.lerp(below.4, share),
+                )
+            } else {
+                let reach = reach - LEAF_SWING * back;
+                (end - axis * back, reach, turned(self.sway(reach)))
+            };
+            let sway = self.sway(reach);
+            let pose = if dry {
+                Pose::dry(&mut r)
+            } else {
+                Pose::of(p.leaf_relief, p.leaf_droop, light, &mut r)
+            };
+            // How it lies as it comes, and what it tries where that is taken.
+            let found = tuft::TRIES.iter().find_map(|&(turn, lift, scale)| {
+                let (sin, cos) = (azimuth + turn).sin_cos();
+                let out = across * cos + beside * sin;
+                let (sin, cos) = (open - lift).sin_cos();
+                let dir = axis * cos + out * sin - Vec3::Y * p.leaf_droop * 0.5 * sin.max(0.0);
+                let dir = dir.normalize_or(out);
+                let face = axis * sin - out * cos + sky * 0.6;
+                let normal = face
+                    .reject_from_normalized(dir)
+                    .normalize_or(perpendicular(dir));
+                let length = own * scale;
+                let blade = Kite::new(foot, dir, normal, length, &pose);
+                let clear = stem.terminal || blade.clear_of(stem.seat, stem.twig);
+                (clear && !tuft::taken(&blade, &near)).then_some((dir, normal, length, blade))
+            });
+            let Some((dir, normal, length, blade)) = found else {
+                continue;
+            };
+            near.push(blade);
+            if self.gone == 0 {
+                self.tufts.add(blade);
+            }
+            let area = length * length * card;
+            let centre = foot + dir * length * 0.55;
+            weight.add(area * LEAF_KG_PER_M2, centre);
+            drag.add(area * LEAF_COVER * LEAF_DRAG, centre);
+            if self.broken == 0 {
+                self.swing = self.swing.max(reach + LEAF_SWING * length);
+            }
+            let tip = self.sway(reach + LEAF_SWING * length);
+            let leaf = ReliefLeaf {
+                relief,
+                pose: &pose,
+                joint: foot,
+                dir,
+                normal,
+                length,
+                wind: Wind {
+                    sway,
+                    limb,
+                    ..shoot.wind
+                },
+                sway_gain: tip - sway,
+                puff: Some((self.crown_centre, 0.35)),
+                floor: 0.01,
+            };
+            let mesh = self
+                .out
+                .part(part, || leaf_material(p.leaf_shape, color, accent, 1));
+            let drawn = if mesh.form.is_plain() {
+                mesh.blade(&leaf, (foot, leaf.wind), (0.0, 0.0), 0)
+            } else {
+                // A leaf with a form of its own is a sheet, as on every other plant.
+                let sheet = Leaf {
+                    base: foot,
+                    dir,
+                    normal,
+                    length,
+                    width: length * card,
+                    segments: 2,
+                    wind: leaf.wind,
+                    sway_gain: leaf.sway_gain,
+                    puff: leaf.puff,
+                    floor: Some(leaf.floor),
+                    ..Leaf::default()
+                };
+                mesh.leaf(&sheet).is_some()
+            };
+            if drawn {
+                mesh.volume += (1.0 - relief.cover()) * area * LEAF_KG_PER_M2 / GREEN_KG_PER_M3;
+            }
+        }
+        self.near = near;
     }
 
     /// How many flower heads or clusters of berries a leafy shoot bears: `density` of
@@ -3846,6 +4121,17 @@ fn corymbs(p: &WoodyParams) -> bool {
 /// plant with those heads bears no candles.
 fn candles(p: &WoodyParams) -> bool {
     p.candle > 0.0 && p.corymb <= 0.0 && p.panicle <= 0.0 && p.cyme <= 0.0
+}
+
+/// The area of the cards at one node of a twig, against the square of a card's length:
+/// one card, or all the leaves of a tuft.
+fn node_area(p: &WoodyParams) -> f32 {
+    let card = leaf_card_aspect(p.leaf_shape, p.leaf_spray);
+    if p.leaf_shape.tufted() {
+        card * p.leaf_spray.max(1) as f32
+    } else {
+        card
+    }
 }
 
 fn relief_of(p: &WoodyParams, cut: Cut) -> Relief {
