@@ -153,10 +153,16 @@ pub enum LeafShape {
     /// between. Its sprays are pieces of the thin red-brown shoots that hang from an old
     /// tree.
     Deltoid,
+    /// A weeping willow's leaf: a narrow blade, six to seven times as long as wide, finely
+    /// toothed, drawn out to a long point that curves aside like a sickle, on a short
+    /// stalk. Its card is a piece of the curtain: golden shoots that hang side by side,
+    /// with leaves all round them that hang along the shoot over one another, a third of
+    /// them turned so that they show their blue-grey underside. See `willow_card`.
+    Trailing,
 }
 
 impl LeafShape {
-    pub const BROAD: [LeafShape; 19] = [
+    pub const BROAD: [LeafShape; 20] = [
         LeafShape::Ovate,
         LeafShape::Lanceolate,
         LeafShape::Round,
@@ -176,6 +182,7 @@ impl LeafShape {
         LeafShape::Digitate,
         LeafShape::Crenate,
         LeafShape::Deltoid,
+        LeafShape::Trailing,
     ];
 
     /// Whether a spray of these leaves is a zigzag shoot with the leaves set apart on
@@ -210,7 +217,7 @@ impl LeafShape {
     /// Every leaf a broad-leaved plant can carry, for the panel's lists: the shapes of
     /// [`LeafShape::BROAD`] and then [`LeafShape::COMPOUND`]. Random recipes still pick
     /// from the first five of `BROAD` only, so they draw what they did.
-    pub const LEAVES: [LeafShape; 24] = [
+    pub const LEAVES: [LeafShape; 25] = [
         LeafShape::Ovate,
         LeafShape::Lanceolate,
         LeafShape::Round,
@@ -235,6 +242,7 @@ impl LeafShape {
         LeafShape::PalmateCompound,
         LeafShape::Lobed,
         LeafShape::Deltoid,
+        LeafShape::Trailing,
     ];
 
     pub fn label(self) -> &'static str {
@@ -273,6 +281,7 @@ impl LeafShape {
             LeafShape::PalmateCompound => "Palmate (horse chestnut)",
             LeafShape::Lobed => "Lobed, in tufts (oak)",
             LeafShape::Deltoid => "Deltoid (birch)",
+            LeafShape::Trailing => "Trailing (weeping willow)",
         }
     }
 
@@ -393,6 +402,7 @@ impl LeafShape {
             LeafShape::PalmateCompound => PALM_ASPECT,
             LeafShape::Lobed => LOBED_ASPECT,
             LeafShape::Deltoid => 0.82,
+            LeafShape::Trailing => WILLOW_ASPECT,
         }
     }
 
@@ -464,6 +474,8 @@ impl LeafShape {
             LeafShape::Lobed => 0.55,
             // A birch's is a paler green beneath, and shines a little.
             LeafShape::Deltoid => 0.12,
+            // A willow's is blue-grey beneath, with a bloom of wax.
+            LeafShape::Trailing => 0.14,
             _ => 0.0,
         }
     }
@@ -564,10 +576,14 @@ pub enum BarkStyle {
     /// Deep fissures up the stem, with narrow ridges between them that are cracked
     /// across into short plates. Its young skin is smooth and silver grey (oak).
     Cleft,
+    /// Long narrow ridges that lean to either side, run into one another at sharp angles
+    /// and part again round deep lens-shaped furrows. They are broken across into ragged
+    /// flakes; where one has fallen the bark under it is orange-brown (willow).
+    Braided,
 }
 
 impl BarkStyle {
-    pub const ALL: [BarkStyle; 27] = [
+    pub const ALL: [BarkStyle; 28] = [
         BarkStyle::Furrowed,
         BarkStyle::Smooth,
         BarkStyle::Birch,
@@ -595,6 +611,7 @@ impl BarkStyle {
         BarkStyle::Lenticelled,
         BarkStyle::Roped,
         BarkStyle::Cleft,
+        BarkStyle::Braided,
     ];
 
     pub fn label(self) -> &'static str {
@@ -626,6 +643,7 @@ impl BarkStyle {
             BarkStyle::Winged => "Winged (spindle)",
             BarkStyle::Lenticelled => "Lenticelled (rowan)",
             BarkStyle::Roped => "Roped (black locust)",
+            BarkStyle::Braided => "Braided (willow)",
             BarkStyle::Cleft => "Cleft (oak)",
         }
     }
@@ -1829,6 +1847,51 @@ fn bark(style: BarkStyle, color: Rgb, seed: u32, youth: f32, uv: Vec2) -> Texel 
             let h = (ridge * top + 0.06 * fine).clamp(0.0, 1.0);
             (h, (0.3 + 0.95 * h) * (0.82 + 0.36 * grain))
         }
+        BarkStyle::Braided => {
+            // Two families of ridges, one leaning to each side, a little steeper to one
+            // than to the other. Both wander, and the higher of the two lies on top.
+            const RIDGES: f32 = 11.0;
+            const FLAKES: f32 = 7.0;
+            let wander = |k: u32| fbm(uv, (3, 3), 3, seed + k) - 0.5;
+            let ragged = fbm(uv, (34, 22), 3, seed + 193) - 0.5;
+            let family = |lean: f32, k: u32| {
+                let across = uv.x * RIDGES + lean * uv.y + 2.2 * wander(k) + 0.34 * ragged;
+                let index = across.floor().rem_euclid(RIDGES);
+                let wave = 1.0 - (2.0 * (across - across.floor()) - 1.0).abs();
+                // A ridge swells and dwindles along its length.
+                let own = Vec2::new((index + 0.5) / RIDGES, uv.y);
+                let wide = fbm(own, (RIDGES as i32, 4), 2, seed + k + 5) - 0.5;
+                (wave + 0.5 * wide, index)
+            };
+            let (one, i) = family(4.0, 194);
+            let (other, j) = family(-3.0, 201);
+            let (most, index) = if one > other {
+                (one, i)
+            } else {
+                (other, j + 20.0)
+            };
+            let ridge = smoothstep(0.42, 0.62, most);
+            // Broken across into flakes, each ridge at heights of its own.
+            let along = uv.y * FLAKES
+                + (index * 0.618).fract()
+                + 0.9 * fbm(uv, (16, 5), 2, seed + 207)
+                + 0.5 * ragged;
+            let within = along - along.floor();
+            let flake = Vec2::new(index, along.floor().rem_euclid(FLAKES));
+            let own = |k: u32| noise(flake, (64, FLAKES as i32), seed + 208 + k);
+            let crack = smoothstep(0.0, 0.05 + 0.08 * own(0), within);
+            let gone = if own(1) > 0.88 { 1.0 } else { 0.0 };
+            let grain = fbm(uv, (80, 12), 3, seed + 17);
+            let pits = fbm(uv, (48, 40), 3, seed + 19);
+            let top = 0.42 + 0.16 * own(2) + 0.2 * grain + 0.3 * pits - 0.18 * gone;
+            let crest = 0.7 + 0.3 * smoothstep(0.55, 0.95, most);
+            let h = ridge * top * crest * (0.6 + 0.4 * crack) + 0.05 * fine;
+            fresh = ridge * gone * (0.5 + 0.5 * grain);
+            (
+                h.clamp(0.0, 1.0),
+                (0.62 + 0.95 * h) * (0.88 + 0.24 * own(3)) * (0.8 + 0.4 * pits),
+            )
+        }
         BarkStyle::Roped => {
             // Two families of thick ridges lean across the stem, one to each side, and
             // both wander. Where two meet they run on as one and part again further
@@ -2236,6 +2299,8 @@ fn bark(style: BarkStyle, color: Rgb, seed: u32, youth: f32, uv: Vec2) -> Texel 
         // A hawthorn's scales are grey-brown; the bark a scale left behind and the
         // cracks between two scales are orange-brown.
         mix3(c, scale3(HAW_ORANGE, 0.55 + 0.6 * shade), 0.75 * fresh)
+    } else if style == BarkStyle::Braided {
+        mix3(c, scale3(WILLOW_FRESH, 0.5 + 0.7 * shade), 0.6 * fresh)
     } else if style == BarkStyle::Papery {
         mix3(c, scale3(PAPER_BROWN, shade), 0.9 * fresh)
     } else if style == BarkStyle::Angled {
@@ -2363,6 +2428,11 @@ fn leaf_outline(shape: LeafShape, p: Vec2) -> (f32, f32) {
         (d.max(0.012 - petiole), veins.min(q.x.abs()))
     };
     match shape {
+        LeafShape::Trailing => {
+            let at = willow_blade(q, 0.03);
+            let foot = 0.006 - segment(q, Vec2::ZERO, Vec2::new(0.0, WILLOW_STALK)).0;
+            (at.0.max(foot), at.1)
+        }
         LeafShape::Ovate => {
             let hw = 0.92
                 * (std::f32::consts::PI * s.powf(0.68))
@@ -4752,6 +4822,7 @@ fn spray_aspect(shape: LeafShape) -> f32 {
         LeafShape::Digitate => 1.0,
         LeafShape::Crenate => SPINDLE_ASPECT,
         LeafShape::Lobed => LOBED_ASPECT,
+        LeafShape::Trailing => WILLOW_CARD,
         _ => SPRAY_ASPECT,
     }
 }
@@ -4863,6 +4934,7 @@ fn spray_count(shape: LeafShape, spray: u32) -> u32 {
         LeafShape::Paired => BOX_MOST,
         LeafShape::Spined => HOLLY_MOST,
         LeafShape::Palmate => CURRANT_MOST,
+        LeafShape::Trailing => WILLOW_MOST,
         LeafShape::Digitate | LeafShape::Crenate | LeafShape::Lobed => 1,
         _ if shape.zigzag() => 26,
         _ => 9,
@@ -5188,6 +5260,8 @@ struct LaidAt {
     lit: f32,
     /// How far the blade bulges there, 0 to 1. Only a bramble's leaf tells it.
     bulge: f32,
+    /// Whether the leaf there shows its underside, 0 or 1. Only a willow's card tells it.
+    turned: f32,
 }
 
 /// A leaf on a hawthorn's card.
@@ -5319,6 +5393,7 @@ impl LaidAt {
             self.beside = f32::MAX;
             self.lit = 1.0;
             self.bulge = 0.0;
+            self.turned = 0.0;
         }
         d > 0.0
     }
@@ -5634,6 +5709,7 @@ impl LaidAt {
         beside: f32::MAX,
         lit: 1.0,
         bulge: 0.0,
+        turned: 0.0,
     };
 
     /// Lays a piece of a dog rose's card over what is there.
@@ -7022,6 +7098,185 @@ impl LaidAt {
     }
 }
 
+/// Width of a single willow leaf's card, and of a card of several, against its length.
+const WILLOW_ASPECT: f32 = 0.24;
+const WILLOW_CARD: f32 = 0.45;
+/// The most leaves on it.
+pub const WILLOW_MOST: u32 = 110;
+/// Half the width of a blade against its length, and the length of its stalk.
+const WILLOW_HALF: f32 = 0.075;
+const WILLOW_STALK: f32 = 0.07;
+/// From one leaf to the next along a shoot, in lengths of a leaf: 27 mm to a leaf of 10 cm.
+const WILLOW_NODE: f32 = 0.27;
+
+/// A willow's leaf with its stalk at the origin and its tip near (0, 1), swept aside by
+/// `bend` at the tip: how far `q` lies inside the blade, and how far from its midrib.
+fn willow_blade(q: Vec2, bend: f32) -> (f32, f32) {
+    let s = ((q.y - WILLOW_STALK) / (1.0 - WILLOW_STALK)).clamp(0.0, 1.0);
+    let x = q.x - bend * s * s;
+    // Broadest a third of the way up, a wedge at its foot and long drawn out at its tip.
+    let half = 2.95 * WILLOW_HALF * s.powf(0.62) * (1.0 - s).powf(1.05);
+    let teeth = 0.05 * WILLOW_HALF * (s * 45.0).fract();
+    let d = half - teeth - x.abs();
+    let d = if q.y < WILLOW_STALK { -1.0 } else { d };
+    (d, x.abs())
+}
+
+/// A piece of a willow's card, all of it and of its shade within `reach` of `middle`.
+struct WillowPart {
+    piece: WillowPiece,
+    middle: Vec2,
+    reach: f32,
+    up: f32,
+}
+
+enum WillowPiece {
+    /// Where its stalk leaves the shoot, the way it points, its length, how far its tip
+    /// sweeps aside, whether it shows its underside, and how brightly it is lit.
+    Leaf(Vec2, Vec2, f32, f32, bool, f32),
+    /// A stretch of a shoot and half its width.
+    Wood(Vec2, Vec2, f32),
+}
+
+/// Sets out the `count` leaves of a willow's card, back to front, see [`willow_card`].
+fn willow_parts(count: u32) -> Vec<WillowPart> {
+    let own = |j: u32, k: u32, s: u32| noise(Vec2::new(j as f32, k as f32), (64, 128), 1409 + s);
+    // The shares of its shoots: the one that runs on from card to card, and others to
+    // either side of it.
+    let shares: &[f32] = match count {
+        0..=14 => &[1.0],
+        15..=32 => &[0.62, 0.38],
+        33..=75 => &[0.42, 0.33, 0.25],
+        _ => &[0.31, 0.26, 0.23, 0.2],
+    };
+    let main = (count as f32 * shares[0]).ceil().max(2.0);
+    let len = (1.0 / (WILLOW_NODE * (main - 1.0) + 0.75)).min(0.34);
+    let mut parts = Vec::new();
+    // The one in the middle hangs in front.
+    for (j, share) in shares.iter().enumerate().rev() {
+        let j = j as u32;
+        let leaves = ((count as f32 * share).round() as u32).max(2);
+        let from = [0.0, 0.02, 0.1, 0.05][j as usize];
+        let off = if shares.len() > 3 {
+            [0.0, 0.09, -0.085, -0.15][j as usize]
+        } else {
+            [0.0, 0.125, -0.125][j as usize]
+        };
+        let at = |y: f32| {
+            let wave = 0.006 * (y * 17.0 + 2.0 * j as f32).sin() * smoothstep(0.0, 0.1, y);
+            Vec2::new(off * smoothstep(from, from + 0.2, y) + wave, y)
+        };
+        let first = if j == 0 { 0.02 } else { from + 0.08 };
+        let step = WILLOW_NODE * len;
+        let top = (first + step * (leaves - 1) as f32).min(1.0 - 0.72 * len);
+        let step = (top - first) / (leaves - 1) as f32;
+        let mut layers = [Vec::new(), Vec::new()];
+        for k in 0..leaves {
+            let last = k + 1 == leaves;
+            let base = at(first + step * k as f32);
+            // The leaves stand all round the shoot, two turns to five of them.
+            let turn = 0.4 * std::f32::consts::TAU * k as f32 + 0.9 * (own(j, k, 0) - 0.5);
+            let (out, near) = turn.sin_cos();
+            let long = len * (0.82 + 0.18 * out.abs()) * (0.86 + 0.28 * own(j, k, 1));
+            let long = if last { len * 0.7 } else { long };
+            let room = ((WILLOW_CARD * 0.5 - off.abs() - 0.012) / long).clamp(0.05, 0.62);
+            let most = room.asin().to_degrees();
+            let lean = if last {
+                4.0
+            } else {
+                out * (24.0 + 22.0 * own(j, k, 2)).min(most)
+            };
+            let (sin, cos) = lean.to_radians().sin_cos();
+            let dir = Vec2::new(sin, cos);
+            // A blade sinks back beside its shoot; its long tip sweeps either way.
+            let bend = -0.13 * out + 0.2 * (own(j, k, 3) - 0.5);
+            let lit = 0.86 + 0.3 * own(j, k, 5);
+            let part = WillowPart {
+                piece: WillowPiece::Leaf(base, dir, long, bend, own(j, k, 4) < 0.34, lit),
+                middle: base + dir * long * 0.5,
+                reach: long * 0.56 + 0.012,
+                up: k as f32 / (leaves - 1) as f32,
+            };
+            layers[usize::from(near > 0.0)].push(part);
+        }
+        let [behind, front] = layers;
+        parts.extend(behind);
+        let joints = 14;
+        let start = if j == 0 { 0.0 } else { from };
+        for k in 0..joints {
+            let y = |k: u32| start + (top - start) * k as f32 / joints as f32;
+            let (a, b) = (at(y(k)), at(y(k + 1)));
+            let thick = if j == 0 { 0.0034 } else { 0.0026 };
+            parts.push(WillowPart {
+                piece: WillowPiece::Wood(a, b, thick * (1.0 - 0.4 * y(k))),
+                middle: (a + b) * 0.5,
+                reach: a.distance(b) * 0.5 + 0.01,
+                up: 0.5,
+            });
+        }
+        parts.extend(front);
+    }
+    parts
+}
+
+/// A willow's card of `count` leaves at `q`, in card lengths from its foot: a piece of the
+/// curtain, up to four golden shoots side by side. The middle one runs on from card to
+/// card down a string. The leaves are as long as makes that shoot fill the card: a tenth of a
+/// metre on a card of 110 leaves and one metre, or on one of nine leaves and 0.3 metres.
+fn willow_card(count: u32, q: Vec2) -> LaidAt {
+    const MOST: usize = WILLOW_MOST as usize + 1;
+    static PARTS: [OnceLock<Vec<WillowPart>>; MOST] = [const { OnceLock::new() }; MOST];
+    let count = count.min(WILLOW_MOST);
+    let parts = PARTS[count as usize].get_or_init(|| willow_parts(count));
+    let mut at = LaidAt::NOTHING;
+    for part in parts {
+        at.willow(q, part);
+    }
+    at
+}
+
+impl LaidAt {
+    /// Lays a piece of a willow's card over what is there.
+    fn willow(&mut self, q: Vec2, part: &WillowPart) {
+        if q.distance_squared(part.middle) > part.reach * part.reach {
+            return;
+        }
+        match part.piece {
+            WillowPiece::Leaf(base, dir, len, bend, turned, lit) => {
+                let turned = f32::from(u8::from(turned));
+                if self.cover(0.0018 - segment(q, base, base + dir * len * WILLOW_STALK).0) {
+                    // A stalk is as pale as the midrib.
+                    self.vein = 0.0;
+                    self.up = part.up;
+                }
+                let rel = (q - base) / len;
+                let local = Vec2::new(rel.perp_dot(dir), rel.dot(dir));
+                let (d, vein) = willow_blade(local, bend);
+                let d = d * len;
+                if self.cover(d) {
+                    // The midrib is a millimetre wide.
+                    self.vein = vein * len * 5.0;
+                    let across = (local.x - bend * local.y * local.y) / WILLOW_HALF;
+                    self.within = Vec2::new(across, local.y);
+                    self.up = part.up;
+                    self.lit = lit;
+                    self.turned = turned;
+                } else {
+                    self.shade = self.shade.max(1.0 - smoothstep(0.0, 0.009, -d));
+                    self.beside = self.beside.min(-d);
+                }
+            }
+            WillowPiece::Wood(a, b, half) => {
+                let (d, _) = segment(q, a, b);
+                if self.cover(half - d) {
+                    let lit = 1.1 - 0.25 * (q - a).perp_dot((b - a).normalize_or(Vec2::Y)) / half;
+                    self.wood = Some(scale3(WILLOW_SHOOT, lit));
+                }
+            }
+        }
+    }
+}
+
 /// The card of a shape whose leaves are laid over one another, see [`LaidAt`], at `p` of
 /// the picture, across it from -1 to 1. `None` for every other shape.
 fn laid_spray(shape: LeafShape, count: u32, p: Vec2) -> Option<LaidAt> {
@@ -7030,6 +7285,9 @@ fn laid_spray(shape: LeafShape, count: u32, p: Vec2) -> Option<LaidAt> {
         LeafShape::Pinnate => Some(rose_card(count, Vec2::new(p.x * ROSE_CARD * 0.5, p.y))),
         LeafShape::Paired => Some(box_card(count, Vec2::new(p.x * BOX_CARD * 0.5, p.y))),
         LeafShape::Spined => Some(holly_card(count, Vec2::new(p.x * HOLLY_CARD * 0.5, p.y))),
+        LeafShape::Trailing if count > 1 => {
+            Some(willow_card(count, Vec2::new(p.x * WILLOW_CARD * 0.5, p.y)))
+        }
         LeafShape::Palmate if count <= 1 => Some(currant_single(Vec2::new(
             p.x * LeafShape::Palmate.aspect() * 0.5,
             p.y,
@@ -7234,7 +7492,12 @@ fn laid_texel(
         if at.d <= 0.0 {
             continue;
         }
-        let edge = 1.0 - smoothstep(0.0, 0.012, at.rim);
+        // A narrow blade is no wider than the rim of a broad one.
+        let edge = if shape == LeafShape::Trailing {
+            0.0
+        } else {
+            1.0 - smoothstep(0.0, 0.012, at.rim)
+        };
         let mut c = mix3(
             scale3(color, 0.82 + 0.36 * mottle),
             accent,
@@ -7277,6 +7540,9 @@ fn laid_texel(
             c,
             1.0 + 0.08 * half.signum() * smoothstep(0.0, 0.05, half.abs()),
         );
+        if at.turned > 0.0 {
+            c = [c[0] * 1.15 + 0.03, c[1] * 1.02 + 0.04, c[2] * 1.5 + 0.1];
+        }
         c = mix3(scale3(c, at.lit), SKY_ON_LEAF, at.gloss);
         c = scale3(at.wood.unwrap_or(c), 1.0 - 0.4 * at.shade);
         seen += share;
@@ -7318,7 +7584,11 @@ fn leaf(
 ) -> Texel {
     let laid = matches!(
         shape,
-        LeafShape::Cleft | LeafShape::Pinnate | LeafShape::Paired | LeafShape::Spined
+        LeafShape::Cleft
+            | LeafShape::Pinnate
+            | LeafShape::Paired
+            | LeafShape::Spined
+            | LeafShape::Trailing
     );
     let alone = matches!(
         shape,
@@ -7416,6 +7686,10 @@ const ALDER_SHOOT: Rgb = [0.31, 0.21, 0.14];
 const POPLAR_SHOOT: Rgb = [0.5, 0.4, 0.2];
 /// A birch's: dark red-brown, shining.
 pub const BIRCH_SHOOT: Rgb = [0.21, 0.1, 0.07];
+/// The bark a flake of an old willow left behind.
+const WILLOW_FRESH: Rgb = [0.52, 0.32, 0.17];
+/// A golden weeping willow's: yellow, shining.
+pub const WILLOW_SHOOT: Rgb = [0.7, 0.55, 0.16];
 /// The skin of its stem and limbs in their first years, before they turn white.
 const SKIN_BIRCH: Rgb = [0.23, 0.1, 0.06];
 /// The cork that breaks through the white skin of an old stem.
@@ -9092,6 +9366,7 @@ fn glow_at(spec: &TextureSpec, cells: f32, pattern: GlowPattern, uv: Vec2, texel
                     BarkStyle::Lenticelled => (0.175, 0.205),
                     BarkStyle::Roped => (0.1, 0.4),
                     BarkStyle::Cleft => (0.1, 0.4),
+                    BarkStyle::Braided => (0.1, 0.4),
                 };
                 1.0 - smoothstep(low, high, bark(style, color, seed, 0.0, uv).height)
             }

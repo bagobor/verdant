@@ -3399,6 +3399,23 @@ fn voxels_are_the_same_plant_with_less() {
 }
 
 #[test]
+fn a_willows_curtain_keeps_its_cubes_square() {
+    // The curtain hangs metres below the bark a voxel level draws. Neighbouring corners
+    // there took the wind of a limb and of the still trunk, and cubes were drawn out by
+    // up to 0.91 on these seeds.
+    for seed in [2, 5, 10, 18] {
+        let full = generate(&PlantSpec::preset(PlantKind::Tree, WILLOW, seed));
+        let level = full.at_lod(&Lod::levels_for(4, false, true)[3]);
+        let voxels = level.parts.iter().find(|p| p.name == "voxels").unwrap();
+        let (usual, most) = out_of_shape(&level, &voxels.mesh, true);
+        assert!(
+            usual <= 0.1 && most <= 0.5,
+            "seed {seed}: {usual:.3} {most:.3}"
+        );
+    }
+}
+
+#[test]
 fn glb_holds_the_voxels_of_the_last_level() {
     let full = generate(&PlantSpec::preset(PlantKind::Tree, 0, 1));
     let options = ExportOptions {
@@ -8429,6 +8446,121 @@ fn a_birchs_last_shoots_hang() {
         assert!(
             hung > 0.5 && stood < 0.35,
             "seed {seed}: {hung:.2} of the twigs hang, {stood:.2} without"
+        );
+    }
+}
+
+const WILLOW: usize = 5;
+
+/// A weeping willow's shoots hang as a curtain (`curtain`) from limbs that arch: at every
+/// age most of the length of its twigs is plumb, and no twig or leaf goes into the ground.
+/// From half its size on, the curtain comes down to within a quarter of the tree's height.
+#[test]
+fn a_willows_curtain_hangs_to_just_above_the_ground() {
+    for seed in seeds() {
+        for age in [0.2, 0.38, 0.45, 0.7, 1.0] {
+            let willow = generate(&aged(PlantKind::Tree, WILLOW, seed, age));
+            let twigs = part(&willow, "twigs");
+            let (mut plumb, mut all) = (0.0f32, 0.0f32);
+            for t in twigs.indices.chunks(3) {
+                let [a, b, c] =
+                    [0, 1, 2].map(|k| glam::Vec3::from_array(twigs.positions[t[k] as usize]));
+                let edges = [b - a, c - b, a - c].into_iter();
+                let long = edges
+                    .max_by(|x, y| x.length().total_cmp(&y.length()))
+                    .unwrap();
+                all += long.length();
+                if long.y.abs() > 0.9 * long.length() {
+                    plumb += long.length();
+                }
+            }
+            let least = if age < 0.4 { 0.4 } else { 0.6 };
+            assert!(
+                plumb > least * all,
+                "seed {seed}, age {age}: {:.2} of the twigs hang",
+                plumb / all
+            );
+            let foot = |name: &str| {
+                let at = part(&willow, name).positions.iter().map(|p| p[1]);
+                at.fold(f32::MAX, f32::min)
+            };
+            let (twig, leaf) = (foot("twigs"), foot("leaves"));
+            assert!(
+                twig > 0.0 && leaf > -0.05,
+                "seed {seed}, age {age}: a twig at {twig:.2} m, a leaf at {leaf:.2} m"
+            );
+            assert!(
+                age < 0.3 || leaf < 0.25 * willow.height,
+                "seed {seed}, age {age}: the curtain ends {leaf:.2} m up"
+            );
+        }
+    }
+}
+
+/// The middle of a willow's crown stands above its limbs: the highest wood is near the
+/// middle, and what reaches into the top twentieth of the tree is narrow against the crown.
+#[test]
+fn a_willows_leader_stands_above_its_limbs() {
+    for seed in seeds() {
+        for age in [0.2, 0.35, 0.45, 0.7, 1.0] {
+            let willow = generate(&aged(PlantKind::Tree, WILLOW, seed, age));
+            let wood = willow.parts.iter().filter(|p| p.name.ends_with("bark"));
+            let wood: Vec<_> = wood.flat_map(|p| &p.mesh.positions).collect();
+            let top = wood.iter().map(|p| p[1]).fold(0.0f32, f32::max);
+            // The stem may lean, so not from the foot of the tree.
+            let width = |from: f32| {
+                let above = wood.iter().filter(|p| p[1] > from * top);
+                let (low, high) = above.fold(([f32::MAX; 2], [f32::MIN; 2]), |(low, high), p| {
+                    (
+                        [low[0].min(p[0]), low[1].min(p[2])],
+                        [high[0].max(p[0]), high[1].max(p[2])],
+                    )
+                });
+                (high[0] - low[0]).max(high[1] - low[1])
+            };
+            assert!(
+                width(0.95) < 0.6 * width(0.0),
+                "seed {seed}, age {age}: the top is {:.2} m wide, the crown {:.2} m",
+                width(0.95),
+                width(0.0)
+            );
+            let middle = |axis: usize| {
+                let low = wood.iter().map(|p| p[axis]).fold(f32::MAX, f32::min);
+                let high = wood.iter().map(|p| p[axis]).fold(f32::MIN, f32::max);
+                0.5 * (low + high)
+            };
+            let highest = wood.iter().max_by(|a, b| a[1].total_cmp(&b[1])).unwrap();
+            let off = (highest[0] - middle(0)).hypot(highest[2] - middle(2));
+            assert!(
+                off < 0.3 * width(0.0),
+                "seed {seed}, age {age}: the top stands {off:.2} m from the middle"
+            );
+        }
+    }
+}
+
+/// A grown willow's trunk parts low into a few heavy limbs that spread (`parted`), a young
+/// one keeps one leader: at half the height the thick wood stands within a small circle on
+/// the young tree and well apart on the grown one.
+#[test]
+fn a_grown_willows_trunk_parts_into_its_limbs() {
+    for seed in seeds() {
+        let spread = |age: f32| {
+            let willow = generate(&aged(PlantKind::Tree, WILLOW, seed, age));
+            let near = 0.45 * willow.height..0.55 * willow.height;
+            let bark = &part(&willow, "bark").positions;
+            let at: Vec<_> = bark.iter().filter(|p| near.contains(&p[1])).collect();
+            let width = |axis: usize| {
+                let low = at.iter().map(|p| p[axis]).fold(f32::MAX, f32::min);
+                let high = at.iter().map(|p| p[axis]).fold(f32::MIN, f32::max);
+                (high - low).max(0.0)
+            };
+            width(0).max(width(2)) / willow.height
+        };
+        let (young, grown) = (spread(0.3), spread(0.7));
+        assert!(
+            young < 0.1 && grown > 0.25,
+            "seed {seed}: the thick wood spreads {young:.2} of the height at 0.3, {grown:.2} grown"
         );
     }
 }
