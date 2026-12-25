@@ -2264,6 +2264,8 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
         e.f("gnarl", &mut p.gnarl, 0.0..=2.5);
         e.f("zigzag at the nodes", &mut p.zigzag, 0.0..=1.5);
         e.f("ends turn up", &mut p.upturn, 0.0..=2.0);
+        e.f("shoots hang", &mut p.hang, 0.0..=1.5);
+        e.f("leader rules", &mut p.apical, 0.0..=1.5);
         e.f("least twig radius (m)", &mut p.twig_radius, 0.0..=0.01);
         e.f("upward / weeping", &mut p.upward, -1.5..=1.5);
         e.f("competition for light", &mut p.light, 0.0..=2.0);

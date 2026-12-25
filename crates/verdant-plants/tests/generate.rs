@@ -1441,6 +1441,11 @@ fn trunks_stand_well_below_their_buckling_height() {
         for (i, name) in kind.presets().iter().enumerate() {
             let spec = PlantSpec::preset(kind, i, 1);
             let mut least = 3.0;
+            // Birches are slender: measured ones, 17.4 m tall on 18.6 cm, stand 1.5 times
+            // below (Dubois et al. 2021).
+            if *name == "Birch" {
+                least = 2.5;
+            }
             let (wood, radius, height) = match &spec.params {
                 PlantParams::Bush(p) | PlantParams::Tree(p) => {
                     // A bramble's canes are no columns: they are too thin for their length
@@ -1544,16 +1549,17 @@ fn grown(preset: usize, change: impl FnOnce(&mut verdant_plants::plant::WoodyPar
 
 #[test]
 fn twigs_left_in_the_dark_are_shed() {
-    // The birch is the densest crown of the presets.
+    // The elm sheds the most of the presets: as much as a plant may, at its own setting.
+    const ELM: usize = 16;
     let leaves = |plant: &Plant| part(plant, "leaves").triangle_count();
-    let kept = grown(1, |p| p.shed = 0.0);
-    let usual = grown(1, |_| {});
-    let greedy = grown(1, |p| p.shed = 0.4);
+    let kept = grown(ELM, |p| p.shed = 0.0);
+    let modest = grown(ELM, |p| p.shed = 0.08);
+    let greedy = grown(ELM, |p| p.shed = 0.4);
     assert!(
-        leaves(&greedy) < leaves(&usual) && leaves(&usual) < leaves(&kept),
+        leaves(&greedy) < leaves(&modest) && leaves(&modest) < leaves(&kept),
         "{} / {} / {} leaf triangles",
         leaves(&kept),
-        leaves(&usual),
+        leaves(&modest),
         leaves(&greedy)
     );
     // However much light it asks for, a plant keeps most of its twigs.
@@ -1562,8 +1568,9 @@ fn twigs_left_in_the_dark_are_shed() {
     assert!(floating_parts(&greedy, 2.5, 1.7).is_empty());
 
     // Competition moves the branches without shedding any.
-    let even = grown(1, |p| (p.light, p.shed) = (0.0, 0.0));
-    let lit = grown(1, |p| p.shed = 0.0);
+    const MAPLE: usize = 4;
+    let even = grown(MAPLE, |p| (p.light, p.shed) = (0.0, 0.0));
+    let lit = grown(MAPLE, |p| p.shed = 0.0);
     assert!(!same(&even, &lit));
     assert!(leaves(&lit) * 10 > leaves(&even) * 9);
     // A tufted shoot has fewer leaves in the shade, but it is still there.
@@ -8352,6 +8359,109 @@ fn a_horse_chestnuts_branch_ends_turn_up() {
         assert!(
             wood(&chestnut(seed, |_| ())) > wood(&chestnut(seed, |p| p.twig_radius = 0.0)),
             "seed {seed}: thin twigs weigh as much"
+        );
+    }
+}
+
+const BIRCH: usize = 1;
+
+/// A birch as its preset stands, changed by `change`.
+fn birch(seed: u32, change: impl Fn(&mut verdant_plants::plant::WoodyParams)) -> Plant {
+    let mut spec = PlantSpec::preset(PlantKind::Tree, BIRCH, seed);
+    let PlantParams::Tree(p) = &mut spec.params else {
+        panic!("a tree")
+    };
+    change(p);
+    generate(&spec)
+}
+
+/// A birch rules its limbs (`apical`): at every age the wood in the top twentieth of the
+/// tree is the leader and its own short shoots, close about the stem's axis.
+#[test]
+fn a_birchs_leader_stands_above_its_limbs() {
+    for seed in seeds() {
+        for age in [0.2, 0.45, 0.7, 1.0] {
+            let birch = generate(&aged(PlantKind::Tree, BIRCH, seed, age));
+            let wood = birch.parts.iter().filter(|p| p.name.ends_with("bark"));
+            let wood: Vec<_> = wood.flat_map(|p| &p.mesh.positions).collect();
+            let top = wood.iter().map(|p| p[1]).fold(0.0f32, f32::max);
+            let reach = |from: f32| {
+                let above = wood.iter().filter(|p| p[1] > from * top);
+                above.map(|p| p[0].hypot(p[2])).fold(0.0f32, f32::max)
+            };
+            assert!(
+                reach(0.95) < 0.35 * reach(0.0),
+                "seed {seed}, age {age}: the top is {:.2} m wide, the crown {:.2} m",
+                reach(0.95),
+                reach(0.0)
+            );
+        }
+    }
+}
+
+/// The last shoots of a birch hang (`hang`): half the length of its twigs is plumb, a
+/// quarter without that.
+#[test]
+fn a_birchs_last_shoots_hang() {
+    for seed in seeds() {
+        // The long edges of a twig's triangles run along it.
+        let plumb = |plant: &Plant| {
+            let twigs = part(plant, "twigs");
+            let (mut plumb, mut all) = (0.0f32, 0.0f32);
+            for t in twigs.indices.chunks(3) {
+                let [a, b, c] =
+                    [0, 1, 2].map(|k| glam::Vec3::from_array(twigs.positions[t[k] as usize]));
+                let edges = [b - a, c - b, a - c].into_iter();
+                let long = edges
+                    .max_by(|x, y| x.length().total_cmp(&y.length()))
+                    .unwrap();
+                all += long.length();
+                if long.y.abs() > 0.9 * long.length() {
+                    plumb += long.length();
+                }
+            }
+            plumb / all
+        };
+        let (hung, stood) = (
+            plumb(&birch(seed, |_| ())),
+            plumb(&birch(seed, |p| p.hang = 0.0)),
+        );
+        assert!(
+            hung > 0.5 && stood < 0.35,
+            "seed {seed}: {hung:.2} of the twigs hang, {stood:.2} without"
+        );
+    }
+}
+
+/// The skins of a birch's stem: brown but for its foot on a sapling, white up to its top
+/// when grown, and cork at the foot when old. The bands overlap, so the stem has no gap.
+#[test]
+fn a_birch_turns_white_and_then_dark_at_its_foot() {
+    for seed in seeds() {
+        // From where to where each skin goes on the stem and the limbs beside it.
+        let skins = |age: f32| {
+            let birch = generate(&aged(PlantKind::Tree, BIRCH, seed, age));
+            ["old bark", "bark", "young bark"].map(|name| {
+                let part = birch.parts.iter().find(|p| p.name == name)?;
+                let at = part.mesh.positions.iter();
+                let near = at.filter(|p| p[0].hypot(p[2]) < 0.6).map(|p| p[1]);
+                Some(near.fold((f32::MAX, 0.0f32), |(low, high), y| {
+                    (low.min(y), high.max(y))
+                }))
+            })
+        };
+        let [cork, white, brown] = skins(0.0);
+        let (white, brown) = (white.unwrap(), brown.unwrap());
+        assert!(cork.is_none(), "seed {seed}: cork on a sapling");
+        assert!(
+            brown.0 < white.1 && white.1 < 0.25 * brown.1,
+            "seed {seed}: a sapling is white from {white:?}, brown {brown:?}"
+        );
+        let [cork, white, _] = skins(1.0);
+        let (cork, white) = (cork.unwrap(), white.unwrap());
+        assert!(
+            cork.0 <= 0.0 && white.0 < cork.1 && cork.1 < 0.2 * white.1,
+            "seed {seed}: an old birch has cork {cork:?} and white bark {white:?}"
         );
     }
 }
