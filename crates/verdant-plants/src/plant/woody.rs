@@ -91,6 +91,48 @@ const CROOK_JOINTS: f32 = 1.5;
 const GOES_ON: f32 = 0.5;
 /// How far a twig turns at a bud, against an older axis at a node.
 const TWIG_KINK: f32 = 0.5;
+/// How far the roots of an oak feed its wood along the stem and the branches, in heights of
+/// the stem, and the share of what is left at a fork that a side branch gets. The axis that
+/// goes on gets all of it.
+const SAP_REACH: f32 = 1.75;
+const SIDE_SHARE: f32 = 0.9;
+/// The part of its reach that one branch of an oak uses up by itself, at most. The branches
+/// on it need the rest.
+const OWN_WOOD: f32 = 0.7;
+/// How many side shoots a limb of an oak bears against `branches`, then a branch of a limb,
+/// then the orders after it: the limbs divide again and again, the twigs hardly.
+const OAK_FORKS: [f32; 3] = [1.15, 1.0, 0.35];
+/// How long the shoots on a limb of an oak are against `branch_length`, then those on a
+/// branch of a limb, then those of the orders after it.
+const OAK_SHOOTS: [f32; 3] = [0.8, 0.8, 0.9];
+/// The length of the first side shoot of an oak's branch against the last. The buds round the
+/// end bud make the strongest shoots.
+const FIRST_SHOOT: f32 = 0.8;
+/// How far the side shoots of an oak's branch lean out against its limbs.
+const SIDE_ANGLE: f32 = 0.8;
+/// How much of its dip a shoot of an oak keeps that would start downwards.
+const DIP: f32 = 0.3;
+/// How much shorter the lowest limb of an oak stays, for the shade of the ones above it,
+/// and how fast that wears off up the stem.
+const SHADED: (f32, f32) = (0.6, 3.0);
+/// How far an oak evens its crown out: 0 leaves every limb as long as it grew, 1 gives all
+/// sides the mean reach. No limb gains or loses more than this share of its length.
+const EVEN: f32 = 0.8;
+const EVENED: f32 = 0.3;
+/// The sides of the crown that are held against each other.
+const SIDES: usize = 12;
+/// How far an oak's leader rises over its highest limb, in heights of that limb.
+const OVER_LIMBS: f32 = 0.05;
+/// How far a leader and the shoots at its end climb, in lengths of the leader, until a pass
+/// has found it out.
+const CLIMB: f32 = 1.4;
+/// How far an oak's leader turns from its lean towards the upright, 0 to 1.
+const UPRIGHT: f32 = 0.7;
+/// The order from which the branches of a dead limb of an oak have dropped off it: what
+/// stands is an antler.
+const ANTLER: u32 = 3;
+/// The share of its twigs a branch of an oak has to keep: with fewer it dies.
+const PAYS: f32 = 0.3;
 /// Share of a leaf card that is leaf: the rest of it is see-through.
 pub(super) const LEAF_COVER: f32 = 0.6;
 /// How far a branch in half shade turns towards the light with every joint.
@@ -221,6 +263,18 @@ struct Known<'a> {
     swing: f32,
     /// Where single leaves on stalks go, once that is known.
     mosaic: Option<&'a Mosaic>,
+    /// The tops of the oak's stems as an earlier pass found them. In a tree that lost limbs
+    /// to a storm they are those of the whole tree, which its leader grew above.
+    crests: Option<&'a [Crest]>,
+}
+
+/// The top of an oak's stem.
+#[derive(Clone, Copy)]
+struct Crest {
+    /// How high the limbs reach without the leader, metres.
+    limbs: f32,
+    /// How far the leader and its shoots climb, in lengths of the leader.
+    climb: f32,
 }
 
 /// What the light a branch gets makes of it.
@@ -228,6 +282,8 @@ struct Known<'a> {
 struct Fate {
     /// Its length, next to what it would be without competition for light.
     vigour: f32,
+    /// How much longer or shorter it is for the sake of an even crown, see [`even_out`].
+    evened: f32,
     /// The branch died for want of light and fell off.
     shed: bool,
 }
@@ -256,6 +312,10 @@ struct Grown {
     lean: f32,
     /// The lowest frequency at which a stem swings by itself, Hz.
     hz: f32,
+    /// The top of each oak stem.
+    crests: Vec<Crest>,
+    /// What the length of each branch of an oak was multiplied by to even its crown out.
+    evened: Vec<f32>,
 }
 
 /// A weight and the sum of weight × position, from which the centre of mass follows.
@@ -358,6 +418,8 @@ struct Grower<'a> {
     /// How many of the branches being grown right now the plant has shed. The rest of
     /// `muted` is there and left out of this level of detail.
     gone: u32,
+    /// The top of each oak stem.
+    crests: Vec<Crest>,
     /// Where the leaves of a plant that bears them in tufts lie.
     tufts: Tufts,
     near: Vec<Kite>,
@@ -410,6 +472,9 @@ struct Branch {
     /// What decides whether a share of the leaves is rounded up or down, 0 to 1, the
     /// twig's own: the twigs of a crown then gain their leaves one after another.
     dither: f32,
+    /// How far the roots can still feed wood from its foot on, metres; no end to it for a
+    /// plant that is not an oak.
+    reach: f32,
 }
 
 /// What a plan of leaves was laid for: the plant, and every bud, branch and bearer of
@@ -454,6 +519,26 @@ pub(crate) fn build(
     rng: &mut Rng,
     out: &mut Builder,
 ) -> WindResponse {
+    let (grown, _, swing) = raise(p, detail, seed, rng, out);
+    // In metres here; `grow` turns both into shares of the plant's height.
+    WindResponse {
+        bend: grown.lean,
+        sway: swing,
+        flutter: if p.stems > 1 { 0.008 } else { 0.012 },
+        rate: (grown.hz / WIND_HZ).clamp(0.3, 1.0),
+        limbs: true,
+    }
+}
+
+/// Grows the plant pass by pass. Returns what the last pass found out, which branches
+/// were shed, and the widest swing in the wind, metres.
+fn raise(
+    p: &WoodyParams,
+    detail: f32,
+    seed: u32,
+    rng: &mut Rng,
+    out: &mut Builder,
+) -> (Grown, Option<Vec<Fate>>, f32) {
     // Light first. Grow the plant once to see where its foliage would be and how it
     // shades itself; branches then grow by the light they get and turn towards it.
     // Grow it again that way to see which twigs are still left in the dark: those are
@@ -462,6 +547,19 @@ pub(crate) fn build(
         let mut scrap = Builder::default();
         scrap.mute(true);
         pass(p, detail, seed, &mut rng.clone(), &mut scrap, known, 1)
+    };
+    let whole = (p.leaf_shape.tufted() && p.broken > 0.0).then(|| {
+        let whole = WoodyParams {
+            broken: 0.0,
+            ..p.clone()
+        };
+        let mut scrap = Builder::default();
+        scrap.mute(true);
+        raise(&whole, detail, seed, &mut rng.clone(), &mut scrap).0
+    });
+    let (mut crests, mut evened) = match whole {
+        Some(whole) => (Some(whole.crests), whole.evened),
+        None => (None, Vec::new()),
     };
     let mut canopy = None;
     let mut fates = None;
@@ -472,8 +570,12 @@ pub(crate) fn build(
             fates: None,
             swing: f32::INFINITY,
             mosaic: None,
+            crests: crests.as_deref(),
         });
         let shade = Canopy::new(&first.foliage, |_| false);
+        if p.broken <= 0.0 {
+            crests = Some(first.crests.clone());
+        }
         let mut decided = vigour(p, &first, &shade);
         let second = throwaway(Known {
             plan: None,
@@ -481,8 +583,30 @@ pub(crate) fn build(
             fates: Some(&decided),
             swing: f32::INFINITY,
             mosaic: None,
+            crests: crests.as_deref(),
         });
         shed(p, &second, &mut decided);
+        if p.broken <= 0.0 {
+            if p.leaf_shape.tufted() {
+                evened = even_out(&second);
+            }
+            crests = Some(second.crests);
+        }
+        for (fate, by) in decided.iter_mut().zip(&evened) {
+            fate.evened = *by;
+        }
+        // The evened limbs end elsewhere, and the leader goes by where they end.
+        if p.leaf_shape.tufted() && p.broken <= 0.0 {
+            let third = throwaway(Known {
+                plan: None,
+                canopy: Some(&shade),
+                fates: Some(&decided),
+                swing: f32::INFINITY,
+                mosaic: None,
+                crests: crests.as_deref(),
+            });
+            crests = Some(third.crests);
+        }
         canopy = Some(shade);
         fates = Some(decided);
     }
@@ -492,6 +616,7 @@ pub(crate) fn build(
         fates: fates.as_deref(),
         swing,
         mosaic: None,
+        crests: crests.as_deref(),
     };
 
     // Then weight. Grow the plant three more times: once to see how it forks, which
@@ -570,15 +695,8 @@ pub(crate) fn build(
         },
         0,
     );
-
-    // In metres here; `grow` turns both into shares of the plant's height.
-    WindResponse {
-        bend: grown.lean,
-        sway: swing,
-        flutter: if p.stems > 1 { 0.008 } else { 0.012 },
-        rate: (grown.hz / WIND_HZ).clamp(0.3, 1.0),
-        limbs: true,
-    }
+    let grown = Grown { evened, ..grown };
+    (grown, fates, swing)
 }
 
 fn pass(
@@ -634,6 +752,7 @@ fn pass(
         broken: 0,
         shears: Shears::new(&p.clip, p.height, p.leaf_size, p.leaves),
         gone: 0,
+        crests: Vec::new(),
         tufts: Tufts::new(p.leaf_size),
         near: Vec::new(),
     };
@@ -722,6 +841,11 @@ fn pass(
             cane: p.panicle > 0.0 && s % 2 == 0,
             leaves: 1.0,
             dither: 0.0,
+            reach: if p.leaf_shape.tufted() {
+                p.height * SAP_REACH
+            } else {
+                f32::INFINITY
+            },
         };
         grower.grow(&branch, &mut r);
     }
@@ -734,6 +858,8 @@ fn pass(
         bearers: grower.bearers,
         parents: grower.parents,
         swing: grower.swing,
+        crests: grower.crests,
+        evened: Vec::new(),
         lean: grower.stems.iter().map(|s| s.0).sum::<f32>() / count,
         hz: grower
             .stems
@@ -775,11 +901,19 @@ impl Grower<'_> {
         (metres / self.known.swing.max(1e-6)).clamp(0.0, 1.0)
     }
 
+    /// How high the foliage from number `from` on reaches, metres.
+    fn highest(&self, from: usize) -> f32 {
+        self.foliage[from..]
+            .iter()
+            .fold(f32::NEG_INFINITY, |top, f| top.max(f.pos.y))
+    }
+
     /// Grows a branch and everything on it, and returns what it all weighs and what
     /// the wind gets hold of: drag area in place of weight.
     fn grow(&mut self, b: &Branch, r: &mut Rng) -> (Weight, Weight) {
         let p = self.p;
         let index = self.loads.len();
+        let grown_before = self.foliage.len();
         self.loads.push(Load::default());
         self.parents.push(b.parent);
         // What the branch carries besides leaves draws from generators of its own, so
@@ -1433,9 +1567,19 @@ impl Grower<'_> {
         }
 
         // Child branches.
+        let oak = p.leaf_shape.tufted();
+        // Where a branch stands in the tables of an oak's branches: a limb first.
+        let order = (b.level as usize)
+            .saturating_sub(1)
+            .min(OAK_FORKS.len() - 1);
         let count = ((p.branches as f32)
             * p.branch_falloff.clamp(0.1, 1.5).powi(b.level as i32)
-            * if b.level == 0 { 1.0 } else { p.ramify.max(0.0) })
+            * if b.level == 0 { 1.0 } else { p.ramify.max(0.0) }
+            * if oak && b.level > 0 {
+                OAK_FORKS[order]
+            } else {
+                1.0
+            })
         .round()
         .max(2.0) as u32;
         let count = if b.cane { 0 } else { count };
@@ -1526,7 +1670,7 @@ impl Grower<'_> {
             });
             // An oak's axis loses itself in its last branch, which goes on from its end:
             // past it the axis would stick out as a stub.
-            let goes_on = p.leaf_shape.tufted() && node.is_none() && slot == last;
+            let goes_on = oak && node.is_none() && slot == last;
             let t = match node {
                 Some(node) => node as f32 / segments as f32,
                 None if goes_on => 1.0,
@@ -1540,6 +1684,7 @@ impl Grower<'_> {
                 * (1.0 - 0.45 * tn * tn)
                 // Where the cone runs out to a point they stand about the leader.
                 * (1.0 - 0.6 * (p.crown_taper - 1.0).clamp(0.0, 1.0) * tn.powi(4))
+                * if oak && b.level > 0 { SIDE_ANGLE } else { 1.0 }
                 * if goes_on { GOES_ON } else { 1.0 };
             let hinge = Quat::from_axis_angle(parent_dir, azimuth) * base;
             let mut dir = Quat::from_axis_angle(hinge, angle) * parent_dir;
@@ -1586,6 +1731,15 @@ impl Grower<'_> {
                     dir -= 2.0 * under * up.normalize();
                 }
             }
+            // The leader straightens up over the stem.
+            let leads = goes_on && b.level == 0;
+            if leads {
+                dir = dir.lerp(Vec3::Y, UPRIGHT).normalize_or(Vec3::Y);
+            }
+            if oak && dir.y < 0.0 {
+                dir.y *= DIP;
+                dir = dir.normalize_or(Vec3::X);
+            }
             if b.level == 0 && p.panicle > 0.0 {
                 // A fruiting shoot rises at 45 degrees whichever way its cane leans there.
                 let level = Vec3::new(dir.x, 0.0, dir.z).normalize_or(Vec3::X);
@@ -1598,6 +1752,12 @@ impl Grower<'_> {
             // Past 1 the cone runs out to a point.
             let point = 1.0 - (p.crown_taper - 1.0).clamp(0.0, 1.0) * tn * tn * tn;
             let profile = (round + (cone - round) * p.crown_taper.clamp(0.0, 1.0)) * point;
+            // An oak's branch has its longest side shoots about its end.
+            let profile = if oak && b.level > 0 {
+                OAK_SHOOTS[order] * (FIRST_SHOOT + (1.0 - FIRST_SHOOT) * tn)
+            } else {
+                profile
+            };
             let grown = p.branch_length * profile * cr.range(0.8, 1.15);
             // The limbs of a trunk that parts into them are longer than it is.
             let grown = if b.level == 0 {
@@ -1652,9 +1812,45 @@ impl Grower<'_> {
             let shed = fate.is_some_and(|fate| fate.shed) || b.broken || bare || leaves <= 0.0;
             // A branch in good light grows longer than its siblings in the shade.
             let length = length * fate.map_or(1.0, |fate| fate.vigour);
+            // The way up to the fork has used up some of what the roots can feed, and a side
+            // branch gets less of the rest than the axis it leaves. A branch grows shorter
+            // the closer it comes to what it can live on.
+            let reach = (b.reach - t * b.length).max(0.0) * if goes_on { 1.0 } else { SIDE_SHARE };
+            let length = if reach.is_finite() {
+                let part = length / (reach * OWN_WOOD).max(1e-3);
+                length / (1.0 + part.powi(4)).powf(0.25)
+            } else {
+                length
+            };
+            let mut summit = None;
+            let length = if leads {
+                // Every limb has grown by now: the leader ends a little above the highest,
+                // however strongly that one grew.
+                let before = self
+                    .known
+                    .crests
+                    .and_then(|crests| crests.get(self.crests.len()).copied());
+                let highest = match before {
+                    Some(Crest { limbs, .. }) if p.broken > 0.0 => limbs,
+                    _ => self.highest(grown_before),
+                };
+                summit = Some(highest);
+                let over = OVER_LIMBS * (highest - b.start.y);
+                if highest > pos.y {
+                    (highest - pos.y + over) / before.map_or(CLIMB, |crest| crest.climb)
+                } else {
+                    length
+                }
+            } else if oak && b.level == 0 {
+                let shaded = 1.0 - SHADED.0 * (1.0 - tn).powf(SHADED.1);
+                length * shaded * fate.map_or(1.0, |fate| fate.evened)
+            } else {
+                length
+            };
+            // The oak's leader neither breaks nor dies, or a side limb would stand highest.
             // Limbs, not twigs, break; by the branch's number alone, so every pass and
             // level of detail breaks the same ones. Shedding still wins over it.
-            let broken = (p.broken > 0.0 && b.level + 1 < p.levels).then(|| {
+            let broken = (p.broken > 0.0 && b.level + 1 < p.levels && !leads).then(|| {
                 let mut dice = Rng::new(
                     (u64::from(self.seed) << 32)
                         ^ (child_index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
@@ -1678,6 +1874,7 @@ impl Grower<'_> {
             // can die takes its root of it; a main limb dies less often than that and
             // takes a large piece of the crown with it when it does.
             let dies = !b.dead
+                && !leads
                 && broken.is_none()
                 && p.dead > 0.0
                 && b.level + 1 < p.levels
@@ -1744,6 +1941,7 @@ impl Grower<'_> {
                 arch: Vec3::ZERO,
                 leaves,
                 dither,
+                reach,
             };
             // A lower level of detail leaves out some twigs with all they carry.
             let bare = !p.leaves && !p.flowers && !p.organs.dress_twigs();
@@ -1751,7 +1949,9 @@ impl Grower<'_> {
             // A branch that is left out or was shed is still grown, so that the random
             // numbers stay the same, but nothing of it is built. A dead limb keeps its
             // twigs, bare: an old oak's dead top stands above its living crown.
-            let muted = left_out || shed;
+            // A dead limb of an oak soon drops its twigs and stands as an antler.
+            let fallen = oak && child.dead && child.level >= ANTLER;
+            let muted = left_out || shed || fallen;
             if muted {
                 self.muted += 1;
                 self.out.mute(true);
@@ -1760,7 +1960,19 @@ impl Grower<'_> {
             if b.broken {
                 self.broken += 1;
             }
+            let shoots_before = self.foliage.len();
             let carried = self.grow(&child, &mut cr);
+            if let Some(limbs) = summit {
+                let climb = (self.highest(shoots_before) - pos.y) / child.length.max(1e-3);
+                self.crests.push(Crest {
+                    limbs,
+                    climb: if climb.is_finite() {
+                        climb.clamp(0.7, 2.5)
+                    } else {
+                        CLIMB
+                    },
+                });
+            }
             if b.broken {
                 self.broken -= 1;
             }
@@ -1773,7 +1985,7 @@ impl Grower<'_> {
             }
             // What was shed weighs nothing and takes no share of the wood. A broken
             // branch weighs what is left of it, and feeds no leaves.
-            if !shed {
+            if !shed && !fallen {
                 weight.merge(carried.0);
                 drag.merge(carried.1);
             }
@@ -4035,6 +4247,53 @@ fn light_of(grown: &Grown, canopy: &Canopy, skip: impl Fn(usize) -> bool) -> Vec
         .collect()
 }
 
+/// How much longer or shorter each branch of an oak has to grow for a crown that reaches
+/// about as far on every side of the stem. In the open the light is the same all round: a
+/// limb that has a gap beside it grows into it, and one far out feeds its own weight.
+fn even_out(grown: &Grown) -> Vec<f32> {
+    let side = |f: &Foliage| {
+        let turn = f.pos.z.atan2(f.pos.x) / TAU + 0.5;
+        (turn * SIDES as f32) as usize % SIDES
+    };
+    let mut sides = vec![Vec::new(); SIDES];
+    let mut limbs = vec![(Vec::new(), [0u32; SIDES]); grown.parents.len()];
+    for f in &grown.foliage {
+        let out = Vec2::new(f.pos.x, f.pos.z).length();
+        sides[side(f)].push(out);
+        let mut limb = f.twig;
+        while let Some(parent) = grown.parents[limb].filter(|&i| i > 0) {
+            limb = parent;
+        }
+        limbs[limb].0.push(out);
+        limbs[limb].1[side(f)] += 1;
+    }
+    // Where the foliage ends, but for the last few leaves.
+    let end = |foliage: &mut Vec<f32>| {
+        foliage.sort_by(f32::total_cmp);
+        foliage.get(foliage.len() * 19 / 20).copied().unwrap_or(0.0)
+    };
+    let reach: Vec<f32> = sides.iter_mut().map(end).collect();
+    let mean = reach.iter().sum::<f32>() / SIDES as f32;
+    limbs
+        .iter_mut()
+        .zip(&grown.parents)
+        .map(|((foliage, leaves), parent)| {
+            if *parent != Some(0) || foliage.is_empty() {
+                return 1.0;
+            }
+            // How far the crown reaches where this limb has its leaves, and the limb itself
+            // if that is further out than the rest.
+            let around = leaves.iter().zip(&reach).map(|(&n, r)| n as f32 * r);
+            let around = around.sum::<f32>() / foliage.len() as f32;
+            let own = end(foliage);
+            let far = if own > mean { own } else { around.min(mean) };
+            (mean / far.max(1e-3))
+                .powf(EVEN)
+                .clamp(1.0 - EVENED, 1.0 + EVENED)
+        })
+        .collect()
+}
+
 /// How long each branch grows: in proportion to the light it gets next to the light the
 /// branch it grows from gets on the whole, as in Borchert and Honda's model, where a
 /// fork shares what it has to give by what each side earns.
@@ -4052,6 +4311,7 @@ fn vigour(p: &WoodyParams, grown: &Grown, canopy: &Canopy) -> Vec<Fate> {
             };
             Fate {
                 vigour,
+                evened: 1.0,
                 shed: false,
             }
         })
@@ -4186,7 +4446,43 @@ fn shed(p: &WoodyParams, grown: &Grown, fates: &mut [Fate]) {
             gone += 1;
         }
     }
+    if p.leaf_shape.tufted() {
+        shed_poor_branches(&grown.parents, &grown.foliage, fates);
+    }
     shed_bare_branches(&grown.parents, &grown.foliage, fates, handing);
+}
+
+/// Sheds the twigs that are left on a branch which has lost most of them: a branch lives
+/// on what its own leaves earn, and a long one with a tuft at its end cannot pay for its
+/// wood. The stems stay, and so does the leader.
+fn shed_poor_branches(parents: &[Option<usize>], foliage: &[Foliage], fates: &mut [Fate]) {
+    let mut had = vec![0u32; fates.len()];
+    let mut has = vec![0u32; fates.len()];
+    for f in foliage.iter().step_by(3) {
+        had[f.twig] += 1;
+        has[f.twig] += u32::from(!fates[f.twig].shed);
+    }
+    // The leader is the last branch of the stem. The roots feed it first.
+    let leader = (0..fates.len())
+        .rev()
+        .find(|&i| parents[i].is_some_and(|s| parents[s].is_none()));
+    for i in (0..fates.len()).rev() {
+        if let Some(parent) = parents[i] {
+            // What a poor branch has left is lost to the branch it grows from as well.
+            if Some(i) != leader && (has[i] as f32) < had[i] as f32 * PAYS {
+                has[i] = 0;
+            }
+            had[parent] += had[i];
+            has[parent] += has[i];
+        }
+    }
+    for i in 0..fates.len() {
+        if had[i] > 0 && has[i] == 0 && parents[i].is_some() {
+            fates[i].shed = true;
+        } else if let Some(parent) = parents[i] {
+            fates[i].shed |= parents[parent].is_some() && fates[parent].shed;
+        }
+    }
 }
 
 /// Sheds every branch all of whose twigs were shed. A branch that never had a twig
@@ -4227,6 +4523,7 @@ fn shed_bare_branches(
 
 #[cfg(test)]
 mod tests {
+    use super::super::{PlantKind, PlantParams, PlantSpec};
     use super::*;
 
     #[test]
@@ -4244,6 +4541,7 @@ mod tests {
             (0..parents.len())
                 .map(|i| Fate {
                     vigour: 1.0,
+                    evened: 1.0,
                     shed: shed.contains(&i),
                 })
                 .collect()
@@ -4268,5 +4566,128 @@ mod tests {
         let mut all = fates(&[2, 3, 6]);
         shed_bare_branches(&parents, &foliage, &mut all, false);
         assert!(!all[0].shed && !all[4].shed && !all[5].shed && all[1].shed);
+    }
+
+    #[test]
+    fn a_branch_that_lost_most_of_its_twigs_is_shed_but_not_the_leader() {
+        // 0 is the stem. Branch 1 carries twigs 2 to 6, the leader 7 twigs 8 to 12.
+        let parents: Vec<Option<usize>> = (0..13)
+            .map(|i| match i {
+                0 => None,
+                1 | 7 => Some(0),
+                2..=6 => Some(1),
+                _ => Some(7),
+            })
+            .collect();
+        let foliage: Vec<Foliage> = (2..=6)
+            .chain(8..=12)
+            .flat_map(|twig| {
+                [Foliage {
+                    pos: Vec3::ZERO,
+                    area: 0.01,
+                    twig,
+                }; 3]
+            })
+            .collect();
+        let left = |shed: &[usize]| -> Vec<usize> {
+            let mut fates: Vec<Fate> = (0..parents.len())
+                .map(|i| Fate {
+                    vigour: 1.0,
+                    evened: 1.0,
+                    shed: shed.contains(&i),
+                })
+                .collect();
+            shed_poor_branches(&parents, &foliage, &mut fates);
+            (0..fates.len()).filter(|&i| !fates[i].shed).collect()
+        };
+        // Two twigs of five pay for the branch, one does not.
+        assert_eq!(left(&[2, 3, 4]), [0, 1, 5, 6, 7, 8, 9, 10, 11, 12]);
+        assert_eq!(left(&[2, 3, 4, 5]), [0, 7, 8, 9, 10, 11, 12]);
+        assert_eq!(left(&[8, 9, 10, 11]), [0, 1, 2, 3, 4, 5, 6, 7, 12]);
+    }
+
+    #[test]
+    fn no_side_limb_of_an_oak_stands_above_its_leader() {
+        std::thread::scope(|scope| {
+            for seed in [1, 2, 3, 5, 7, 11, 23, 42] {
+                scope.spawn(move || {
+                    for age in [0.2, 0.45, 0.7, 1.0] {
+                        let share = limbs_against_leader(seed, age, 0.0);
+                        assert!(
+                            (0.9..1.0).contains(&share),
+                            "seed {seed}, age {age}: the limbs reach {share} of the leader"
+                        );
+                    }
+                    // A storm takes limbs, and the leader stays as it grew. The storm can
+                    // take its topmost shoots too, which puts it level with a limb.
+                    let share = limbs_against_leader(seed, 0.7, 0.4);
+                    assert!(
+                        share > 0.0 && share < 1.02,
+                        "seed {seed}, broken: the limbs reach {share} of the leader"
+                    );
+                });
+            }
+        });
+    }
+
+    /// How high the limbs of an oak reach, as a share of the height of its leader.
+    fn limbs_against_leader(seed: u32, age: f32, broken: f32) -> f32 {
+        let (grown, fates) = oak(seed, age, broken);
+        let mut tops = vec![0.0f32; grown.parents.len()];
+        for f in grown.foliage.iter().filter(|f| !fates[f.twig].shed) {
+            let mut limb = f.twig;
+            while let Some(parent) = grown.parents[limb].filter(|&i| i > 0) {
+                limb = parent;
+            }
+            tops[limb] = tops[limb].max(f.pos.y);
+        }
+        let leader = grown.parents.iter().rposition(|&i| i == Some(0)).unwrap();
+        tops[1..leader].iter().fold(0.0f32, |a, &b| a.max(b)) / tops[leader]
+    }
+
+    #[test]
+    fn an_oak_reaches_about_as_far_on_every_side() {
+        std::thread::scope(|scope| {
+            for seed in [1, 2, 3, 5, 7, 11, 23, 42] {
+                scope.spawn(move || {
+                    for age in [0.35, 0.7, 1.0] {
+                        let (grown, fates) = oak(seed, age, 0.0);
+                        let mut sides = [const { Vec::new() }; SIDES];
+                        for f in grown.foliage.iter().filter(|f| !fates[f.twig].shed) {
+                            let turn = f.pos.z.atan2(f.pos.x) / TAU + 0.5;
+                            sides[(turn * SIDES as f32) as usize % SIDES]
+                                .push(Vec2::new(f.pos.x, f.pos.z).length());
+                        }
+                        let mut reach = sides.map(|mut side| {
+                            side.sort_by(f32::total_cmp);
+                            side[side.len() * 19 / 20]
+                        });
+                        reach.sort_by(f32::total_cmp);
+                        let far = reach[SIDES - 1] / reach[SIDES / 2];
+                        assert!(
+                            far < 1.25,
+                            "seed {seed}, age {age}: one side reaches {far} times the median"
+                        );
+                    }
+                });
+            }
+        });
+    }
+
+    /// An oak as its last pass leaves it, and what became of its branches.
+    fn oak(seed: u32, age: f32, broken: f32) -> (Grown, Vec<Fate>) {
+        let kind = PlantKind::Tree;
+        let oak = kind.presets().iter().position(|&n| n == "Oak").unwrap();
+        let mut spec = PlantSpec::preset(kind, oak, seed);
+        spec.params.growth_mut().unwrap().age = age;
+        let PlantParams::Tree(mut p) = spec.params.aged(seed).into_owned() else {
+            unreachable!("an oak is a tree")
+        };
+        p.broken = p.broken.max(broken);
+        let mut scrap = Builder::default();
+        scrap.mute(true);
+        let mut rng = Rng::new(u64::from(seed) ^ ((kind as u64) << 40));
+        let (grown, fates, _) = raise(&p, 1.0, seed, &mut rng, &mut scrap);
+        (grown, fates.unwrap())
     }
 }

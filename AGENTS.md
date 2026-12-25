@@ -220,7 +220,7 @@ default camera unless flags say otherwise.
 | `grass-wheat`, `-cattail`, `-plume`, `-bluebells` | `--kind grass --preset 4` / `3` / `6` / `9`, each with `--zoom 2.6 --look 0.78 --wind 0.3` |
 | `light-off`, `light-on` | `--kind tree --preset birch --light 0 --shed 0` / no extra flags |
 | `posture-off`, `posture-on` | `--kind tree --preset apple --flexibility 4 --reaction 0` / `30` |
-| `tree-lods` | `--kind tree --preset 0 --seed 7 --zoom 1.25` with `--lod 0` to `3` |
+| `tree-lods` | `--kind tree --preset 0 --seed 7 --zoom 1.05` with `--lod 0` to `3` |
 | `glow-willow` | `--kind tree --preset moon --scene night --zoom 3 --look 0.15` |
 | `glow-orchid` | `--kind flower --preset neon --scene blacklight --zoom 1.3 --look 0.55` |
 | `glow-bush`, `glow-grass` | `--kind bush --preset lantern --scene night`, `--kind grass --preset glow --patch --scene night` |
@@ -1754,7 +1754,30 @@ no other plant's hashes moved.
   as on every other tree, each limb ended in a stub. A limb snakes about its heading by
   up to `CROOK` × `gnarl`, the stem by a quarter of that, and needs half as many joints
   again. `zigzag` and `gnarl` up to 1.8 without the swing were tried first and dropped.
-- `branches` is 12 at every age. It ran from 14 to 12, and at 0.505 the count rounded
+- **Sap decides how long a limb gets.** The roots feed a path of `SAP_REACH` × the stem's
+  height. Wood up to a fork uses that up, a side branch gets `SIDE_SHARE` of the rest and
+  the axis that goes on gets all of it (`Branch::reach`). No branch uses more than
+  `OWN_WOOD` of its share itself, so a long limb has to fork. The lowest limbs stay
+  shorter in the shade of the others (`SHADED`).
+- **The leader tops the crown.** No limb may stand above the centre. The stem's last branch
+  is grown after its limbs, and its length comes from where they end: `OVER_LIMBS` (5%)
+  over the highest, divided by how far a leader climbs for its length, which the pass before
+  measured (`Crest`). It never dies or breaks. With `broken` above 0 a whole tree is grown
+  first and lends its crests, so a storm that takes a limb leaves the leader as it was.
+  `no_side_limb_of_an_oak_stands_above_its_leader` holds it for eight seeds at four ages.
+- **The sides are even.** `even_out` compares twelve sides of the crown and lengthens or
+  shortens each limb by up to `EVENED` (30%) towards the mean reach. Without it one limb
+  stood out to 1.4 times the median reach at seed 1; it is 1.16 at most now at 0.7
+  (`an_oak_reaches_about_as_far_on_every_side`). The factor has to act on the finished
+  length: before the sap limit, the limit ate most of it. A side with no limb stays a gap,
+  down to 0.56 of the median at seed 3 when very old.
+- Published on how limbs share: shoots above hold a side branch back, and short water or
+  nutrients can too but are not the main cause (Wilson 2000, Am J Bot 87:601); water
+  transport slows tall trees often, not always (Ryan, Phillips and Bond 2006, Plant Cell
+  Environ 29:367). No source gives the share a side branch gets, so `SAP_REACH`,
+  `SIDE_SHARE`, `OAK_FORKS`, `OAK_SHOOTS` and the rest were set by eye against winter
+  photos.
+- `branches` is 16 at every age. It ran from 14 to 12 once, and at 0.505 the count rounded
   down on every branch of three orders at once: a third of the leaves went in one
   step (41 kg to 29). Phasing `shed` in with the coming order did nothing for it and put
   a second step at 0.46. `a_new_order_of_branches_comes_out_gradually` holds the oak at
@@ -1767,19 +1790,27 @@ no other plant's hashes moved.
   also hidden that a level could be heavier than the one before it: `cap` chose fine
   splinters by the reach of the outline, which moves by some per cent from level to level
   about its limit of 0.1 m. It goes by the limb's own radius now.
-- Ages: a leafy cone 1.5 m tall, 4.9 m at 0.35, 9.0 m grown, 12.8 m very old and wider
-  than tall. `leaf_density` falls from 2.0 of the preset's on a sapling to 0.8. Past
-  maturity the tree gains no order (it has four), which is why an old oak has no more
-  than 1.35 times the triangles of a grown one.
-- Counts at seed 1: age 0 1.5 m, 7 600 triangles; 0.2 3.3 m, 24 700; 0.4 5.5 m, 49 300;
-  0.5 6.7 m, 155 400; 0.7 9.0 m, 222 100; 0.85 11.7 m, 289 000; 0.9 12.3 m, 299 200;
-  1 12.8 m, 255 400. Seeds 7 and 23 are 218 400 and 219 300 grown, 295 500 and 249 800
-  when very old. About 31 700 leaves at 0.7, where a real tree of 15 m has 210 000 or
-  more. Levels: 222 100, 116 500, 81 700, 60 400; with cards the last two are 28 300 and
-  5 900; the voxel level is 11 000.
-- Tried and dropped: 16 `branches`, `branch_length` 0.74 and up, `leaf_density` 7 to 8.
-- Beside the photos: the crown is more open than a park oak's and its outline rounder,
-  with fewer heavy lobes of foliage; the trunk is stout for its height (67 cm at 9 m,
+- Ages: a leafy cone 1.4 m tall, 5.4 m at 0.35, 9.6 m grown, 12.5 m very old and about
+  as wide as tall. `leaf_density` falls from 2.0 of the preset's on a sapling to 0.8. Past
+  maturity the tree gains no order (it has four) and sheds more, so a very old oak has
+  about 0.7 times the triangles of a grown one.
+- Counts at seed 1: age 0 1.4 m, 10 900 triangles; 0.2 3.6 m, 53 600; 0.4 6.1 m, 86 500;
+  0.5 7.5 m, 217 000; 0.7 9.6 m, 261 700; 0.85 11.9 m, 230 000; 0.9 12.2 m, 194 700;
+  1 12.5 m, 187 200. Seeds 7 and 23 are 265 400 and 280 600 grown, 210 200 and 207 500
+  when very old. About 30 900 leaves at 0.7, where a real tree of 15 m has 210 000 or
+  more. Levels: 261 700, 155 300, 116 500, 92 500; with cards the last two are 59 700 and
+  8 600; the voxel level is 10 700. The limbs' own wood (`young bark`, 42 000 to 44 000)
+  hardly gets lighter from level to level: its rings are held by the twigs that sit on
+  them.
+- Tried and dropped: 12 `branches` with short first shoots (bare low limbs and clumps of
+  leaves), `leaf_density` 7 to 8, crowns of 530 000 to 640 000 triangles. For the leader:
+  holding the upper limbs back by a fixed factor (a spire on some seeds, limbs over the
+  leader on others), an estimate of where the leader ends (limbs 5 to 17% above it), and
+  `OVER_LIMBS` at 3% (level with a limb to the eye) and 8% (a knob on the crown).
+- Judge the crown from the app's default camera and from several sides. One chosen angle
+  hid a limb that stood far out.
+- Beside the photos: the crown is narrower than a park oak's and its foliage starts
+  higher, with fewer heavy lobes; the trunk is stout for its height (68 cm at 9.6 m,
   the age range follows the published girths and not the heights); no acorns, no
   catkins, no leaves that hang on brown through winter.
 
@@ -2668,9 +2699,9 @@ further in the wind, an old crown shades itself and sheds more.
   with `CROWN_SLOWING` (0.7), more evenly, so the new order keeps lengthening
   through old age. The trunk radius is straight to 2.4 times the preset's: trunks
   thicken a ring a year whatever the height does. The oak's whole height (crown top)
-  grows by about 42% from 0.7 to 1 (`an_old_tree_grows_on`: taller and thicker at
+  grows by about 30% from 0.7 to 1 (`an_old_tree_grows_on`: taller and thicker at
   every tenth, 1.25 times as tall and four times the mass at 1; it was twice the
-  triangles, which the oak no longer gains). Whole-number steps
+  triangles, and the oak loses some now). Whole-number steps
   in the crown make that top noisy: it can drop by a few centimetres over a
   hundredth just past 0.7.
 - **More side branches** (`WoodyParams::ramify`, default 1, `x * 1.0` keeps the old

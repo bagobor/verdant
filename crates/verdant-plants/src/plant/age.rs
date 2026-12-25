@@ -601,7 +601,7 @@ fn tree(p: &WoodyParams, name: &str) -> Vec<AgeRange> {
         // massive, short trunk, and dead wood stands in its head.
         "Oak" => {
             for r in [
-                through(late(range("height", h * 0.19, h * 1.25), 0.55), h * 0.52),
+                through(late(range("height", h * 0.19, h * 1.32), 0.55), h * 0.52),
                 // In the open 59 cm through at 75 years, 118 at 180 and 158 at 290.
                 curved("trunk_radius", h * 0.19 / 105.0, p.trunk_radius * 2.4, 2.2),
                 through(
@@ -615,7 +615,7 @@ fn tree(p: &WoodyParams, name: &str) -> Vec<AgeRange> {
                 late(range("branch_angle", 66.0, 72.0), CROWN_SLOWING),
                 late(range("upward", 0.35, 0.15), CROWN_SLOWING),
                 late(range("branch_length", 0.66, 0.74), CROWN_SLOWING),
-                late(range("crown_taper", 1.0, 0.6), CROWN_SLOWING),
+                late(range("crown_taper", 1.0, 0.0), CROWN_SLOWING),
                 range("gnarl", p.gnarl * 0.5, 1.15),
                 // Four orders already: an old crown has more twigs, not a fifth.
                 late(range("levels", 1.8, p.levels as f32), CROWN_SLOWING),

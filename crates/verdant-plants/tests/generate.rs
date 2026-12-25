@@ -1658,7 +1658,7 @@ fn wind_moves_a_plant_by_its_size() {
     // A very tall tree is too slow to follow the wind even on the trunk it needs.
     let tall = grown(0, |p| {
         p.trunk_radius /= 6.0;
-        p.height *= 6.0;
+        p.height *= 12.0;
         // Fewer twigs: the trunk is what is slow.
         p.levels = 3;
     });
@@ -3501,7 +3501,7 @@ fn default_card_levels_of_trees_and_bushes_are_what_they_were() {
     // Triangles at each default level before conifers had view and ring cards. Exact
     // counts hold on Apple silicon only; CI skips this test on x86 (see AGENTS.md).
     for (kind, was) in [
-        (PlantKind::Tree, [222082, 116477, 28262, 5864]),
+        (PlantKind::Tree, [261721, 155251, 59690, 8556]),
         (PlantKind::Bush, [12630, 8098, 3463, 2368]),
     ] {
         let full = generate(&PlantSpec::preset(kind, 0, 1));

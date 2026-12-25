@@ -221,7 +221,7 @@ smaller or left out. The lower levels keep fewer leaves and grow them. The **cle
 goes with it: upright ridges cracked into short plates, and a smooth silver-grey skin on
 young wood.
 
-A full oak is about 222 000 triangles, so plant it with its levels of detail, and
+A full oak is about 262 000 triangles, so plant it with its levels of detail, and
 with cards for the far ones.
 
 ### Clipped hedges
@@ -523,7 +523,7 @@ the same plant with the same trunk and limbs, and a lower one has
 |---|---|---|---|---|
 | leaves kept | 100% | 49% | 24% | 12% |
 | shown while the plant is taller than (share of the screen height) | 50% | 20% | 8% | 1% |
-| oak, triangles | 222082 | 116477 | 81699 | 60413 |
+| oak, triangles | 261721 | 155251 | 116538 | 92510 |
 | spruce | 7621 | 4613 | 2591 | 1716 |
 | berry bush | 29160 | 15621 | 9404 | 5933 |
 | wheat | 5398 | 3762 | 2651 | 1864 |
@@ -592,7 +592,7 @@ distance, as Nanite's do. Trunk and limbs stay meshes.
 
 | triangles, LOD2 / LOD3 | without cards | with cards |
 |---|---|---|
-| oak | 81699 / 60413 | 28262 / 5864 |
+| oak | 116538 / 92510 | 59690 / 8556 |
 | birch | 5642 / 4637 | 3334 / 616 |
 | willow | 5456 / 4148 | 2894 / 524 |
 | berry bush | 9404 / 5933 | 3491 / 2380 |
@@ -618,8 +618,8 @@ distance, as Nanite's do. Trunk and limbs stay meshes.
   the card's own space and its colours bled into the empty pixels around it so mipmaps
   keep no dark rims. Each tile is drawn at twice its size and averaged down, from the
   plant's textures at 512 pixels; the atlas is four times the texture size (2048 pixels
-  for the default 512). An export with cards takes longer (9.4 s for the oak where it
-  is 4.9 s without).
+  for the default 512). An export with cards takes longer (11.3 s for the oak where it
+  is 4.8 s without).
 - In the file, the cards are one more part and material per carded level (`cards`,
   alpha-masked and double-sided, with its own atlas), and `extras.verdant.lods` gives
   each level's `cards` order (0 for none).
@@ -639,7 +639,7 @@ at a distance. With `--cards` as well, the level before the last keeps its cards
 
 | triangles, LOD3 | without | cards | voxels |
 |---|---|---|---|
-| oak | 60413 | 5864 | 10980 |
+| oak | 92510 | 8556 | 10688 |
 | birch | 4637 | 616 | 776 |
 | willow | 4148 | 524 | 2944 |
 | berry bush | 5933 | 2380 | 4316 |
@@ -972,7 +972,7 @@ The ranges change the plant's proportions, and the grower does the rest:
   gains another order of branches and more side branches on every limb (the limbs off
   the trunk keep their places); its trunk keeps thickening evenly, to 2.4 times the
   preset's at 1, and the limbs with it. It sheds its shaded lower limbs, loses a few
-  to storms, and its wood grows crooked and its bark thick. The oak is about 40%
+  to storms, and its wood grows crooked and its bark thick. The oak is about 30%
   taller at 1 than at 0.7. Old conifers lose their lower branches and carry stubs on
   a bare trunk. An old pine stands on a tall bare trunk under a broad, flat-topped
   crown of a few long limbs that rise and spread level, as in an open pine stand. A
@@ -991,7 +991,7 @@ old apple is low and broad, and a cypress keeps its branches to the ground.
 ![An oak and a Scots pine at five ages](docs/age.png)
 
 An oak and a Scots pine at ages 0, 0.35, 0.7 (the preset), 0.85 and 1, each picture
-framed to the plant. The oak is 1.5, 4.9, 9.0, 11.7 and 12.8 m tall, the pine 1.9,
+framed to the plant. The oak is 1.4, 5.4, 9.6, 11.9 and 12.5 m tall, the pine 1.9,
 9.9, 17.4, 20.9 and 23.2 m.
 
 ### Seasons
