@@ -221,7 +221,7 @@ default camera unless flags say otherwise.
 | `light-off`, `light-on` | `--kind tree --preset elm --shed 0` / no extra flags |
 | `posture-off`, `posture-on` | `--kind tree --preset apple --flexibility 4 --reaction 0` / `30` |
 | `tree-lods` | `--kind tree --preset 0 --seed 7 --zoom 1.05` with `--lod 0` to `3` |
-| `glow-willow` | `--kind tree --preset moon --scene night --zoom 3 --look 0.15` |
+| `glow-willow` | `--kind tree --preset moon --scene night --zoom 2 --look 0.25` |
 | `glow-orchid` | `--kind flower --preset neon --scene blacklight --zoom 1.3 --look 0.55` |
 | `glow-bush`, `glow-grass` | `--kind bush --preset lantern --scene night`, `--kind grass --preset glow --patch --scene night` |
 | `glow-fern-day`, `-dusk`, `-night` | `--kind fern --preset ember --zoom 2 --look 0.3` with `--scene day`, `dusk`, `night` |
@@ -1768,9 +1768,9 @@ no other plant's hashes moved.
 - **The sides are even.** `even_out` compares twelve sides of the crown and lengthens or
   shortens each limb by up to `EVENED` (30%) towards the mean reach. Without it one limb
   stood out to 1.4 times the median reach at seed 1; it is 1.16 at most now at 0.7
-  (`an_oak_and_a_birch_reach_about_as_far_on_every_side`). The factor has to act on the finished
-  length: before the sap limit, the limit ate most of it. A side with no limb stays a gap,
-  down to 0.56 of the median at seed 3 when very old.
+  (`oaks_birches_and_willows_reach_about_as_far_on_every_side`). The factor has to act
+  on the finished length: before the sap limit, the limit ate most of it. A side with no
+  limb stays a gap, down to 0.56 of the median at seed 3 when very old.
 - Published on how limbs share: shoots above hold a side branch back, and short water or
   nutrients can too but are not the main cause (Wilson 2000, Am J Bot 87:601); water
   transport slows tall trees often, not always (Ryan, Phillips and Bond 2006, Plant Cell
@@ -1818,7 +1818,7 @@ The birch (tree preset 1, *Betula pendula*) was the second of the old ones to be
 again. The first one was a 9.1 m tree of 10 974 triangles. The new one brought shoots that
 hang (`WoodyParams::hang`), a leader that rules its limbs (`apical`), the triangular leaf
 (`LeafShape::Deltoid`) and a stem in three skins (`birch_bands`, `BarkStyle::BirchFoot`).
-`hang` and `apical` are 0 on every other plant.
+`hang` and `apical` are 0 on every other plant but the willows.
 
 - Published (sources in the pull request): blade 3 to 7.5 cm long, triangular, cut
   straight or wedged at the foot, 5 to 8 vein pairs, double-toothed, on a stalk of 7 to
@@ -1857,7 +1857,7 @@ hang (`WoodyParams::hang`), a leader that rules its limbs (`apical`), the triang
 - It sheds little, so `twigs_left_in_the_dark_are_shed` uses the elm and the maple now.
 - Tests: `a_birchs_leader_stands_above_its_limbs`, `a_birchs_last_shoots_hang`,
   `a_birch_turns_white_and_then_dark_at_its_foot`,
-  `an_oak_and_a_birch_reach_about_as_far_on_every_side` (1.35 for the birch: a young one
+  `oaks_birches_and_willows_reach_about_as_far_on_every_side` (1.35 for the birch: a young one
   has few limbs to a side, and seed 11 reaches 1.28 at age 0.35).
 - Counts at seed 1: age 0 1.45 m, 3 900 triangles; 0.35 7.2 m, 21 300; 0.7 10.4 m, 53 800;
   0.85 14.0 m, 75 900; 1 15.0 m, 80 100. Levels: 53 800, 38 600, 27 700, 22 800; with
@@ -1865,6 +1865,74 @@ hang (`WoodyParams::hang`), a leader that rules its limbs (`apical`), the triang
 - Beside the photos: the crown is 5.5 to 5.9 m wide at 0.7, where the published formula
   gives over 8 for its trunk of 41 cm at the ground; the lower levels show larger leaves; no
   catkins.
+
+The weeping willow (tree preset 5, *Salix* × *sepulcralis* 'Chrysocoma', the golden one) was
+the third. The first one was 8.5 m tall with 12 500 triangles: a few strings of broad leaves
+under an open top. The new one brought `WoodyParams::curtain` and `parted`, a card of 110
+leaves (`LeafShape::Trailing`) and the bark `BarkStyle::Braided`. Moon willow (13) is built
+on it and changed with it.
+
+- Published (sources in the pull request): stout branches that rise at 45 to 50 degrees,
+  side branches that hang steeply, usually to the ground; young wood clear yellow, greyish
+  yellow in its second year; leaves 7.5 to 11.5 cm by 1 to 1.6 cm, finely toothed, blue-grey
+  beneath, on a stalk of 6 to 10 mm; bark grey-brown, moderately fissured; bright yellow in
+  autumn; 15 to 20 m tall and about as wide, the largest on record 23 m on a trunk 1.2 m
+  through; grown in 10 to 20 years.
+- No source found, so read off photos: how long and how thick the hanging shoots are, how
+  far apart their leaves stand, the number of the limbs, growth by the year.
+- **The curtain.** With `hang` and `curtain` the last order are strings of `curtain` metres
+  (8 here, times `STRING_LENGTH`), whatever branch they grow from, and no longer than the
+  way down to `CLEAR_OF_THE_GROUND`. They are 9 mm thick at the foot, three-sided, run out
+  to a point, and have two stretches or one for every four cards. The branches that bear
+  them arch over (`LADEN`).
+- **A new order of strings** joins one by one at full length (`FIRST_STRINGS`, then more
+  with `shoots`). Strings that all started short left the tree almost bare between ages
+  0.38 and 0.45; all of them long at once made 60 000 triangles at 0.38. Render ages
+  between 0.35 and 0.7 too, in winter.
+- **The trunk parts** as `parted` goes from 0 to 1 with age. The young tree has one leader.
+  The trunk of the grown one gives up `BOLE` of its height, and its limbs are as long as
+  those of the stem it would have been, wind (`WINDS`, `WINDING`) and end on the dome. The
+  last limb takes over in the middle (`crowns`: `TAKES_OVER`, `TO_THE_TOP`, `CLOSED`): it
+  has more branches than the others (`CROWNED`), and the last of them leaves at its very
+  tip, or that tip stands up as a stub.
+- **The dome** is half an egg on a cylinder (`DOME`), narrower over a young tree
+  (`YOUNG_DOME`), whose side limbs came level with the leader under the wide one. A winding
+  limb ends up elsewhere than it set out for, so its length is found by walking it
+  (`in_dome`, `GROWS_ON`). The top rises over the stem's tip only as the trunk parts
+  (`DOME_RISE`). Limbs crowd towards the tip (`CROWDED`), and what grows on them towards
+  their ends (`OUTWARDS`), or the curtain is thin at the crown's edge. Side shoots lean out
+  (`DOME_SIDE`), about the tip almost level, and spread by `DOME_SPREAD` there.
+- **Look at the top bare.** Leaves hid a last limb that folded over like a hook, with every
+  string of the top in one golden strand. Without `DOME_SPREAD` it is back; with side
+  shoots there as steep as elsewhere two of them stand over the leader like ears.
+- Tried and dropped: a limit by height alone gave a flat top, a cone a narrow column with a
+  plume, limbs steeper near the tip a topknot, and a higher `DOME_CLIMB` more young limbs
+  beside the leader.
+- **Rounding is output.** Regrouping the sum that steers a branch moved the mesh hash of 33
+  other plants with every new parameter at 0. Add a term at the end of such a sum.
+- **The leaf cards** lie end to end along a string (`ALONG_THE_STRING`), each turned from
+  the last by `TURNED_NEXT`, because a card on edge does not show. The last one is cut to
+  end above the ground. A single plane seen from its edge leaves a gap, so the outermost
+  strings can look like separate clumps.
+- `Wood` is green white willow from Lavers (1983), the nearest parent measured: 4.8 GPa,
+  36 MPa, 770 kg/m³. `reaction` is the default now; `hang` does what 0 was there for.
+- The ends of the strings swing by 4.7 to 4.9 m in a wind of 1 at 0.7 and up to 6 m at age 1
+  (`wind.sway` times the height, seeds 1, 7 and 11).
+- The trunk at breast height is 0.63 m through at 0.7 and 0.90 m at age 1. Slice the mesh to
+  get it: the stem that `export` prints is measured at the ground, 0.93 and 1.25 m.
+- Tests: `a_willows_curtain_hangs_to_just_above_the_ground`,
+  `a_willows_leader_stands_above_its_limbs` (the highest wood is near the middle),
+  `a_grown_willows_trunk_parts_into_its_limbs`,
+  `oaks_birches_and_willows_reach_about_as_far_on_every_side` (1.42 for the willow, which
+  has sides with no limb).
+- Counts at seed 1: age 0 1.4 m, 2 100 triangles; 0.15 4.5 m, 8 800; 0.35 7.4 m, 13 000;
+  0.7 11.7 m, 29 700; 1 14.5 m, 33 400. Levels: 29 700, 20 100, 14 800, 11 500; with cards
+  the last two are 6 900 and 2 700; the voxel level is 8 400, because the strings fill many
+  cells.
+- Beside the photos: the bare curtain is thinner than a real one (more strings cost
+  triangles); the strips of the bark are longer and smoother; 14 to 15 m tall at age 1
+  against a published 15 to 20 (the crown is 15 to 16 m wide at seeds 1, 7 and 11, against
+  15 to 20); no catkins.
 
 Palms (`frond.rs`) plan the crown before the trunk, because the trunk bends under it:
 fronds and coconuts are drawn into `Frond` and `Nut` lists first, in the order the
@@ -2037,13 +2105,16 @@ instead; `Lod::levels_for(n, cards, voxels)` puts it on the last level only
   point, sway and `Limb` interpolated there, weighted `(1 − d²/R²)²/(d² + s²)²` with
   s = 1.5 cells and R = `REACH`·s = 12 cells (offset is linear in both, so a blend of
   one phase is a valid wind). Bark beyond R counts not at all, so a dense trunk far
-  off can't outweigh the bark beside a cube; with none within R a corner takes the
-  nearest bark's wind. R = 4·s stretched lantern seed 16 to 0.71; R = 8·s and 12·s
-  pass.
+  off can't outweigh the bark beside a cube. R = 4·s stretched lantern seed 16 to 0.71;
+  R = 8·s and 12·s pass. R grows to `FAR` (1.5) times the distance of the nearest bark
+  where that is more: the willow's curtain hangs up to 7 m below the bark the level
+  draws, and near R one corner of a cube followed the limb and the next the still trunk
+  (0.91 on willow seed 2; 0.45 is now the most of seeds 1 to 20, and 2 or 3 times gives
+  the same). `a_willows_curtain_keeps_its_cubes_square` holds the seeds that failed.
   One shared skin with nearest-joint corners drew bush cubes out by p95 0.2, max 1.6
   at strength 2.5 (stems have ~30 phases). Seeds 1–60: no floats; counting edges
   pushed shorter as well (`out_of_shape`), worst max 0.24 (flowering bush), bushes ≤
-  0.24, willows 0.13, other trees ≤ 0.08; guarded in
+  0.24, other trees ≤ 0.08; guarded in
   `voxels_are_the_same_plant_with_less` (p95 0.1, max 0.5; it was 0.4 until the oak
   grew in tufts, whose seed 7 is at 0.44, the next of forty at 0.37). Thorn-moss was at
   0.31 and lantern 0.26 while the beards counted as wood: cubes rooted on a strand swung
@@ -2067,7 +2138,7 @@ instead; `Lod::levels_for(n, cards, voxels)` puts it on the last level only
   lost and the oak's crown came out at 0.66 of the full plant's mean brightness
   (berry 0.75, birch and willow 0.88). The viewer now spawns the voxel part with
   `NotShadowReceiver` (the first oak 0.95, berry 0.92, thorn 1.08, the first birch 1.14, the
-  new one 1.22, willow 1.26;
+  new one 1.22, the first willow 1.26, the new one 1.30;
   crown pixels against the sky at yaw 34 and 214, `--pitch 0 --look 0.75 --zoom
   1.3`). The rest is coverage: solid cubes hide the dark wood and shade an open crown
   shows. Normals leaning out of the crown (`CROWN_NORMAL`) matter little either way
@@ -2662,7 +2733,7 @@ further in the wind, an old crown shades itself and sheds more.
   limbs from 0.28 of its height at 26°, each 2.8 times a side branch's length
   (`limbs`), four orders with `ramify` 3.4, an `upward` of 0.25 and a spiral
   arrangement. At `upward` 0.1 the crown was as wide as tall. Two-ranked limbs gave
-  pagoda trays, a negative `upward` a weeping willow, long `branch_length`
+  pagoda trays, a negative `upward` drooping limbs, long `branch_length`
   whips of 4 m, and three orders with `limbs` a bare tree. It is 18.2 m by
   15.4 m at the preset's age on an 86 cm stem with 383 kg of leaf, and 27.2 m
   by 29.8 m at age 1 on 166 cm (open-grown veterans measure about 25 m on 160
@@ -2982,11 +3053,11 @@ hashes hold).
 - `Break` cuts thin wood between rings, where the radius crosses `thinnest`, so every
   level breaks a limb at the same place; cutting at the first thin ring made coarse
   levels a metre longer.
-- The cleanup (`grounded`) is the tests' float test. Its touching distance goes by
-  the height of what is left, so it runs again until nothing more goes; measured
-  before taking things away, it kept a stub the tests found floating. Leaves rest on
-  the stump only through twigs, not the trunk: a coarse willow's big leaves touch
-  the stump from above.
+- The cleanup (`grounded`) is the tests' float test. Its touching distance goes by the
+  height of what is left, so it runs again until nothing more goes; measured before
+  taking things away, it kept a stub the tests found floating. Leaves rest on the stump
+  only through twigs, not the trunk: the first coarse willow's big leaves touched the
+  stump from above.
 
 ## Recipes
 

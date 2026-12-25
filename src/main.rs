@@ -2265,6 +2265,8 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
         e.f("zigzag at the nodes", &mut p.zigzag, 0.0..=1.5);
         e.f("ends turn up", &mut p.upturn, 0.0..=2.0);
         e.f("shoots hang", &mut p.hang, 0.0..=1.5);
+        e.f("curtain (m)", &mut p.curtain, 0.0..=12.0);
+        e.f("parted trunk", &mut p.parted, 0.0..=1.0);
         e.f("leader rules", &mut p.apical, 0.0..=1.5);
         e.f("least twig radius (m)", &mut p.twig_radius, 0.0..=0.01);
         e.f("upward / weeping", &mut p.upward, -1.5..=1.5);
@@ -2314,6 +2316,7 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
             LeafShape::Paired => verdant_plants::texture::BOX_MOST,
             LeafShape::Spined => verdant_plants::texture::HOLLY_MOST,
             LeafShape::Palmate => verdant_plants::texture::CURRANT_MOST,
+            LeafShape::Trailing => verdant_plants::texture::WILLOW_MOST,
             LeafShape::Digitate | LeafShape::Crenate => 1,
             shape if shape.zigzag() => 26,
             _ => 9,

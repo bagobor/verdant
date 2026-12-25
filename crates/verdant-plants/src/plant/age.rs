@@ -671,11 +671,36 @@ fn tree(p: &WoodyParams, name: &str) -> Vec<AgeRange> {
                 set(&mut ranges, r);
             }
         }
-        // Willows weep more as their limbs lengthen; a young one barely does.
-        "Willow" | "Moon willow" => set(
-            &mut ranges,
-            range("upward", (p.upward + 0.4).min(0.3), p.upward - 0.1),
-        ),
+        // Weeping willow: it grows fast and is broad and hung with its curtain within twenty
+        // years. A young one is a leader with a few limbs that arch over, hung with short
+        // shoots; the curtain reaches the ground once the limbs are as wide as it is tall.
+        "Willow" | "Moon willow" => {
+            for r in [
+                through(late(range("height", h * 0.1, h * 1.22), SLOWING), h * 0.6),
+                curved("trunk_radius", h * 0.1 / 110.0, p.trunk_radius * 1.25, 1.3),
+                late(range("branches", 9.0, 8.0), CROWN_SLOWING),
+                // The leader rules a young tree. The trunk of a grown one ends in its limbs.
+                range("parted", 0.0, 1.0),
+                through(range("branch_start", 0.12, 0.6), 0.5),
+                late(range("branch_angle", 46.0, 52.0), CROWN_SLOWING),
+                late(range("branch_length", 0.75, 1.0), CROWN_SLOWING),
+                late(range("crown_taper", 0.6, 0.0), CROWN_SLOWING),
+                through(late(range("hang", 0.7, 1.25), CROWN_SLOWING), 1.1),
+                through(range("curtain", 0.35, p.curtain * 1.1), p.curtain * 0.55),
+                late(range("levels", 2.0, p.levels as f32), CROWN_SLOWING),
+                late(range("ramify", 0.85, p.ramify * 1.06), CROWN_SLOWING),
+                range("shed", 0.0, p.shed * 0.6),
+                // The leaves are as large at every age: a short shoot has fewer.
+                range("leaf_density", p.leaf_density * 3.8, p.leaf_density),
+                range("leaf_size", 0.3, p.leaf_size * 1.1),
+                range("leaf_spray", 9.0, p.leaf_spray as f32),
+                late(range("dead", 0.0, 0.02), 3.0),
+                range("broken", 0.0, 0.0),
+                late(range("withered", 0.0, 0.05), 3.0),
+            ] {
+                set(&mut ranges, r);
+            }
+        }
         // A Lombardy poplar is a column all its life: its limbs leave the trunk
         // near the ground, bend up and run beside it. It grows fast and has most
         // of its height early. An old one is broader, most of all low down, with
