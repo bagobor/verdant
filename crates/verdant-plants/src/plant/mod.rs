@@ -26,6 +26,7 @@ mod organs;
 pub mod recipe;
 mod remains;
 pub mod season;
+mod tuft;
 pub(crate) mod voxels;
 mod woody;
 
@@ -1546,6 +1547,54 @@ impl Default for WoodyParams {
 impl WoodyParams {
     fn tree_preset(i: usize) -> Self {
         match i {
+            // Pedunculate oak (Quercus robur) in the open: a short, stout bole under a broad
+            // dome as wide as the tree is high. A few heavy, crooked limbs leave it at wide
+            // angles, the lowest nearly level, and fork into a mass of fine twigs at the
+            // outside. The lobed leaves sit in tufts around the ends of short shoots, each
+            // on a blade of its own, see [`LeafShape::tufted`]. The bark is grey-brown, in
+            // deep upright furrows; limbs and twigs are smooth.
+            0 => Self {
+                wood: Wood {
+                    // Green oak: 977 kg/m³, 8.5 GPa and 62 MPa.
+                    density: 980.0,
+                    flexibility: 1.05,
+                    strength: 60.0,
+                    bark_base: 0.03,
+                    bark_top: 0.002,
+                    bark_falloff: 1.5,
+                    // Stiff limbs that hold themselves level for a hundred years.
+                    reaction: 30.0,
+                    ..Wood::default()
+                },
+                height: 6.1,
+                trunk_radius: 0.27,
+                levels: 4,
+                branches: 16,
+                branch_falloff: 1.0,
+                branch_start: 0.25,
+                branch_angle: 66.0,
+                branch_length: 0.68,
+                limbs: 1.4,
+                gnarl: 1.0,
+                upward: 0.25,
+                crown_taper: 0.75,
+                ramify: 0.7,
+                light: 0.1,
+                shed: 0.2,
+                bark: BarkStyle::Cleft,
+                bark_color: [0.42, 0.36, 0.3],
+                young_wood: 0.15,
+                young_bark: 0.018,
+                leaf_shape: LeafShape::Lobed,
+                leaf_spray: 6,
+                leaf_size: 0.14,
+                leaf_density: 4.0,
+                leaf_color: [0.17, 0.28, 0.055],
+                leaf_accent: [0.27, 0.36, 0.09],
+                leaf_droop: 0.35,
+                leaf_relief: 1.0,
+                ..Self::default()
+            },
             // Birch
             1 => Self {
                 wood: Wood {
@@ -5515,7 +5564,11 @@ pub(crate) fn leaf_material(shape: LeafShape, color: Rgb, accent: Rgb, spray: u3
         // would mirror the sky all over, and a crown of them look grey. So would a currant's.
         roughness: if matches!(
             shape,
-            LeafShape::Spined | LeafShape::Palmate | LeafShape::Digitate | LeafShape::Crenate
+            LeafShape::Spined
+                | LeafShape::Palmate
+                | LeafShape::Digitate
+                | LeafShape::Crenate
+                | LeafShape::Lobed
         ) {
             0.95
         } else {

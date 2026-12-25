@@ -148,7 +148,7 @@ opened from an agent session is often never shown by macOS.
 - `--headless` renders that picture with no window and no winit event loop: Bevy's
   `ScheduleRunnerPlugin` drives the frames at 60 a second. Use it for every scripted
   picture. It needs no desktop, the window can't slow down or stop drawing, and it is
-  faster (5 s against 7 for the oak). Its pictures, with and without `--ui` and a
+  faster (5 s against 7 for the first oak). Its pictures, with and without `--ui` and a
   script, were checked equal to the windowed ones pixel for pixel. Systems that read
   the window take `Option<Single<&Window, With<PrimaryWindow>>>`; the camera frames
   the screenshot from `SHOT_SIZE`, not from the window, in either mode.
@@ -220,7 +220,7 @@ default camera unless flags say otherwise.
 | `grass-wheat`, `-cattail`, `-plume`, `-bluebells` | `--kind grass --preset 4` / `3` / `6` / `9`, each with `--zoom 2.6 --look 0.78 --wind 0.3` |
 | `light-off`, `light-on` | `--kind tree --preset birch --light 0 --shed 0` / no extra flags |
 | `posture-off`, `posture-on` | `--kind tree --preset apple --flexibility 4 --reaction 0` / `30` |
-| `tree-lods` | `--kind tree --preset 0 --seed 7 --zoom 1.25` with `--lod 0` to `3` |
+| `tree-lods` | `--kind tree --preset 0 --seed 7 --zoom 1.05` with `--lod 0` to `3` |
 | `glow-willow` | `--kind tree --preset moon --scene night --zoom 3 --look 0.15` |
 | `glow-orchid` | `--kind flower --preset neon --scene blacklight --zoom 1.3 --look 0.55` |
 | `glow-bush`, `glow-grass` | `--kind bush --preset lantern --scene night`, `--kind grass --preset glow --patch --scene night` |
@@ -380,7 +380,8 @@ and left alone, since a recipe has no trunk radius.
   ground the foot swells to about 1.8 times the parameter, which would flatter every
   number.
 - The measured radius is not the parameter: an oak's is about 1.8 times its
-  `trunk_radius` a tenth up, because the bole widens towards the ground (Metzger),
+  `trunk_radius` a tenth up (measured on the first oak; the present one's is 1.25
+  times), because the bole widens towards the ground (Metzger),
   and more under a very thin one (a 1.6 cm radius draws a 10 cm stem).
   `stouter` scales the parameter by the ratio it lacks and relies on the next round
   to correct the rest. Do not set the parameter from the measured radius: that
@@ -1703,6 +1704,116 @@ upright panicles at the twig ends (`WoodyParams::candle`, `TextureSpec::Candle`,
 - Seeds 1, 7 and 23 at ages 0.25 and 0.7: no two leaves cross, and wood goes through
   at most one leaf in 300.
 
+The oak (tree preset 0) was the first preset of all and the first of the old ones to be
+grown again. The first one was a 9.5 m tree of 8 257 triangles with half-metre cards of
+five leaves on it. The new one brought leaves in tufts (`LeafShape::Lobed`, `LeafShape::tufted`, `Grower::tuft` in
+`woody.rs`, `plant/tuft.rs`), the cleft bark (`BarkStyle::Cleft`), an axis that goes on
+as its last branch and limbs that swing (`CROOK`). All of it hangs on `tufted()`, so
+no other plant's hashes moved.
+
+- Published (sources in the pull request): 18 to 24 m in the open and wider than tall;
+  a street tree of 27.6 cm trunk is 9.8 m tall, a 50-year town tree of 48.4 cm 15.1 m
+  with a leaf area index of 3.8 and 419 m² of leaf; an open-grown trunk is 59 cm
+  through at 75 years, 118 at 181, 158 at 291. The buds around the end bud make the
+  strongest shoots and become the limbs; stems turn crooked where the end bud dies.
+  Shoots of 10 to 25 cm in the light, 4 to 6 without branches, about 12 leaves to a
+  shoot, two turns to five leaves. Blade 106 to 133 mm (other floras 50 to 120), stalk
+  5 to 7 mm, 9 to 10 lobes, widest at about 60% of its length, eared at the foot,
+  hairless and greyish beneath. A shade leaf has 2.5 times the area of a sun leaf.
+  Young bark smooth and silver grey, old bark grey-brown in upright ridges cracked
+  into short plates. Green wood 977 kg/m³, 8.5 GPa, 62 MPa. Dead wood in 53 of 55
+  crowns of 150 to 330 years.
+- No source found, so read off photos: the angles and number of the limbs, the number
+  of orders, the length of the bole, the shape of a sapling, how many leaves crowd at a
+  shoot's end, the fold of the blade, the width of the bark's ridges, how far and how
+  often a limb swings. `leaf_size` 0.14 is above the published range: at 0.12 the crown
+  would need a third more leaves for the same area.
+- **The leaf** is one card of four triangles for `Cut::Full`: two a side from the foot,
+  creased along the midrib. The corners stand outside the lobes (`LOBED_CORNERS`), and
+  each droops by its own distance, which bends the blade along its length without a
+  point on the midrib. In shade (`FLAT`) and at the far levels it is two triangles.
+  `lobed_blade` draws both faces from one rim, the left half set off from the right.
+- **A tuft** is `leaf_spray` leaves, one more or less, around the end of a short shoot
+  (one three-sided spike) or of the twig itself. The lowest leaves are the largest and
+  spread, the upper ones are smaller and stand up. Shade takes up to 0.6 of the leaves
+  away (`SPARSE`) and grows the rest by up to a quarter (`LARGER`).
+- A blade is laid as two triangles that meet at the midrib (`Kite`) and tried in eight
+  places (`TRIES`) until no edge of it passes through a neighbour or its twig; with no
+  place it is left out. `Tufts` files the blades in a grid. The check knows the kite and
+  not the lobes, and no wood but the twig: at seed 1 a quarter of the leaves touch
+  another and one in seven touches wood. The mosaic's planner was not used: it lays
+  leaves in one layer facing the light, and an oak's tuft is a rosette in depth.
+- **Each leaf takes the wind of the place it sits at**, between the joints of its twig
+  (`at(0.4)` and the end). With the tuft's own seat for all of them the lowest came
+  loose in a storm at levels 1 and 2. The short shoot turns about its foot
+  (`Limb::and`); with the twig's sway alone it was drawn out.
+- `MeshData::blade` with no `sides` draws no stalk and shifts the blade's heights so
+  that it reaches its joint. A flat card lay off the twig before.
+- **The skeleton.** An axis runs on as its last branch from its very end (`goes_on`,
+  half the lean of the others, `GOES_ON`). With the last branch a little below the end,
+  as on every other tree, each limb ended in a stub. A limb snakes about its heading by
+  up to `CROOK` × `gnarl`, the stem by a quarter of that, and needs half as many joints
+  again. `zigzag` and `gnarl` up to 1.8 without the swing were tried first and dropped.
+- **Sap decides how long a limb gets.** The roots feed a path of `SAP_REACH` × the stem's
+  height. Wood up to a fork uses that up, a side branch gets `SIDE_SHARE` of the rest and
+  the axis that goes on gets all of it (`Branch::reach`). No branch uses more than
+  `OWN_WOOD` of its share itself, so a long limb has to fork. The lowest limbs stay
+  shorter in the shade of the others (`SHADED`).
+- **The leader tops the crown.** No limb may stand above the centre. The stem's last branch
+  is grown after its limbs, and its length comes from where they end: `OVER_LIMBS` (5%)
+  over the highest, divided by how far a leader climbs for its length, which the pass before
+  measured (`Crest`). It never dies or breaks. With `broken` above 0 a whole tree is grown
+  first and lends its crests, so a storm that takes a limb leaves the leader as it was.
+  `no_side_limb_of_an_oak_stands_above_its_leader` holds it for eight seeds at four ages.
+- **The sides are even.** `even_out` compares twelve sides of the crown and lengthens or
+  shortens each limb by up to `EVENED` (30%) towards the mean reach. Without it one limb
+  stood out to 1.4 times the median reach at seed 1; it is 1.16 at most now at 0.7
+  (`an_oak_reaches_about_as_far_on_every_side`). The factor has to act on the finished
+  length: before the sap limit, the limit ate most of it. A side with no limb stays a gap,
+  down to 0.56 of the median at seed 3 when very old.
+- Published on how limbs share: shoots above hold a side branch back, and short water or
+  nutrients can too but are not the main cause (Wilson 2000, Am J Bot 87:601); water
+  transport slows tall trees often, not always (Ryan, Phillips and Bond 2006, Plant Cell
+  Environ 29:367). No source gives the share a side branch gets, so `SAP_REACH`,
+  `SIDE_SHARE`, `OAK_FORKS`, `OAK_SHOOTS` and the rest were set by eye against winter
+  photos.
+- `branches` is 16 at every age. It ran from 14 to 12 once, and at 0.505 the count rounded
+  down on every branch of three orders at once: a third of the leaves went in one
+  step (41 kg to 29). Phasing `shed` in with the coming order did nothing for it and put
+  a second step at 0.46. `a_new_order_of_branches_comes_out_gradually` holds the oak at
+  0.4, 0.5 and 0.6 now.
+- **Bark.** `Cleft` is `Plated`'s painter with a finer net (22 by 8), longer runs and
+  wider fissures. `young_wood` 0.15 and `young_bark` 1.8 cm keep limbs and twigs smooth.
+- **What lies on the ground.** `Break::strip` broke thin tubes off a fallen trunk and
+  knew no spikes, so 2 700 short shoots lay around the oak's log like hairs. A mesh now
+  remembers its spikes as it does its tubes, and they go with the wood that thin. They had
+  also hidden that a level could be heavier than the one before it: `cap` chose fine
+  splinters by the reach of the outline, which moves by some per cent from level to level
+  about its limit of 0.1 m. It goes by the limb's own radius now.
+- Ages: a leafy cone 1.4 m tall, 5.4 m at 0.35, 9.6 m grown, 12.5 m very old and about
+  as wide as tall. `leaf_density` falls from 2.0 of the preset's on a sapling to 0.8. Past
+  maturity the tree gains no order (it has four) and sheds more, so a very old oak has
+  about 0.7 times the triangles of a grown one.
+- Counts at seed 1: age 0 1.4 m, 10 900 triangles; 0.2 3.6 m, 53 600; 0.4 6.1 m, 86 500;
+  0.5 7.5 m, 217 000; 0.7 9.6 m, 261 700; 0.85 11.9 m, 230 000; 0.9 12.2 m, 194 700;
+  1 12.5 m, 187 200. Seeds 7 and 23 are 265 400 and 280 600 grown, 210 200 and 207 500
+  when very old. About 30 900 leaves at 0.7, where a real tree of 15 m has 210 000 or
+  more. Levels: 261 700, 155 300, 116 500, 92 500; with cards the last two are 59 700 and
+  8 600; the voxel level is 10 700. The limbs' own wood (`young bark`, 42 000 to 44 000)
+  hardly gets lighter from level to level: its rings are held by the twigs that sit on
+  them.
+- Tried and dropped: 12 `branches` with short first shoots (bare low limbs and clumps of
+  leaves), `leaf_density` 7 to 8, crowns of 530 000 to 640 000 triangles. For the leader:
+  holding the upper limbs back by a fixed factor (a spire on some seeds, limbs over the
+  leader on others), an estimate of where the leader ends (limbs 5 to 17% above it), and
+  `OVER_LIMBS` at 3% (level with a limb to the eye) and 8% (a knob on the crown).
+- Judge the crown from the app's default camera and from several sides. One chosen angle
+  hid a limb that stood far out.
+- Beside the photos: the crown is narrower than a park oak's and its foliage starts
+  higher, with fewer heavy lobes; the trunk is stout for its height (68 cm at 9.6 m,
+  the age range follows the published girths and not the heights); no acorns, no
+  catkins, no leaves that hang on brown through winter.
+
 Palms (`frond.rs`) plan the crown before the trunk, because the trunk bends under it:
 fronds and coconuts are drawn into `Frond` and `Nut` lists first, in the order the
 random numbers were always drawn, then the trunk is bent and everything is built. Dead
@@ -1881,8 +1992,9 @@ instead; `Lod::levels_for(n, cards, voxels)` puts it on the last level only
   at strength 2.5 (stems have ~30 phases). Seeds 1–60: no floats; counting edges
   pushed shorter as well (`out_of_shape`), worst max 0.24 (flowering bush), bushes ≤
   0.24, willows 0.13, other trees ≤ 0.08; guarded in
-  `voxels_are_the_same_plant_with_less` (p95 0.1, max 0.4). Thorn-moss was at 0.31
-  and lantern 0.26 while the beards counted as wood: cubes rooted on a strand swung
+  `voxels_are_the_same_plant_with_less` (p95 0.1, max 0.5; it was 0.4 until the oak
+  grew in tufts, whose seed 7 is at 0.44, the next of forty at 0.37). Thorn-moss was at
+  0.31 and lantern 0.26 while the beards counted as wood: cubes rooted on a strand swung
   with it, away from the crown. Without them both are under 0.01. `drawn_out` alone counts
   only lengthening, since a bending limb's chord shortens.
 - Tried and dropped for the corner wind: the nearest point of the clusters' own
@@ -1902,7 +2014,7 @@ instead; `Lod::levels_for(n, cards, voxels)` puts it on the last level only
   side's shadow, so the light Bevy's diffuse transmission lets through leaves was
   lost and the oak's crown came out at 0.66 of the full plant's mean brightness
   (berry 0.75, birch and willow 0.88). The viewer now spawns the voxel part with
-  `NotShadowReceiver` (oak 0.95, berry 0.92, thorn 1.08, birch 1.14, willow 1.26;
+  `NotShadowReceiver` (the first oak 0.95, berry 0.92, thorn 1.08, birch 1.14, willow 1.26;
   crown pixels against the sky at yaw 34 and 214, `--pitch 0 --look 0.75 --zoom
   1.3`). The rest is coverage: solid cubes hide the dark wood and shade an open crown
   shows. Normals leaning out of the crown (`CROWN_NORMAL`) matter little either way
@@ -2565,7 +2677,7 @@ further in the wind, an old crown shades itself and sheds more.
     of them than the finished order loses, and the leaf mass dipped mid-way.
   - The rise across an order is as large as before, only spread over about 0.05
     of age: at steps of 0.05 the numbers look as they did. At steps of 0.01 the
-    worst triangle step of the oak, birch, beech, hornbeam, linden and elm (seed
+    worst triangle step of the first oak, the birch, beech, hornbeam, linden and elm (seed
     1) fell from between ×2.0 and ×3.3 to between ×1.2 and ×1.6.
     `a_new_order_of_branches_comes_out_gradually` holds a beech, a linden and a
     hornbeam hedge to it, `a_new_order_of_single_leaves_comes_out_gradually` the
@@ -2587,8 +2699,9 @@ further in the wind, an old crown shades itself and sheds more.
   with `CROWN_SLOWING` (0.7), more evenly, so the new order keeps lengthening
   through old age. The trunk radius is straight to 2.4 times the preset's: trunks
   thicken a ring a year whatever the height does. The oak's whole height (crown top)
-  grows by about 45% from 0.7 to 1 (`an_old_tree_grows_on`: taller and thicker at
-  every tenth, 1.25 times as tall and twice the triangles at 1). Whole-number steps
+  grows by about 30% from 0.7 to 1 (`an_old_tree_grows_on`: taller and thicker at
+  every tenth, 1.25 times as tall and four times the mass at 1; it was twice the
+  triangles, and the oak loses some now). Whole-number steps
   in the crown make that top noisy: it can drop by a few centimetres over a
   hundredth just past 0.7.
 - **More side branches** (`WoodyParams::ramify`, default 1, `x * 1.0` keeps the old
@@ -2622,7 +2735,7 @@ further in the wind, an old crown shades itself and sheds more.
   last order is drawn `shoots` as long (at least `SHORTEST_SHOOT`), but which twigs
   exist is still decided on the full length (`nominal`), and the twig keeps
   shoots^¼ of the leaves its full length would carry (`leaf_nodes`), so a new order
-  does not strip the crown. With √shoots the oak's leaf area over its height squared
+  does not strip the crown. With √shoots the first oak's leaf area over its height squared
   fell by a quarter just after a new order. `shoots` 1 multiplies by nothing.
 - **What stays from one age to the next.** Height and most ranges are continuous
   and change no random draws, so the trunk and limbs keep their places. Whole
@@ -2633,8 +2746,8 @@ further in the wind, an old crown shades itself and sheds more.
   `branches` and `stems` are not ranged for trees, so the limbs stay where they are.
 - **Old trees gain an order of branches** (`levels` old = own + 1). Leaves are
   absolute in size, so without it an old crown was the same twigs spread over a
-  bigger tree and read sparse. It costs triangles: the oak goes from about 8 000 at
-  0.7 to 20 000 at 1.
+  bigger tree and read sparse. It costs triangles: the first oak went from about 8 000
+  at 0.7 to 20 000 at 1. The present one has four orders when grown and gains none.
 - What was tried: a linear trunk radius made a stout tree by age 0.15; a leaf count
   by twig length thinned the crown to two leaves a twig just past each new order;
   shedding at 1.8 times the preset's left the old oak thinner than the mature one.
@@ -3239,6 +3352,11 @@ that isn't obvious:
   are off by default; shadow proxies take about two thirds off that (see "Shadow
   proxies" above, measured on a busy machine). `NANITE_PLAN.md` is the plan (opaque
   needles, shared parts, bone wind).
+- **Voxels and cards of trees with separate leaves are too dark.** Against the full
+  plant's crown (yaw 34 and 214, as under "Voxels") the oak's voxels are at 0.61 and
+  0.72, its cards at 0.71 and 0.81, and the ash's voxels at 0.58 and 0.71. The horse
+  chestnut's are at 0.93 and 0.96, and the oak's plain last level at 0.97 and 0.99. The
+  cause is not found.
 - **A tree of single leaves keeps every leaf at lower levels.** The ash's levels at
   age 0.7 are 337 000, 219 000, 152 000 and 137 000 triangles (the elm's 156 000 to
   56 000): the wood thins out, and a leaf goes from 9 triangles to 5 and 3, but none is

@@ -220,6 +220,10 @@ const FAN_PAST: f32 = 1.1;
 /// midrib next to half its width.
 const CRENATE_EDGE: [(f32, f32); 2] = [(0.31, 1.08), (0.7, 1.02)];
 
+/// The two corners of an oak's leaf on one side, across from the midrib and up the card:
+/// the lobes lie within the lines from the foot through them to the tip.
+const LOBED_CORNERS: [(f32, f32); 2] = [(0.328, 0.325), (0.336, 0.935)];
+
 impl Relief {
     /// The pattern of `shape` on a card `aspect` times as wide as it is long.
     pub fn of(shape: LeafShape, aspect: f32, cut: Cut) -> Self {
@@ -228,6 +232,12 @@ impl Relief {
         let digitate = shape == LeafShape::Digitate;
         let fan = shape == LeafShape::PalmateCompound;
         let hand = palmate || digitate || fan;
+        // The far levels leave most of an oak's leaves out and grow the others: a flat card
+        // each will do.
+        let cut = match cut {
+            Cut::Folded if shape == LeafShape::Lobed => Cut::Flat,
+            cut => cut,
+        };
         let feather = match shape {
             LeafShape::PinnatePointed => Some(&ASH_FEATHER),
             LeafShape::PinnateNarrow => Some(&ROWAN_FEATHER),
@@ -398,6 +408,17 @@ impl Relief {
                     pair(&mut knots, x, y, x, (0, 0));
                 }
                 both(&[([0, 3, 1], 0), ([1, 3, 5], 0), ([1, 5, 2], 0)], 3);
+            }
+            Cut::Full if shape == LeafShape::Lobed => {
+                // Two faces a side from the foot, creased along the midrib. The corners
+                // stand outside the lobes, and each droops by its own distance, so the
+                // blade is bent along its length as well without a point on the midrib. A
+                // tree carries tens of thousands of these.
+                middle(&mut knots, 1.0);
+                for (x, y) in LOBED_CORNERS {
+                    pair(&mut knots, x, y, x, (1, 1));
+                }
+                both(&[([0, 2, 4], 0), ([0, 4, 1], 0)], 2);
             }
             Cut::Full if feather.is_some() => {
                 // Two stretches of leaflets to each side, the lower pairs and the upper
@@ -662,6 +683,7 @@ mod tests {
                 LeafShape::PinnatePointed,
                 LeafShape::PinnateNarrow,
                 LeafShape::PinnateRound,
+                LeafShape::Lobed,
             ];
             let whole = shapes.map(|s| (s, Relief::of(s, s.aspect(), cut)));
             let three = Relief::of(LeafShape::Digitate, LeafShape::Digitate.aspect(), cut);
