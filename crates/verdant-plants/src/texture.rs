@@ -147,10 +147,16 @@ pub enum LeafShape {
     /// of its foot and next to no stalk. The leaves of a shoot are crowded in a tuft
     /// around its end, see [`LeafShape::tufted`] and `lobed_single`.
     Lobed,
+    /// A silver birch's leaf: a triangle on a long thin stalk, broadest a quarter of the
+    /// way up, its foot cut nearly straight across and its sides drawn in to a long point.
+    /// A coarse tooth stands at the end of each of the six side veins and small ones
+    /// between. Its sprays are pieces of the thin red-brown shoots that hang from an old
+    /// tree.
+    Deltoid,
 }
 
 impl LeafShape {
-    pub const BROAD: [LeafShape; 18] = [
+    pub const BROAD: [LeafShape; 19] = [
         LeafShape::Ovate,
         LeafShape::Lanceolate,
         LeafShape::Round,
@@ -169,6 +175,7 @@ impl LeafShape {
         LeafShape::Palmate,
         LeafShape::Digitate,
         LeafShape::Crenate,
+        LeafShape::Deltoid,
     ];
 
     /// Whether a spray of these leaves is a zigzag shoot with the leaves set apart on
@@ -187,6 +194,7 @@ impl LeafShape {
                 | LeafShape::Paired
                 | LeafShape::Spined
                 | LeafShape::Palmate
+                | LeafShape::Deltoid
         )
     }
 
@@ -202,7 +210,7 @@ impl LeafShape {
     /// Every leaf a broad-leaved plant can carry, for the panel's lists: the shapes of
     /// [`LeafShape::BROAD`] and then [`LeafShape::COMPOUND`]. Random recipes still pick
     /// from the first five of `BROAD` only, so they draw what they did.
-    pub const LEAVES: [LeafShape; 23] = [
+    pub const LEAVES: [LeafShape; 24] = [
         LeafShape::Ovate,
         LeafShape::Lanceolate,
         LeafShape::Round,
@@ -226,6 +234,7 @@ impl LeafShape {
         LeafShape::PinnateRound,
         LeafShape::PalmateCompound,
         LeafShape::Lobed,
+        LeafShape::Deltoid,
     ];
 
     pub fn label(self) -> &'static str {
@@ -263,6 +272,7 @@ impl LeafShape {
             LeafShape::PinnateRound => "Pinnate, rounded (robinia)",
             LeafShape::PalmateCompound => "Palmate (horse chestnut)",
             LeafShape::Lobed => "Lobed, in tufts (oak)",
+            LeafShape::Deltoid => "Deltoid (birch)",
         }
     }
 
@@ -382,6 +392,7 @@ impl LeafShape {
             LeafShape::PinnateRound => 0.38,
             LeafShape::PalmateCompound => PALM_ASPECT,
             LeafShape::Lobed => LOBED_ASPECT,
+            LeafShape::Deltoid => 0.82,
         }
     }
 
@@ -451,6 +462,8 @@ impl LeafShape {
             LeafShape::PinnateRound => 0.9,
             // An oak's is a pale, greyish green beneath, matt.
             LeafShape::Lobed => 0.55,
+            // A birch's is a paler green beneath, and shines a little.
+            LeafShape::Deltoid => 0.12,
             _ => 0.0,
         }
     }
@@ -462,8 +475,13 @@ pub enum BarkStyle {
     Furrowed,
     /// Smooth, slightly mottled (young stems, bushes, flower stalks).
     Smooth,
-    /// Pale with dark horizontal marks.
+    /// White skin with thin dark lines across it, black marks like moustaches where a
+    /// limb left the stem, and patches of black cork.
     Birch,
+    /// [`BarkStyle::Birch`] at the foot of an old stem, where dark cleft cork has taken the
+    /// place of the skin. One tile of it stands on the ground and turns white at its top, so
+    /// a stem wears it under `Birch` and never alone; it is not in [`BarkStyle::ALL`].
+    BirchFoot,
     /// Horizontal leaf-scar rings (palms).
     Ringed,
     /// Flaky plates (pines).
@@ -584,6 +602,7 @@ impl BarkStyle {
             BarkStyle::Furrowed => "Furrowed",
             BarkStyle::Smooth => "Smooth",
             BarkStyle::Birch => "Birch",
+            BarkStyle::BirchFoot => "Birch, old foot",
             BarkStyle::Ringed => "Ringed",
             BarkStyle::Scaly => "Scaly",
             BarkStyle::Scales => "Scales",
@@ -1538,6 +1557,56 @@ fn square_skin(seed: u32, uv: Vec2) -> (f32, f32, f32) {
     )
 }
 
+/// The black marks a birch's limbs leave on its stem: two in three cells of this net have
+/// one. A tile of bark is three times as high on the stem as it is wide.
+const CHEVRONS: (i32, i32) = (2, 3);
+
+/// How far `uv` lies on such a mark: two arms that fall away from the scar of the limb, as
+/// a moustache does, thick in the middle and drawn out to points.
+fn chevron(uv: Vec2, seed: u32) -> f32 {
+    let at = Vec2::new(uv.x * CHEVRONS.0 as f32, uv.y * CHEVRONS.1 as f32);
+    let cell = at.floor();
+    let own = |k: u32| noise(cell, CHEVRONS, seed + 41 + k);
+    if own(0) < 0.36 {
+        return 0.0;
+    }
+    let half = 0.2 + 0.2 * own(1);
+    let centre = Vec2::new(
+        0.5 + (0.48 - half) * (2.0 * own(2) - 1.0),
+        0.45 + 0.25 * own(3),
+    );
+    let ragged = 0.03 * (fbm(uv, (16, 40), 2, seed + 45) - 0.5);
+    let d = at - cell - centre;
+    let out = d.x.abs() / half;
+    // The arms fall by a third to a half of their length on the stem.
+    let arm = d.y + half * (0.24 + 0.14 * own(4)) * out.powf(1.3) + ragged;
+    let thick = 0.05 * (1.0 - out).max(0.0).powf(0.7);
+    let arms = smoothstep(0.012, -0.012, arm.abs() - thick) * smoothstep(1.0, 0.94, out);
+    let scar = Vec2::new(d.x / 0.1, (d.y + ragged) / 0.055).length();
+    arms.max(smoothstep(1.1, 0.9, scar))
+}
+
+/// The foot of an old birch's stem, `old` of the way to all cork: dark, cleft cork from the
+/// ground up, which ends in tongues and islands under the white. The top of the tile is
+/// white bark and goes on into the tile of [`BarkStyle::Birch`] above it.
+fn birch_foot(white: Rgb, height: f32, seed: u32, old: f32, uv: Vec2) -> Texel {
+    let cork = bark(BarkStyle::Cleft, BIRCH_CORK, seed + 71, 0.0, uv);
+    let tongues = fbm(uv, (5, 3), 3, seed + 72);
+    let ragged = fbm(uv, (18, 30), 2, seed + 73);
+    let up = uv.y + 1.3 * (tongues - 0.5) + 0.16 * (ragged - 0.5);
+    let line = 0.75 * old;
+    // Scraps of the white skin stay on the cork, fewer towards the ground.
+    let scraps = fbm(uv, (9, 5), 3, seed + 74) + 0.2 * (ragged - 0.5) + 0.12 * uv.y;
+    let share = smoothstep(line + 0.04, line - 0.04, up)
+        * smoothstep(0.69, 0.66, scraps)
+        * smoothstep(0.93, 0.86, uv.y + 0.1 * (ragged - 0.5));
+    Texel {
+        color: mix3(white, cork.color, share),
+        alpha: 1.0,
+        height: mix(height, 0.75 * cork.height, share),
+    }
+}
+
 fn bark(style: BarkStyle, color: Rgb, seed: u32, youth: f32, uv: Vec2) -> Texel {
     let fine = fbm(uv, (24, 24), 3, seed + 7);
     // How far the texel is bark that a flake has just come off (`BarkStyle::Flaked`).
@@ -1571,13 +1640,28 @@ fn bark(style: BarkStyle, color: Rgb, seed: u32, youth: f32, uv: Vec2) -> Texel 
                 (0.86 + 0.3 * n) * (1.0 - 0.24 * mark) * (1.0 + 0.22 * lip),
             )
         }
-        BarkStyle::Birch => {
-            let marks = smoothstep(0.6, 0.68, fbm(uv, (3, 22), 3, seed));
-            let patches = smoothstep(0.66, 0.74, fbm(uv, (2, 3), 3, seed + 31));
-            let dark = (marks + patches).min(1.0);
+        BarkStyle::Birch | BarkStyle::BirchFoot => {
+            // White skin that comes off in thin bands round the stem.
+            let band = fbm(uv, (2, 34), 3, seed + 5);
+            let chalk = fbm(uv, (3, 4), 3, seed + 6);
+            // Lenticels are thin dark lines across it, most of them in belts.
+            let belt = fbm(uv, (2, 9), 2, seed + 8);
+            let field = fbm(uv, (6, 170), 2, seed + 9);
+            let line = smoothstep(0.7, 0.76, field + 0.22 * (belt - 0.5));
+            let mark = chevron(uv, seed);
+            // Black cork breaks through in patches wider than high.
+            let ragged = fbm(uv, (14, 40), 3, seed + 32);
+            let patch = fbm(uv, (3, 6), 3, seed + 31) + 0.16 * (ragged - 0.5);
+            let patch = smoothstep(0.7, 0.735, patch);
+            let dark = mark.max(patch);
+            let rough = 0.12 + 0.3 * ragged;
             (
-                1.0 - dark * 0.8 + fine * 0.1,
-                mix(0.9 + 0.2 * fine, 0.16, dark),
+                mix(0.86 + 0.1 * band - 0.25 * line, rough, dark),
+                mix(
+                    (0.86 + 0.12 * band + 0.1 * chalk) * (1.0 - 0.52 * line),
+                    0.1 + 0.16 * ragged,
+                    dark,
+                ),
             )
         }
         BarkStyle::Ringed => {
@@ -2161,12 +2245,16 @@ fn bark(style: BarkStyle, color: Rgb, seed: u32, youth: f32, uv: Vec2) -> Texel 
     } else {
         c
     };
-    if youth <= 0.0 {
+    if youth <= 0.0 && style != BarkStyle::BirchFoot {
         return Texel {
             color: c,
             alpha: 1.0,
             height,
         };
+    }
+    if style == BarkStyle::BirchFoot {
+        // `youth` is how much of the foot is still white.
+        return birch_foot(c, height, seed, 1.0 - youth, uv);
     }
     // A stem that is still young wears its skin, and the bark breaks through it:
     // first along the bark's own furrows, the lowest of its heights, and in
@@ -2186,6 +2274,7 @@ fn bark(style: BarkStyle, color: Rgb, seed: u32, youth: f32, uv: Vec2) -> Texel 
         BarkStyle::Stringy => (SKIN_RED, scale3(SKIN_RED, 0.82)),
         BarkStyle::Sinewy => (SKIN_HAW, LENTICEL),
         BarkStyle::Winged => (SPINDLE_GREEN, SPINDLE_CORK),
+        BarkStyle::Birch => (SKIN_BIRCH, LENTICEL),
         _ => (SKIN_OLIVE, LENTICEL),
     };
     let skin = mix3(mix3(color, young, 0.8), bump, lenticel * 0.85);
@@ -2465,6 +2554,29 @@ fn leaf_outline(shape: LeafShape, p: Vec2) -> (f32, f32) {
             profile(
                 hw * (1.0 - 0.03 * tooth * toothed),
                 (corner * 1.5).min(upper),
+            )
+        }
+        LeafShape::Deltoid => {
+            let (widest, veins, slant) = DELTOID;
+            // The foot runs out nearly level to a rounded corner. From there the sides
+            // are straight at first and hollow into the tip.
+            let hw = 0.97
+                * if s < widest {
+                    (1.0 - (1.0 - s / widest).powf(2.2)).powf(0.62)
+                } else {
+                    let t = (s - widest) / (1.0 - widest);
+                    (std::f32::consts::FRAC_PI_2 * t.powf(0.92))
+                        .cos()
+                        .powf(1.35)
+                };
+            // A large tooth where each side vein ends, and three small ones to it.
+            let k = (s - hw * slant) * veins;
+            let large = 1.0 - (k - k.floor());
+            let small = 1.0 - (k * 3.0 - (k * 3.0).floor());
+            let toothed = smoothstep(widest * 0.6, widest * 1.1, s) * smoothstep(1.0, 0.86, s);
+            profile(
+                hw * (1.0 - toothed * (0.1 * large + 0.045 * small)),
+                side_veins(veins, slant) * 5.0,
             )
         }
         LeafShape::Oblique => {
@@ -4669,6 +4781,10 @@ const HEART: Heart = Heart {
 /// side carries from there to the tip.
 const RHOMBIC: (f32, f32) = (0.31, 17.0);
 
+/// A birch's leaf: how far along its blade it is widest, how many side veins one side
+/// has, and how steeply they rise.
+const DELTOID: (f32, f32, f32) = (0.24, 7.0, 0.42);
+
 /// The side veins of a notched leaf: how many pairs, and how steeply they rise.
 const NOTCHED_VEINS: (f32, f32) = (7.0, 0.4);
 /// The notch in its blunt end: how deep, and half its width, in leaf lengths.
@@ -4684,6 +4800,9 @@ struct Stalked {
     /// How much of a leaf's width two leaves of one side keep between them: under 1
     /// they overlap a little.
     fit: f32,
+    /// How far the lowest leaf stands off the shoot, in degrees, and how much closer to
+    /// it the last one does.
+    lean: (f32, f32),
     /// The colour of the shoot of the year.
     bark: Rgb,
 }
@@ -4699,6 +4818,7 @@ fn stalked(shape: LeafShape) -> Option<Stalked> {
             twig: 0.0038,
             turn: 0.011,
             fit: 0.96,
+            lean: (68.0, 16.0),
             bark: LIME_SHOOT,
         }),
         LeafShape::Notched => Some(Stalked {
@@ -4706,6 +4826,7 @@ fn stalked(shape: LeafShape) -> Option<Stalked> {
             twig: 0.005,
             turn: 0.004,
             fit: 0.8,
+            lean: (68.0, 16.0),
             bark: ALDER_SHOOT,
         }),
         // A poplar's stalk is nearly as long as its blade and flattened, so the
@@ -4715,7 +4836,18 @@ fn stalked(shape: LeafShape) -> Option<Stalked> {
             twig: 0.0045,
             turn: 0.004,
             fit: 0.82,
+            lean: (68.0, 16.0),
             bark: POPLAR_SHOOT,
+        }),
+        // A birch's shoots are the thinnest of all, and its stalks a third as long as
+        // the blades. The leaves point down along a shoot that hangs.
+        LeafShape::Deltoid => Some(Stalked {
+            stalk: 0.36,
+            twig: 0.0032,
+            turn: 0.004,
+            fit: 0.7,
+            lean: (50.0, 14.0),
+            bark: BIRCH_SHOOT,
         }),
         _ => None,
     }
@@ -4763,7 +4895,9 @@ fn toothed_shoot(shape: LeafShape, count: u32) -> (f32, f32) {
         // The shoot is what the tip leaf and its stalk leave of the card. An
         // alder's racquet is nearly as wide and stands the same way, on a shorter
         // stalk and closer to its neighbour.
-        let lean = 0.866;
+        let lean = (on.lean.0 - on.lean.1 * 0.5).to_radians().sin();
+        // To three places, as the shoots drawn before the birch's have it.
+        let lean = (lean * 1000.0).round() / 1000.0;
         let reach = 1.0 + on.stalk;
         let gaps = count.saturating_sub(1).max(1) as f32;
         let len =
@@ -6970,7 +7104,7 @@ fn spray_leaves(shape: LeafShape, count: u32, p: Vec2) -> (f32, f32, f32, Vec2) 
             let (base, sign) = toothed_node(shape, count, i);
             let k = (i - 1) as f32 / side_count as f32;
             let sway = ((i * 7) % 5) as f32 / 2.0 - 1.0;
-            let lean = (68.0 - 16.0 * k).to_radians() + 0.09 * sway;
+            let lean = (on.lean.0 - on.lean.1 * k).to_radians() + 0.09 * sway;
             stalk = on.stalk * (1.0 + 0.25 * (((i * 3) % 4) as f32 - 1.5) / 1.5);
             mirror = sign;
             // The blade hangs a little off the line of its stalk, mostly back
@@ -7196,6 +7330,12 @@ fn leaf(
     let (d, vein, cell) = leaf_lines(shape, spray, cells, uv);
     let alpha = smoothstep(-texel, texel, d);
     let vein_line = 1.0 - smoothstep(0.002, 0.012, vein);
+    // A birch's blade is smooth, its veins fine and level with it.
+    let (vein_line, raised) = if shape == LeafShape::Deltoid {
+        (vein_line * 0.45, vein_line * 0.08)
+    } else {
+        (vein_line, vein_line * 0.6)
+    };
     let mottle = fbm(uv, (9, 9), 3, 17);
     let edge = 1.0 - smoothstep(0.0, 0.07, d);
     let mut c = scale3(color, 0.82 + 0.36 * mottle);
@@ -7262,7 +7402,7 @@ fn leaf(
     Texel {
         color: c,
         alpha,
-        height: vein_line * 0.6 + mottle * 0.25 + (1.0 - edge) * 0.3 + fold * 0.2,
+        height: raised + mottle * 0.25 + (1.0 - edge) * 0.3 + fold * 0.2,
     }
 }
 
@@ -7274,6 +7414,12 @@ const LIME_SHOOT: Rgb = [0.36, 0.15, 0.1];
 const ALDER_SHOOT: Rgb = [0.31, 0.21, 0.14];
 /// A black poplar's shoot of the year: ochre, shining.
 const POPLAR_SHOOT: Rgb = [0.5, 0.4, 0.2];
+/// A birch's: dark red-brown, shining.
+pub const BIRCH_SHOOT: Rgb = [0.21, 0.1, 0.07];
+/// The skin of its stem and limbs in their first years, before they turn white.
+const SKIN_BIRCH: Rgb = [0.23, 0.1, 0.06];
+/// The cork that breaks through the white skin of an old stem.
+const BIRCH_CORK: Rgb = [0.36, 0.33, 0.3];
 
 /// How many needles of different shades sit side by side in a single-needle texture:
 /// a needle picks its own with [`needle_shade_u`].
@@ -8920,7 +9066,7 @@ fn glow_at(spec: &TextureSpec, cells: f32, pattern: GlowPattern, uv: Vec2, texel
                 let (low, high) = match style {
                     BarkStyle::Furrowed => (0.36, 0.5),
                     BarkStyle::Smooth => (0.175, 0.205),
-                    BarkStyle::Birch => (0.3, 0.7),
+                    BarkStyle::Birch | BarkStyle::BirchFoot => (0.3, 0.7),
                     BarkStyle::Ringed => (0.2, 0.42),
                     BarkStyle::Scaly => (0.1, 0.4),
                     BarkStyle::Scales => (0.12, 0.42),

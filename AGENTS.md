@@ -218,7 +218,7 @@ default camera unless flags say otherwise.
 | `bark-none` | `--kind tree --preset oak --bark 0 --bark-top 0 --zoom 3 --look 0.12` |
 | `bark-thick` | `--kind tree --preset oak --bark 10 --zoom 3 --look 0.12` |
 | `grass-wheat`, `-cattail`, `-plume`, `-bluebells` | `--kind grass --preset 4` / `3` / `6` / `9`, each with `--zoom 2.6 --look 0.78 --wind 0.3` |
-| `light-off`, `light-on` | `--kind tree --preset birch --light 0 --shed 0` / no extra flags |
+| `light-off`, `light-on` | `--kind tree --preset elm --shed 0` / no extra flags |
 | `posture-off`, `posture-on` | `--kind tree --preset apple --flexibility 4 --reaction 0` / `30` |
 | `tree-lods` | `--kind tree --preset 0 --seed 7 --zoom 1.05` with `--lod 0` to `3` |
 | `glow-willow` | `--kind tree --preset moon --scene night --zoom 3 --look 0.15` |
@@ -514,7 +514,7 @@ The alder brought the notched racquet:
   every tree wore one bark at every age and a sapling alder had an old tree's
   plates. At 0 the texture, the parts and the roughness are bit for bit what
   they were (`bark` returns before it draws any skin). A plant that needs
-  smooth young stems (cherry, poplar, birch saplings) sets this one number.
+  smooth young stems (cherry, poplar saplings) sets this one number.
 
 The Lombardy poplar brought the rhombic leaf and the netted bark:
 
@@ -1768,7 +1768,7 @@ no other plant's hashes moved.
 - **The sides are even.** `even_out` compares twelve sides of the crown and lengthens or
   shortens each limb by up to `EVENED` (30%) towards the mean reach. Without it one limb
   stood out to 1.4 times the median reach at seed 1; it is 1.16 at most now at 0.7
-  (`an_oak_reaches_about_as_far_on_every_side`). The factor has to act on the finished
+  (`an_oak_and_a_birch_reach_about_as_far_on_every_side`). The factor has to act on the finished
   length: before the sap limit, the limit ate most of it. A side with no limb stays a gap,
   down to 0.56 of the median at seed 3 when very old.
 - Published on how limbs share: shoots above hold a side branch back, and short water or
@@ -1813,6 +1813,58 @@ no other plant's hashes moved.
   higher, with fewer heavy lobes; the trunk is stout for its height (68 cm at 9.6 m,
   the age range follows the published girths and not the heights); no acorns, no
   catkins, no leaves that hang on brown through winter.
+
+The birch (tree preset 1, *Betula pendula*) was the second of the old ones to be grown
+again. The first one was a 9.1 m tree of 10 974 triangles. The new one brought shoots that
+hang (`WoodyParams::hang`), a leader that rules its limbs (`apical`), the triangular leaf
+(`LeafShape::Deltoid`) and a stem in three skins (`birch_bands`, `BarkStyle::BirchFoot`).
+`hang` and `apical` are 0 on every other plant.
+
+- Published (sources in the pull request): blade 3 to 7.5 cm long, triangular, cut
+  straight or wedged at the foot, 5 to 8 vein pairs, double-toothed, on a stalk of 7 to
+  30 mm. Shoots 1 to 2.5 mm thick, hairless, warty; upright branches whose thin outer
+  shoots hang on older trees; black marks where branches meet the stem; bark brown when
+  young, then white, then dark and cleft at the foot. 1.3 m at 3 years with hardly any
+  side shoots of the second order, 3.9 m at 6 and 9.2 m at 10 with four orders, and never
+  more than four. Usually 10 to 15 m, up to 25 or 30; crown 0.6 of the height; crown
+  diameter in metres = 0.761 + 0.186 × trunk diameter in centimetres; trunk 40 cm at 30 to
+  40 years, 50 cm at 40 to 60.
+- No source found, so read off photos: the angle and number of the limbs, leaves to a
+  short shoot, how far the shoots hang, the width of the marks on the bark.
+- **The leader.** `apical` limits a branch to what its parent still has ahead of it, and a
+  side branch to `SIDE_SHARE` of that, as the oak's sap does. At the top that leaves
+  nothing, so a shoot of the stem gets `TOP_SHOOT` of the stem's length at least.
+  `even_out` runs for `apical` too. It is off with `broken` above 0, and an old birch with
+  `broken` had a shelf of long low limbs, so its age range keeps `broken` at 0.
+- **Shoots that hang.** The last order leaves its branch over the side (`OVER_THE_SIDE`),
+  is pulled down all along (`HANGS`), and grows `STRINGS` longer. A limb bends over its
+  outer half (`ARCH_OVER`). Three segments to a hanging shoot are enough, and four sides
+  to the branches they hang from. `hang` runs from 0 on a sapling to 1.2.
+- **The leaf cards** are pieces of a hanging shoot: 13 leaves, blades of 5 cm at
+  `leaf_size` 0.42. They lie close to it (`HANG_CLOSE`) and face every way about it. A
+  leaf relief of 0.6 made the blades look corrugated; it is 0.08.
+- **The stem** is cut where its skin changes: "old bark" as high as one tile (cork, white
+  at the tile's top so that the seam does not show), "bark", and "young bark" above the
+  radius `young_bark`. Neighbouring bands share a ring. The foot turns to cork between the
+  radii in `CORK_FROM`. `BirchFoot` is not in `BarkStyle::ALL`: alone on a stem it would
+  repeat its white edge.
+- The first range of `trunk_radius` doubled it, to a foot of 83 cm at 15 m. It is ×1.4 now,
+  60 cm.
+- `Wood` is green European birch from Lavers (1983): 9.9 GPa, 63 MPa, 930 kg/m³. With the
+  first birch's 8.2 GPa the long shoots were drawn out by 21% in wind and the voxels by 11%.
+  Birches are slender (17.4 m on 18.6 cm at breast height stands 1.5 times below buckling),
+  so `trunks_stand_well_below_their_buckling_height` asks 2.5 of this one and 3 of others.
+- It sheds little, so `twigs_left_in_the_dark_are_shed` uses the elm and the maple now.
+- Tests: `a_birchs_leader_stands_above_its_limbs`, `a_birchs_last_shoots_hang`,
+  `a_birch_turns_white_and_then_dark_at_its_foot`,
+  `an_oak_and_a_birch_reach_about_as_far_on_every_side` (1.35 for the birch: a young one
+  has few limbs to a side, and seed 11 reaches 1.28 at age 0.35).
+- Counts at seed 1: age 0 1.45 m, 3 900 triangles; 0.35 7.2 m, 21 300; 0.7 10.4 m, 53 800;
+  0.85 14.0 m, 75 900; 1 15.0 m, 80 100. Levels: 53 800, 38 600, 27 700, 22 800; with
+  cards the last two are 13 100 and 1 700; the voxel level is 2 800.
+- Beside the photos: the crown is 5.5 to 5.9 m wide at 0.7, where the published formula
+  gives over 8 for its trunk of 41 cm at the ground; the lower levels show larger leaves; no
+  catkins.
 
 Palms (`frond.rs`) plan the crown before the trunk, because the trunk bends under it:
 fronds and coconuts are drawn into `Frond` and `Nut` lists first, in the order the
@@ -2014,7 +2066,8 @@ instead; `Lod::levels_for(n, cards, voxels)` puts it on the last level only
   side's shadow, so the light Bevy's diffuse transmission lets through leaves was
   lost and the oak's crown came out at 0.66 of the full plant's mean brightness
   (berry 0.75, birch and willow 0.88). The viewer now spawns the voxel part with
-  `NotShadowReceiver` (the first oak 0.95, berry 0.92, thorn 1.08, birch 1.14, willow 1.26;
+  `NotShadowReceiver` (the first oak 0.95, berry 0.92, thorn 1.08, the first birch 1.14, the
+  new one 1.22, willow 1.26;
   crown pixels against the sky at yaw 34 and 214, `--pitch 0 --look 0.75 --zoom
   1.3`). The rest is coverage: solid cubes hide the dark wood and shade an open crown
   shows. Normals leaning out of the crown (`CROWN_NORMAL`) matter little either way
@@ -2677,7 +2730,7 @@ further in the wind, an old crown shades itself and sheds more.
     of them than the finished order loses, and the leaf mass dipped mid-way.
   - The rise across an order is as large as before, only spread over about 0.05
     of age: at steps of 0.05 the numbers look as they did. At steps of 0.01 the
-    worst triangle step of the first oak, the birch, beech, hornbeam, linden and elm (seed
+    worst triangle step of the first oak, the first birch, beech, hornbeam, linden and elm (seed
     1) fell from between ×2.0 and ×3.3 to between ×1.2 and ×1.6.
     `a_new_order_of_branches_comes_out_gradually` holds a beech, a linden and a
     hornbeam hedge to it, `a_new_order_of_single_leaves_comes_out_gradually` the
@@ -3362,8 +3415,8 @@ that isn't obvious:
   56 000): the wood thins out, and a leaf goes from 9 triangles to 5 and 3, but none is
   left out. Its card and voxel levels are as cheap as any tree's.
 - **Grass, flowers, ferns and recipes don't age.** `PlantParams::growth` is `None`
-  for them. Enums don't age either: a birch is white from its first year, and no
-  range turns smooth bark into furrowed.
+  for them. Enums don't age either: no range turns smooth bark
+  into furrowed. `young_bark` and the birch's bands go by the radius of the wood instead.
 - **Ferns, grass, flowers and palms get no cards or voxels.** They return the plain
   level (`grow()`, `PlantKind::has_cards`).
 - **A conifer's card level reads sparser than its plain level**: the cards show
