@@ -221,8 +221,14 @@ smaller or left out. The lower levels keep fewer leaves and grow them. The **cle
 goes with it: upright ridges cracked into short plates, and a smooth silver-grey skin on
 young wood.
 
-A full oak is about 262 000 triangles, so plant it with its levels of detail, and
-with cards for the far ones.
+The apple stands its leaves in rosettes on short spurs with the leaf shape `Serrate`, and
+`fruit_dimple` hangs its fruits from the same spurs, hollow at both ends. Its leaves keep
+clear of the fruits and of all the wood around them. Switch `flowers` on for blossom;
+`flower_blush` (the "pink buds" slider) sets how pink the buds and the rims are. The
+**crusted** bark is thin grey flakes over pale skin.
+
+A full oak is about 262 000 triangles and a full apple tree about 120 000, so plant them
+with their levels of detail, and with cards for the far ones.
 
 ### Clipped hedges
 

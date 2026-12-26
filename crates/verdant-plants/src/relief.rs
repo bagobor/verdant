@@ -223,6 +223,8 @@ const CRENATE_EDGE: [(f32, f32); 2] = [(0.31, 1.08), (0.7, 1.02)];
 /// The two corners of an oak's leaf on one side, across from the midrib and up the card:
 /// the lobes lie within the lines from the foot through them to the tip.
 const LOBED_CORNERS: [(f32, f32); 2] = [(0.328, 0.325), (0.336, 0.935)];
+/// Those of an apple's leaf.
+const APPLE_CORNERS: [(f32, f32); 2] = [(0.264, 0.37), (0.264, 0.8)];
 
 impl Relief {
     /// The pattern of `shape` on a card `aspect` times as wide as it is long.
@@ -235,7 +237,7 @@ impl Relief {
         // The far levels leave most of an oak's leaves out and grow the others: a flat card
         // each will do.
         let cut = match cut {
-            Cut::Folded if shape == LeafShape::Lobed => Cut::Flat,
+            Cut::Folded if shape.tufted() => Cut::Flat,
             cut => cut,
         };
         let feather = match shape {
@@ -409,13 +411,18 @@ impl Relief {
                 }
                 both(&[([0, 3, 1], 0), ([1, 3, 5], 0), ([1, 5, 2], 0)], 3);
             }
-            Cut::Full if shape == LeafShape::Lobed => {
+            Cut::Full if shape.tufted() => {
                 // Two faces a side from the foot, creased along the midrib. The corners
-                // stand outside the lobes, and each droops by its own distance, so the
+                // stand outside the lobes or the teeth, and each droops by its own distance, so the
                 // blade is bent along its length as well without a point on the midrib. A
                 // tree carries tens of thousands of these.
                 middle(&mut knots, 1.0);
-                for (x, y) in LOBED_CORNERS {
+                let corners = if shape == LeafShape::Lobed {
+                    LOBED_CORNERS
+                } else {
+                    APPLE_CORNERS
+                };
+                for (x, y) in corners {
                     pair(&mut knots, x, y, x, (1, 1));
                 }
                 both(&[([0, 2, 4], 0), ([0, 4, 1], 0)], 2);
@@ -684,6 +691,7 @@ mod tests {
                 LeafShape::PinnateNarrow,
                 LeafShape::PinnateRound,
                 LeafShape::Lobed,
+                LeafShape::Serrate,
             ];
             let whole = shapes.map(|s| (s, Relief::of(s, s.aspect(), cut)));
             let three = Relief::of(LeafShape::Digitate, LeafShape::Digitate.aspect(), cut);

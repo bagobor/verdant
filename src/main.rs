@@ -2340,6 +2340,7 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
         e.u("blossoms per head", &mut p.flower_head, 1..=120);
         e.check("heads on domed cards", &mut p.flower_corymb);
         e.f("petal notch", &mut p.flower_notch, 0.0..=1.0);
+        e.f("pink buds", &mut p.flower_blush, 0.0..=1.0);
         e.f("hang (m)", &mut p.flower_hang, 0.0..=0.4);
         e.color("petal", &mut p.flower_color);
         e.color("centre", &mut p.flower_centre);
@@ -2355,6 +2356,7 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
         e.f("density", &mut p.fruit_density, 0.0..=most);
         e.f("size (m)", &mut p.fruit_size, 0.004..=0.25);
         e.f("length / width", &mut p.fruit_length, 0.5..=8.0);
+        e.f("hollow ends", &mut p.fruit_dimple, 0.0..=1.0);
         e.u("per cluster", &mut p.fruit_cluster, 1..=cluster);
         e.f("hang (m)", &mut p.fruit_hang, 0.0..=0.4);
         e.f("along the shoot", &mut p.fruit_seat, 0.0..=1.0);
