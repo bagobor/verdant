@@ -5,6 +5,7 @@
 //! Every vertex carries a wind weight, see [`Wind`].
 
 use crate::relief::{Pose, Relief};
+use crate::texture::POME_STALK;
 use glam::{Quat, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -1860,6 +1861,95 @@ impl MeshData {
                     self.triangle(a, a + ring + 1, a + ring);
                 } else {
                     self.triangle(a, a + 1, a + ring);
+                }
+            }
+        }
+    }
+
+    /// An apple `width` across and `length` long about `centre`, its stalk end along `axis`
+    /// and the middle of its picture towards `sun`. `hollow` is how deep its two ends are
+    /// drawn in, 0 to 1. See [`crate::texture::TextureSpec::Pome`].
+    pub fn pome(
+        &mut self,
+        (centre, axis, sun): (Vec3, Vec3, Vec3),
+        (width, length): (f32, f32),
+        hollow: f32,
+        sectors: u32,
+        wind: Wind,
+    ) {
+        /// Its rings from the hollow of the stalk to that of the eye: the height in lengths,
+        /// how much of it a hollow takes, and the radius in widths. It is widest above the
+        /// middle.
+        const RINGS: [(f32, f32, f32); 7] = [
+            (0.5, 0.2, 0.0),
+            (0.48, 0.0, 0.19),
+            (0.31, 0.0, 0.42),
+            (0.03, 0.0, 0.5),
+            (-0.28, 0.0, 0.39),
+            (-0.48, 0.0, 0.17),
+            (-0.5, 0.1, 0.0),
+        ];
+        if self.discards {
+            return;
+        }
+        let sectors = self.thinning.scaled(sectors.max(4), 4);
+        self.volume += std::f32::consts::FRAC_PI_6 * width * width * length;
+        let up = axis.normalize_or(Vec3::Y);
+        let side = -sun
+            .reject_from_normalized(up)
+            .normalize_or(perpendicular(up));
+        let other = side.cross(up);
+        let first = self.positions.len() as u32;
+        for pole in [-0.5, 0.0, 0.5] {
+            self.anchors.push(Anchor {
+                pos: centre + up * length * pole,
+                thick: true,
+            });
+        }
+        let last = RINGS.len() - 1;
+        self.fixed
+            .extend(first..first + (last as u32 + 1) * (sectors + 1));
+        let place = RINGS.map(|(y, drawn, r)| {
+            let y = y - y.signum() * drawn * hollow;
+            Vec2::new(r * width, y * length)
+        });
+        let far = |k: usize| -> f32 {
+            (1..=k)
+                .map(|i| place[i].distance(place[i - 1]))
+                .sum::<f32>()
+        };
+        let whole = far(last);
+        for (k, at) in place.into_iter().enumerate() {
+            let along = if k == 0 {
+                Vec2::X
+            } else if k == last {
+                -Vec2::X
+            } else {
+                (place[k + 1] - place[k - 1]).normalize_or(Vec2::X)
+            };
+            let v = POME_STALK + (1.0 - POME_STALK) * far(k) / whole;
+            for s in 0..=sectors {
+                let u = s as f32 / sectors as f32;
+                let (sin, cos) = (u * std::f32::consts::TAU).sin_cos();
+                let out = side * cos + other * sin;
+                self.vertex(
+                    centre + out * at.x + up * at.y,
+                    out * -along.y + up * along.x,
+                    Vec2::new(u, v),
+                    wind,
+                );
+            }
+        }
+        let ring = sectors + 1;
+        for k in 0..last as u32 {
+            for s in 0..sectors {
+                let a = first + k * ring + s;
+                if k == 0 {
+                    self.triangle(a, a + ring + 1, a + ring);
+                } else if k + 1 == last as u32 {
+                    self.triangle(a, a + 1, a + ring);
+                } else {
+                    self.quad(a, a + 1, a + ring + 1, a + ring);
                 }
             }
         }

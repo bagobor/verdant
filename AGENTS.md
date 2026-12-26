@@ -1934,6 +1934,55 @@ on it and changed with it.
   against a published 15 to 20 (the crown is 15 to 16 m wide at seeds 1, 7 and 11, against
   15 to 20); no catkins.
 
+The apple (tree preset 2, *Malus domestica*) was the fourth. The first one was 6.5 m tall with
+10 058 triangles: a few long limbs, one of them over the top, and loose sprays of light
+green leaves. The new one shares the oak's tufts and brought `LeafShape::Serrate`,
+`BarkStyle::Crusted`, `TextureSpec::Pome` with `WoodyParams::fruit_dimple`, and
+`WoodyParams::flower_blush`. Moving the oak's numbers into `tuft::Habit` moved no hash of it.
+
+- Published (sources in the pull request): 2 to 10 m tall in an orchard, 4.5 to 9 m by the
+  same width in North American handbooks, up to 15 m wild; twisted trunk, low branching, long
+  shoots and spurs under 3 cm; bark smooth with raised lenticels, later grey, thin and
+  scaly; leaf 4 to 13 cm by 3 to 7, elliptic-ovate, finely saw-toothed, downy beneath, on a
+  stalk of 1 to 3.5 cm; flowers 3 to 4 cm, four to six on a spur, pink in the bud and white
+  open; fruit 6 to 12 cm, 150 to 350 g.
+- No source found, so read off photos: the number and the angles of the limbs, the clear
+  trunk of an old tree, leaves to a spur, pairs of side veins, growth by the year. No green
+  wood was found measured either: `Wood` stands as it did.
+- **`tuft::Habit`** holds what differs between the oak and the apple: how far the roots feed
+  the wood (`sap`, 2.7 heights here, because the stem ends where the crown begins), how far
+  the leader ends above the highest limb (`over`), the shoot under a tuft, the angles of its
+  leaves and the outline of a blade (`blade`).
+- **A wary species** (`Habit::wary`) is grown once more before the pass that is kept, to see
+  where its wood is (`tuft::Wood`). Its leaves and fruits then keep clear of all wood and
+  not of their own twig alone. A blade is six triangles over its true relief (`Kite::rib`,
+  `drawn`): two flat ones missed leaves that arched into each other.
+- **Fruit** hangs from the spurs of a tufted plant with `fruit_dimple` above 0 (`pomes`). It
+  is laid before the leaves, as three squares (`Kite::ball`), and the leaves keep out of it.
+  Few hang near the top (`high`): the shoots there make wood.
+- **Blossom** is off, since the preset stands in September. One head stands on the end of
+  a spur, `tuft::HEAD` above it. With the hawthorn's round petals and dark anthers it looked
+  wrong; `flower_blush` above 0 draws egg-shaped petals that part, pink rims and buds, and
+  yellow anthers.
+- **The bark** is thin flakes over pale skin with buff patches. The flakes are broader than
+  they are in some photos and lie in a more even net.
+- On a very old tree one or two bare twigs stand on the trunk below the crown (seed 7 at
+  age 1). They are dead limbs from the age range of `dead`.
+- `broken` can take a limb that ends near the top, and the old tree then stands lower than
+  its leader alone would. The height's age range ends at 1.2 so that it still outgrows the
+  tree at 0.75 (`a_sapling_is_not_a_small_old_tree`, seed 7); 1.15 did not.
+- Tests: `an_apples_leaves_keep_clear_of_each_other_and_of_its_wood` (one leaf in 50 at most
+  at 0.7, one in 30 at 0.35, one in 12 at 0.1), `an_apple_bears_inside_its_crown`,
+  `no_side_limb_of_an_oak_or_an_apple_stands_above_its_leader`,
+  `broad_trees_reach_about_as_far_on_every_side`.
+- Counts at seed 1: age 0 1.0 m, 5 600 triangles; 0.15 1.6 m, 17 500; 0.35 3.1 m, 27 300;
+  0.7 5.0 m, 120 400; 1 6.2 m, 145 800. Levels: 120 400, 64 100, 45 400, 34 100; with cards
+  the last two are 23 000 and 4 600; the voxel level is 11 000. The crown is 5 to 6 m wide
+  at 0.7 and 6 to 7.5 m at age 1 (seeds 1, 7 and 23). The trunk at breast height is 0.21 m
+  through at 0.7 and 0.46 m at age 1 (seed 1); an old orchard tree in Kent has 0.73 m.
+- Beside the photos: old limbs run less level and wind less; the young tree is denser than a
+  planted whip; the lower levels show larger leaves.
+
 Palms (`frond.rs`) plan the crown before the trunk, because the trunk bends under it:
 fronds and coconuts are drawn into `Frond` and `Nut` lists first, in the order the
 random numbers were always drawn, then the trunk is bent and everything is built. Dead

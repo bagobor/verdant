@@ -2,15 +2,17 @@
 //! are, so that none is laid through another.
 //!
 //! Two leaves of one tuft, or of two neighbours, may lie one above the other, and on a real
-//! tree they do. They do not cut through each other. Each blade is taken as two triangles
+//! tree they do. They do not cut through each other. Each blade is taken as a few triangles
 //! that meet at its midrib, posed as the leaf is, and a new one is laid where no edge of
 //! either passes through a face of the other.
 
 use std::collections::HashMap;
 
-use glam::{IVec3, Vec3};
+use glam::{IVec3, Vec2, Vec3};
 
+use super::mosaic::{Cells, Stretch, apart, nearest};
 use crate::relief::Pose;
+use crate::texture::LeafShape;
 
 /// Where a tuft sits on its twig.
 pub(super) struct Stem {
@@ -27,14 +29,68 @@ pub(super) struct Stem {
     pub top: f32,
 }
 
-/// The length of a tuft's own shoot, in lengths of a leaf.
-pub(super) const SHOOT: (f32, f32) = (0.3, 0.7);
-/// Its radius, in lengths of a leaf.
-pub(super) const STOUT: f32 = 0.013;
-/// How far down the shoot the lowest leaf stands, in lengths of a leaf.
-pub(super) const STEP: f32 = 0.16;
-/// The angle between the shoot and its lowest and highest leaf, radians.
-pub(super) const OPEN: (f32, f32) = (1.5, 0.6);
+/// How a species builds its tufts, and how far its roots feed what bears them.
+pub(super) struct Habit {
+    /// How long the way from the ground to the end of a branch can get, in heights of the
+    /// stem.
+    pub sap: f32,
+    /// How far the leader ends above the highest limb, in heights of that limb.
+    pub over: f32,
+    /// The length of a tuft's own shoot, in lengths of a leaf.
+    pub shoot: (f32, f32),
+    /// Its radius, in lengths of a leaf.
+    pub stout: f32,
+    /// How far down the shoot the lowest leaf stands, in lengths of a leaf.
+    pub step: f32,
+    /// The angle between the shoot and its lowest and highest leaf, radians.
+    pub open: (f32, f32),
+    /// How much shorter the highest leaf is than the lowest, as a share of it.
+    pub dwindle: f32,
+    /// Where the blade starts, and two places up its edge that stand for its outline, each
+    /// by how far out and how far up it is, in lengths of the card.
+    pub blade: (f32, [(f32, f32); 2]),
+    /// Whether its leaves and fruits keep clear of all the wood around them, and not only of
+    /// their own twig. The plant is then grown once more, to see where that wood is.
+    pub wary: bool,
+}
+
+const OAK: Habit = Habit {
+    sap: 1.75,
+    over: 0.05,
+    shoot: (0.3, 0.7),
+    stout: 0.013,
+    step: 0.16,
+    open: (1.5, 0.6),
+    dwindle: 0.42,
+    // The ends of its longest lobes.
+    blade: (0.12, [(0.27, 0.62); 2]),
+    wary: false,
+};
+/// A spur: a stub no longer than 3 cm that adds a few millimetres a year, with a rosette on
+/// its end.
+const APPLE: Habit = Habit {
+    // Its stem ends where the crown begins, and its limbs go on from there.
+    sap: 2.7,
+    over: 0.035,
+    shoot: (0.12, 0.4),
+    stout: 0.03,
+    step: 0.13,
+    open: (1.45, 0.5),
+    dwindle: 0.35,
+    blade: (0.24, [(0.22, 0.36), (0.25, 0.72)]),
+    wary: true,
+};
+
+impl Habit {
+    pub fn of(shape: LeafShape) -> &'static Self {
+        if shape == LeafShape::Serrate {
+            &APPLE
+        } else {
+            &OAK
+        }
+    }
+}
+
 /// The share of full light above which a tuft grows as one in the open does.
 pub(super) const SUNLIT: f32 = 0.55;
 /// The share of its leaves a tuft in the deepest shade lacks, and how much larger the rest
@@ -44,6 +100,8 @@ pub(super) const SPARSE: f32 = 0.6;
 pub(super) const LARGER: f32 = 0.25;
 /// The share of its leaves that a twig without length would lack.
 pub(super) const SHORT: f32 = 0.6;
+/// How far a head of flowers stands above the end of the shoot that bears it, in leaves.
+pub(super) const HEAD: f32 = 0.42;
 /// The shade past which a leaf lies flat, on two triangles.
 pub(super) const FLAT: f32 = 0.2;
 /// What a leaf tries in turn where its place is taken: a turn about the shoot and a lift
@@ -59,58 +117,105 @@ pub(super) const TRIES: [(f32, f32, f32); 8] = [
     (0.0, 0.12, 0.62),
 ];
 
-/// A blade for telling whether two cut through each other: its foot, its tip and the ends
-/// of its longest lobes.
+/// A blade for telling whether two cut through each other: its foot, its tip and two places
+/// on each edge, from the foot up.
 #[derive(Clone, Copy)]
 pub(super) struct Kite {
     foot: Vec3,
     tip: Vec3,
-    sides: [Vec3; 2],
+    /// A place on its midrib, which arches. Its tip if it is taken as straight.
+    rib: Vec3,
+    sides: [[Vec3; 2]; 2],
     /// A ball around it.
     middle: Vec3,
     reach: f32,
 }
 
 impl Kite {
-    /// The blade of a leaf `length` long whose stalk leaves the wood at `foot`, posed by
-    /// `pose` about the plane that `dir` and `normal` give.
-    pub fn new(foot: Vec3, dir: Vec3, normal: Vec3, length: f32, pose: &Pose) -> Self {
+    /// The blade of a leaf `length` long whose stalk leaves the wood at `foot`, posed about
+    /// the plane that `dir` and `normal` give: by `pose`, or as `drawn`, which is how high
+    /// it lies over that plane, for a species that is wary. See [`Habit::blade`].
+    pub fn new(
+        foot: Vec3,
+        (dir, normal): (Vec3, Vec3),
+        length: f32,
+        pose: &Pose,
+        (start, edge): (f32, [(f32, f32); 2]),
+        drawn: Option<&dyn Fn(Vec2) -> f32>,
+    ) -> Self {
         let across = dir.cross(normal);
         let at = |x: f32, y: f32| {
             let far = x.hypot(y);
-            let height = pose.pleat * x.abs() + pose.cup * far - pose.droop * far * far;
+            let height = match drawn {
+                Some(drawn) => drawn(Vec2::new(x, y)),
+                None => pose.pleat * x.abs() + pose.cup * far - pose.droop * far * far,
+            };
             foot + (across * x + dir * y + normal * height) * length
         };
         // The stalks of a tuft share their wood.
-        let (foot, tip) = (at(0.0, 0.12), at(0.0, 0.98));
-        let sides = [at(0.27, 0.62), at(-0.27, 0.62)];
+        let (foot, tip) = (at(0.0, start), at(0.0, 0.98));
+        let sides = [1.0, -1.0].map(|side| edge.map(|(wide, up)| at(side * wide, up)));
+        let rib = drawn.map_or(tip, |_| at(0.0, 0.58));
         let middle = (foot + tip) * 0.5;
-        let reach = [foot, sides[0], sides[1]]
+        let reach = [[foot; 2], sides[0], sides[1]]
+            .as_flattened()
+            .iter()
             .map(|at| at.distance_squared(middle))
-            .into_iter()
             .fold(0.0, f32::max)
             .sqrt();
         Self {
             foot,
             tip,
+            rib,
             sides,
             middle,
             reach,
         }
     }
 
-    fn faces(&self) -> [[Vec3; 3]; 2] {
-        self.sides.map(|side| [self.foot, side, self.tip])
+    /// A ball of `radius` about `centre`, as three squares through its middle.
+    pub fn ball(centre: Vec3, radius: f32) -> [Self; 3] {
+        let square = |along: Vec3, across: Vec3| Self {
+            foot: centre - along * radius,
+            tip: centre + along * radius,
+            rib: centre + along * radius,
+            sides: [centre + across * radius, centre - across * radius].map(|at| [at; 2]),
+            middle: centre,
+            reach: radius,
+        };
+        [
+            square(Vec3::X, Vec3::Y),
+            square(Vec3::Y, Vec3::Z),
+            square(Vec3::Z, Vec3::X),
+        ]
+    }
+
+    fn faces(&self) -> [[Vec3; 3]; 6] {
+        let ([a, b], [c, d]) = (self.sides[0], self.sides[1]);
+        let (foot, tip) = (self.foot, self.tip);
+        let rib = self.rib;
+        [
+            [foot, a, rib],
+            [foot, c, rib],
+            [a, b, rib],
+            [c, d, rib],
+            [b, tip, rib],
+            [d, tip, rib],
+        ]
     }
 
     fn cuts(&self, other: &Self) -> bool {
-        let [right, left] = self.sides;
+        let ([a, b], [c, d]) = (self.sides[0], self.sides[1]);
+        let (foot, tip) = (self.foot, self.tip);
         let edges = [
-            (self.foot, self.tip),
-            (self.foot, right),
-            (right, self.tip),
-            (self.foot, left),
-            (left, self.tip),
+            (foot, self.rib),
+            (self.rib, tip),
+            (foot, a),
+            (b, tip),
+            (foot, c),
+            (d, tip),
+            (a, b),
+            (c, d),
         ];
         let faces = other.faces();
         edges
@@ -145,6 +250,52 @@ fn pierces(a: Vec3, b: Vec3, face: &[Vec3; 3]) -> bool {
     let q = s.cross(e);
     let v = d.dot(q) / det;
     v >= 0.0 && u + v <= 1.0 && (0.0..=1.0).contains(&(f.dot(q) / det))
+}
+
+/// Whether a stretch of wood, as thick as it is, keeps off the triangle `face`.
+fn off_wood(face: &[Vec3; 3], &(a, b, radius): &Stretch) -> bool {
+    let [p, q, r] = *face;
+    let normal = (q - p).cross(r - p).normalize_or_zero();
+    let over = |end: Vec3| pierces(end - normal * radius, end + normal * radius, face);
+    !pierces(a, b, face)
+        && [(p, q), (q, r), (r, p)]
+            .iter()
+            .all(|&(c, d)| apart(a, b, c, d) > radius)
+        && !over(a)
+        && !over(b)
+}
+
+/// The wood of the whole plant, for leaves that keep clear of it.
+pub(super) struct Wood {
+    stretches: Vec<Stretch>,
+    cells: Cells,
+}
+
+impl Wood {
+    pub fn new(stretches: Vec<Stretch>) -> Self {
+        let mut cells = Cells::default();
+        for (i, stretch) in stretches.iter().enumerate() {
+            cells.add(i, stretch);
+        }
+        Self { stretches, cells }
+    }
+
+    /// Whether no wood passes through `blade`.
+    pub fn clears(&self, blade: &Kite) -> bool {
+        self.cells.all(blade.middle, blade.reach, |i| {
+            let wood @ &(a, b, thick) = &self.stretches[i];
+            let far = nearest(a, b, blade.middle).distance(blade.middle);
+            far > blade.reach + thick || blade.faces().iter().all(|face| off_wood(face, wood))
+        })
+    }
+
+    /// Whether no wood reaches into a ball of `radius` about `centre`.
+    pub fn clears_ball(&self, centre: Vec3, radius: f32) -> bool {
+        self.cells.all(centre, radius, |i| {
+            let (a, b, thick) = self.stretches[i];
+            nearest(a, b, centre).distance(centre) > radius + thick
+        })
+    }
 }
 
 /// The blades laid so far, by the place of their middle.
