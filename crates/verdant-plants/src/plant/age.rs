@@ -1204,6 +1204,46 @@ fn tree(p: &WoodyParams, name: &str) -> Vec<AgeRange> {
                 set(&mut ranges, r);
             }
         }
+        // Sugar maple: about five metres tall at ten years, and a foot more each year for the
+        // next thirty or forty. A young one is a dense egg on a short smooth trunk, under a
+        // leader that stays the highest shoot. An old one keeps that shape on a few heavy limbs.
+        "Maple (autumn)" => {
+            for r in [
+                through(late(range("height", h * 0.2, h * 1.4), SLOWING), h * 0.62),
+                // 25 cm through at 56 years, 50 at 92, 76 to 91 on the oldest.
+                curved("trunk_radius", h * 0.2 / 110.0, p.trunk_radius * 1.65, 1.9),
+                through(
+                    late(range("limbs", 1.0, p.limbs * 1.12), CROWN_SLOWING),
+                    1.12,
+                ),
+                range("branches", p.branches as f32, p.branches as f32),
+                late(range("branch_start", 0.1, 0.17), CROWN_SLOWING),
+                late(range("branch_angle", 62.0, p.branch_angle), CROWN_SLOWING),
+                late(range("upward", 0.35, p.upward * 0.7), CROWN_SLOWING),
+                late(
+                    range("branch_length", 0.76, p.branch_length * 0.86),
+                    CROWN_SLOWING,
+                ),
+                late(range("crown_taper", 0.85, 0.35), CROWN_SLOWING),
+                range("gnarl", p.gnarl * 0.5, p.gnarl * 1.4),
+                late(range("levels", 1.8, p.levels as f32), CROWN_SLOWING),
+                late(range("ramify", p.ramify, p.ramify * 0.98), 0.3),
+                through(late(range("shed", p.shed * 0.4, p.shed), 0.3), p.shed * 1.5),
+                late(
+                    range("leaf_size", p.leaf_size * 0.8, p.leaf_size * 1.15),
+                    0.3,
+                ),
+                late(
+                    range("leaf_density", p.leaf_density * 1.2, p.leaf_density),
+                    0.3,
+                ),
+                late(range("dead", 0.0, p.dead.max(0.06)), 2.0),
+                late(range("broken", 0.0, p.broken.max(0.04)), 2.0),
+                late(range("withered", 0.0, p.withered.max(0.08)), 3.0),
+            ] {
+                set(&mut ranges, r);
+            }
+        }
         _ => {}
     }
     ranges

@@ -1854,7 +1854,7 @@ hang (`WoodyParams::hang`), a leader that rules its limbs (`apical`), the triang
   first birch's 8.2 GPa the long shoots were drawn out by 21% in wind and the voxels by 11%.
   Birches are slender (17.4 m on 18.6 cm at breast height stands 1.5 times below buckling),
   so `trunks_stand_well_below_their_buckling_height` asks 2.5 of this one and 3 of others.
-- It sheds little, so `twigs_left_in_the_dark_are_shed` uses the elm and the maple now.
+- It sheds little, so `twigs_left_in_the_dark_are_shed` uses the elm and the poplar now.
 - Tests: `a_birchs_leader_stands_above_its_limbs`, `a_birchs_last_shoots_hang`,
   `a_birch_turns_white_and_then_dark_at_its_foot`,
   `oaks_birches_and_willows_reach_about_as_far_on_every_side` (1.35 for the birch: a young one
@@ -1973,7 +1973,7 @@ green leaves. The new one shares the oak's tufts and brought `LeafShape::Serrate
   tree at 0.75 (`a_sapling_is_not_a_small_old_tree`, seed 7); 1.15 did not.
 - Tests: `an_apples_leaves_keep_clear_of_each_other_and_of_its_wood` (one leaf in 50 at most
   at 0.7, one in 30 at 0.35, one in 12 at 0.1), `an_apple_bears_inside_its_crown`,
-  `no_side_limb_of_an_oak_or_an_apple_stands_above_its_leader`,
+  `no_side_limb_of_a_tufted_tree_stands_above_its_leader`,
   `broad_trees_reach_about_as_far_on_every_side`.
 - Counts at seed 1: age 0 1.0 m, 5 600 triangles; 0.15 1.6 m, 17 500; 0.35 3.1 m, 27 300;
   0.7 5.0 m, 120 400; 1 6.2 m, 145 800. Levels: 120 400, 64 100, 45 400, 34 100; with cards
@@ -1982,6 +1982,53 @@ green leaves. The new one shares the oak's tufts and brought `LeafShape::Serrate
   through at 0.7 and 0.46 m at age 1 (seed 1); an old orchard tree in Kent has 0.73 m.
 - Beside the photos: old limbs run less level and wind less; the young tree is denser than a
   planted whip; the lower levels show larger leaves.
+
+The maple (tree preset 4, *Acer saccharum*) was the fifth. The first one had loose sprays of
+leaves on long bare whips. The new one shares the tufts too and brought
+`LeafShape::FiveLobed`, `BarkStyle::Shaggy` and `WoodyParams::leaf_late`.
+
+- Published (sources in the pull request): one trunk with ascending limbs under a dense egg
+  of a crown; 25 to 35 m in a forest, 15 to 24 m in towns; about 5 m at ten years and 30 cm a
+  year after that; a crown of 3.7 m + 15.8 times the trunk's width at breast height (Smith and
+  Gibbs 1970); leaves in opposite pairs, 7.5 to 15 cm long and as wide, with five lobes, on
+  stalks of 4 to 8 cm, paler beneath; slender twigs, no spurs; bark smooth and grey, later in
+  long plates that curl out along one edge; seed crops every two to five years.
+- No source found, so read off photos: the number and the angles of the limbs, the clear
+  trunk, the size of the plates. No green wood was found measured; `Wood` is an estimate.
+- **Pairs** (`Habit::paired`): the lowest pair opens to the two sides of its twig, each next
+  one a quarter turn on. A leaf without room is left out, and its partner stays.
+- **The tuft on the end of a twig** sits on the twig's last stretch (`last` in `tuft`). A
+  twig of more than four nodes has three stretches, and a line from its tip past two of
+  them cuts the bend: the lowest pair hung in the air (`nothing_floats`).
+- **Shoots block leaves** (`Habit::shoots_block`): the shoots are as long as the leaves, and
+  6% of the leaves at age 0.35 went through one. `tuft::Wood` holds them now, for the maple
+  alone.
+- **The leader goes by the weighed crown** (`Habit::limber`). The young shoots sink under
+  their leaves, which the light passes do not know, and up to age 0.3 a limb stood 4% above
+  the leader. The passes from the mosaic on take the crests of the weighed pass (`heavy` in
+  `raise`). A tree with broken limbs keeps those of the whole tree.
+- **The hub of a leaf lies still** (`Relief::hub`). The lobes meet where the stalk ends, and
+  each flutters along its own normal: in a strong wind the outer blade came off its foot
+  on a young tree (`every_age_holds_together`).
+- **Late leaves** are a part of their own, "shaded leaves". `sunned` decides by the light a
+  tuft gets and its height in the crown, and `Seasons` turns them 0.4 times as far.
+- **The ranges past 0.7** were laid by the triangles. A tree that grows on evenly had 300 000 at
+  0.79, between two ages that both looked fine, so sample every 0.03 there. `ramify`,
+  `shed`, `leaf_size` and `leaf_density` change early (`late` at 0.3), and the limbs end
+  shorter: at 1.04 of the preset's length the old crown was 20 m wide, for a published 16.
+- No fruit: there is no code for paired winged seeds, and most years a tree bears few.
+- Tests: `a_maples_leaves_sit_in_pairs`,
+  `a_maple_turns_from_the_outside_in`, `a_maples_leaves_keep_clear_…` (one leaf in 50 at most at
+  0.7, one in 30 at 0.35, one in 12 at 0.1), and the two for all tufted trees above. An old
+  tree that has lost its highest limb (seed 7 at age 1) leaves its leader standing 10% clear,
+  so that limit is asked of whole trees.
+- Counts at seed 1: age 0 1.9 m, 15 200 triangles; 0.15 4.4 m, 51 800; 0.35 7.6 m, 106 400;
+  0.7 12.5 m, 251 900; 1 17.1 m, 200 900. The most seen is 258 400, at 0.75. Levels: 251 900,
+  125 500, 94 600, 75 200; with cards the last two are 61 900 and 11 600; the voxel level is
+  12 900. The crown is 10 to 12 m wide at 0.7 and 13 to 15 m at age 1 (seeds 1, 7 and 23). The
+  trunk at breast height is 0.42 m through at 0.7 and 0.78 m at age 1 (seed 1).
+- Beside the photos: the old crown is lighter than the densest trees, and the lower levels
+  show larger leaves.
 
 Palms (`frond.rs`) plan the crown before the trunk, because the trunk bends under it:
 fronds and coconuts are drawn into `Frond` and `Nut` lists first, in the order the
@@ -2859,8 +2906,8 @@ further in the wind, an old crown shades itself and sheds more.
     cut by the shears as they come out, and between ages 0.30 and 0.31 the
     privet hedge went from 36,900 triangles to 68,700, now over nine such steps.
   - Twigs under 2% of the trunk are still skipped, so an order of them takes
-    its branches' leaves and gives none back: an old maple falls from 14 kg to
-    12 kg past age 0.72, as it did, now across the handover. The alder's
+    its branches' leaves and gives none back: an old maple of that time fell from
+    14 kg to 12 kg past age 0.72, spread across the handover. The alder's
     ranges still go round that (both its orders are out by age 0.3,
     `through(levels, 2)`, and `ramify` runs from 0.4 to 2.8), so the alder
     never brings out an order after its sapling's and is unchanged at every

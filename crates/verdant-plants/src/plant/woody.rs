@@ -302,6 +302,7 @@ fn hung_with_strings(p: &WoodyParams) -> bool {
 }
 const LENT_SEED: u64 = 0x4c45_4e54;
 const TUFT_SEED: u64 = 0x5455_4654;
+const LATE_SEED: u64 = 0x4c41_5445;
 
 /// Which of its buds a branch bears single leaves from.
 #[derive(Clone, Copy, PartialEq)]
@@ -437,6 +438,17 @@ fn leaf_look(p: &WoodyParams, withered: bool, yellow: bool) -> (&'static str, Rg
         ),
         _ => ("leaves", p.leaf_color, p.leaf_accent),
     }
+}
+
+/// The yellow of a leaf that turns late, in the shade of the others, and how much of it.
+const LATE_LEAF: Rgb = [0.78, 0.55, 0.07];
+const LATE_LEAF_EDGE: Rgb = [0.6, 0.52, 0.1];
+const LATE_OWN: f32 = 0.2;
+
+/// How much of the sun a tuft gets for its colour, 0 to 1: more towards the outside of the
+/// crown and towards its top.
+fn sunned(light: f32, top: f32) -> f32 {
+    light.clamp(0.0, 1.0) * 0.55 + top.clamp(0.0, 1.0) * 0.45
 }
 
 /// How much of its smooth young skin a stem of this radius still wears, see
@@ -790,6 +802,14 @@ fn raise(
     // Sway weights are shares of the widest swing; a little room is left, since the
     // branches of the last pass hang a little differently.
     let swing = (weighed.swing * 1.25).max(1e-4);
+    // Slender young shoots sink under their leaves, and their leader ends lower than the
+    // light passes saw, which grew it without weight.
+    let limber = p.leaf_shape.tufted() && tuft::Habit::of(p.leaf_shape).limber;
+    let sunk = (limber && p.broken <= 0.0).then(|| weighed.crests.clone());
+    let heavy = |plan: Vec<Load>| Known {
+        crests: sunk.as_deref().or(crests.as_deref()),
+        ..known(Some(plan), swing)
+    };
     // Single leaves look for their light among all the others, so every bud has to be
     // where it will be first: the last pass is grown once before, for the buds alone.
     let panicles = p.panicle > 0.0;
@@ -798,7 +818,7 @@ fn raise(
     // heads or candles at its twig ends, which the twigs bear that keep a leaf.
     let placed = p.leaves || sheds_bare(p) || corymbs(p) || candles(p);
     let mosaic = (p.leaf_stalk > 0.0 && (placed || panicles)).then(|| {
-        let grown = throwaway(known(Some(weighed.loads.clone()), swing));
+        let grown = throwaway(heavy(weighed.loads.clone()));
         let sites = if placed { &grown.sites[..] } else { &[] };
         // Every level of detail of a plant asks for the same leaves, and placing them
         // is the longest step of growing it: the last answer is kept.
@@ -847,7 +867,7 @@ fn raise(
     });
     let wary = p.leaf_shape.tufted() && tuft::Habit::of(p.leaf_shape).wary;
     let wood = (wary && (p.leaves || pomes(p)))
-        .then(|| tuft::Wood::new(throwaway(known(Some(weighed.loads.clone()), swing)).wood));
+        .then(|| tuft::Wood::new(throwaway(heavy(weighed.loads.clone())).wood));
     let grown = pass(
         p,
         detail,
@@ -857,7 +877,7 @@ fn raise(
         Known {
             mosaic: mosaic.as_deref(),
             wood: wood.as_ref(),
-            ..known(Some(weighed.loads), swing)
+            ..heavy(weighed.loads)
         },
         0,
     );
@@ -1688,6 +1708,9 @@ impl Grower<'_> {
             )
         };
 
+        // Where its last stretch starts.
+        let last = 1.0 - 1.0 / segments as f32;
+
         // Where the branch is drawn to at `t`: its wood, bark and flesh.
         let outer = |t: f32| -> f32 {
             let f = t.clamp(0.0, 1.0) * segments as f32;
@@ -1817,7 +1840,7 @@ impl Grower<'_> {
             }
             // A dead twig bears nothing.
             if !b.dead {
-                let (leaves, catch) = self.foliage(b, index, nodes, &at, r);
+                let (leaves, catch) = self.foliage(b, index, nodes, (&at, last), r);
                 weight.merge(leaves);
                 drag.merge(catch);
             }
@@ -1923,7 +1946,7 @@ impl Grower<'_> {
             }
             if nodes > 0 && !b.dead {
                 lent = nodes as f32 / whole as f32;
-                let (leaves, catch) = self.foliage(b, index, nodes, &at, &mut dice);
+                let (leaves, catch) = self.foliage(b, index, nodes, (&at, last), &mut dice);
                 weight.merge(leaves);
                 drag.merge(catch);
             }
@@ -1953,7 +1976,14 @@ impl Grower<'_> {
             if slot == k {
                 shift = own;
             }
-            let tn = (slot as f32 + shift * 0.8) / count as f32;
+            let along = if oak && p.arrangement == Phyllotaxis::Opposite {
+                // A pair takes the place of two: at the front of it the last pair would
+                // leave a third of the axis bare behind it.
+                0.6 + shift * 1.2
+            } else {
+                shift * 0.8
+            };
+            let tn = (slot as f32 + along) / count as f32;
             let t = (start + (1.0 - start) * tn).min(0.97);
             // The branches of a sympodial axis leave at its bends, the last at its end.
             let node = (zigzag > 0.0).then(|| {
@@ -1966,8 +1996,9 @@ impl Grower<'_> {
                 }
             });
             // An oak's axis loses itself in its last branch, which goes on from its end:
-            // past it the axis would stick out as a stub.
-            let goes_on = oak && node.is_none() && slot == last;
+            // past it the axis would stick out as a stub. Of a last pair one goes on: two
+            // leaders would each climb past the other.
+            let goes_on = oak && node.is_none() && slot == last && k + 1 == count;
             let domed = p.curtain > 0.0 && b.level + 1 < p.levels;
             // Nor does the leader under a dome end bare: its limbs crowd towards its tip, and
             // it bends over into the last.
@@ -2907,7 +2938,7 @@ impl Grower<'_> {
         b: &Branch,
         index: usize,
         nodes: u32,
-        at: &dyn Fn(f32) -> (Vec3, Vec3, f32, f32, Limb),
+        (at, last): (&dyn Fn(f32) -> (Vec3, Vec3, f32, f32, Limb), f32),
         r: &mut Rng,
     ) -> (Weight, Weight) {
         let p = self.p;
@@ -3027,7 +3058,7 @@ impl Grower<'_> {
                     top: b.top,
                 };
                 // Its one head stands on the end of the spur, above the leaves.
-                shoot = self.tuft(b, &stem, &shoot, outward, (shoot_seed, at), load);
+                shoot = self.tuft(b, &stem, &shoot, outward, (shoot_seed, at, last), load);
                 heads = heads.min(1);
             } else if p.leaves {
                 let mut length = p.leaf_size * r.range(0.75, 1.2);
@@ -3248,7 +3279,7 @@ impl Grower<'_> {
 
     /// The leaves of a tree that crowds them around the ends of its shoots, as an oak
     /// does: `leaf_spray` of them on a short shoot from the side of the twig, or on the
-    /// end of the twig itself. They stand two turns to five leaves. The lowest are the
+    /// end of the twig itself. They stand two turns to five leaves, or in pairs. The lowest are the
     /// largest and spread or droop, those above are smaller and stand up from the middle,
     /// and all turn their faces to the light. A leaf that would cut through one that is
     /// there already, or through its own twig, is moved, made smaller or left out. Returns
@@ -3259,7 +3290,7 @@ impl Grower<'_> {
         stem: &Stem,
         shoot: &Shoot,
         outward: Vec3,
-        (number, at): (u64, &dyn Fn(f32) -> (Vec3, Vec3, f32, f32, Limb)),
+        (number, at, last): (u64, &dyn Fn(f32) -> (Vec3, Vec3, f32, f32, Limb), f32),
         (weight, drag): (&mut Weight, &mut Weight),
     ) -> Shoot {
         let p = self.p;
@@ -3303,6 +3334,10 @@ impl Grower<'_> {
                 Vec2::ONE,
                 shoot.wind.phase,
             );
+            // Shoots as long as a leaf get in the way of the leaves around them.
+            if habit.shoots_block && self.muted == self.unseen {
+                self.wood.push((stem.seat, end, radius));
+            }
         }
         let step = if stem.terminal {
             size * habit.step
@@ -3312,6 +3347,15 @@ impl Grower<'_> {
         let across = perpendicular(axis);
         let beside = axis.cross(across);
         let first = r.f32() * TAU;
+        let first = if habit.paired {
+            // The lowest pair opens to the two sides of the twig the shoot stands on, or one
+            // of the two would point back into it; that at the end of a twig lies level.
+            let twig = if stem.terminal { Vec3::Y } else { stem.twig };
+            let side = axis.cross(twig).normalize_or(across);
+            side.dot(beside).atan2(side.dot(across)) + (first / TAU - 0.5) * 0.6
+        } else {
+            first
+        };
         let light = match self.known.canopy {
             Some(canopy) => canopy.light_at(end),
             None => 0.7,
@@ -3326,12 +3370,32 @@ impl Grower<'_> {
             0.0
         };
         let count = count * (1.0 - tuft::SPARSE * shade) * (1.0 - tuft::SHORT * short);
-        let count = count.round().max(1.0) as u32;
+        let count = if habit.paired {
+            // The least a shoot unfolds is one pair.
+            2 * (count * 0.5).round().max(1.0) as u32
+        } else {
+            count.round().max(1.0) as u32
+        };
         let size = size * (1.0 + tuft::LARGER * shade);
         let (part, color, accent) = leaf_look(p, withered, yellow);
+        // The leaves in the sun turn first.
+        let late = p.leaf_late > 0.0 && !withered && {
+            let own = Rng::new(number ^ LATE_SEED).signed() * 0.24;
+            sunned(light, stem.top) + own < p.leaf_late
+        };
+        let (part, color, accent) = if late {
+            (
+                season::SHADED_LEAVES,
+                mix3(LATE_LEAF, color, LATE_OWN),
+                mix3(LATE_LEAF_EDGE, accent, LATE_OWN),
+            )
+        } else {
+            (part, color, accent)
+        };
         let card = leaf_card_aspect(p.leaf_shape, 1);
-        // The joint below the end of a twig of one or two stretches: `at` gives joints only.
-        let below = at(0.4);
+        // The joint below the end of the twig, where its last stretch starts. The leaves of an
+        // oak or an apple sit so close to the end that it may be the one below that.
+        let below = at(if habit.paired { last } else { 0.4 });
         let mut near = std::mem::take(&mut self.near);
         self.tufts.around(end, &mut near);
         if pomes(p) && !stem.terminal && !withered {
@@ -3355,8 +3419,17 @@ impl Grower<'_> {
         };
         for k in 0..count {
             // 0 for the lowest leaf, 1 for the highest.
-            let up = k as f32 / (count - 1).max(1) as f32;
-            let azimuth = first + k as f32 * TAU * 0.4 + (k / 5) as f32 * TAU * 0.1;
+            let (up, azimuth) = if habit.paired {
+                let pair = k / 2;
+                let last = (count.div_ceil(2) - 1).max(1);
+                let turn = pair as f32 * 0.25 + (k % 2) as f32 * 0.5;
+                (pair as f32 / last as f32, first + turn * TAU)
+            } else {
+                (
+                    k as f32 / (count - 1).max(1) as f32,
+                    first + k as f32 * TAU * 0.4 + (k / 5) as f32 * TAU * 0.1,
+                )
+            };
             let azimuth = azimuth + r.signed() * 0.2;
             let open = habit.open.0 + (habit.open.1 - habit.open.0) * up + r.signed() * 0.16;
             let own = size * (1.0 - habit.dwindle * up * up) * r.range(0.82, 1.14);
@@ -3391,12 +3464,12 @@ impl Grower<'_> {
                 let (sin, cos) = (open - lift).sin_cos();
                 let dir = axis * cos + out * sin - Vec3::Y * p.leaf_droop * 0.5 * sin.max(0.0);
                 let dir = dir.normalize_or(out);
-                let face = axis * sin - out * cos + sky * 0.6;
+                let face = axis * sin - out * cos + sky * habit.level;
                 let normal = face
                     .reject_from_normalized(dir)
                     .normalize_or(perpendicular(dir));
                 let length = own * scale;
-                let blade = Kite::new(foot, (dir, normal), length, &pose, habit.blade, drawn);
+                let blade = Kite::new(foot, (dir, normal), length, &pose, habit, drawn);
                 let clear = stem.terminal || blade.clear_of(stem.seat, stem.twig);
                 let clear = clear && self.known.wood.is_none_or(|wood| wood.clears(&blade));
                 (clear && !tuft::taken(&blade, &near)).then_some((dir, normal, length, blade))
@@ -5262,23 +5335,30 @@ mod tests {
     }
 
     #[test]
-    fn no_side_limb_of_an_oak_or_an_apple_stands_above_its_leader() {
+    fn no_side_limb_of_a_tufted_tree_stands_above_its_leader() {
         std::thread::scope(|scope| {
-            for (name, seed) in ["Oak", "Apple tree"]
+            for (name, seed) in ["Oak", "Apple tree", "Maple (autumn)"]
                 .into_iter()
                 .flat_map(|name| [1, 2, 3, 5, 7, 11, 23, 42].map(|seed| (name, seed)))
             {
                 scope.spawn(move || {
                     for age in [0.2, 0.45, 0.7, 1.0] {
-                        let share = limbs_against_leader(name, seed, age, 0.0);
+                        let share = limbs_against_leader(name, seed, age, None);
                         assert!(
-                            (0.9..1.0).contains(&share),
+                            share < 1.0,
                             "{name}, seed {seed}, age {age}: the limbs reach {share} of the leader"
+                        );
+                        // Nor does the leader stand far out of the crown, unless an old tree
+                        // has lost its highest limb.
+                        let share = limbs_against_leader(name, seed, age, Some(0.0));
+                        assert!(
+                            share > 0.9,
+                            "{name}, seed {seed}, age {age}, whole: the limbs reach {share}"
                         );
                     }
                     // A storm takes limbs, and the leader stays as it grew. The storm can
                     // take its topmost shoots too, which puts it level with a limb.
-                    let share = limbs_against_leader(name, seed, 0.7, 0.4);
+                    let share = limbs_against_leader(name, seed, 0.7, Some(0.4));
                     assert!(
                         share > 0.0 && share < 1.02,
                         "{name}, seed {seed}, broken: the limbs reach {share} of the leader"
@@ -5289,7 +5369,7 @@ mod tests {
     }
 
     /// How high the limbs of a tree reach, as a share of the height of its leader.
-    fn limbs_against_leader(name: &str, seed: u32, age: f32, broken: f32) -> f32 {
+    fn limbs_against_leader(name: &str, seed: u32, age: f32, broken: Option<f32>) -> f32 {
         let (grown, fates) = tree(name, seed, age, broken);
         let mut tops = vec![0.0f32; grown.parents.len()];
         for f in grown.foliage.iter().filter(|f| !fates[f.twig].shed) {
@@ -5306,13 +5386,13 @@ mod tests {
     #[test]
     fn broad_trees_reach_about_as_far_on_every_side() {
         std::thread::scope(|scope| {
-            for (name, seed) in ["Oak", "Birch", "Willow", "Apple tree"]
+            for (name, seed) in ["Oak", "Birch", "Willow", "Apple tree", "Maple (autumn)"]
                 .into_iter()
                 .flat_map(|name| [1, 2, 3, 5, 7, 11, 23, 42].map(|seed| (name, seed)))
             {
                 scope.spawn(move || {
                     for age in [0.35, 0.7, 1.0] {
-                        let (grown, fates) = tree(name, seed, age, 0.0);
+                        let (grown, fates) = tree(name, seed, age, None);
                         let mut sides = [const { Vec::new() }; SIDES];
                         for f in grown.foliage.iter().filter(|f| !fates[f.twig].shed) {
                             let turn = f.pos.z.atan2(f.pos.x) / TAU + 0.5;
@@ -5343,7 +5423,7 @@ mod tests {
     }
 
     /// A tree preset as its last pass leaves it, and what became of its branches.
-    fn tree(name: &str, seed: u32, age: f32, broken: f32) -> (Grown, Vec<Fate>) {
+    fn tree(name: &str, seed: u32, age: f32, broken: Option<f32>) -> (Grown, Vec<Fate>) {
         let kind = PlantKind::Tree;
         let preset = kind.presets().iter().position(|&n| n == name).unwrap();
         let mut spec = PlantSpec::preset(kind, preset, seed);
@@ -5351,7 +5431,7 @@ mod tests {
         let PlantParams::Tree(mut p) = spec.params.aged(seed).into_owned() else {
             unreachable!("a tree preset")
         };
-        p.broken = p.broken.max(broken);
+        p.broken = broken.unwrap_or(p.broken);
         let mut scrap = Builder::default();
         scrap.mute(true);
         let mut rng = Rng::new(u64::from(seed) ^ ((kind as u64) << 40));

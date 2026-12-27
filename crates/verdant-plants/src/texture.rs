@@ -164,6 +164,11 @@ pub enum LeafShape {
     /// and a downy stalk a third as long as the blade. The leaves of a spur stand in a
     /// rosette, see [`LeafShape::tufted`] and `apple_single`.
     Serrate,
+    /// A sugar maple's leaf, one to a card: five lobes drawn out to long points, the sides
+    /// of the middle one parallel, round bays between them, a few large teeth and a stalk
+    /// half as long as the blade. The leaves of a shoot stand in pairs, each turned a
+    /// quarter from the last, see [`LeafShape::tufted`] and `maple_single`.
+    FiveLobed,
 }
 
 impl LeafShape {
@@ -222,7 +227,7 @@ impl LeafShape {
     /// Every leaf a broad-leaved plant can carry, for the panel's lists: the shapes of
     /// [`LeafShape::BROAD`] and then [`LeafShape::COMPOUND`]. Random recipes still pick
     /// from the first five of `BROAD` only, so they draw what they did.
-    pub const LEAVES: [LeafShape; 26] = [
+    pub const LEAVES: [LeafShape; 27] = [
         LeafShape::Ovate,
         LeafShape::Lanceolate,
         LeafShape::Round,
@@ -249,6 +254,7 @@ impl LeafShape {
         LeafShape::Deltoid,
         LeafShape::Trailing,
         LeafShape::Serrate,
+        LeafShape::FiveLobed,
     ];
 
     pub fn label(self) -> &'static str {
@@ -289,6 +295,7 @@ impl LeafShape {
             LeafShape::Deltoid => "Deltoid (birch)",
             LeafShape::Trailing => "Trailing (weeping willow)",
             LeafShape::Serrate => "Serrate, on spurs (apple)",
+            LeafShape::FiveLobed => "Five-lobed, in pairs (sugar maple)",
         }
     }
 
@@ -316,6 +323,7 @@ impl LeafShape {
             LeafShape::PalmateCompound => &PALM_OUTLINE,
             LeafShape::Lobed => &LOBED_OUTLINE,
             LeafShape::Serrate => &APPLE_OUTLINE,
+            LeafShape::FiveLobed => &MAPLE_OUTLINE,
             _ => &[(0.0, 1.0), (1.0, 1.0)],
         }
     }
@@ -333,7 +341,10 @@ impl LeafShape {
     /// folded blade with a card of its own, where the other shapes draw a spray of them
     /// on one card.
     pub fn tufted(self) -> bool {
-        matches!(self, LeafShape::Lobed | LeafShape::Serrate)
+        matches!(
+            self,
+            LeafShape::Lobed | LeafShape::Serrate | LeafShape::FiveLobed
+        )
     }
 
     /// Whether the card of a single leaf shows most of its stalk: that of a pinnate leaf
@@ -351,7 +362,9 @@ impl LeafShape {
         match self {
             LeafShape::Palmate => CURRANT_FOOT,
             LeafShape::Digitate => BRAMBLE_FOOT,
-            LeafShape::Crenate | LeafShape::Lobed | LeafShape::Serrate => 0.0,
+            LeafShape::Crenate | LeafShape::Lobed | LeafShape::Serrate | LeafShape::FiveLobed => {
+                0.0
+            }
             LeafShape::PalmateCompound => PALM_HUB,
             _ => 0.05,
         }
@@ -366,7 +379,9 @@ impl LeafShape {
             LeafShape::Palmate => (0.42, 1.0 - CURRANT_FOOT - 0.05),
             // A bramble's from the stalk of its end leaflet.
             LeafShape::Digitate => (0.85 - BRAMBLE_FOOT, 0.95 - BRAMBLE_FOOT),
-            LeafShape::Crenate | LeafShape::Lobed | LeafShape::Serrate => (0.8, 0.97),
+            LeafShape::Crenate | LeafShape::Lobed | LeafShape::Serrate | LeafShape::FiveLobed => {
+                (0.8, 0.97)
+            }
             // A horse chestnut's from the stalk drawn between the two leaflets at its foot.
             LeafShape::PalmateCompound => (0.97, 1.0 - 0.8 * PALM_HUB),
             _ => (1.0, 1.0 - 0.5 * self.joint()),
@@ -410,6 +425,7 @@ impl LeafShape {
             LeafShape::PalmateCompound => PALM_ASPECT,
             LeafShape::Lobed => LOBED_ASPECT,
             LeafShape::Serrate => APPLE_ASPECT,
+            LeafShape::FiveLobed => MAPLE_ASPECT,
             LeafShape::Deltoid => 0.82,
             LeafShape::Trailing => WILLOW_ASPECT,
         }
@@ -483,6 +499,8 @@ impl LeafShape {
             LeafShape::Lobed => 0.55,
             // An apple's is grey-green beneath with a thin down, matt.
             LeafShape::Serrate => 0.9,
+            // A sugar maple's is a pale grey-green beneath, matt.
+            LeafShape::FiveLobed => 0.7,
             // A birch's is a paler green beneath, and shines a little.
             LeafShape::Deltoid => 0.12,
             // A willow's is blue-grey beneath, with a bloom of wax.
@@ -595,10 +613,14 @@ pub enum BarkStyle {
     /// and leave smooth pale skin with a pinkish or a buff tone. Its young skin is smooth
     /// and silver grey (apple).
     Crusted,
+    /// Long thick plates of uneven width, several times as tall as wide, with deep dark
+    /// furrows between them; one long edge of a plate curls off the stem. Its young skin is
+    /// smooth and grey, with fine cracks up the stem (sugar maple).
+    Shaggy,
 }
 
 impl BarkStyle {
-    pub const ALL: [BarkStyle; 29] = [
+    pub const ALL: [BarkStyle; 30] = [
         BarkStyle::Furrowed,
         BarkStyle::Smooth,
         BarkStyle::Birch,
@@ -628,6 +650,7 @@ impl BarkStyle {
         BarkStyle::Cleft,
         BarkStyle::Braided,
         BarkStyle::Crusted,
+        BarkStyle::Shaggy,
     ];
 
     pub fn label(self) -> &'static str {
@@ -661,6 +684,7 @@ impl BarkStyle {
             BarkStyle::Roped => "Roped (black locust)",
             BarkStyle::Braided => "Braided (willow)",
             BarkStyle::Crusted => "Crusted (apple)",
+            BarkStyle::Shaggy => "Long plates (sugar maple)",
             BarkStyle::Cleft => "Cleft (oak)",
         }
     }
@@ -878,7 +902,8 @@ impl TextureSpec {
                 shape: LeafShape::Digitate
                     | LeafShape::Crenate
                     | LeafShape::Lobed
-                    | LeafShape::Serrate,
+                    | LeafShape::Serrate
+                    | LeafShape::FiveLobed,
                 ..
             }
         )
@@ -1151,6 +1176,10 @@ fn draw(spec: &TextureSpec, paint: &Paint, size: u32) -> (Vec<u8>, Vec<u8>) {
                 shape: LeafShape::Serrate,
                 ..
             } => apple_below,
+            TextureSpec::Leaf {
+                shape: LeafShape::FiveLobed,
+                ..
+            } => maple_below,
             TextureSpec::Leaf {
                 shape: LeafShape::PinnatePointed,
                 ..
@@ -1569,6 +1598,8 @@ const HAW_ORANGE: Rgb = [0.56, 0.32, 0.18];
 const APPLE_SKIN: Rgb = [0.56, 0.49, 0.44];
 const APPLE_BUFF: Rgb = [0.6, 0.45, 0.31];
 const SKIN_APPLE: Rgb = [0.37, 0.33, 0.3];
+/// A sugar maple's, smooth and grey-brown.
+const SKIN_MAPLE: Rgb = [0.4, 0.37, 0.33];
 /// The bark of a currant under its papery skin.
 const PAPER_BROWN: Rgb = [0.33, 0.22, 0.15];
 /// The pale cork of a lenticel.
@@ -1979,6 +2010,41 @@ fn bark(style: BarkStyle, color: Rgb, seed: u32, youth: f32, uv: Vec2) -> Texel 
                     (0.36 + 0.9 * h) * (0.78 + 0.44 * own(4)) * (0.72 + 0.56 * grain),
                     crust,
                 ),
+            )
+        }
+        BarkStyle::Shaggy => {
+            // A plate is one cell of a net drawn out along the stem. Furrows that wander up
+            // the stem cut through the net and make plates of uneven width; across the stem
+            // two plates part by a crack, or overlap.
+            const NET: (i32, i32) = (13, 3);
+            let bend = Vec2::new(
+                fbm(uv, (5, 3), 3, seed + 241) - 0.5,
+                fbm(uv, (5, 5), 3, seed + 242) - 0.5,
+            );
+            let ragged = Vec2::new(
+                fbm(uv, (34, 14), 3, seed + 243) - 0.5,
+                fbm(uv, (30, 20), 3, seed + 244) - 0.5,
+            );
+            let at = uv + Vec2::new(0.075 * bend.x, 0.16 * bend.y) + ragged * 0.03;
+            let (edge, cell, within) = facets(at, NET, seed + 245);
+            let own = |k: u32| noise(cell, NET, seed + 246 + k);
+            let run = fbm(at, (11, 2), 3, seed + 251);
+            let furrow = smoothstep(0.0, 0.17, (2.0 * run - 1.0).abs());
+            let gap = smoothstep(0.02, 0.1 + 0.16 * own(1), edge);
+            let grain = fbm(uv, (80, 7), 3, seed + 17);
+            let lumps = fbm(uv, (22, 9), 3, seed + 19);
+            // Cracks along a plate, that do not reach its foot.
+            let split = fbm(at, (30, 4), 3, seed + 252);
+            let split = smoothstep(0.0, 0.1, (2.0 * split - 1.0).abs());
+            // One long edge stands off the stem, the other is still fast to it.
+            let side = if own(2) > 0.35 { 1.0 } else { -1.0 };
+            let lift = 0.62 * side * within.x * (0.35 + 0.65 * own(3));
+            let plate = 0.52 + 0.16 * own(0) + lift + 0.2 * (grain - 0.5) + 0.2 * (lumps - 0.5);
+            let plate = plate * (0.82 + 0.18 * split) + 0.05 * fine;
+            let h = (plate * (0.1 + 0.9 * furrow) * (0.2 + 0.8 * gap)).clamp(0.0, 1.0);
+            (
+                h,
+                (0.34 + 0.95 * h) * (0.84 + 0.32 * own(4)) * (0.8 + 0.4 * grain),
             )
         }
         BarkStyle::Roped => {
@@ -2423,10 +2489,17 @@ fn bark(style: BarkStyle, color: Rgb, seed: u32, youth: f32, uv: Vec2) -> Texel 
     } else {
         young_skin(seed, uv)
     };
+    // A maple's limbs are smooth: its lenticels are specks that hardly stand out.
+    let skin_height = if style == BarkStyle::Shaggy {
+        skin_height - 0.34 * lenticel
+    } else {
+        skin_height
+    };
     // A fir's skin has resin blisters where another has lenticels: the same low
     // bumps across the stem, a little darker than the skin and not pale cork.
     let (young, bump) = match style {
         BarkStyle::Ridged | BarkStyle::Cleft => (SKIN_GREY, LENTICEL),
+        BarkStyle::Shaggy => (SKIN_MAPLE, scale3(SKIN_MAPLE, 1.08)),
         BarkStyle::Flaked => (SKIN_BROWN, LENTICEL),
         BarkStyle::Checked => (SKIN_SILVER, scale3(SKIN_SILVER, 0.72)),
         BarkStyle::Corky => (SKIN_ASH, scale3(SKIN_ASH, 0.7)),
@@ -2822,6 +2895,10 @@ fn leaf_outline(shape: LeafShape, p: Vec2) -> (f32, f32) {
         }
         LeafShape::Serrate => {
             let at = apple_single(Vec2::new(q.x, p.y));
+            (at.d, at.vein)
+        }
+        LeafShape::FiveLobed => {
+            let at = maple_single(Vec2::new(q.x, p.y));
             (at.d, at.vein)
         }
         LeafShape::Tuft => tuft(q, aspect),
@@ -4922,6 +4999,7 @@ fn spray_aspect(shape: LeafShape) -> f32 {
         LeafShape::Crenate => SPINDLE_ASPECT,
         LeafShape::Lobed => LOBED_ASPECT,
         LeafShape::Serrate => APPLE_ASPECT,
+        LeafShape::FiveLobed => MAPLE_ASPECT,
         LeafShape::Trailing => WILLOW_CARD,
         _ => SPRAY_ASPECT,
     }
@@ -5035,7 +5113,8 @@ fn spray_count(shape: LeafShape, spray: u32) -> u32 {
         LeafShape::Spined => HOLLY_MOST,
         LeafShape::Palmate => CURRANT_MOST,
         LeafShape::Trailing => WILLOW_MOST,
-        LeafShape::Digitate | LeafShape::Crenate | LeafShape::Lobed | LeafShape::Serrate => 1,
+        LeafShape::Digitate | LeafShape::Crenate => 1,
+        _ if shape.tufted() => 1,
         _ if shape.zigzag() => 26,
         _ => 9,
     })
@@ -7396,6 +7475,7 @@ fn laid_spray(shape: LeafShape, count: u32, p: Vec2) -> Option<LaidAt> {
         LeafShape::Crenate => Some(spindle_single(Vec2::new(p.x * SPINDLE_ASPECT * 0.5, p.y))),
         LeafShape::Lobed => Some(lobed_single(Vec2::new(p.x * LOBED_ASPECT * 0.5, p.y))),
         LeafShape::Serrate => Some(apple_single(Vec2::new(p.x * APPLE_ASPECT * 0.5, p.y))),
+        LeafShape::FiveLobed => Some(maple_single(Vec2::new(p.x * MAPLE_ASPECT * 0.5, p.y))),
         LeafShape::Palmate => Some(currant_card(
             count,
             Vec2::new(p.x * CURRANT_CARD * 0.5, p.y),
@@ -7636,6 +7716,13 @@ fn laid_texel(
             let red = smoothstep(APPLE_FOOT, 0.02, at.within.y);
             let line = mix3(APPLE_VEIN, APPLE_STALK, red);
             mix3(scale3(c, 1.0 - 0.24 * vein), line, main * 0.7)
+        } else if shape == LeafShape::FiveLobed {
+            // The five main veins are yellow-green, or yellow in autumn, and thin towards
+            // the tips; the finer ones keep more of the blade's colour. So does the stalk.
+            let main = 0.0085 * (1.15 - 0.85 * at.within.y);
+            let main = 1.0 - smoothstep(main * 0.45, main + 0.003, at.within.x.abs());
+            let line = mix3(MAPLE_VEIN, scale3(c, 1.35), 0.4);
+            mix3(mix3(c, line, vein * 0.4), line, main * 0.8)
         } else {
             mix3(c, pale, vein * 0.4)
         };
@@ -7673,7 +7760,11 @@ fn laid_texel(
             mottle * 0.25 + 0.28 * smoothstep(0.0, 0.05, middle.vein)
         } else if matches!(
             shape,
-            LeafShape::Digitate | LeafShape::Crenate | LeafShape::Lobed | LeafShape::Serrate
+            LeafShape::Digitate
+                | LeafShape::Crenate
+                | LeafShape::Lobed
+                | LeafShape::Serrate
+                | LeafShape::FiveLobed
         ) {
             mottle * 0.1 + 0.27 * middle.bulge
         } else {
@@ -7706,6 +7797,7 @@ fn leaf(
             | LeafShape::Crenate
             | LeafShape::Lobed
             | LeafShape::Serrate
+            | LeafShape::FiveLobed
     );
     if laid && spray > 1 || alone && cells <= 0.0 {
         return laid_texel(shape, color, accent, spray_count(shape, spray), uv, texel);
@@ -8492,31 +8584,41 @@ struct LobedAt {
 /// The curve through [`LOBED_RIM`], in short straight pieces.
 fn lobed_rim() -> &'static [Vec2] {
     static RIM: std::sync::OnceLock<Vec<Vec2>> = std::sync::OnceLock::new();
-    RIM.get_or_init(|| {
-        const PIECES: usize = 3;
-        let last = LOBED_RIM.len() - 1;
-        // Past the tip the curve goes on into the other half.
-        let at = |k: usize| match k.checked_sub(last) {
-            Some(over) => Vec2::from(LOBED_RIM[last - over]) * Vec2::new(-1.0, 1.0),
-            None => Vec2::from(LOBED_RIM[k]),
-        };
-        let mut curve = Vec::with_capacity(LOBED_RIM.len() * PIECES);
-        for k in 0..last {
-            let (a, b, c, d) = (at(k.saturating_sub(1)), at(k), at(k + 1), at(k + 2));
-            for piece in 0..PIECES {
-                let t = piece as f32 / PIECES as f32;
-                // Catmull and Rom's cubic from `b` to `c`.
-                curve.push(
-                    0.5 * (2.0 * b
-                        + (c - a) * t
-                        + (2.0 * a - 5.0 * b + 4.0 * c - d) * t * t
-                        + (3.0 * b - a - 3.0 * c + d) * t * t * t),
-                );
-            }
+    RIM.get_or_init(|| rounded(&LOBED_RIM, &[]))
+}
+
+/// The curve through the points of one half of a leaf's edge, in short straight pieces. It
+/// has a corner at the points numbered in `sharp` and is round at the others.
+fn rounded(rim: &[(f32, f32)], sharp: &[usize]) -> Vec<Vec2> {
+    const PIECES: usize = 3;
+    let last = rim.len() - 1;
+    // Past the tip the curve goes on into the other half.
+    let at = |k: usize| match k.checked_sub(last) {
+        Some(over) => Vec2::from(rim[last - over]) * Vec2::new(-1.0, 1.0),
+        None => Vec2::from(rim[k]),
+    };
+    let mut curve = Vec::with_capacity(rim.len() * PIECES);
+    for k in 0..last {
+        let (mut a, b, c, mut d) = (at(k.saturating_sub(1)), at(k), at(k + 1), at(k + 2));
+        if sharp.contains(&k) {
+            a = b;
         }
-        curve.push(at(last));
-        curve
-    })
+        if sharp.contains(&(k + 1)) {
+            d = c;
+        }
+        for piece in 0..PIECES {
+            let t = piece as f32 / PIECES as f32;
+            // Catmull and Rom's cubic from `b` to `c`.
+            curve.push(
+                0.5 * (2.0 * b
+                    + (c - a) * t
+                    + (2.0 * a - 5.0 * b + 4.0 * c - d) * t * t
+                    + (3.0 * b - a - 3.0 * c + d) * t * t * t),
+            );
+        }
+    }
+    curve.push(at(last));
+    curve
 }
 
 /// An oak's leaf at `q`, in card lengths from the foot of its card.
@@ -8725,6 +8827,211 @@ fn apple_below(uv: Vec2) -> f32 {
     let grain = noise(q * 0.8, (256, 256), 89) - 0.5;
     let raised = main.max(side) * smoothstep(-0.01, 0.0, at.d);
     0.56 + 0.44 * raised - (0.18 * net - 0.12 * grain) * (1.0 - raised)
+}
+
+/// Width of the card of a sugar maple's leaf next to its length.
+pub(crate) const MAPLE_ASPECT: f32 = 0.98;
+/// How far up its card the stalk ends and the five main veins start.
+pub(crate) const MAPLE_HUB: f32 = 0.3;
+/// The main veins from above, and the stalk.
+const MAPLE_VEIN: Rgb = [0.72, 0.66, 0.3];
+/// See [`LeafShape::outline`].
+const MAPLE_OUTLINE: [(f32, f32); 13] = [
+    (0.0, 0.05),
+    (0.14, 0.06),
+    (0.18, 0.56),
+    (0.22, 0.82),
+    (0.4, 0.88),
+    (0.48, 0.98),
+    (0.6, 0.98),
+    (0.76, 0.96),
+    (0.82, 0.7),
+    (0.84, 0.28),
+    (0.88, 0.24),
+    (0.95, 0.07),
+    (1.0, 0.03),
+];
+/// The right edge of the blade, from the end of the stalk round to the tip, in lengths of
+/// the card: the small lobe at the foot, a round bay, the large side lobe with a tooth
+/// below its point and one above, the second bay, and the middle lobe with parallel sides.
+/// Traced from the underside of a pressed leaf; the mean of its two halves.
+const MAPLE_RIM: [(f32, f32); 37] = [
+    (0.0, 0.3),
+    (0.031, 0.2772),
+    (0.0931, 0.2431),
+    (0.1707, 0.2193),
+    (0.2328, 0.209),
+    (0.2793, 0.2317),
+    (0.3559, 0.24),
+    (0.3103, 0.2897),
+    (0.2845, 0.329),
+    (0.2566, 0.3559),
+    (0.2441, 0.3807),
+    (0.271, 0.4324),
+    (0.331, 0.4914),
+    (0.3931, 0.5193),
+    (0.4603, 0.5255),
+    (0.4179, 0.5814),
+    (0.3972, 0.629),
+    (0.4159, 0.6848),
+    (0.451, 0.7614),
+    (0.3745, 0.6848),
+    (0.329, 0.6641),
+    (0.3166, 0.6972),
+    (0.271, 0.6869),
+    (0.2193, 0.6517),
+    (0.1738, 0.6083),
+    (0.1366, 0.5917),
+    (0.1055, 0.6145),
+    (0.089, 0.6683),
+    (0.0828, 0.7448),
+    (0.089, 0.8069),
+    (0.1138, 0.8524),
+    (0.0745, 0.8503),
+    (0.0434, 0.871),
+    (0.0393, 0.9),
+    (0.0207, 0.9269),
+    (0.0093, 0.9621),
+    (0.0, 0.99),
+];
+/// The points of [`MAPLE_RIM`] that are corners: tips and teeth.
+const MAPLE_SHARP: [usize; 9] = [0, 6, 14, 16, 18, 21, 30, 33, 36];
+/// The three main veins on the right half: the midrib, and one to the point of each lobe.
+const MAPLE_MAIN: [&[(f32, f32)]; 3] = [
+    &[(0.0, 0.3), (0.0, 0.99)],
+    &[
+        (0.0, 0.3),
+        (0.1241, 0.4366),
+        (0.2793, 0.6021),
+        (0.451, 0.7614),
+    ],
+    &[
+        (0.0, 0.3),
+        (0.1345, 0.2959),
+        (0.2638, 0.269),
+        (0.3559, 0.24),
+    ],
+];
+/// The finer veins that leave them: one to each tooth, and one towards each bay.
+const MAPLE_VEINS: [&[(f32, f32)]; 12] = [
+    &[(0.0, 0.6414), (0.06, 0.7552), (0.1138, 0.8524)],
+    &[(0.0, 0.7862), (0.0393, 0.9)],
+    &[(0.0, 0.8793), (0.0166, 0.9331)],
+    &[(0.0, 0.4759), (0.06, 0.5462), (0.1076, 0.6021)],
+    &[(0.1397, 0.4531), (0.2224, 0.5771), (0.3166, 0.6972)],
+    &[(0.1914, 0.5079), (0.3259, 0.5214), (0.4603, 0.5255)],
+    &[(0.271, 0.5938), (0.3414, 0.6103), (0.3972, 0.629)],
+    &[(0.0879, 0.3962), (0.1738, 0.4034), (0.2421, 0.3786)],
+    &[(0.3103, 0.631), (0.3517, 0.6745)],
+    &[(0.1138, 0.2969), (0.2069, 0.3228), (0.271, 0.3352)],
+    &[(0.1448, 0.2938), (0.2069, 0.2503), (0.2359, 0.2131)],
+    &[(0.0621, 0.299), (0.1034, 0.2628), (0.1241, 0.2359)],
+];
+
+/// A sugar maple's leaf at a point of its card.
+struct MapleAt {
+    /// How far inside the edge it is, and how far from a finer vein.
+    d: f32,
+    side: f32,
+    /// How far from the nearest main vein, below 0 on its lower side, and how far out
+    /// along the blade from the end of the stalk, 0 to 1.
+    main: f32,
+    out: f32,
+}
+
+/// A sugar maple's leaf at `q`, in card lengths from the foot of its card.
+fn maple_blade(q: Vec2) -> MapleAt {
+    static RIM: std::sync::OnceLock<Vec<Vec2>> = std::sync::OnceLock::new();
+    let rim = RIM.get_or_init(|| rounded(&MAPLE_RIM, &MAPLE_SHARP));
+    // The lobes of the right half hang lower than those of the left, which are narrower.
+    let x = q.x.abs();
+    let q = if q.x < 0.0 {
+        Vec2::new(x * 1.05, q.y - 0.07 * x)
+    } else {
+        Vec2::new(x, q.y + 0.07 * x)
+    };
+    let mut off = f32::MAX;
+    let mut inside = false;
+    for pair in rim.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        off = off.min(segment(q, a, b).0);
+        if (a.y > q.y) != (b.y > q.y) && q.x < a.x + (q.y - a.y) / (b.y - a.y) * (b.x - a.x) {
+            inside = !inside;
+        }
+    }
+    let stalk = if q.y < MAPLE_HUB + 0.02 {
+        let foot = smoothstep(0.05, 0.0, q.y);
+        (0.0078 + 0.005 * foot - x).min(q.y + 0.004)
+    } else {
+        -1.0
+    };
+    let hub = Vec2::new(0.0, MAPLE_HUB);
+    let out = (q.distance(hub) / (0.99 - MAPLE_HUB)).min(1.0);
+    if !inside {
+        return MapleAt {
+            d: stalk.max(-off),
+            side: f32::MAX,
+            main: x,
+            out,
+        };
+    }
+    let mut main = x;
+    for line in &MAPLE_MAIN[1..] {
+        for pair in line.windows(2) {
+            let (a, b) = (Vec2::from(pair[0]), Vec2::from(pair[1]));
+            let far = segment(q, a, b).0;
+            if far < main.abs() {
+                main = far.copysign((b - a).perp_dot(q - a));
+            }
+        }
+    }
+    let mut side = f32::MAX;
+    for line in MAPLE_VEINS {
+        for pair in line.windows(2) {
+            side = side.min(segment(q, Vec2::from(pair[0]), Vec2::from(pair[1])).0);
+        }
+    }
+    MapleAt {
+        d: off.max(stalk),
+        side,
+        main,
+        out,
+    }
+}
+
+/// A sugar maple's leaf at `q`, in card lengths from the foot of its card.
+fn maple_single(q: Vec2) -> LaidAt {
+    let mut laid = LaidAt::NOTHING;
+    let on = maple_blade(q);
+    if !laid.cover(on.d) {
+        return laid;
+    }
+    let (wall, own) = membrane(q, 30.0);
+    let rim = smoothstep(0.0, 0.035, on.d);
+    let far = smoothstep(0.0, 0.045, on.side.min(on.main.abs()));
+    laid.vein = (on.side * 1.5 + 0.002).min(wall * 3.5 + 0.0125);
+    laid.within = Vec2::new(on.main, on.out);
+    laid.up = 0.3;
+    // The blade is puckered: it rises between its sunken veins.
+    laid.lit = 0.94 + 0.08 * own + 0.06 * far * rim;
+    laid.gloss = 0.03 * far * rim;
+    laid.bulge = 0.75 * far * rim + 0.2 * smoothstep(0.0, 0.006, wall);
+    laid
+}
+
+/// The underside of a sugar maple's leaf at `uv` of its card, as [`currant_below`]: matt,
+/// with five strong pale veins that fan out from the stalk, finer ones and a net.
+fn maple_below(uv: Vec2) -> f32 {
+    let q = Vec2::new((uv.x - 0.5) * MAPLE_ASPECT, 1.0 - uv.y);
+    let on = maple_blade(q);
+    let width = mix(0.016, 0.005, on.out);
+    let main = 1.0 - smoothstep(width * 0.5, width, on.main.abs());
+    let side = 0.75 * (1.0 - smoothstep(0.0025, 0.008, on.side));
+    let (wall, _) = membrane(q, 30.0);
+    let net = 1.0 - smoothstep(0.0008, 0.0026, wall);
+    let grain = noise(q * 0.8, (256, 256), 89) - 0.5;
+    let raised = main.max(side) * smoothstep(-0.01, 0.0, on.d);
+    0.5 + 0.5 * raised - (0.18 * net - 0.08 * grain) * (1.0 - raised)
 }
 
 /// The underside of an ash's leaf, see [`currant_below`]: the stalk and the midrib of
@@ -9694,6 +10001,7 @@ fn glow_at(spec: &TextureSpec, cells: f32, pattern: GlowPattern, uv: Vec2, texel
                     BarkStyle::Braided => (0.1, 0.4),
                     // Below the bare skin, which is no crack.
                     BarkStyle::Crusted => (0.1, 0.22),
+                    BarkStyle::Shaggy => (0.06, 0.26),
                 };
                 1.0 - smoothstep(low, high, bark(style, color, seed, 0.0, uv).height)
             }

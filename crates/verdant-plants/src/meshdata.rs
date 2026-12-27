@@ -1419,7 +1419,8 @@ impl MeshData {
             let (far, turn) = if relief.is_flat() {
                 (0.0, 0.0)
             } else {
-                ((at.length() / 0.75).min(1.0), at.y)
+                let out = (at.length() - relief.hub).max(0.0);
+                ((out / 0.75).min(1.0), at.y)
             };
             let gain = (blade.sway_gain * turn).max(-blade.wind.sway);
             let wind = Wind::new(

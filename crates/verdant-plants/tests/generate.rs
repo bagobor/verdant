@@ -1568,9 +1568,9 @@ fn twigs_left_in_the_dark_are_shed() {
     assert!(floating_parts(&greedy, 2.5, 1.7).is_empty());
 
     // Competition moves the branches without shedding any.
-    const MAPLE: usize = 4;
-    let even = grown(MAPLE, |p| (p.light, p.shed) = (0.0, 0.0));
-    let lit = grown(MAPLE, |p| p.shed = 0.0);
+    const POPLAR: usize = 15;
+    let even = grown(POPLAR, |p| (p.light, p.shed) = (0.0, 0.0));
+    let lit = grown(POPLAR, |p| p.shed = 0.0);
     assert!(!same(&even, &lit));
     assert!(leaves(&lit) * 10 > leaves(&even) * 9);
     // A tufted shoot has fewer leaves in the shade, but it is still there.
@@ -7623,6 +7623,20 @@ fn leaf_of(faces: &[&Patch]) -> Vec<usize> {
     (0..faces.len()).map(|i| root(&mut of, i)).collect()
 }
 
+/// As [`leaf_of`], where the leaves of a pair start from the very same place: what they share
+/// there does not make them one.
+fn leaf_of_a_pair(faces: &[&Patch]) -> Vec<usize> {
+    let mut faces: Vec<Patch> = faces.iter().map(|&&face| face).collect();
+    for (i, (at, uv)) in faces.iter_mut().enumerate() {
+        for (at, uv) in at.iter_mut().zip(uv) {
+            if uv[1] > 0.999 {
+                *at = [f32::MAX, i as f32, 0.0];
+            }
+        }
+    }
+    leaf_of(&faces.iter().collect::<Vec<_>>())
+}
+
 /// A spindle's leaves leave the twig two by two, one on each side. Each has a blade of six
 /// triangles on a stalk of its own and turns its upper face to the sky.
 #[test]
@@ -7903,14 +7917,26 @@ fn a_rowans_leaves_cut_through_nothing() {
 }
 
 const APPLE: usize = 2;
+const MAPLE: usize = 4;
 
 /// The leaves of an apple tree keep clear of each other, of its wood and of its fruit: one
 /// blade in fifty may cross another. A young tree has its buds closer together, and more do.
 #[test]
 fn an_apples_leaves_keep_clear_of_each_other_and_of_its_wood() {
+    leaves_keep_clear(APPLE, [(0.1, 12), (0.35, 30), (0.7, 50)]);
+}
+
+/// So do a maple's.
+#[test]
+fn a_maples_leaves_keep_clear_of_each_other_and_of_its_wood() {
+    leaves_keep_clear(MAPLE, [(0.1, 12), (0.35, 30), (0.7, 50)]);
+}
+
+/// Checks that one leaf in so many at most goes through another or through wood, at each age.
+fn leaves_keep_clear(preset: usize, ages: [(f32, usize); 3]) {
     for seed in seeds() {
-        for (age, most) in [(0.1, 12), (0.35, 30), (0.7, 50)] {
-            let plant = generate(&aged(PlantKind::Tree, APPLE, seed, age));
+        for (age, most) in ages {
+            let plant = generate(&aged(PlantKind::Tree, preset, seed, age));
             let leaf = plant.parts.iter().find(|p| p.name == "leaves");
             let picture =
                 verdant_plants::texture::render(&leaf.expect("leaves").material.texture, 512);
@@ -7922,7 +7948,7 @@ fn an_apples_leaves_keep_clear_of_each_other_and_of_its_wood() {
                 .collect();
             let (stalks, blades) = stalks_and_blades(&plant);
             let all: Vec<&Patch> = blades.iter().chain(&stalks).collect();
-            let of = leaf_of(&all);
+            let of = leaf_of_a_pair(&all);
             let leaves = of[..blades.len()]
                 .iter()
                 .collect::<std::collections::HashSet<_>>()
@@ -7952,6 +7978,85 @@ fn an_apples_leaves_keep_clear_of_each_other_and_of_its_wood() {
                 );
             }
         }
+    }
+}
+
+/// A maple's leaves leave the shoot two by two, one on each side.
+#[test]
+fn a_maples_leaves_sit_in_pairs() {
+    use std::collections::HashMap;
+    for seed in seeds() {
+        let plant = generate(&aged(PlantKind::Tree, MAPLE, seed, 0.35));
+        let (_, blades) = stalks_and_blades(&plant);
+        let all: Vec<&Patch> = blades.iter().collect();
+        // The middle of the picture's lower edge is where the stalk leaves the shoot, and that
+        // of its upper edge is the tip. A leaf in the shade is one flat card.
+        let mut ends: HashMap<usize, [Vec<V3>; 2]> = HashMap::new();
+        for ((at, uv), leaf) in all.iter().zip(leaf_of_a_pair(&all)) {
+            for (at, uv) in at.iter().zip(uv) {
+                for (end, y) in [0.0, 1.0].into_iter().enumerate() {
+                    let corners = &mut ends.entry(leaf).or_default()[end];
+                    if (uv[1] - y).abs() < 1e-3 && !corners.contains(at) {
+                        corners.push(*at);
+                    }
+                }
+            }
+        }
+        let leaves: Vec<(V3, V3)> = ends
+            .values()
+            .map(|ends| {
+                let [tip, foot] = [0, 1].map(|end| {
+                    let sum = ends[end].iter().fold([0.0; 3], |sum, &at| add(sum, at));
+                    sum.map(|x| x / ends[end].len() as f32)
+                });
+                (foot, sub(tip, foot))
+            })
+            .collect();
+        let paired = leaves
+            .iter()
+            .enumerate()
+            .filter(|&(i, &(foot, way))| {
+                leaves.iter().enumerate().any(|(j, &(other, its))| {
+                    let apart = sub(foot, other);
+                    i != j
+                        && dot(apart, apart) < 0.015f32.powi(2)
+                        && dot(way, its) < 0.6 * dot(way, way).sqrt() * dot(its, its).sqrt()
+                })
+            })
+            .count();
+        let share = paired as f32 / leaves.len() as f32;
+        assert!(
+            leaves.len() > 2000 && share > 0.7,
+            "seed {seed}: {share:.2} of {} leaves are paired",
+            leaves.len()
+        );
+    }
+}
+
+/// The leaves inside a maple and low on it are yellow yet when those in the sun are red.
+#[test]
+fn a_maple_turns_from_the_outside_in() {
+    for seed in seeds() {
+        let plant = generate(&aged(PlantKind::Tree, MAPLE, seed, 0.7));
+        let middle = |name: &str| {
+            let at = &part(&plant, name).positions;
+            let n = at.len() as f32;
+            let high = at.iter().map(|p| p[1]).sum::<f32>() / n;
+            let out = at.iter().map(|p| p[0].hypot(p[2])).sum::<f32>() / n;
+            (n, high, out)
+        };
+        let (sunny, shaded) = (middle("leaves"), middle("shaded leaves"));
+        let share = shaded.0 / (sunny.0 + shaded.0);
+        assert!(
+            (0.1..0.5).contains(&share),
+            "seed {seed}: {share:.2} of the leaves are late"
+        );
+        assert!(
+            shaded.1 < sunny.1 - 0.05 * plant.height,
+            "seed {seed}: late leaves at {:.1} m, the others at {:.1} m",
+            shaded.1,
+            sunny.1
+        );
     }
 }
 
@@ -8819,6 +8924,7 @@ fn seasons_change_colours_and_take_parts_off_never_the_shape() {
                     if season == Season::Winter && habit == LeafHabit::Deciduous {
                         let fallen = [
                             "leaves",
+                            "shaded leaves",
                             "yellowing leaves",
                             "dead leaves",
                             "needles",
