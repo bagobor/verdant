@@ -233,8 +233,14 @@ leaves in the shade turn last: `leaf_late` (the "late to turn" slider) sets how 
 still yellow while the outside and the top of the crown are red. The **shaggy** bark is
 smooth and grey on young wood and breaks into long plates that lift along one edge.
 
-A full oak or maple is about 260 000 triangles and a full apple tree about 120 000, so
-plant them with their levels of detail, and with cards for the far ones.
+The cherry is a Yoshino cherry in full bloom, before its leaves. `flower_first` (the "before
+the leaves" checkbox) covers the thin twigs in bunches of blossom and keeps the leaves back
+until autumn; switch `flowers` off to see the tree in green leaf (`DoubleSerrate`). A
+negative `upturn` (the "ends turn up" slider) bends the ends of the low limbs down. The
+**welted** bark has rows of corky marks across the stem.
+
+A full oak or maple is about 260 000 triangles, a full cherry or apple tree about 120 000 to
+130 000, so plant them with their levels of detail, and with cards for the far ones.
 
 ### Clipped hedges
 
@@ -1013,7 +1019,8 @@ framed to the plant. The oak is 1.4, 5.4, 9.6, 11.9 and 12.5 m tall, the pine 1.
 `--season summer|autumn|winter` (and `season` in the MCP tools, `seasons` in a
 parameter file, the Season section of the panel) shows a plant at a time of year.
 Summer is the plant as it grows. A season never changes how the plant grows: it is
-grown as in summer, and only then are colours changed and parts taken off.
+grown as in summer, and only then are colours changed and parts taken off. The cherry
+shows its blossom in summer and its leaves from autumn on.
 
 ![An oak and a red dogwood in summer, autumn and winter](docs/seasons.png)
 
@@ -1045,7 +1052,8 @@ all read one buffer, `tree_oak_1.bin`, and the textures as PNG files beside them
 written once (with `--out "my oak.glb"` the files are `my oak_*.gltf` and the URIs
 inside are percent-encoded). Every level is in each file, so `--lod-files` is refused
 with it, and `--season` is ignored. The autumn file draws the summer one's primitives with other materials, less the
-blossoms; the winter file leaves more out. The export checks that every part is the
+blossoms; the winter file leaves more out. The cherry's leaves are written with
+the autumn file, the first to show them. The export checks that every other part is the
 summer one's to the bit and writes nothing if one is not. The wind response, height
 and crown shade stay the summer plant's (they are in the vertices); the weight in
 `extras` is the season's.

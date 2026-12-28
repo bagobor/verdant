@@ -28,6 +28,14 @@ use crate::{
 };
 
 const GOLDEN_ANGLE: f32 = 2.399_963;
+/// The thickest wood that bears bunches of blossom, its radius in metres: older wood has
+/// lost its short shoots.
+const BUNCH_WOOD: f32 = 0.018;
+/// Where the wood comes out of a bunch, from its middle (0) to its rim (1).
+const BUNCH_SEAT: f32 = 0.35;
+/// How far the shading of a bunch leans away from the middle of the crown: blossom scatters
+/// light, so the crown is one bright cloud and no bunch stands out against its neighbours.
+const BUNCH_PUFF: f32 = 0.6;
 /// How long the stem of a tree is against its height: what it bears rises above it.
 const STEM: f32 = 0.92;
 /// The share of a branch's cross-section that is left at its very tip, past everything
@@ -187,9 +195,9 @@ const FIRST_SHOOT: f32 = 0.8;
 const SIDE_ANGLE: f32 = 0.8;
 /// How much of its dip a shoot of an oak keeps that would start downwards.
 const DIP: f32 = 0.3;
-/// How much shorter the lowest limb of an oak stays, for the shade of the ones above it,
-/// and how fast that wears off up the stem.
-const SHADED: (f32, f32) = (0.6, 3.0);
+/// How fast the shade that keeps the lowest limb short (`tuft::Habit::shaded`) wears off up
+/// the stem.
+const SHADED: f32 = 3.0;
 /// How far an oak evens its crown out: 0 leaves every limb as long as it grew, 1 gives all
 /// sides the mean reach. No limb gains or loses more than this share of its length.
 const EVEN: f32 = 0.8;
@@ -499,6 +507,13 @@ fn hanging(p: &WoodyParams, level: u32, t: f32) -> f32 {
         let over = if p.curtain > 0.0 { LADEN } else { ARCH_OVER };
         hang * over * order * t * t
     }
+}
+
+/// How hard the end of a limb is pulled down, `t` of the way along it, see
+/// [`WoodyParams::upturn`]: `top` is how high in the crown it leaves the stem.
+fn arching(p: &WoodyParams, top: f32, t: f32) -> f32 {
+    let low = 1.0 - top.clamp(0.0, 1.0);
+    (-p.upturn).max(0.0) * low * t * t
 }
 
 /// A stretch of stem in one skin, see [`Grower::birch_bands`].
@@ -1349,6 +1364,7 @@ impl Grower<'_> {
                     Vec3::Y * p.upward * (0.22 + 0.1 * b.level as f32) * weep
                         + Vec3::Y * p.upturn.max(0.0) * outer * t * t
                         - Vec3::Y * hanging(p, b.level, t)
+                        - Vec3::Y * arching(p, b.top, t)
                 };
                 // Towards the light: away from the shade of the rest of the crown.
                 let light = match self.known.canopy {
@@ -1794,6 +1810,11 @@ impl Grower<'_> {
             for carried in carried {
                 self.carry(&mut weight, &mut drag, carried);
             }
+        }
+
+        if p.flowers && p.flower_first && b.level > 0 && !b.dead {
+            let load = (&mut weight, &mut drag);
+            self.bunches(b, index, length, &socket, load);
         }
 
         if last_level && p.leaf_stalk > 0.0 {
@@ -2265,7 +2286,8 @@ impl Grower<'_> {
                     length
                 }
             } else if oak && b.level == 0 {
-                let shaded = 1.0 - SHADED.0 * (1.0 - tn).powf(SHADED.1);
+                let low = tuft::Habit::of(p.leaf_shape).shaded;
+                let shaded = 1.0 - low * (1.0 - tn).powf(SHADED);
                 length * shaded * fate.map_or(1.0, |fate| fate.evened)
             } else if p.apical > 0.0 && b.level == 0 && !domed {
                 length * fate.map_or(1.0, |fate| fate.evened)
@@ -3025,7 +3047,7 @@ impl Grower<'_> {
                 ^ (index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
                 ^ u64::from(i).wrapping_mul(0xC2B2_AE3D_27D4_EB4F);
             let mut own = Rng::new(shoot_seed ^ CORYMB_SEED);
-            let mut heads = if p.flowers && p.flower_corymb {
+            let mut heads = if p.flowers && p.flower_corymb && !p.flower_first {
                 self.lit_share(p.flower_density, &shoot, outward, &mut own)
             } else {
                 0
@@ -3162,7 +3184,7 @@ impl Grower<'_> {
 
             // Densities above 1 put several blossoms at a node.
             let mut blossoms = p.flower_density.max(0.0);
-            while p.flowers && !p.flower_corymb && r.chance(blossoms.min(1.0)) {
+            while p.flowers && !p.flower_corymb && !p.flower_first && r.chance(blossoms.min(1.0)) {
                 blossoms -= 1.0;
                 let size = p.flower_size * r.range(0.75, 1.15);
                 let facing = (outward + Vec3::Y * 0.5 + r.unit_vec3() * 0.7).normalize_or(Vec3::Y);
@@ -3728,22 +3750,69 @@ impl Grower<'_> {
                         0.0,
                     );
             }
-            self.out
-                .part("flowers", || MaterialSpec {
-                    texture: TextureSpec::Blossom {
-                        color: p.flower_color,
-                        centre: p.flower_centre,
-                        petals: p.flower_petals,
-                        florets: p.flower_head,
-                        notch: p.flower_notch,
-                        blush: p.flower_blush,
-                    },
-                    roughness: 0.6,
-                    thin: true,
-                    glow: Glow::default(),
-                    look: Look::default(),
-                })
-                .domed_card(pos, centre, axis, size, rise, r.f32() * TAU, wind);
+            self.out.part("flowers", || blossom_material(p)).domed_card(
+                pos,
+                centre,
+                axis,
+                size,
+                rise,
+                r.f32() * TAU,
+                wind,
+            );
+        }
+    }
+
+    /// The bunches of blossom that a plant which flowers before its leaves bears on branch
+    /// `b`, `length` long: `p.flower_density` to a metre of it wherever it is thin enough to
+    /// have short shoots, each half a ball about the wood, turned a golden angle from the
+    /// last, so that they cover it on every side.
+    fn bunches(
+        &mut self,
+        b: &Branch,
+        index: usize,
+        length: f32,
+        socket: &dyn Fn(f32) -> organs::Socket,
+        (weight, drag): (&mut Weight, &mut Weight),
+    ) {
+        let p = self.p;
+        let mut r = Rng::new(
+            (u64::from(self.seed) << 32)
+                ^ (index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                ^ CORYMB_SEED,
+        );
+        let many = p.flower_density.max(0.0) * length * self.detail.clamp(0.5, 1.5);
+        let count = (many + r.f32()).floor() as u32;
+        let first = r.f32() * TAU;
+        for k in 0..count {
+            let mut r = r.fork();
+            let at = socket((k as f32 + r.f32()) / count as f32);
+            if at.radius > BUNCH_WOOD {
+                continue;
+            }
+            let size = p.flower_size * r.range(0.8, 1.15);
+            let turn = first + k as f32 * GOLDEN_ANGLE + r.signed() * 0.4;
+            let out = Quat::from_axis_angle(at.dir, turn) * perpendicular(at.dir);
+            let axis = (out + at.dir * r.signed() * 0.35).normalize_or(out);
+            // The wood comes out through one of the four faces of the bunch, a third of the way
+            // down from its middle, so that even a stub shorter than the bunch touches it.
+            let spin = r.f32() * TAU;
+            let rise = size * 0.42;
+            let aside = Quat::from_axis_angle(axis, spin) * perpendicular(axis);
+            let centre =
+                at.pos - aside * size * 0.5 * BUNCH_SEAT - axis * rise * (1.0 - BUNCH_SEAT);
+            weight.add(size * size * FLOWER_KG_PER_M2, centre);
+            drag.add(size * size * LEAF_COVER * LEAF_DRAG, centre);
+            let wind = Wind::new(self.sway(at.swing), 0.0, b.phase).with_limb(at.limb);
+            self.out.part("flowers", || blossom_material(p)).bunch_card(
+                at.pos,
+                centre,
+                axis,
+                size,
+                rise,
+                spin,
+                wind,
+                (self.crown_centre, BUNCH_PUFF),
+            );
         }
     }
 
@@ -4195,20 +4264,7 @@ impl Grower<'_> {
             mesh.volume += volume;
         } else {
             self.out
-                .part("flowers", || MaterialSpec {
-                    texture: TextureSpec::Blossom {
-                        color: p.flower_color,
-                        centre: p.flower_centre,
-                        petals: p.flower_petals,
-                        florets: p.flower_head,
-                        notch: p.flower_notch,
-                        blush: p.flower_blush,
-                    },
-                    roughness: 0.6,
-                    thin: true,
-                    glow: Glow::default(),
-                    look: Look::default(),
-                })
+                .part("flowers", || blossom_material(p))
                 .domed_card(end, foot, facing, size, rise, spin, wind);
         }
     }
@@ -5105,6 +5161,24 @@ fn corymbs(p: &WoodyParams) -> bool {
     p.corymb > 0.0 && p.panicle <= 0.0 && p.cyme <= 0.0
 }
 
+/// The picture of a whole flower head.
+fn blossom_material(p: &WoodyParams) -> MaterialSpec {
+    MaterialSpec {
+        texture: TextureSpec::Blossom {
+            color: p.flower_color,
+            centre: p.flower_centre,
+            petals: p.flower_petals,
+            florets: p.flower_head,
+            notch: p.flower_notch,
+            blush: p.flower_blush,
+        },
+        roughness: 0.6,
+        thin: true,
+        glow: Glow::default(),
+        look: Look::default(),
+    }
+}
+
 /// Whether the twigs of `p` end in upright panicles (`candle`): as [`corymbs`], and a
 /// plant with those heads bears no candles.
 fn candles(p: &WoodyParams) -> bool {
@@ -5337,7 +5411,7 @@ mod tests {
     #[test]
     fn no_side_limb_of_a_tufted_tree_stands_above_its_leader() {
         std::thread::scope(|scope| {
-            for (name, seed) in ["Oak", "Apple tree", "Maple (autumn)"]
+            for (name, seed) in ["Oak", "Apple tree", "Maple (autumn)", "Cherry blossom"]
                 .into_iter()
                 .flat_map(|name| [1, 2, 3, 5, 7, 11, 23, 42].map(|seed| (name, seed)))
             {
@@ -5357,10 +5431,12 @@ mod tests {
                         );
                     }
                     // A storm takes limbs, and the leader stays as it grew. The storm can
-                    // take its topmost shoots too, which puts it level with a limb.
+                    // take its topmost shoots too, which puts it level with a limb, and below
+                    // one of a cherry's, which are as stout as it is.
+                    let most = if name == "Cherry blossom" { 1.15 } else { 1.02 };
                     let share = limbs_against_leader(name, seed, 0.7, Some(0.4));
                     assert!(
-                        share > 0.0 && share < 1.02,
+                        share > 0.0 && share < most,
                         "{name}, seed {seed}, broken: the limbs reach {share} of the leader"
                     );
                 });
@@ -5386,9 +5462,16 @@ mod tests {
     #[test]
     fn broad_trees_reach_about_as_far_on_every_side() {
         std::thread::scope(|scope| {
-            for (name, seed) in ["Oak", "Birch", "Willow", "Apple tree", "Maple (autumn)"]
-                .into_iter()
-                .flat_map(|name| [1, 2, 3, 5, 7, 11, 23, 42].map(|seed| (name, seed)))
+            for (name, seed) in [
+                "Oak",
+                "Birch",
+                "Willow",
+                "Apple tree",
+                "Maple (autumn)",
+                "Cherry blossom",
+            ]
+            .into_iter()
+            .flat_map(|name| [1, 2, 3, 5, 7, 11, 23, 42].map(|seed| (name, seed)))
             {
                 scope.spawn(move || {
                     for age in [0.35, 0.7, 1.0] {
@@ -5401,15 +5484,16 @@ mod tests {
                         }
                         let mut reach = sides.map(|mut side| {
                             side.sort_by(f32::total_cmp);
-                            side[side.len() * 19 / 20]
+                            side.get(side.len() * 19 / 20).copied().unwrap_or(0.0)
                         });
                         reach.sort_by(f32::total_cmp);
                         let far = reach[SIDES - 1] / reach[SIDES / 2];
                         // A young birch has few limbs to a side, and a willow has sides
-                        // with none.
+                        // with none. A cherry has four or five limbs in all.
                         let most = match name {
                             "Oak" => 1.25,
                             "Birch" => 1.35,
+                            "Cherry blossom" => 1.5,
                             _ => 1.42,
                         };
                         assert!(

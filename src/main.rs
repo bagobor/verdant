@@ -2263,7 +2263,7 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
         e.f("branch length", &mut p.branch_length, 0.2..=1.0);
         e.f("gnarl", &mut p.gnarl, 0.0..=2.5);
         e.f("zigzag at the nodes", &mut p.zigzag, 0.0..=1.5);
-        e.f("ends turn up", &mut p.upturn, 0.0..=2.0);
+        e.f("ends turn up", &mut p.upturn, -1.0..=2.0);
         e.f("shoots hang", &mut p.hang, 0.0..=1.5);
         e.f("curtain (m)", &mut p.curtain, 0.0..=12.0);
         e.f("parted trunk", &mut p.parted, 0.0..=1.0);
@@ -2281,7 +2281,7 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
         e.color("bark colour", &mut p.bark_color);
         e.f("young twigs", &mut p.young_wood, 0.0..=1.0);
         e.f("straight leader", &mut p.leader, 0.0..=1.0);
-        e.f("limb length", &mut p.limbs, 0.5..=4.0);
+        e.f("limb length", &mut p.limbs, 0.5..=5.0);
         e.f("young skin below (m)", &mut p.young_bark, 0.0..=0.1);
     });
     e.section("Clipping", |e| {
@@ -2340,6 +2340,7 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
         e.u("petals", &mut p.flower_petals, 3..=12);
         e.u("blossoms per head", &mut p.flower_head, 1..=120);
         e.check("heads on domed cards", &mut p.flower_corymb);
+        e.check("before the leaves", &mut p.flower_first);
         e.f("petal notch", &mut p.flower_notch, 0.0..=1.0);
         e.f("pink buds", &mut p.flower_blush, 0.0..=1.0);
         e.f("hang (m)", &mut p.flower_hang, 0.0..=0.4);

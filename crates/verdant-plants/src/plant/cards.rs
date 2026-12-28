@@ -398,11 +398,10 @@ fn lay(spec: &PlantSpec, depth: u32, rings: bool) -> Option<Arc<Plan>> {
     let mut tints = Vec::with_capacity(parts.len());
     // The season changes the pictures and leaves out what it takes off; where the
     // cards lie and what they hold on to stays the summer's.
-    let seasons = spec.params.seasons();
     let mut dropped = Vec::with_capacity(parts.len());
     for part in parts {
         let look = spec.params.look().of(part.name);
-        let (texture, drop) = match seasons.change(spec.kind(), part.name, &part.material.texture) {
+        let (texture, drop) = match spec.params.change(part.name, &part.material.texture) {
             Change::Paint(texture) => (texture, false),
             Change::Drop => (part.material.texture.clone(), true),
             Change::Keep => (part.material.texture.clone(), false),

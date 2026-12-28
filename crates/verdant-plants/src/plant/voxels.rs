@@ -417,7 +417,6 @@ pub(crate) fn plan(
         .max(0.01);
     let mut images: Vec<(texture::TextureSpec, texture::Paint, Arc<TextureData>)> = Vec::new();
     let mut sources = Vec::with_capacity(parts.len());
-    let seasons = spec.params.seasons();
     let mut picture = |spec: &texture::TextureSpec, paint: texture::Paint| match images
         .iter()
         .find(|(s, p, _)| s == spec && *p == paint)
@@ -435,7 +434,7 @@ pub(crate) fn plan(
     };
     for part in &parts {
         let look = spec.params.look().of(part.name);
-        let season = match seasons.change(spec.kind(), part.name, &part.material.texture) {
+        let season = match spec.params.change(part.name, &part.material.texture) {
             Change::Paint(texture) => Seasonal::Picture(
                 picture(&texture, look.paint(&texture)),
                 luminance(linear3(texture.main_color())),

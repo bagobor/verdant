@@ -7917,6 +7917,7 @@ fn a_rowans_leaves_cut_through_nothing() {
 }
 
 const APPLE: usize = 2;
+const CHERRY: usize = 3;
 const MAPLE: usize = 4;
 
 /// The leaves of an apple tree keep clear of each other, of its wood and of its fruit: one
@@ -7932,11 +7933,21 @@ fn a_maples_leaves_keep_clear_of_each_other_and_of_its_wood() {
     leaves_keep_clear(MAPLE, [(0.1, 12), (0.35, 30), (0.7, 50)]);
 }
 
+/// So do a cherry's, once its blossom is over.
+#[test]
+fn a_cherrys_leaves_keep_clear_of_each_other_and_of_its_wood() {
+    leaves_keep_clear(CHERRY, [(0.1, 12), (0.35, 30), (0.7, 50)]);
+}
+
 /// Checks that one leaf in so many at most goes through another or through wood, at each age.
 fn leaves_keep_clear(preset: usize, ages: [(f32, usize); 3]) {
     for seed in seeds() {
         for (age, most) in ages {
-            let plant = generate(&aged(PlantKind::Tree, preset, seed, age));
+            let mut spec = aged(PlantKind::Tree, preset, seed, age);
+            if let PlantParams::Tree(p) = &mut spec.params {
+                p.flowers = false;
+            }
+            let plant = generate(&spec);
             let leaf = plant.parts.iter().find(|p| p.name == "leaves");
             let picture =
                 verdant_plants::texture::render(&leaf.expect("leaves").material.texture, 512);
@@ -8076,6 +8087,69 @@ fn an_apple_bears_inside_its_crown() {
         let fruits = &part(&plant, "fruits").positions;
         let high = fruits.iter().filter(|p| p[1] > 0.95 * plant.height).count();
         assert_eq!(high, 0, "seed {seed}: fruit on the topmost shoots");
+    }
+}
+
+/// A cherry stands in blossom without a leaf, has leaves when the blossom is over, and turns
+/// them in autumn.
+#[test]
+fn a_cherry_blooms_before_its_leaves() {
+    use verdant_plants::plant::Season;
+    let has = |plant: &Plant, name: &str| plant.parts.iter().any(|p| p.name == name);
+    for seed in seeds() {
+        let mut spec = PlantSpec::preset(PlantKind::Tree, CHERRY, seed);
+        let bloom = generate(&spec);
+        assert!(has(&bloom, "flowers") && !has(&bloom, "leaves"));
+        assert!(bloom.mass.flowers > 0.0 && bloom.mass.leaves == 0.0);
+        spec.params.seasons_mut().season = Season::Autumn;
+        let autumn = generate(&spec);
+        assert!(has(&autumn, "leaves") && !has(&autumn, "flowers"));
+        spec.params.seasons_mut().season = Season::Summer;
+        let PlantParams::Tree(p) = &mut spec.params else {
+            panic!("a tree")
+        };
+        p.flowers = false;
+        let green = generate(&spec);
+        assert!(has(&green, "leaves") && !has(&green, "flowers"));
+        assert!(green.mass.leaves > 0.0);
+    }
+}
+
+/// The bunches of a cherry sit on its thin wood: none on the stem.
+#[test]
+fn a_cherrys_stem_bears_no_blossom() {
+    for seed in seeds() {
+        for age in [0.0, 0.35, 0.7, 1.0] {
+            let plant = generate(&aged(PlantKind::Tree, CHERRY, seed, age));
+            let low = 0.1 * plant.height;
+            let on_stem = part(&plant, "flowers")
+                .positions
+                .iter()
+                .filter(|p| p[1] < low && p[0].hypot(p[2]) < 0.05 * plant.height)
+                .count();
+            assert_eq!(on_stem, 0, "seed {seed}, age {age}");
+        }
+    }
+}
+
+/// A cherry grows broader than it is high.
+#[test]
+fn a_cherry_grows_broader_than_high() {
+    for seed in seeds() {
+        for age in [0.7, 1.0] {
+            let plant = generate(&aged(PlantKind::Tree, CHERRY, seed, age));
+            let at = &part(&plant, "flowers").positions;
+            let width = |axis: usize| {
+                let ends = at.iter().map(|p| p[axis]);
+                ends.clone().fold(f32::MIN, f32::max) - ends.fold(f32::MAX, f32::min)
+            };
+            let across = 0.5 * (width(0) + width(2));
+            assert!(
+                (1.1..1.9).contains(&(across / plant.height)),
+                "seed {seed}, age {age}: {across:.1} m across, {:.1} m high",
+                plant.height
+            );
+        }
     }
 }
 
@@ -8854,18 +8928,17 @@ fn seasons_change_colours_and_take_parts_off_never_the_shape() {
         let levels = Lod::levels_for(4, true, kind.has_cards());
         for (i, name) in kind.presets().iter().enumerate() {
             let summer = in_season(kind, i, 7, Season::Summer, &levels);
-            let habit = PlantSpec::preset(kind, i, 7)
-                .params
-                .seasons()
-                .habit
-                .of(kind);
+            let params = PlantSpec::preset(kind, i, 7).params;
+            let habit = params.seasons().habit.of(kind);
+            // In blossom before its leaves: summer shows none, and autumn brings them.
+            let late = |name: &str| params.blooms_bare() && name == "leaves";
             for season in [Season::Autumn, Season::Winter] {
                 let other = in_season(kind, i, 7, season, &levels);
                 for (level, (s, o)) in summer.iter().zip(&other).enumerate() {
                     let what = format!("{} / {name} / {season:?} / level {level}", kind.label());
                     // Every part that stays is the summer one's, in the same order.
                     let mut next = 0;
-                    for part in &o.parts {
+                    for part in o.parts.iter().filter(|p| !late(p.name)) {
                         match (next..s.parts.len()).find(|&j| {
                             s.parts[j].name == part.name
                                 && s.parts[j].mesh.same_vertices(&part.mesh)
@@ -8882,15 +8955,16 @@ fn seasons_change_colours_and_take_parts_off_never_the_shape() {
                             .iter()
                             .map(|p| p.name)
                             .filter(|n| {
-                                habit == LeafHabit::Evergreen
-                                    || !matches!(
-                                        *n,
-                                        "flowers"
-                                            | "umbels"
-                                            | "petals"
-                                            | "centres"
-                                            | "flower stalks"
-                                    )
+                                !late(n)
+                                    && (habit == LeafHabit::Evergreen
+                                        || !matches!(
+                                            *n,
+                                            "flowers"
+                                                | "umbels"
+                                                | "petals"
+                                                | "centres"
+                                                | "flower stalks"
+                                        ))
                             })
                             .collect::<Vec<_>>()
                     };
@@ -9016,23 +9090,35 @@ fn bare_plants_hold_together() {
 
 #[test]
 fn seasons_share_one_buffer() {
-    let dir = scratch("seasons");
-    let spec = PlantSpec::preset(PlantKind::Tree, 0, 1);
+    // The cherry shows its leaves from autumn on: in summer it stands in blossom.
+    for (preset, name, in_leaf) in [
+        (0, "oak", ["summer", "autumn"].as_slice()),
+        (CHERRY, "cherry", &["autumn"]),
+    ] {
+        seasons_share(preset, name, in_leaf);
+    }
+}
+
+/// Checks the season export of a tree preset, which has leaves in the seasons `in_leaf`.
+fn seasons_share(preset: usize, name: &str, in_leaf: &[&str]) {
+    let dir = scratch(&format!("seasons_{name}"));
+    let spec = PlantSpec::preset(PlantKind::Tree, preset, 1);
     let options = ExportOptions {
         lods: 3,
         cards: true,
         texture_size: 64,
         ..ExportOptions::default()
     };
-    let written = verdant_plants::export::write_seasons(&spec, &dir, "oak", &options).unwrap();
-    let bin = std::fs::read(dir.join("oak.bin")).unwrap();
+    let written = verdant_plants::export::write_seasons(&spec, &dir, name, &options).unwrap();
+    let buffer = format!("{name}.bin");
+    let bin = std::fs::read(dir.join(&buffer)).unwrap();
     let mut accessors = None;
     for season in ["summer", "autumn", "winter"] {
-        let path = dir.join(format!("oak_{season}.gltf"));
+        let path = dir.join(format!("{name}_{season}.gltf"));
         assert!(written.contains(&path));
         let root: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        assert_eq!(root["buffers"][0]["uri"], "oak.bin");
+        assert_eq!(root["buffers"][0]["uri"], buffer.as_str());
         assert_eq!(root["buffers"][0]["byteLength"], bin.len());
         // One set of accessors into one buffer for every season.
         match &accessors {
@@ -9050,7 +9136,11 @@ fn seasons_share_one_buffer() {
                 root["materials"][p["material"].as_u64().unwrap() as usize]["name"] == "leaves"
             })
             .count();
-        assert_eq!(leaves, if season == "winter" { 0 } else { 1 }, "{season}");
+        assert_eq!(
+            leaves,
+            usize::from(in_leaf.contains(&season)),
+            "{name}, {season}"
+        );
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

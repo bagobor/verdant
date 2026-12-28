@@ -43,7 +43,7 @@ use serde_json::{Value, json};
 use crate::{
     meshdata::MeshData,
     plant::{
-        CollisionOptions, Lod, Look, MaterialSpec, Plant, PlantSpec, Season, cards, generate,
+        CollisionOptions, Lod, Look, MaterialSpec, Part, Plant, PlantSpec, Season, cards, generate,
         voxels,
     },
     texture::{self, GlowPattern, Paint, TextureSpec},
@@ -731,27 +731,30 @@ pub fn write_seasons(
     };
     // The summer plant's geometry, once.
     let mut doc = Document::default();
-    let geometry: Vec<Vec<(Value, usize)>> = summer
+    let mut geometry_of = |part: &Part| geometry(&mut doc, &part.mesh, wind_attribute);
+    let mut shown: Vec<Vec<(&Part, (Value, usize))>> = summer
         .iter()
-        .map(|(_, level)| {
-            level
-                .parts
-                .iter()
-                .map(|part| geometry(&mut doc, &part.mesh, wind_attribute))
-                .collect()
-        })
+        .map(|(_, level)| level.parts.iter().map(|p| (p, geometry_of(p))).collect())
         .collect();
     // Each season's parts, found among the summer's in the order they come.
     let mut shared = Vec::new();
     for (season, levels) in &grown {
         let mut primitives = Vec::new();
         for (index, (_, level)) in levels.iter().enumerate() {
-            let parts = &summer[index].1.parts;
+            let parts = &mut shown[index];
             let mut next = 0;
             let mut found = Vec::new();
             for part in &level.parts {
+                // A plant in blossom before its leaves shows them from autumn on: they are
+                // written with the first season that has them.
+                if parts.iter().all(|(other, _)| other.name != part.name) {
+                    let own = geometry_of(part);
+                    found.push(own.clone());
+                    parts.push((part, own));
+                    continue;
+                }
                 let Some(at) = (next..parts.len()).find(|&j| {
-                    parts[j].name == part.name && parts[j].mesh.same_vertices(&part.mesh)
+                    parts[j].0.name == part.name && parts[j].0.mesh.same_vertices(&part.mesh)
                 }) else {
                     return Err(io::Error::other(format!(
                         "the {} plant's part '{}' at level {index} is not the summer one's",
@@ -759,7 +762,7 @@ pub fn write_seasons(
                         part.name
                     )));
                 };
-                found.push(geometry[index][at].clone());
+                found.push(parts[at].1.clone());
                 next = at + 1;
             }
             primitives.push(found);

@@ -1618,6 +1618,35 @@ impl MeshData {
         }
     }
 
+    /// A [`MeshData::domed_card`] that stands on wood of its own accord, so a level of detail
+    /// leaves some of them out and grows the others. `puff` bends its shading as
+    /// [`Leaf::puff`] does a leaf's.
+    #[allow(clippy::too_many_arguments)]
+    pub fn bunch_card(
+        &mut self,
+        anchor: Vec3,
+        centre: Vec3,
+        normal: Vec3,
+        size: f32,
+        rise: f32,
+        spin: f32,
+        wind: Wind,
+        (middle, amount): (Vec3, f32),
+    ) {
+        if self.discards || !self.thinning.next() {
+            return;
+        }
+        // It grows about the wood it sits on, which stays in its face.
+        let centre = anchor + (centre - anchor) * self.thinning.grow_length;
+        let first = self.positions.len();
+        self.domed_card(anchor, centre, normal, size, rise, spin, wind);
+        for i in first..self.positions.len() {
+            let own = Vec3::from(self.normals[i]);
+            let facing = (Vec3::from(self.positions[i]) - middle).normalize_or(own);
+            self.normals[i] = own.lerp(facing, amount).normalize_or(own).into();
+        }
+    }
+
     /// A square card bent into a low roof: its corners lie `size` apart around `centre`
     /// and its middle stands `rise` over them along `normal`. Four triangles that show a
     /// domed flower head from the side as well as from above. A level of detail builds
