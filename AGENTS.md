@@ -128,9 +128,12 @@ three; the generator's code must never use Bevy.
   `cargo test --release --workspace` (all with `--locked`). `-p verdant-plants` builds
   the generator on its own, so a Bevy feature it leans on without asking for it fails
   there; the workspace run tests it again with Bevy's features on its dependencies, so
-  a glam feature Bevy turns on that changes the maths fails the snapshot. Two more
-  jobs, on `ubuntu-24.04` and `windows-2025` (x86), run both clippy commands and the
-  workspace's tests without `presets_are_what_they_were` and
+  a glam feature Bevy turns on that changes the maths fails the snapshot.
+  `tests/generate.rs` takes nearly all of the time, so `.github/test-half.sh` splits
+  its tests over two jobs for each of these runs: half 2 is every other test of that
+  file, half 1 all the rest. More jobs, on `ubuntu-24.04` and `windows-2025` (x86),
+  run both clippy commands and, in the same two halves, the workspace's tests without
+  `presets_are_what_they_were` and
   `default_card_levels_of_trees_and_bushes_are_what_they_were`: their hashes and
   triangle counts hold only on the macOS runner (on Linux the Tree's card level comes
   out at 2706 triangles, not 2702). A new test that pins exact numbers needs the same
