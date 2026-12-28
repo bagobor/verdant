@@ -235,12 +235,14 @@ smooth and grey on young wood and breaks into long plates that lift along one ed
 
 The cherry is a Yoshino cherry in full bloom, before its leaves. `flower_first` (the "before
 the leaves" checkbox) covers the thin twigs in bunches of blossom and keeps the leaves back
-until autumn; switch `flowers` off to see the tree in green leaf (`DoubleSerrate`). A
+until autumn; switch `flowers` off to see the tree in green leaf (`DoubleSerrate`). Each
+bunch is a picture of a few umbels, with every flower on a stalk of its own. A
 negative `upturn` (the "ends turn up" slider) bends the ends of the low limbs down. The
 **welted** bark has rows of corky marks across the stem.
 
-A full oak or maple is about 260 000 triangles, a full cherry or apple tree about 120 000 to
-130 000, so plant them with their levels of detail, and with cards for the far ones.
+A full oak or maple is about 260 000 triangles, a full cherry about 165 000 in bloom and
+190 000 in leaf, a full apple tree about 120 000, so plant them with their levels of detail,
+and with cards for the far ones.
 
 ### Clipped hedges
 

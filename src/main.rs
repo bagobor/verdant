@@ -2335,7 +2335,7 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
     });
     e.section("Flowers", |e| {
         e.check("flowers", &mut p.flowers);
-        e.f("density", &mut p.flower_density, 0.0..=12.0);
+        e.f("density", &mut p.flower_density, 0.0..=30.0);
         e.f("size (m)", &mut p.flower_size, 0.005..=0.4);
         e.u("petals", &mut p.flower_petals, 3..=12);
         e.u("blossoms per head", &mut p.flower_head, 1..=120);

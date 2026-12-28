@@ -1410,8 +1410,8 @@ pub struct WoodyParams {
     pub flower_notch: f32,
     /// How pink the buds of a head and the rims of its open flowers are, 0 to 1. Above 0 the
     /// flowers of the head are an apple's, with petals that part from each other and yellow
-    /// anthers. With `flower_notch` as well they are a cherry's: broad notched petals round a
-    /// pink heart.
+    /// anthers. With `flower_first` the head is a cherry's: the umbels of a few spurs, each
+    /// flower a cup on a stalk of its own, its petals cut in by `flower_notch`.
     #[serde(default)]
     pub flower_blush: f32,
     /// The blossoms open before the leaves, as a cherry's do. The heads then sit on the wood
@@ -1821,20 +1821,20 @@ impl WoodyParams {
                 leaf_spray: 6,
                 leaf_size: 0.13,
                 leaf_density: 9.0,
-                leaf_color: [0.19, 0.33, 0.08],
-                leaf_accent: [0.24, 0.36, 0.1],
-                leaf_droop: 0.6,
+                leaf_color: [0.25, 0.42, 0.12],
+                leaf_accent: [0.32, 0.47, 0.15],
+                leaf_droop: 1.2,
                 leaf_relief: 1.0,
                 flowers: true,
                 flower_first: true,
                 flower_corymb: true,
-                flower_density: 7.5,
-                flower_size: 0.2,
+                flower_density: 22.0,
+                flower_size: 0.15,
                 flower_petals: 5,
-                flower_head: 20,
+                flower_head: 48,
                 flower_notch: 0.6,
                 flower_blush: 0.5,
-                flower_color: [1.0, 0.88, 0.885],
+                flower_color: [1.0, 0.925, 0.93],
                 flower_centre: [0.72, 0.2, 0.3],
                 ..Self::default()
             },
@@ -6278,6 +6278,7 @@ fn weigh(spec: &PlantSpec, parts: &[Part]) -> Mass {
             | TextureSpec::Strig { petals: 1.., .. }
             | TextureSpec::Raceme { .. }
             | TextureSpec::Candle { .. }
+            | TextureSpec::Umbel { .. }
             | TextureSpec::Centre { .. } => {
                 mass.flowers += area * FLOWER_KG_PER_M2 + volume * GREEN_KG_PER_M3 * 0.5
             }

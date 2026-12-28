@@ -1242,10 +1242,6 @@ fn tree(p: &WoodyParams, name: &str) -> Vec<AgeRange> {
                     range("flower_density", p.flower_density * 0.35, p.flower_density),
                     CROWN_SLOWING,
                 ),
-                through(
-                    range("flower_size", p.flower_size * 0.6, p.flower_size),
-                    p.flower_size * 1.05,
-                ),
                 late(range("dead", 0.0, p.dead.max(0.05)), 2.0),
                 late(range("broken", 0.0, p.broken.max(0.03)), 2.0),
                 late(range("withered", 0.0, p.withered.max(0.05)), 3.0),

@@ -4,9 +4,10 @@
 
 use std::sync::OnceLock;
 
-use glam::Vec2;
+use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
+use crate::meshdata::perpendicular;
 use crate::{
     plant::{CardAtlas, VoxelPalette},
     rng::{Rng, fbm, noise},
@@ -786,6 +787,18 @@ pub enum TextureSpec {
         count: u32,
         long: f32,
     },
+    /// The blossom of three neighbouring spurs of a cherry, a bunch seen from the side:
+    /// `count` open flowers and buds in umbels, each on a stalk of its own that leaves its
+    /// spur. The flowers are cups of `petals` petals with a heart of `centre`. `notch`
+    /// says how deep the end of a petal is cut in, `blush` how pink the petals get.
+    Umbel {
+        color: Rgb,
+        centre: Rgb,
+        petals: u32,
+        count: u32,
+        notch: f32,
+        blush: f32,
+    },
     /// A bunch of `count` flat pods that hang from one stalk, each `long` times as long
     /// as it is wide, with a seam of `blush` along one edge.
     Pods {
@@ -900,6 +913,7 @@ impl TextureSpec {
                 | TextureSpec::Strig { .. }
                 | TextureSpec::Raceme { .. }
                 | TextureSpec::Candle { .. }
+                | TextureSpec::Umbel { .. }
                 | TextureSpec::Pods { .. }
                 | TextureSpec::Cards(_)
         )
@@ -974,6 +988,7 @@ impl TextureSpec {
             | TextureSpec::Strig { color, .. }
             | TextureSpec::Raceme { color, .. }
             | TextureSpec::Candle { color, .. }
+            | TextureSpec::Umbel { color, .. }
             | TextureSpec::Pods { color, .. }
             | TextureSpec::Fruit { color, .. }
             | TextureSpec::Pome { color, .. }
@@ -1010,6 +1025,7 @@ impl TextureSpec {
             TextureSpec::Strig { .. } => "strig",
             TextureSpec::Raceme { .. } => "raceme",
             TextureSpec::Candle { .. } => "candle",
+            TextureSpec::Umbel { .. } => "umbel",
             TextureSpec::Pods { .. } => "pods",
             TextureSpec::Drupes { .. } => "drupes",
             TextureSpec::Capsules { .. } => "capsules",
@@ -1301,6 +1317,7 @@ fn far_end(spec: &TextureSpec, uv: Vec2) -> Option<(f32, Rgb)> {
         TextureSpec::Petal { color, .. } => Some((1.0 - uv.y, color)),
         TextureSpec::Blossom { color, .. }
         | TextureSpec::Cross { color, .. }
+        | TextureSpec::Umbel { color, .. }
         | TextureSpec::Berries { color, .. } => Some((rim(0.47), color)),
         TextureSpec::Fruit { color, .. }
         | TextureSpec::Pome { color, .. }
@@ -1438,6 +1455,14 @@ fn shade_plain(spec: &TextureSpec, cells: f32, uv: Vec2, texel: f32) -> Texel {
             count,
             long,
         } => candle(color, blotch, (count, long), uv, texel),
+        TextureSpec::Umbel {
+            color,
+            centre,
+            petals,
+            count,
+            notch,
+            blush,
+        } => umbel(color, centre, (petals, count), (notch, blush), uv, texel),
         TextureSpec::Pods {
             color,
             blush,
@@ -7801,12 +7826,13 @@ fn laid_texel(
             let line = mix3(APPLE_VEIN, APPLE_STALK, red);
             mix3(scale3(c, 1.0 - 0.24 * vein), line, main * 0.7)
         } else if shape == LeafShape::DoubleSerrate {
-            // The midrib and the side veins are fine pale lines. The stalk is red all along.
-            let main = 0.0085 * (1.0 - 0.7 * at.within.y);
+            // The midrib and the side veins are fine pale lines. The stalk is yellow-green with a flush of
+            // red.
+            let main = 0.0068 * (1.0 - 0.7 * at.within.y);
             let main = 1.0 - smoothstep(main * 0.5, main + 0.003, at.within.x.abs());
             let red = smoothstep(CHERRY_FOOT + 0.06, CHERRY_FOOT - 0.04, at.within.y);
             let line = mix3(CHERRY_VEIN, CHERRY_STALK, red);
-            mix3(mix3(c, CHERRY_VEIN, 0.2 * vein), line, main * 0.8)
+            mix3(mix3(c, CHERRY_VEIN, 0.3 * vein), line, main * 0.85)
         } else if shape == LeafShape::FiveLobed {
             // The five main veins are yellow-green, or yellow in autumn, and thin towards
             // the tips; the finer ones keep more of the blade's colour. So does the stalk.
@@ -8237,12 +8263,270 @@ const CORYMB_STALK: Rgb = [0.34, 0.45, 0.15];
 /// The pink of a holly's buds, and the anthers of its open flowers.
 const BUD_BLUSH: Rgb = [0.8, 0.5, 0.45];
 const STAR_ANTHER: Rgb = [0.82, 0.74, 0.42];
-/// The heart of a cherry's flower, the stalks of its flowers and its shut buds.
-const CHERRY_BUD: Rgb = [0.86, 0.36, 0.48];
-const CHERRY_PEDICEL: Rgb = [0.42, 0.46, 0.2];
 /// The outside of an apple's petals, and its open anthers.
 const PINK: Rgb = [0.88, 0.32, 0.45];
 const POLLEN: Rgb = [0.86, 0.72, 0.28];
+
+/// The shut buds of a cherry, the stalks of its flowers, the cups they sit in and the scales
+/// of the bud they all came out of.
+const CHERRY_BUD: Rgb = [0.86, 0.36, 0.48];
+const CHERRY_PEDICEL: Rgb = [0.42, 0.44, 0.2];
+const CHERRY_CUP: Rgb = [0.46, 0.2, 0.17];
+const CHERRY_SCALES: Rgb = [0.3, 0.19, 0.11];
+const CHERRY_ANTHER: Rgb = [0.8, 0.52, 0.16];
+
+/// The sizes of a cherry's blossom in widths of the picture of an [`TextureSpec::Umbel`]:
+/// the radius of an open flower, its stalk, and the tube of the calyx between the two. The
+/// real ones measure 16, 22 and 7 mm.
+const UMBEL_FLOWER: f32 = 0.122;
+const UMBEL_STALK: f32 = 0.155;
+const UMBEL_TUBE: f32 = 0.052;
+/// How many spurs bear them, and how far from the middle each stands.
+const UMBEL_SPURS: u32 = 3;
+const UMBEL_APART: f32 = 0.18;
+/// The most flowers in the picture.
+const UMBEL_MOST: u32 = 60;
+
+/// What one part of an umbel shows at a texel: how near it is, its colour and cover, and
+/// the shade it throws on what lies behind it.
+#[derive(Clone, Copy)]
+struct Seen {
+    near: f32,
+    color: Rgb,
+    cover: f32,
+    shade: f32,
+}
+
+/// The blossom of three spurs, see [`TextureSpec::Umbel`]. The flowers stand in space: a texel
+/// looks through all of them and shows the nearest, so that they hide each other, turn
+/// their backs or their sides, and lie in the shade of those before them, as a cluster in
+/// the hand does.
+fn umbel(
+    color: Rgb,
+    centre_color: Rgb,
+    (petals, count): (u32, u32),
+    (notch, blush): (f32, f32),
+    uv: Vec2,
+    texel: f32,
+) -> Texel {
+    let q = Vec2::new(uv.x - 0.5, 0.5 - uv.y);
+    let n = count.clamp(3, UMBEL_MOST);
+    let soft = texel * 0.7;
+    let mut seen = [Seen {
+        near: 0.0,
+        color,
+        cover: 0.0,
+        shade: 0.0,
+    }; UMBEL_MOST as usize * 4 + UMBEL_SPURS as usize];
+    let mut many = 0;
+    let mut show = |near: f32, color: Rgb, cover: f32, shade: f32| {
+        if (cover > 0.0 || shade > 0.0) && many < seen.len() {
+            seen[many] = Seen {
+                near,
+                color,
+                cover,
+                shade,
+            };
+            many += 1;
+        }
+    };
+    // A stretch of stalk, round, from one place to another.
+    let rod = |a: Vec3, b: Vec3, thick: (f32, f32)| {
+        let (d, t) = segment(q, a.truncate(), b.truncate());
+        let half = mix(thick.0, thick.1, t);
+        let round = (1.0 - (d / half).min(1.0).powi(2)).sqrt();
+        (
+            mix(a.z, b.z, t) + half * round,
+            smoothstep(-soft, soft, half - d),
+            round,
+        )
+    };
+    let spur = |k: u32| {
+        let turn = k as f32 * std::f32::consts::TAU / UMBEL_SPURS as f32 + 0.5;
+        Vec2::from_angle(turn) * UMBEL_APART + Vec2::Y * 0.02
+    };
+    for k in 0..UMBEL_SPURS {
+        let inside = 0.02 - q.distance(spur(k));
+        show(0.0, CHERRY_SCALES, smoothstep(-soft, soft, inside), 0.0);
+    }
+    for k in 0..n {
+        // They look to all sides but straight away from the eye, a golden angle apart.
+        let (spray, i) = (k % UMBEL_SPURS, k / UMBEL_SPURS);
+        let share = (i as f32 + 0.3 + 0.3 * spray as f32) * UMBEL_SPURS as f32 / n as f32;
+        let z = 1.0 - 1.4 * share.min(1.0).powf(1.25);
+        let turn = i as f32 * 2.399_963 + spray as f32 * 2.3 + 0.6;
+        let flat = (1.0 - z * z).sqrt();
+        let bud = spur(spray);
+        // Those of one spur lean away from the next.
+        let dir = Vec3::new(turn.cos() * flat, turn.sin() * flat, z) + bud.extend(0.0) * 2.5;
+        let dir = dir.normalize();
+        // No part of a flower lies farther from its stalk than this.
+        if segment(q, bud, bud + dir.truncate() * (UMBEL_STALK + UMBEL_TUBE)).0 > UMBEL_FLOWER * 1.5
+        {
+            continue;
+        }
+        let own = |s: u32| noise(Vec2::new(k as f32, 5.0), (64, 64), 1711 + s);
+        let foot = bud.extend(0.0);
+        let shut = k % 9 == 4;
+        let long = UMBEL_STALK * (0.72 + 0.46 * own(0)) * if shut { 0.95 } else { 1.0 };
+        let end = foot + dir * long;
+        let stray = Vec3::new(own(1), own(2), own(3)) - Vec3::splat(0.5);
+        let axis = (dir + stray * 0.9).normalize_or(dir);
+        let hub = end + axis * UMBEL_TUBE;
+        if q.distance(hub.truncate()) > UMBEL_FLOWER * 1.35
+            && segment(q, foot.truncate(), hub.truncate()).0 > 0.04
+        {
+            continue;
+        }
+        let (near, cover, round) = rod(foot, end, (0.0045, 0.0055));
+        let green = mix3(CHERRY_PEDICEL, CHERRY_CUP, 0.5 * own(4));
+        show(near, scale3(green, 0.6 + 0.4 * round), cover, 0.0);
+        let (near, cover, round) = rod(end, hub - axis * 0.017, (0.0105, 0.015));
+        show(near, scale3(CHERRY_CUP, 0.6 + 0.5 * round), cover, 0.0);
+        if shut {
+            // A bud: an egg of deep pink, its petals wrapped over each other.
+            let (near, cover, round) = rod(hub + axis * 0.008, hub + axis * 0.033, (0.026, 0.021));
+            let wrap = ((q - hub.truncate()).perp_dot(axis.truncate()) * 140.0).sin();
+            let c = mix3(CHERRY_BUD, color, 0.15 + 0.5 * own(5) + 0.1 * wrap);
+            show(near, scale3(c, 0.62 + 0.38 * round), cover, 0.0);
+            continue;
+        }
+        // The open flower is a cup, `deep` radii high at its rim. Where the line of sight
+        // meets it is the root of a square.
+        let size = UMBEL_FLOWER * (0.9 + 0.18 * own(6));
+        let deep = 0.22 + 0.4 * own(7).powi(2);
+        let side = perpendicular(axis);
+        let other = axis.cross(side);
+        let rel = q - hub.truncate();
+        let bend = deep / size;
+        let (a, b) = (rel.dot(axis.truncate()), axis.z);
+        let two = bend * (1.0 - b * b);
+        let one = -(b + 2.0 * a * b * bend);
+        let none = bend * (rel.length_squared() - a * a) - a;
+        let under = one * one - 4.0 * two * none;
+        if under < 0.0 {
+            continue;
+        }
+        let meets = if two < 1e-3 {
+            [-none / if one.abs() < 1e-4 { 1e-4 } else { one }, f32::NAN]
+        } else {
+            [
+                (-one + under.sqrt()) / (2.0 * two),
+                (-one - under.sqrt()) / (2.0 * two),
+            ]
+        };
+        for away in meets.into_iter().filter(|s| s.is_finite()) {
+            let at = rel.extend(away);
+            let up = at.dot(axis);
+            let v = at - axis * up;
+            let far = v.length() / size;
+            if far > 1.4 {
+                continue;
+            }
+            let out = v.normalize_or(side);
+            // The face of the cup, and whether the eye sees its inside.
+            let normal = (axis - out * 2.0 * deep * far).normalize();
+            let inside = normal.z > 0.0;
+            let edge = soft / size / normal.z.abs().max(0.3);
+            let step = std::f32::consts::TAU / petals.clamp(3, 12) as f32;
+            let theta = v.dot(other).atan2(v.dot(side)) + own(8) * 6.0;
+            let which = (theta / step).round();
+            let turn = theta - which * step;
+            let leaf = |s: u32| {
+                let i = which.rem_euclid(petals.max(1) as f32);
+                noise(Vec2::new(k as f32, i), (64, 16), 1741 + s)
+            };
+            // A petal has a narrow foot, is widest past its middle and cut in at its end.
+            let reach = 0.93 + 0.1 * leaf(0);
+            let (along, across) = (far * turn.cos() / reach, far * turn.sin());
+            let on = ((along - 0.07) / 0.93).clamp(0.0, 1.0);
+            let half = (0.97 + 0.14 * leaf(1)) * on.powf(1.08) * (1.0 - on).powf(0.48);
+            let cut = 0.13 * notch.clamp(0.0, 1.0) * (1.0 - across.abs() / 0.08).max(0.0);
+            let petal = (half - across.abs()).min(1.0 - cut - along);
+            let mut d = petal.max(0.1 - far);
+            let vein = 0.5 + 0.5 * (across / half.max(0.05) * 9.0).cos();
+            // Pinker towards the rim and in a flower that opened first.
+            let rosy = blush * (0.1 + 0.7 * own(9).powi(2)) * smoothstep(0.35, 1.0, far);
+            let mut c = mix3(color, CHERRY_BUD, 0.5 * rosy);
+            // Each petal is a shallow trough of its own.
+            let trough = 1.0 - 0.13 * smoothstep(0.35, 1.0, across.abs() / half.max(0.05));
+            c = scale3(c, trough * (0.965 + 0.035 * vein));
+            if inside {
+                // The sepals show between the feet of the petals.
+                let gap = theta - ((theta / step - 0.5).round() + 0.5) * step;
+                let sepal = 0.1 * (1.0 - far / 0.36) - (far * gap.sin()).abs();
+                if petal < sepal {
+                    c = mix3(c, CHERRY_PEDICEL, 0.8);
+                    d = d.max(sepal);
+                }
+                c = mix3(centre_color, c, smoothstep(0.0, 0.26, far).powf(0.4));
+                // Some thirty stamens, less than half as long as the petals.
+                for (ring, long) in [(0.0, 0.42), (0.5, 0.27)] {
+                    let rays = 15.0;
+                    let ray = theta / std::f32::consts::TAU * rays + ring;
+                    let which = ray.round();
+                    let stray = noise(
+                        Vec2::new(which.rem_euclid(rays), k as f32 + ring * 40.0),
+                        (32, 64),
+                        631,
+                    );
+                    let to = long + 0.2 * (stray - 0.5);
+                    let off = (ray - which) / rays * std::f32::consts::TAU * far;
+                    let thread = (0.009 - off.abs()).min(to - far);
+                    let anther = 0.034 - off.hypot(far - to);
+                    let pale = mix3(centre_color, color, smoothstep(0.05, 0.6, far));
+                    c = mix3(c, pale, 0.6 * smoothstep(-edge, edge, thread));
+                    c = mix3(c, CHERRY_ANTHER, 0.9 * smoothstep(-edge, edge, anther));
+                    d = d.max(thread).max(anther);
+                }
+            } else {
+                // From behind: the petals are pinker, and the sepals lie on them as a star.
+                c = mix3(c, CHERRY_BUD, 0.12);
+                let gap = theta - ((theta / step - 0.5).round() + 0.5) * step;
+                let sepal = 0.13 * (1.0 - far / 0.42) - (far * gap.sin()).abs();
+                c = mix3(
+                    c,
+                    CHERRY_CUP,
+                    smoothstep(-edge, edge, sepal.max(0.13 - far)),
+                );
+                d = d.max(sepal);
+            }
+            // Petals let light through: a face that turns away dims a little.
+            c = scale3(c, 0.8 + 0.2 * normal.z.abs());
+            let cover = smoothstep(-edge, edge, d);
+            // None right at the rim of the cup, where the sight line only grazes it.
+            let shade = 0.26 * smoothstep(-0.2, 0.05, d) * smoothstep(0.0, 0.25, normal.z.abs());
+            show(hub.z + away, c, cover, shade);
+        }
+    }
+    let seen = &mut seen[..many];
+    seen.sort_unstable_by(|a, b| a.near.total_cmp(&b.near));
+    let mut at = Texel {
+        color,
+        alpha: 0.0,
+        height: 0.0,
+    };
+    for part in seen {
+        // What lies deep in the cluster gets less light.
+        let lit = mix(0.8, 1.0, smoothstep(-0.14, 0.18, part.near));
+        at.color = scale3(at.color, 1.0 - part.shade);
+        let c = scale3(part.color, lit);
+        if part.cover > 0.0 {
+            at.color = if at.alpha <= 0.0 {
+                c
+            } else {
+                mix3(at.color, c, part.cover)
+            };
+            let high = 0.5 + 1.4 * part.near;
+            at.height = mix(at.height, high.clamp(0.05, 1.0), part.cover);
+            at.alpha = at.alpha.max(part.cover);
+        }
+    }
+    if at.alpha <= 0.0 {
+        at.color = color;
+    }
+    at
+}
 
 /// The most blossoms in a picture of a flower head.
 const FLORETS_MOST: u32 = 120;
@@ -8264,8 +8548,6 @@ fn corymb(
     let rosy = blush > 0.0;
     let notch = notch.clamp(0.0, 1.0);
     let starry = notch > 0.0 && !rosy;
-    // Notched petals and pink buds together: a cherry's.
-    let cherry = notch > 0.0 && rosy;
     let q = uv - Vec2::splat(0.5);
     let n = florets.clamp(2, FLORETS_MOST);
     let round = petals.clamp(3, 12) as f32;
@@ -8302,7 +8584,7 @@ fn corymb(
         let d = segment(q, Vec2::ZERO, pos).0;
         lay(
             &mut at,
-            if cherry { CHERRY_PEDICEL } else { CORYMB_STALK },
+            CORYMB_STALK,
             smoothstep(0.006 + texel, 0.006, d),
             0.1,
         );
@@ -8319,17 +8601,8 @@ fn corymb(
             continue;
         }
         let soft = texel / size;
-        if cherry && k % 7 == 3 {
-            // One of the last buds: an egg of deep pink on the end of its stalk.
-            let d = 0.27 + 0.07 * own(0) - Vec2::new(r.x * 0.75, r.y * 1.25).length();
-            let wrap = 0.5 + 0.5 * (r.y * 11.0 + 5.0 * r.x * r.y).cos();
-            let c = mix3(CHERRY_BUD, color, 0.3 + 0.4 * wrap * own(2));
-            let c = scale3(c, 0.8 + 0.2 * wrap);
-            lay(&mut at, c, smoothstep(-soft, soft, d), 0.6 - far * 0.6);
-            continue;
-        }
         // Every sixth: a golden angle six times over is a third of a turn, nearly.
-        if rosy && !cherry && (k % 6 == 0 || k % 6 == 2) {
+        if rosy && (k % 6 == 0 || k % 6 == 2) {
             // A bud, half open or shut: petals wrapped over each other, pink outside.
             let d = 0.5 + 0.1 * own(0) - far;
             let wrap = (r.x * 5.0 + 3.0 * r.y * r.y + 6.0 * own(1)).sin().abs();
@@ -8359,40 +8632,6 @@ fn corymb(
         let theta = r.y.atan2(r.x) + own(1) * 6.0;
         let step = std::f32::consts::TAU / round;
         let turn = (theta / step - (theta / step).round()) * step;
-        if cherry {
-            // Five broad petals that touch, each cut in at its end, nearly white and pinker
-            // towards the rim and the heart.
-            let (along, across) = (far * turn.cos(), far * turn.sin());
-            let on = ((along - 0.04) / 0.96).clamp(0.0, 1.0);
-            let half = 0.92 * on.powf(0.8) * (1.0 - on).powf(0.3);
-            let cut = 0.3 * notch * (1.0 - across.abs() / 0.13).max(0.0);
-            let petal = (half - across.abs()).min(0.97 - cut - along);
-            let seam = smoothstep(0.0, 0.16, (step * 0.5 - turn.abs()) * far);
-            let vein = 0.5 + 0.5 * (across / half.max(0.05) * 11.0).cos();
-            // A flower that opened first is pinker than the rest.
-            let tint =
-                blush * (0.2 + 1.1 * own(2).powi(3)) * (0.4 + 0.6 * smoothstep(0.3, 1.0, far));
-            let mut c = mix3(color, CHERRY_BUD, 0.4 * tint);
-            c = scale3(c, (0.86 + 0.14 * seam) * (0.95 + 0.05 * vein));
-            c = mix3(centre_color, c, smoothstep(0.05, 0.24, far).powf(0.7));
-            // Thirty to thirty-five stamens. Their threads are pink at the foot.
-            let ray = theta / std::f32::consts::TAU * 17.0;
-            let which = ray.round();
-            let stray = noise(Vec2::new(which.rem_euclid(17.0), k as f32), (32, 64), 631);
-            let to = 0.2 + 0.26 * stray;
-            let side = (ray - which) / 17.0 * std::f32::consts::TAU * far;
-            let thread = (0.012 - side.abs()).min(to - far);
-            let anther = 0.036 - side.hypot(far - to);
-            let shown = smoothstep(-soft, soft, thread);
-            let pale = mix3(centre_color, color, smoothstep(0.05, 0.3, far));
-            c = mix3(c, pale, 0.6 * shown);
-            let dot = smoothstep(-soft, soft, anther);
-            c = mix3(c, POLLEN, 0.85 * dot);
-            let d = petal.max(thread).max(anther).max(0.12 - far);
-            let h = 0.5 + 0.25 * (1.0 - t) + 0.12 * dot - 0.15 * smoothstep(0.5, 0.0, far);
-            lay(&mut at, c, smoothstep(-soft, soft, d), h);
-            continue;
-        }
         if rosy {
             // Petals with a narrow foot, widest past their middle, rounded at the end.
             let (along, across) = (far * turn.cos(), far * turn.sin());
@@ -8979,75 +9218,90 @@ fn quilted_below(q: Vec2, at: LeafletAt) -> f32 {
 }
 
 /// Width of the card of a cherry's leaf next to its length.
-pub(crate) const CHERRY_ASPECT: f32 = 0.56;
-/// How far up its card the blade starts: the stalk is 2 to 3 cm long, the blade 8 to 12.
-const CHERRY_FOOT: f32 = 0.2;
+pub(crate) const CHERRY_ASPECT: f32 = 0.49;
+/// How far up its card the blade starts: the stalk is 1 to 1.5 cm long, the blade 8 to 12.
+const CHERRY_FOOT: f32 = 0.14;
 /// Half the width of the blade in lengths of the card, and where up the blade it is widest.
-const CHERRY_WIDE: f32 = 0.245;
-const CHERRY_WIDEST: f32 = 0.42;
+/// It is twice as long as it is wide.
+const CHERRY_WIDE: f32 = 0.213;
+const CHERRY_WIDEST: f32 = 0.44;
 /// Side veins to a blade length along the midrib, how steeply they leave it and how much
-/// steeper they get on their way out.
-const CHERRY_VEINS: f32 = 10.0;
-const CHERRY_SLANT: (f32, f32) = (0.5, 1.7);
+/// steeper they get on their way out: nine or so to a side, each an arch towards the tip.
+const CHERRY_VEINS: f32 = 10.6;
+const CHERRY_SLANT: (f32, f32) = (0.6, 2.6);
+/// How far the tip leans to one side.
+const CHERRY_LEAN: f32 = 0.022;
 /// The midrib from above, and the stalk.
-const CHERRY_VEIN: Rgb = [0.52, 0.6, 0.27];
-const CHERRY_STALK: Rgb = [0.5, 0.22, 0.16];
+const CHERRY_VEIN: Rgb = [0.56, 0.66, 0.3];
+const CHERRY_STALK: Rgb = [0.52, 0.36, 0.17];
 /// See [`LeafShape::outline`].
 const CHERRY_OUTLINE: [(f32, f32); 12] = [
     (0.0, 0.07),
-    (0.18, 0.08),
-    (0.22, 0.42),
-    (0.29, 0.74),
-    (0.4, 0.93),
-    (0.54, 0.97),
-    (0.66, 0.9),
-    (0.76, 0.72),
-    (0.84, 0.48),
-    (0.9, 0.27),
-    (0.95, 0.14),
-    (1.0, 0.04),
+    (0.13, 0.08),
+    (0.17, 0.42),
+    (0.25, 0.72),
+    (0.36, 0.92),
+    (0.5, 0.97),
+    (0.64, 0.95),
+    (0.75, 0.8),
+    (0.84, 0.56),
+    (0.9, 0.36),
+    (0.95, 0.2),
+    (1.0, 0.13),
 ];
 
-/// A cherry's leaf at `q`, in card lengths from the foot of its card.
+/// `q` measured from the midrib of a cherry's leaf, whose tip leans to one side.
+fn from_midrib(q: Vec2) -> Vec2 {
+    Vec2::new(q.x - CHERRY_LEAN * smoothstep(0.72, 1.05, q.y), q.y)
+}
+
+/// A cherry's leaf at `q`, in card lengths from the foot of its card and from its midrib.
 fn cherry_blade(q: Vec2) -> LeafletAt {
     let long = 0.99 - CHERRY_FOOT;
     let up = (q.y - CHERRY_FOOT) / long;
-    let (x, t) = (q.x.abs(), up.clamp(0.0, 1.0));
+    let t = up.clamp(0.0, 1.0);
+    let x = q.x.abs();
     let round = if t < CHERRY_WIDEST {
         (std::f32::consts::FRAC_PI_2 * t / CHERRY_WIDEST)
             .sin()
             .powf(0.55)
     } else {
         let past = (t - CHERRY_WIDEST) / (1.0 - CHERRY_WIDEST);
-        // The sides curve in and run out in a long narrow point.
-        (0.5 + 0.5 * (std::f32::consts::PI * past.powf(1.12)).cos()).powf(0.8)
+        // Full shoulders, then the sides curve in and run out in a long narrow point.
+        (0.5 + 0.5 * (std::f32::consts::PI * past.powf(1.33)).cos()).powf(0.95)
     };
     let half = CHERRY_WIDE * round * if q.x < 0.0 { 0.96 } else { 1.0 };
-    let half = half.max(0.16 * (1.0 - t) * smoothstep(0.8, 0.95, t));
-    // A side vein leaves at half a right angle, runs nearly straight and ends in a large
-    // tooth.
+    let half = half.max(0.2 * (1.0 - t) * smoothstep(0.75, 0.9, t));
+    // A side vein leaves at a wide angle and bends more and more towards the tip.
     let (slant, bent) = CHERRY_SLANT;
     let across = x / long;
     let rung = (t - slant * across * (1.0 + bent * across)) * CHERRY_VEINS + 0.3 * q.x.signum();
-    // Each large tooth leans towards the tip and carries two small ones on its back.
+    // The teeth are sharp and fine and lean towards the tip, every second one smaller.
     let saw = |f: f32| if f < 0.76 { f / 0.76 } else { (1.0 - f) / 0.24 };
-    let rim = (t - 0.12) * CHERRY_VEINS * 1.9 + 0.5 * f32::from(q.x > 0.0);
-    let cut = 0.0085 * (saw(rim.rem_euclid(1.0)) - 0.55)
-        + 0.0055 * (saw((rim * 3.0).rem_euclid(1.0)) - 0.5);
-    let half = half + cut * smoothstep(0.04, 0.14, t) * smoothstep(1.0, 0.9, t);
+    let rim = (t - 0.12) * CHERRY_VEINS * 2.3 + 0.5 * f32::from(q.x > 0.0);
+    let cut = 0.008 * (saw(rim.rem_euclid(1.0)) - 0.55)
+        + 0.0055 * (saw((rim * 2.0).rem_euclid(1.0)) - 0.5);
+    let half = half + cut * smoothstep(0.03, 0.1, t) * smoothstep(1.0, 0.92, t);
     let blade = (half - x)
         .min((q.y - CHERRY_FOOT + 0.002).max(-1.0))
         .min(0.99 - q.y);
     let stalk = if q.y < CHERRY_FOOT + 0.1 {
-        (mix(0.0115, 0.009, (q.y / CHERRY_FOOT).clamp(0.0, 1.0)) - x).min(q.y + 0.004)
+        // Two small glands sit at its top.
+        let gland = 0.011 - Vec2::new(x - 0.011, q.y - CHERRY_FOOT + 0.014).length();
+        (mix(0.0105, 0.008, (q.y / CHERRY_FOOT).clamp(0.0, 1.0)) - x)
+            .min(q.y + 0.004)
+            .max(gland)
     } else {
         -1.0
     };
-    let off = (rung - rung.round()).abs() / CHERRY_VEINS * long;
-    let lost = smoothstep(0.02, 0.004, blade);
+    // The distance to a vein is shorter than along the midrib where the vein is steep.
+    let steep = slant * (1.0 + 2.0 * bent * across);
+    let off =
+        (rung - rung.round()).abs() / CHERRY_VEINS * long / (1.0 + 0.6 * steep * steep).sqrt();
+    let lost = smoothstep(0.014, 0.002, blade);
     LeafletAt {
         d: blade.max(stalk),
-        side: if blade > 0.0 && rung > 0.35 && rung < 9.1 {
+        side: if blade > 0.0 && rung > 0.35 && rung < 9.6 {
             off + 0.012 * lost
         } else {
             f32::MAX
@@ -9059,13 +9313,14 @@ fn cherry_blade(q: Vec2) -> LeafletAt {
 
 /// A cherry's leaf at `q`, in card lengths from the foot of its card.
 fn cherry_single(q: Vec2) -> LaidAt {
+    let q = from_midrib(q);
     quilted_single(q, cherry_blade(q))
 }
 
 /// The underside of a cherry's leaf at `uv` of its card, as [`currant_below`]: a little
 /// paler, with a raised midrib and side veins.
 fn cherry_below(uv: Vec2) -> f32 {
-    let q = Vec2::new((uv.x - 0.5) * CHERRY_ASPECT, 1.0 - uv.y);
+    let q = from_midrib(Vec2::new((uv.x - 0.5) * CHERRY_ASPECT, 1.0 - uv.y));
     quilted_below(q, cherry_blade(q))
 }
 
@@ -10376,6 +10631,17 @@ fn glow_at(spec: &TextureSpec, cells: f32, pattern: GlowPattern, uv: Vec2, texel
             long,
         } => {
             let at = candle(color, blotch, (count, long), uv, texel);
+            at.alpha * at.height
+        }
+        TextureSpec::Umbel {
+            color,
+            centre,
+            petals,
+            count,
+            notch,
+            blush,
+        } => {
+            let at = umbel(color, centre, (petals, count), (notch, blush), uv, texel);
             at.alpha * at.height
         }
         TextureSpec::Pods {

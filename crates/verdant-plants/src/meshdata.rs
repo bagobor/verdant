@@ -1618,33 +1618,58 @@ impl MeshData {
         }
     }
 
-    /// A [`MeshData::domed_card`] that stands on wood of its own accord, so a level of detail
-    /// leaves some of them out and grows the others. `puff` bends its shading as
+    /// A square card, `size` wide, folded along a diagonal: two triangles that show a round
+    /// bunch of flowers from every side but straight along the fold. The fold runs `along`
+    /// from the wood at `anchor`, which it goes through, and the middle of the card lies
+    /// `seat` widths off it. The two halves bend `fold` radians back from `normal` each.
+    /// `quarter` turns the picture on the card by quarters of a turn. A level of detail
+    /// leaves some of these cards out and grows the others. `puff` bends the shading as
     /// [`Leaf::puff`] does a leaf's.
     #[allow(clippy::too_many_arguments)]
     pub fn bunch_card(
         &mut self,
         anchor: Vec3,
-        centre: Vec3,
+        along: Vec3,
         normal: Vec3,
-        size: f32,
-        rise: f32,
-        spin: f32,
+        (size, seat, fold): (f32, f32, f32),
+        quarter: u32,
         wind: Wind,
         (middle, amount): (Vec3, f32),
     ) {
         if self.discards || !self.thinning.next() {
             return;
         }
-        // It grows about the wood it sits on, which stays in its face.
-        let centre = anchor + (centre - anchor) * self.thinning.grow_length;
-        let first = self.positions.len();
-        self.domed_card(anchor, centre, normal, size, rise, spin, wind);
-        for i in first..self.positions.len() {
-            let own = Vec3::from(self.normals[i]);
-            let facing = (Vec3::from(self.positions[i]) - middle).normalize_or(own);
-            self.normals[i] = own.lerp(facing, amount).normalize_or(own).into();
+        // It grows about the wood it sits on, which stays in its fold.
+        let size = size * self.thinning.grow_length;
+        let u = along.normalize_or(Vec3::Y);
+        let n = (normal - u * normal.dot(u)).normalize_or(perpendicular(u));
+        let side = u.cross(n);
+        let centre = anchor + u * size * seat;
+        let half = size * std::f32::consts::FRAC_1_SQRT_2;
+        let (sin, cos) = fold.sin_cos();
+        self.anchors.push(Anchor {
+            pos: anchor,
+            thick: false,
+        });
+        let first = self.positions.len() as u32;
+        let uvs = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
+        for (i, (off, own)) in [
+            (u, n),
+            (side * cos - n * sin, n * cos + side * sin),
+            (-u, n),
+            (-side * cos - n * sin, n * cos - side * sin),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let pos = centre + off * half;
+            let facing = (pos - middle).normalize_or(own);
+            let normal = own.lerp(facing, amount).normalize_or(own);
+            let (x, y) = uvs[(i + quarter as usize) % 4];
+            self.vertex(pos, normal, Vec2::new(x, y), wind);
         }
+        self.triangle(first, first + 2, first + 1);
+        self.triangle(first, first + 3, first + 2);
     }
 
     /// A square card bent into a low roof: its corners lie `size` apart around `centre`

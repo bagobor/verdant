@@ -31,11 +31,14 @@ const GOLDEN_ANGLE: f32 = 2.399_963;
 /// The thickest wood that bears bunches of blossom, its radius in metres: older wood has
 /// lost its short shoots.
 const BUNCH_WOOD: f32 = 0.018;
-/// Where the wood comes out of a bunch, from its middle (0) to its rim (1).
-const BUNCH_SEAT: f32 = 0.35;
+/// How far the middle of a bunch stands off its wood, in widths of its card: the length of
+/// the short shoot that bears it.
+const BUNCH_SEAT: f32 = 0.2;
+/// How far each half of the card of a bunch bends back, radians.
+const BUNCH_FOLD: f32 = 0.5;
 /// How far the shading of a bunch leans away from the middle of the crown: blossom scatters
 /// light, so the crown is one bright cloud and no bunch stands out against its neighbours.
-const BUNCH_PUFF: f32 = 0.6;
+const BUNCH_PUFF: f32 = 0.85;
 /// How long the stem of a tree is against its height: what it bears rises above it.
 const STEM: f32 = 0.92;
 /// The share of a branch's cross-section that is left at its very tip, past everything
@@ -3764,8 +3767,8 @@ impl Grower<'_> {
 
     /// The bunches of blossom that a plant which flowers before its leaves bears on branch
     /// `b`, `length` long: `p.flower_density` to a metre of it wherever it is thin enough to
-    /// have short shoots, each half a ball about the wood, turned a golden angle from the
-    /// last, so that they cover it on every side.
+    /// have short shoots, each a ball of flowers on one of those, turned a golden angle from
+    /// the last, so that they stand on every side of it.
     fn bunches(
         &mut self,
         b: &Branch,
@@ -3792,24 +3795,20 @@ impl Grower<'_> {
             let size = p.flower_size * r.range(0.8, 1.15);
             let turn = first + k as f32 * GOLDEN_ANGLE + r.signed() * 0.4;
             let out = Quat::from_axis_angle(at.dir, turn) * perpendicular(at.dir);
-            let axis = (out + at.dir * r.signed() * 0.35).normalize_or(out);
-            // The wood comes out through one of the four faces of the bunch, a third of the way
-            // down from its middle, so that even a stub shorter than the bunch touches it.
-            let spin = r.f32() * TAU;
-            let rise = size * 0.42;
-            let aside = Quat::from_axis_angle(axis, spin) * perpendicular(axis);
-            let centre =
-                at.pos - aside * size * 0.5 * BUNCH_SEAT - axis * rise * (1.0 - BUNCH_SEAT);
+            let along = (out + at.dir * r.signed() * 0.35).normalize_or(out);
+            // It faces any way about its short shoot, so that some of them show their broad
+            // side wherever one looks from.
+            let normal = Quat::from_axis_angle(along, r.f32() * TAU) * perpendicular(along);
+            let centre = at.pos + along * size * BUNCH_SEAT;
             weight.add(size * size * FLOWER_KG_PER_M2, centre);
             drag.add(size * size * LEAF_COVER * LEAF_DRAG, centre);
             let wind = Wind::new(self.sway(at.swing), 0.0, b.phase).with_limb(at.limb);
             self.out.part("flowers", || blossom_material(p)).bunch_card(
                 at.pos,
-                centre,
-                axis,
-                size,
-                rise,
-                spin,
+                along,
+                normal,
+                (size, BUNCH_SEAT, BUNCH_FOLD),
+                r.below(4),
                 wind,
                 (self.crown_centre, BUNCH_PUFF),
             );
@@ -5163,14 +5162,27 @@ fn corymbs(p: &WoodyParams) -> bool {
 
 /// The picture of a whole flower head.
 fn blossom_material(p: &WoodyParams) -> MaterialSpec {
+    let (color, centre, petals) = (p.flower_color, p.flower_centre, p.flower_petals);
+    let (notch, blush) = (p.flower_notch, p.flower_blush);
     MaterialSpec {
-        texture: TextureSpec::Blossom {
-            color: p.flower_color,
-            centre: p.flower_centre,
-            petals: p.flower_petals,
-            florets: p.flower_head,
-            notch: p.flower_notch,
-            blush: p.flower_blush,
+        texture: if p.flower_first {
+            TextureSpec::Umbel {
+                color,
+                centre,
+                petals,
+                count: p.flower_head,
+                notch,
+                blush,
+            }
+        } else {
+            TextureSpec::Blossom {
+                color,
+                centre,
+                petals,
+                florets: p.flower_head,
+                notch,
+                blush,
+            }
         },
         roughness: 0.6,
         thin: true,

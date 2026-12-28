@@ -113,7 +113,7 @@ const CHERRY: Habit = Habit {
     shaded: 0.1,
     over: 0.025,
     open: (1.5, 0.7),
-    blade: (0.2, [(0.24, 0.3), (0.24, 0.7)]),
+    blade: (0.14, [(0.21, 0.32), (0.21, 0.7)]),
     level: 0.45,
     // A crown like an umbrella: no spire above limbs that sink under their blossom.
     limber: true,

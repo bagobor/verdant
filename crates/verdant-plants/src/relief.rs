@@ -230,7 +230,7 @@ const LOBED_CORNERS: [(f32, f32); 2] = [(0.328, 0.325), (0.336, 0.935)];
 /// Those of an apple's leaf.
 const APPLE_CORNERS: [(f32, f32); 2] = [(0.264, 0.37), (0.264, 0.8)];
 /// Those of a cherry's.
-const CHERRY_CORNERS: [(f32, f32); 2] = [(0.275, 0.24), (0.265, 0.73)];
+const CHERRY_CORNERS: [(f32, f32); 2] = [(0.24, 0.27), (0.24, 0.73)];
 /// Those of a sugar maple's: beyond the point of the large lobe, and beyond that of the small
 /// one at the foot. A line from the end of the stalk to each runs along the lobe's main vein.
 /// The last number is how much a pleat lifts it.
