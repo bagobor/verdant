@@ -22,8 +22,8 @@ use crate::{
     relief::{Cut, Pose, Relief},
     rng::Rng,
     texture::{
-        BarkStyle, CANDLE_WIDE, CAPSULES, PODS_LONG, PODS_WIDE, RACEME_WIDE, RIPENESS, Rgb,
-        SHOOT_BROWN, TextureSpec, leaf_card_aspect, mix3,
+        BIRCH_SHOOT, BarkStyle, CANDLE_WIDE, CAPSULES, PODS_LONG, PODS_WIDE, RACEME_WIDE, RIPENESS,
+        Rgb, SHOOT_BROWN, TextureSpec, leaf_card_aspect, mix3,
     },
 };
 
@@ -52,6 +52,22 @@ pub(super) struct Load {
     /// Distance from the foot of the branch to where the wind pushes on all that.
     pub(super) lever: f32,
 }
+
+/// The pull down on a last shoot, and on a limb at its end, of a tree whose shoots hang:
+/// see [`hanging`].
+const HANGS: f32 = 0.9;
+const ARCH_OVER: f32 = 0.9;
+/// How much longer than others a hanging shoot grows.
+const STRINGS: f32 = 1.2;
+/// How far a hanging shoot starts out below the way a branch would.
+const OVER_THE_SIDE: f32 = 0.6;
+/// What the topmost shoots of a stem have to grow by, in lengths of the stem.
+const TOP_SHOOT: f32 = 0.06;
+/// How much closer to a hanging shoot its leaves lie.
+const HANG_CLOSE: f32 = 0.55;
+/// The radii of a birch's stem, m, from which its foot turns to cork and at which it is all
+/// cork.
+const CORK_FROM: (f32, f32) = (0.07, 0.155);
 
 /// The part of a twig, from its foot, that carries no leaves.
 const TWIG_BARE: f32 = 0.25;
@@ -314,7 +330,8 @@ struct Grown {
     hz: f32,
     /// The top of each oak stem.
     crests: Vec<Crest>,
-    /// What the length of each branch of an oak was multiplied by to even its crown out.
+    /// What the length of each branch was multiplied by to even the crown out, on a tree
+    /// that has [`even_out`] run on it.
     evened: Vec<f32>,
 }
 
@@ -378,6 +395,63 @@ fn fruit_material(p: &WoodyParams) -> MaterialSpec {
         glow: Glow::default(),
         look: Look::default(),
     }
+}
+
+/// How hard a branch of `level` is pulled down at `t` along it, see [`WoodyParams::hang`]:
+/// a last shoot at once and all along, a limb over its outer half.
+fn hanging(p: &WoodyParams, level: u32, t: f32) -> f32 {
+    let hang = p.hang.max(0.0);
+    if level >= p.levels {
+        hang * HANGS
+    } else {
+        let order = level as f32 / p.levels.max(1) as f32;
+        hang * ARCH_OVER * order * t * t
+    }
+}
+
+/// A stretch of stem in one skin, see [`Grower::birch_bands`].
+struct Band {
+    /// The part it is drawn in, its bark and how young that is.
+    skin: (&'static str, BarkStyle, f32),
+    path: Vec<TubePoint>,
+    rough: Vec<f32>,
+}
+
+impl Band {
+    fn length(&self) -> f32 {
+        let steps = self.path.windows(2);
+        steps.map(|w| w[0].pos.distance(w[1].pos)).sum()
+    }
+}
+
+/// Puts a joint `along` metres up a path that has none there, and returns its number. None
+/// if the path is not twice as long as that.
+fn split_at(path: &mut Vec<TubePoint>, rough: &mut Vec<f32>, along: f32) -> Option<usize> {
+    let whole: f32 = path.windows(2).map(|w| w[0].pos.distance(w[1].pos)).sum();
+    if whole < along * 2.0 {
+        return None;
+    }
+    let mut left = along;
+    for i in 1..path.len() {
+        let (a, c) = (path[i - 1], path[i]);
+        let step = a.pos.distance(c.pos);
+        if left < step {
+            let k = left / step.max(1e-6);
+            let joint = TubePoint {
+                pos: a.pos.lerp(c.pos, k),
+                radius: a.radius + (c.radius - a.radius) * k,
+                sway: a.sway + (c.sway - a.sway) * k,
+                limb: a.limb.lerp(c.limb, k),
+            };
+            path.insert(i, joint);
+            if rough.len() >= path.len() - 1 {
+                rough.insert(i, rough[i - 1] + (rough[i] - rough[i - 1]) * k);
+            }
+            return Some(i);
+        }
+        left -= step;
+    }
+    None
 }
 
 struct Grower<'a> {
@@ -587,7 +661,7 @@ fn raise(
         });
         shed(p, &second, &mut decided);
         if p.broken <= 0.0 {
-            if p.leaf_shape.tufted() {
+            if p.leaf_shape.tufted() || p.apical > 0.0 {
                 evened = even_out(&second);
             }
             crests = Some(second.crests);
@@ -843,6 +917,8 @@ fn pass(
             dither: 0.0,
             reach: if p.leaf_shape.tufted() {
                 p.height * SAP_REACH
+            } else if p.apical > 0.0 {
+                length / p.apical
             } else {
                 f32::INFINITY
             },
@@ -984,6 +1060,10 @@ impl Grower<'_> {
             // bears the one on its end has none.
             segments = segments.min(if self.leaf_nodes(b) > 1 { 2 } else { 1 });
         }
+        if last_level && p.hang > 0.0 {
+            // One bend over the side and one plumb line are all a hanging shoot shows.
+            segments = segments.min(3);
+        }
         if last_level && p.leaf_stalk <= 0.0 {
             // Leaves, blossoms and fruits sit in pairs at the joints of their twig: wind
             // bends a twig joint by joint, and anything fixed between two joints would
@@ -1007,6 +1087,12 @@ impl Grower<'_> {
         // A cane has five edges.
         let sides = if caned && b.level == 0 && self.out.is_full() {
             5.0
+        } else {
+            sides
+        };
+        // So has what a curtain of hanging shoots grows from.
+        let sides = if p.hang > 0.0 && b.level > 1 {
+            sides.min(4.0)
         } else {
             sides
         };
@@ -1108,6 +1194,7 @@ impl Grower<'_> {
                     let outer = (b.level as f32 / p.levels.max(1) as f32).powi(2);
                     Vec3::Y * p.upward * (0.22 + 0.1 * b.level as f32) * weep
                         + Vec3::Y * p.upturn.max(0.0) * outer * t * t
+                        - Vec3::Y * hanging(p, b.level, t)
                 };
                 // Towards the light: away from the shade of the rest of the crown.
                 let light = match self.known.canopy {
@@ -1320,7 +1407,24 @@ impl Grower<'_> {
             .then(|| path.iter().position(|q| skin_youth(p, q.radius) > 0.5))
             .flatten()
             .filter(|&i| i > 0 && i + 1 < path.len());
+        // An old birch's stem is black at its foot and brown in its top.
+        let bands = (p.bark == BarkStyle::Birch && b.level < p.levels && bark == "bark")
+            .then(|| self.birch_bands(&path, &rough, b.level == 0))
+            .filter(|bands| bands.len() > 1);
         match &drawn {
+            None if bands.is_some() => {
+                let round = Vec2::new(around, self.bark_v);
+                let mut v = b.v_start;
+                for (i, band) in bands.into_iter().flatten().enumerate() {
+                    let (name, style, youth) = band.skin;
+                    let (color, seed) = (p.bark_color, self.seed);
+                    let skin = move || skin_material(style, color, seed, youth);
+                    let sink = if i == 0 { sink } else { 0.0 };
+                    let mesh = self.out.part(name, skin);
+                    mesh.tube_sunk(&band.path, &band.rough, sides, round, b.phase, v, sink);
+                    v += band.length() * self.bark_v;
+                }
+            }
             None if green.is_some() => {
                 let cut = green.unwrap_or(0);
                 let (low, mut high) = (&path[..=cut], path[cut..].to_vec());
@@ -1784,6 +1888,12 @@ impl Grower<'_> {
                 (1.0, 1.0, 0.0)
             };
             let length = b.length * grown * shoot;
+            // A shoot that hangs has nothing to hold up, and grows long.
+            let length = if b.level + 1 >= p.levels {
+                length * (1.0 + p.hang.max(0.0) * STRINGS)
+            } else {
+                length
+            };
             let child_index = self.loads.len();
             // How thick this branch is where the child leaves it, bark included.
             let collar = {
@@ -1815,7 +1925,14 @@ impl Grower<'_> {
             // The way up to the fork has used up some of what the roots can feed, and a side
             // branch gets less of the rest than the axis it leaves. A branch grows shorter
             // the closer it comes to what it can live on.
-            let reach = (b.reach - t * b.length).max(0.0) * if goes_on { 1.0 } else { SIDE_SHARE };
+            // The top of a stem that rules its limbs is young itself, and its shoots short.
+            let least = if p.apical > 0.0 && b.level == 0 {
+                b.length * TOP_SHOOT
+            } else {
+                0.0
+            };
+            let reach =
+                (b.reach - t * b.length).max(least) * if goes_on { 1.0 } else { SIDE_SHARE };
             let length = if reach.is_finite() {
                 let part = length / (reach * OWN_WOOD).max(1e-3);
                 length / (1.0 + part.powi(4)).powf(0.25)
@@ -1844,6 +1961,8 @@ impl Grower<'_> {
             } else if oak && b.level == 0 {
                 let shaded = 1.0 - SHADED.0 * (1.0 - tn).powf(SHADED.1);
                 length * shaded * fate.map_or(1.0, |fate| fate.evened)
+            } else if p.apical > 0.0 && b.level == 0 {
+                length * fate.map_or(1.0, |fate| fate.evened)
             } else {
                 length
             };
@@ -1897,6 +2016,12 @@ impl Grower<'_> {
                     (left, Quat::from_axis_angle(axis, droop) * dir)
                 }
                 None => (length, dir),
+            };
+            // A shoot that hangs leaves its branch over the side, not upwards.
+            let dir = if p.hang > 0.0 && b.level + 1 >= p.levels {
+                (dir - Vec3::Y * p.hang * OVER_THE_SIDE).normalize_or(dir)
+            } else {
+                dir
             };
             let child = Branch {
                 start: pos,
@@ -2045,13 +2170,62 @@ impl Grower<'_> {
                 let grey = [0, 1, 2].map(|i| color[i] + (WEATHERED[i] - color[i]) * 0.85);
                 bark_material(BarkStyle::Smooth, grey, seed)
             } else if let Some(young) = young {
-                bark_material(BarkStyle::Smooth, mix3(color, SHOOT_BROWN, young), seed)
+                let brown = match style {
+                    BarkStyle::Birch => BIRCH_SHOOT,
+                    _ => SHOOT_BROWN,
+                };
+                bark_material(BarkStyle::Smooth, mix3(color, brown, young), seed)
             } else if skin {
                 skin_material(style, color, seed, 1.0)
             } else {
                 skin_material(style, color, seed, youth)
             }
         })
+    }
+
+    /// The skins of a birch's stem from the ground up: dark cork as high as one tile of bark
+    /// if the stem is old, white bark, and the brown skin of its thin top. A limb has the
+    /// last two. Each band begins with the ring the one below ends with.
+    fn birch_bands(&self, path: &[TubePoint], rough: &[f32], stem: bool) -> Vec<Band> {
+        let p = self.p;
+        let youth = skin_youth(p, p.trunk_radius);
+        let mut path = path.to_vec();
+        let mut rough = rough.to_vec();
+        let mut bands = Vec::with_capacity(3);
+        let old = (p.trunk_radius - CORK_FROM.0) / (CORK_FROM.1 - CORK_FROM.0);
+        let old = old.clamp(0.0, 1.0);
+        let tile = 1.0 / self.bark_v;
+        if stem
+            && old > 0.0
+            && let Some(cut) = split_at(&mut path, &mut rough, tile)
+        {
+            let foot = path[..=cut].to_vec();
+            bands.push(Band {
+                skin: ("old bark", BarkStyle::BirchFoot, 1.0 - old),
+                rough: rough.get(..=cut).unwrap_or(&[]).to_vec(),
+                path: foot,
+            });
+            path.drain(..cut);
+            rough.drain(..cut.min(rough.len()));
+        }
+        let top = (youth < 1.0)
+            .then(|| path.iter().position(|q| skin_youth(p, q.radius) > 0.5))
+            .flatten()
+            .filter(|&i| i > 0 && i + 1 < path.len());
+        let white = top.unwrap_or(path.len() - 1);
+        bands.push(Band {
+            skin: ("bark", BarkStyle::Birch, youth),
+            rough: rough.get(..=white).unwrap_or(&[]).to_vec(),
+            path: path[..=white].to_vec(),
+        });
+        if let Some(cut) = top {
+            bands.push(Band {
+                skin: ("young bark", BarkStyle::Birch, 1.0),
+                rough: rough.get(cut..).unwrap_or(&[]).to_vec(),
+                path: path.split_off(cut),
+            });
+        }
+        bands
     }
 
     /// Adds what organs weigh and catch of the wind to the branch they sit on.
@@ -2431,6 +2605,8 @@ impl Grower<'_> {
             } else {
                 r.range(0.7, 1.2)
             };
+            // Along a shoot that hangs they are pieces of it, and hang beside it.
+            let spread = spread * (1.0 - HANG_CLOSE * p.hang.clamp(0.0, 1.0));
             // Where the crown runs out to a point its shoots stand close about the leader.
             let spread =
                 spread * (1.0 - 0.6 * (p.crown_taper - 1.0).clamp(0.0, 1.0) * b.top.powi(4));
@@ -2518,7 +2694,8 @@ impl Grower<'_> {
                     self.swing = self.swing.max(swing + LEAF_SWING * length);
                 }
                 let tip = self.sway(swing + LEAF_SWING * length);
-                let loose = r.unit_vec3() * 0.35;
+                // The cards along a hanging shoot face every way about it.
+                let loose = r.unit_vec3() * (0.35 + 0.65 * p.hang.clamp(0.0, 1.0));
                 let sky = Vec3::Y * 0.8 + outward * 0.6;
                 let facing = if self.shears.is_some() {
                     // A hedge's leaves face out of it.
@@ -4247,7 +4424,7 @@ fn light_of(grown: &Grown, canopy: &Canopy, skip: impl Fn(usize) -> bool) -> Vec
         .collect()
 }
 
-/// How much longer or shorter each branch of an oak has to grow for a crown that reaches
+/// How much longer or shorter each branch of an oak or a birch has to grow for a crown that reaches
 /// about as far on every side of the stem. In the open the light is the same all round: a
 /// limb that has a gap beside it grows into it, and one far out feeds its own weight.
 fn even_out(grown: &Grown) -> Vec<f32> {
@@ -4632,7 +4809,7 @@ mod tests {
 
     /// How high the limbs of an oak reach, as a share of the height of its leader.
     fn limbs_against_leader(seed: u32, age: f32, broken: f32) -> f32 {
-        let (grown, fates) = oak(seed, age, broken);
+        let (grown, fates) = tree("Oak", seed, age, broken);
         let mut tops = vec![0.0f32; grown.parents.len()];
         for f in grown.foliage.iter().filter(|f| !fates[f.twig].shed) {
             let mut limb = f.twig;
@@ -4646,12 +4823,15 @@ mod tests {
     }
 
     #[test]
-    fn an_oak_reaches_about_as_far_on_every_side() {
+    fn an_oak_and_a_birch_reach_about_as_far_on_every_side() {
         std::thread::scope(|scope| {
-            for seed in [1, 2, 3, 5, 7, 11, 23, 42] {
+            for (name, seed) in ["Oak", "Birch"]
+                .into_iter()
+                .flat_map(|name| [1, 2, 3, 5, 7, 11, 23, 42].map(|seed| (name, seed)))
+            {
                 scope.spawn(move || {
                     for age in [0.35, 0.7, 1.0] {
-                        let (grown, fates) = oak(seed, age, 0.0);
+                        let (grown, fates) = tree(name, seed, age, 0.0);
                         let mut sides = [const { Vec::new() }; SIDES];
                         for f in grown.foliage.iter().filter(|f| !fates[f.twig].shed) {
                             let turn = f.pos.z.atan2(f.pos.x) / TAU + 0.5;
@@ -4664,9 +4844,11 @@ mod tests {
                         });
                         reach.sort_by(f32::total_cmp);
                         let far = reach[SIDES - 1] / reach[SIDES / 2];
+                        // A young birch has few limbs to a side.
+                        let most = if name == "Birch" { 1.35 } else { 1.25 };
                         assert!(
-                            far < 1.25,
-                            "seed {seed}, age {age}: one side reaches {far} times the median"
+                            far < most,
+                            "{name}, seed {seed}, age {age}: one side reaches {far} times the median"
                         );
                     }
                 });
@@ -4674,14 +4856,14 @@ mod tests {
         });
     }
 
-    /// An oak as its last pass leaves it, and what became of its branches.
-    fn oak(seed: u32, age: f32, broken: f32) -> (Grown, Vec<Fate>) {
+    /// A tree preset as its last pass leaves it, and what became of its branches.
+    fn tree(name: &str, seed: u32, age: f32, broken: f32) -> (Grown, Vec<Fate>) {
         let kind = PlantKind::Tree;
-        let oak = kind.presets().iter().position(|&n| n == "Oak").unwrap();
-        let mut spec = PlantSpec::preset(kind, oak, seed);
+        let preset = kind.presets().iter().position(|&n| n == name).unwrap();
+        let mut spec = PlantSpec::preset(kind, preset, seed);
         spec.params.growth_mut().unwrap().age = age;
         let PlantParams::Tree(mut p) = spec.params.aged(seed).into_owned() else {
-            unreachable!("an oak is a tree")
+            unreachable!("a tree preset")
         };
         p.broken = p.broken.max(broken);
         let mut scrap = Builder::default();

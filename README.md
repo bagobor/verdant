@@ -593,7 +593,7 @@ distance, as Nanite's do. Trunk and limbs stay meshes.
 | triangles, LOD2 / LOD3 | without cards | with cards |
 |---|---|---|
 | oak | 116538 / 92510 | 59690 / 8556 |
-| birch | 5642 / 4637 | 3334 / 616 |
+| birch | 27701 / 22753 | 13136 / 1696 |
 | willow | 5456 / 4148 | 2894 / 524 |
 | berry bush | 9404 / 5933 | 3491 / 2380 |
 | thorn-moss tree | 5663 / 3508 | 3838 / 1173 |
@@ -640,7 +640,7 @@ at a distance. With `--cards` as well, the level before the last keeps its cards
 | triangles, LOD3 | without | cards | voxels |
 |---|---|---|---|
 | oak | 92510 | 8556 | 10688 |
-| birch | 4637 | 616 | 776 |
+| birch | 22753 | 1696 | 2844 |
 | willow | 4148 | 524 | 2944 |
 | berry bush | 5933 | 2380 | 4316 |
 | thorn-moss tree | 3508 | 1173 | 1337 |
@@ -675,7 +675,7 @@ at a distance. With `--cards` as well, the level before the last keeps its cards
   away from the sun. Without them a crown is within a few per cent of the full plant
   for the thorn-moss tree and berry bush (mean brightness against the sky, from
   both sides), 30 to 40% darker for the oak and the ash, whose separate leaves catch
-  light that a cube does not, and 14% and 26% brighter for the birch and the willow, whose open
+  light that a cube does not, and 22% and 26% brighter for the birch and the willow, whose open
   crowns show dark wood and shade between their leaves where the cubes are solid. A
   glTF file cannot say this, so an engine should leave the `voxels` part out of
   receiving shadows itself.
@@ -897,9 +897,9 @@ Three things follow from the light each twig gets, all scaled by the `light` par
   when all of them fell; one that never had a twig stays.
 - **Turning.** Branches bend towards the brighter side as they grow.
 
-| Light 0 | Light 0.7 (default) |
+| Nothing shed (`shed` 0) | The elm preset (`shed` 0.2) |
 |---|---|
-| ![Birch grown without regard to light](docs/light-off.png) | ![Birch whose shaded twigs were shed](docs/light-on.png) |
+| ![Elm that keeps its shaded twigs](docs/light-off.png) | ![Elm whose shaded twigs were shed](docs/light-on.png) |
 
 The plant only competes with itself: it does not know about its neighbours. Conifers
 and palms don't use this: a conifer's shape comes from its parameters, and a palm sheds
@@ -985,7 +985,8 @@ The ranges change the plant's proportions, and the grower does the rest:
   and rusty sprigs near the top, and old palms more yellowing fronds. The panel names
   the stretches of the slider: sapling, young, mature, old and very old.
 
-Species differ: a birch stays smaller when old, willows weep more as they age, an
+Species differ: a birch turns from brown to white, then dark and cleft at its foot, and
+its shoots hang longer as it ages, willows weep more, an
 old apple is low and broad, and a cypress keeps its branches to the ground.
 
 ![An oak and a Scots pine at five ages](docs/age.png)

@@ -633,11 +633,44 @@ fn tree(p: &WoodyParams, name: &str) -> Vec<AgeRange> {
                 set(&mut ranges, r);
             }
         }
-        // Birch: a pioneer that grows fast and dies young; an old one is no giant.
-        "Birch" => set(
-            &mut ranges,
-            late(range("height", h * 0.15, h * 1.1), SLOWING),
-        ),
+        // Birch: a pioneer that grows fast and dies young. A tree of ten years is a narrow
+        // cone nine metres tall with all its orders of branches, one of three years a rod
+        // with twigs on it. The crown broadens and its shoots hang longer with age.
+        "Birch" => {
+            for r in [
+                through(late(range("height", h * 0.13, h * 1.45), SLOWING), h * 0.62),
+                // Under 0.4 m through as a rule, half a metre at 40 to 60 years.
+                curved("trunk_radius", h * 0.13 / 170.0, p.trunk_radius * 1.4, 1.4),
+                through(
+                    late(
+                        range("branches", 12.0, p.branches as f32 + 4.0),
+                        CROWN_SLOWING,
+                    ),
+                    20.0,
+                ),
+                late(range("branch_start", 0.08, 0.24), CROWN_SLOWING),
+                late(range("branch_angle", 44.0, 56.0), CROWN_SLOWING),
+                late(range("branch_length", 0.36, 0.52), CROWN_SLOWING),
+                late(range("crown_taper", 0.8, 0.2), CROWN_SLOWING),
+                // The shoots of a young tree stand up.
+                through(late(range("hang", 0.0, 1.2), CROWN_SLOWING), 0.4),
+                late(range("levels", 1.6, p.levels as f32), CROWN_SLOWING),
+                late(range("ramify", 0.4, p.ramify), CROWN_SLOWING),
+                range("shed", 0.0, p.shed * 0.6),
+                // The leaves are as large at every age: a young shoot is shorter and has fewer.
+                late(
+                    range("leaf_density", p.leaf_density * 1.7, p.leaf_density * 0.72),
+                    CROWN_SLOWING,
+                ),
+                range("leaf_size", p.leaf_size * 0.38, p.leaf_size * 1.25),
+                range("leaf_spray", 5.0, p.leaf_spray as f32 + 2.0),
+                late(range("dead", 0.0, 0.04), 3.0),
+                range("broken", 0.0, 0.0),
+                late(range("withered", 0.0, 0.05), 3.0),
+            ] {
+                set(&mut ranges, r);
+            }
+        }
         // Willows weep more as their limbs lengthen; a young one barely does.
         "Willow" | "Moon willow" => set(
             &mut ranges,

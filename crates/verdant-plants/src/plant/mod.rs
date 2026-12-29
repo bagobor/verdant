@@ -1263,6 +1263,18 @@ pub struct WoodyParams {
     /// chestnut's lower limbs sweep down and turn up at their ends. 0: none.
     #[serde(default)]
     pub upturn: f32,
+    /// How plumb the last shoots hang, as an old silver birch's do: the limbs rise as
+    /// `upward` has them and arch over towards their ends, and what grows from them hangs
+    /// in long thin strings. At 1 a shoot points straight down after a quarter of its
+    /// length. 0: none.
+    #[serde(default)]
+    pub hang: f32,
+    /// How firmly the leader keeps its branches below it. The sap a branch gets has come
+    /// up the stem to where it leaves, so a limb grows no longer than what the stem still
+    /// has ahead of it, and a side branch than its limb: at 1 it stays well under that, at
+    /// 0.5 it may grow twice as long. 0: a branch is as long as `branch_length` has it.
+    #[serde(default)]
+    pub apical: f32,
     /// The least radius of a last twig at its foot, metres, on a plant with `zigzag`:
     /// plants with large leaves have stout twigs. 0: two millimetres.
     #[serde(default)]
@@ -1537,6 +1549,8 @@ impl Default for WoodyParams {
             raceme: 0.0,
             candle: 0.0,
             upturn: 0.0,
+            hang: 0.0,
+            apical: 0.0,
             twig_radius: 0.0,
             fruit_color: [0.8, 0.1, 0.08],
             fruit_blush: [0.75, 0.75, 0.2],
@@ -1595,35 +1609,50 @@ impl WoodyParams {
                 leaf_relief: 1.0,
                 ..Self::default()
             },
-            // Birch
+            // A silver birch (*Betula pendula*): one leader to the top of a tall narrow
+            // crown, limbs that rise at 45 to 60 degrees and arch over, and long thin shoots
+            // that hang from them. White bark over brown twigs, dark cleft cork at an old
+            // foot. The triangular leaves are about 5 cm long on stalks a third as long, a
+            // spray of them on each card.
             1 => Self {
                 wood: Wood {
-                    density: 900.0,
-                    flexibility: 1.2,
-                    strength: 50.0,
-                    bark_base: 0.012,
-                    bark_top: 0.001,
-                    bark_falloff: 2.5,
+                    // Green European birch: 9.9 GPa and 63 MPa (Lavers 1983).
+                    density: 930.0,
+                    flexibility: 0.91,
+                    strength: 63.0,
+                    bark_base: 0.008,
+                    bark_top: 0.0008,
+                    bark_falloff: 2.0,
                     ..Wood::default()
                 },
-                height: 8.0,
-                trunk_radius: 0.13,
+                height: 11.0,
+                trunk_radius: 0.115,
                 levels: 3,
-                branches: 10,
-                branch_start: 0.35,
-                branch_angle: 38.0,
-                branch_length: 0.42,
-                gnarl: 0.35,
-                upward: 0.1,
-                crown_taper: 0.35,
+                branches: 26,
+                branch_falloff: 0.62,
+                ramify: 0.56,
+                branch_start: 0.2,
+                branch_angle: 52.0,
+                branch_length: 0.46,
+                gnarl: 0.3,
+                upward: 0.35,
+                hang: 1.0,
+                apical: 1.0,
+                crown_taper: 0.45,
+                leader: 0.85,
                 bark: BarkStyle::Birch,
-                bark_color: [0.9, 0.89, 0.84],
-                leaf_shape: LeafShape::Ovate,
-                leaf_size: 0.36,
-                leaf_density: 7.0,
-                leaf_color: [0.3, 0.5, 0.1],
-                leaf_accent: [0.55, 0.62, 0.14],
-                leaf_droop: 0.7,
+                bark_color: [0.86, 0.85, 0.81],
+                young_wood: 1.0,
+                young_bark: 0.007,
+                leaf_shape: LeafShape::Deltoid,
+                leaf_spray: 13,
+                leaf_size: 0.42,
+                leaf_density: 6.5,
+                leaf_color: [0.22, 0.39, 0.13],
+                leaf_accent: [0.34, 0.47, 0.13],
+                leaf_droop: 0.6,
+                light: 0.3,
+                shed: 0.025,
                 ..Self::default()
             },
             // Apple
