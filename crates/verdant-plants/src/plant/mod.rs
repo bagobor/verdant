@@ -1336,6 +1336,11 @@ pub struct WoodyParams {
     pub leaf_color: Rgb,
     /// Colour the leaves turn towards at their edges.
     pub leaf_accent: Rgb,
+    /// How much of the crown is late to turn, 0 to 1, on a plant whose leaves stand in
+    /// tufts and wear their autumn colour. The leaves in its shade, inside and low, are
+    /// yellow yet where those in the sun have `leaf_color`. 0: all as one.
+    #[serde(default)]
+    pub leaf_late: f32,
     /// How much leaves hang, radians.
     pub leaf_droop: f32,
     /// How far the leafy shoots turn upright, with the face of their cards to the
@@ -1543,6 +1548,7 @@ impl Default for WoodyParams {
             leaf_density: 6.0,
             leaf_color: [0.15, 0.36, 0.08],
             leaf_accent: [0.3, 0.46, 0.1],
+            leaf_late: 0.0,
             leaf_droop: 0.3,
             leaf_rise: 0.0,
             leaf_stalk: 0.0,
@@ -1776,29 +1782,48 @@ impl WoodyParams {
                 flower_centre: [0.85, 0.3, 0.42],
                 ..Self::default()
             },
-            // Maple in autumn
+            // A sugar maple (*Acer saccharum*) in October, open-grown: one straight stem with
+            // its leader on top, many limbs that rise from it and level out low down, a dense
+            // egg-shaped crown over a short clear trunk. Buds, twigs and leaves stand in pairs.
             4 => Self {
                 arrangement: Phyllotaxis::Opposite,
                 wood: Wood {
                     density: 950.0,
                     flexibility: 0.8,
-                    strength: 60.0,
+                    strength: 65.0,
                     bark_base: 0.02,
                     bark_top: 0.002,
                     bark_falloff: 1.5,
                     ..Wood::default()
                 },
-                height: 7.0,
+                height: 6.6,
                 trunk_radius: 0.22,
-                branches: 8,
-                branch_angle: 48.0,
-                branch_length: 0.64,
-                leaf_shape: LeafShape::Maple,
-                leaf_spray: 4,
-                leaf_size: 0.5,
-                leaf_color: [0.86, 0.34, 0.06],
-                leaf_accent: [0.72, 0.1, 0.05],
-                bark_color: [0.3, 0.25, 0.21],
+                levels: 4,
+                branches: 24,
+                branch_falloff: 0.75,
+                branch_start: 0.13,
+                branch_angle: 68.0,
+                branch_length: 0.78,
+                limbs: 1.25,
+                gnarl: 0.55,
+                upward: 0.3,
+                crown_taper: 0.7,
+                ramify: 0.59,
+                light: 0.1,
+                shed: 0.15,
+                bark: BarkStyle::Shaggy,
+                bark_color: [0.36, 0.33, 0.3],
+                young_wood: 0.4,
+                young_bark: 0.055,
+                leaf_shape: LeafShape::FiveLobed,
+                leaf_spray: 5,
+                leaf_size: 0.2,
+                leaf_density: 5.6,
+                leaf_color: [0.88, 0.32, 0.05],
+                leaf_accent: [0.76, 0.12, 0.05],
+                leaf_late: 0.45,
+                leaf_droop: 0.4,
+                leaf_relief: 1.0,
                 ..Self::default()
             },
             // Willow
@@ -4953,8 +4978,16 @@ impl GlowGroup {
             | "beards"
             | "twigs"
             | season::FLOWER_STALKS => Some(GlowGroup::Wood),
-            "leaves" | "yellowing leaves" | "dead leaves" | "blades" | "fronds" | "needles"
-            | "dead needles" | "hairs" | "moss" => Some(GlowGroup::Leaves),
+            "leaves"
+            | season::SHADED_LEAVES
+            | "yellowing leaves"
+            | "dead leaves"
+            | "blades"
+            | "fronds"
+            | "needles"
+            | "dead needles"
+            | "hairs"
+            | "moss" => Some(GlowGroup::Leaves),
             "flowers" | "umbels" | "petals" | "centres" => Some(GlowGroup::Flowers),
             "fruits" | "seeds" | "cones" | "unripe cones" | "awns" | "pods" | "beads" => {
                 Some(GlowGroup::Fruits)
@@ -5662,6 +5695,7 @@ pub(crate) fn leaf_material(shape: LeafShape, color: Rgb, accent: Rgb, spray: u3
                 | LeafShape::Crenate
                 | LeafShape::Lobed
                 | LeafShape::Serrate
+                | LeafShape::FiveLobed
         ) {
             0.95
         } else {
@@ -5822,7 +5856,12 @@ impl Lod {
             self.keep
         };
         match name {
-            "leaves" | "yellowing leaves" | "dead leaves" | "needles" | "dead needles"
+            "leaves"
+            | season::SHADED_LEAVES
+            | "yellowing leaves"
+            | "dead leaves"
+            | "needles"
+            | "dead needles"
             | "flowers" => Thinning::fewer(self.mesh, keep, self.keep, false),
             // Bristles and moss are slivers like grass: fewer and wider.
             "blades" | "hairs" | "moss" => Thinning::fewer(self.mesh, keep, self.keep, true),

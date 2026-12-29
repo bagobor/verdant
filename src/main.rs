@@ -2330,6 +2330,7 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
         e.f("relief", &mut p.leaf_relief, 0.0..=2.0);
         e.color("leaf", &mut p.leaf_color);
         e.color("leaf edge", &mut p.leaf_accent);
+        e.f("late to turn", &mut p.leaf_late, 0.0..=1.0);
         e.f("withered leaves", &mut p.withered, 0.0..=1.0);
     });
     e.section("Flowers", |e| {

@@ -227,8 +227,14 @@ clear of the fruits and of all the wood around them. Switch `flowers` on for blo
 `flower_blush` (the "pink buds" slider) sets how pink the buds and the rims are. The
 **crusted** bark is thin grey flakes over pale skin.
 
-A full oak is about 262 000 triangles and a full apple tree about 120 000, so plant them
-with their levels of detail, and with cards for the far ones.
+The maple is a sugar maple. With the leaf shape `FiveLobed` its leaves stand in pairs on
+slender shoots, held out level on long stalks and creased along their five main veins. The
+leaves in the shade turn last: `leaf_late` (the "late to turn" slider) sets how many are
+still yellow while the outside and the top of the crown are red. The **shaggy** bark is
+smooth and grey on young wood and breaks into long plates that lift along one edge.
+
+A full oak or maple is about 260 000 triangles and a full apple tree about 120 000, so
+plant them with their levels of detail, and with cards for the far ones.
 
 ### Clipped hedges
 

@@ -12,7 +12,7 @@
 use glam::{Vec2, Vec3};
 
 use crate::rng::Rng;
-use crate::texture::{BRAMBLE_LEAFLETS, LeafShape, PALM_LEAFLETS, SPINDLE_WIDE};
+use crate::texture::{BRAMBLE_LEAFLETS, LeafShape, MAPLE_HUB, PALM_LEAFLETS, SPINDLE_WIDE};
 
 /// The most points a pattern has.
 pub const MOST: usize = 32;
@@ -135,6 +135,10 @@ pub struct Relief {
     parts: Vec<usize>,
     /// The length of the card from its foot to where the stalk ends.
     pub joint: f32,
+    /// How far up the midrib from its foot a blade lies still while it flutters. The lobes of
+    /// a maple's leaf meet where the stalk ends: each flutters its own way, and with a hub
+    /// that did too they would come apart there.
+    pub hub: f32,
     /// Width of the card next to its length.
     aspect: f32,
     /// The valleys and ridges: the edges that two faces share, by the numbers of their
@@ -225,6 +229,10 @@ const CRENATE_EDGE: [(f32, f32); 2] = [(0.31, 1.08), (0.7, 1.02)];
 const LOBED_CORNERS: [(f32, f32); 2] = [(0.328, 0.325), (0.336, 0.935)];
 /// Those of an apple's leaf.
 const APPLE_CORNERS: [(f32, f32); 2] = [(0.264, 0.37), (0.264, 0.8)];
+/// Those of a sugar maple's: beyond the point of the large lobe, and beyond that of the small
+/// one at the foot. A line from the end of the stalk to each runs along the lobe's main vein.
+/// The last number is how much a pleat lifts it.
+const MAPLE_CORNERS: [(f32, f32, f32); 2] = [(0.475, 0.83, 0.26), (0.49, 0.2, 0.16)];
 
 impl Relief {
     /// The pattern of `shape` on a card `aspect` times as wide as it is long.
@@ -411,6 +419,17 @@ impl Relief {
                 }
                 both(&[([0, 3, 1], 0), ([1, 3, 5], 0), ([1, 5, 2], 0)], 3);
             }
+            Cut::Full if shape == LeafShape::FiveLobed => {
+                // Three faces a side, creased along the five main veins, which meet at the
+                // end of the stalk: the blade hangs from there, and each lobe at a slope
+                // of its own.
+                middle(&mut knots, MAPLE_HUB);
+                middle(&mut knots, 1.0);
+                for (lobe, (x, y, ridge)) in MAPLE_CORNERS.into_iter().enumerate() {
+                    pair(&mut knots, x, y, ridge, (lobe + 1, lobe + 1));
+                }
+                both(&[([1, 3, 2], 0), ([1, 5, 3], 1), ([0, 5, 1], 2)], 3);
+            }
             Cut::Full if shape.tufted() => {
                 // Two faces a side from the foot, creased along the midrib. The corners
                 // stand outside the lobes or the teeth, and each droops by its own distance, so the
@@ -510,6 +529,9 @@ impl Relief {
             },
         );
         relief.feather = feather.is_some();
+        if shape == LeafShape::FiveLobed {
+            relief.hub = MAPLE_HUB;
+        }
         relief
     }
 
@@ -556,6 +578,7 @@ impl Relief {
             faces,
             parts,
             joint,
+            hub: 0.0,
             aspect,
             creases,
             foot,
@@ -692,6 +715,7 @@ mod tests {
                 LeafShape::PinnateRound,
                 LeafShape::Lobed,
                 LeafShape::Serrate,
+                LeafShape::FiveLobed,
             ];
             let whole = shapes.map(|s| (s, Relief::of(s, s.aspect(), cut)));
             let three = Relief::of(LeafShape::Digitate, LeafShape::Digitate.aspect(), cut);

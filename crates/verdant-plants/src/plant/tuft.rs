@@ -49,9 +49,20 @@ pub(super) struct Habit {
     /// Where the blade starts, and two places up its edge that stand for its outline, each
     /// by how far out and how far up it is, in lengths of the card.
     pub blade: (f32, [(f32, f32); 2]),
+    /// How far up the card the blade folds, for a species that is wary.
+    pub rib: f32,
+    /// How far its leaves turn their faces from the shoot to the sky.
+    pub level: f32,
+    /// Whether its leaves stand in pairs, each a quarter turn from the last.
+    pub paired: bool,
     /// Whether its leaves and fruits keep clear of all the wood around them, and not only of
     /// their own twig. The plant is then grown once more, to see where that wood is.
     pub wary: bool,
+    /// Whether its young shoots bend so far under their leaves that its leader is measured
+    /// with the leaves on.
+    pub limber: bool,
+    /// Whether leaves keep clear of the short shoots as they do of the branches.
+    pub shoots_block: bool,
 }
 
 const OAK: Habit = Habit {
@@ -64,7 +75,12 @@ const OAK: Habit = Habit {
     dwindle: 0.42,
     // The ends of its longest lobes.
     blade: (0.12, [(0.27, 0.62); 2]),
+    rib: 0.58,
+    level: 0.6,
+    paired: false,
     wary: false,
+    limber: false,
+    shoots_block: false,
 };
 /// A spur: a stub no longer than 3 cm that adds a few millimetres a year, with a rosette on
 /// its end.
@@ -78,15 +94,38 @@ const APPLE: Habit = Habit {
     open: (1.45, 0.5),
     dwindle: 0.35,
     blade: (0.24, [(0.22, 0.36), (0.25, 0.72)]),
+    rib: 0.58,
+    level: 0.6,
+    paired: false,
     wary: true,
+    limber: false,
+    shoots_block: false,
+};
+/// A slender shoot of the year with two to four pairs of leaves. The stalks of the lower ones
+/// are long and hold the blades out level, past those above.
+const MAPLE: Habit = Habit {
+    sap: 2.0,
+    over: 0.05,
+    shoot: (0.5, 1.1),
+    stout: 0.012,
+    step: 0.7,
+    open: (1.25, 0.75),
+    dwindle: 0.4,
+    blade: (0.2, [(0.36, 0.24), (0.42, 0.74)]),
+    rib: 0.3,
+    level: 1.3,
+    paired: true,
+    wary: true,
+    limber: true,
+    shoots_block: true,
 };
 
 impl Habit {
     pub fn of(shape: LeafShape) -> &'static Self {
-        if shape == LeafShape::Serrate {
-            &APPLE
-        } else {
-            &OAK
+        match shape {
+            LeafShape::Serrate => &APPLE,
+            LeafShape::FiveLobed => &MAPLE,
+            _ => &OAK,
         }
     }
 }
@@ -140,9 +179,10 @@ impl Kite {
         (dir, normal): (Vec3, Vec3),
         length: f32,
         pose: &Pose,
-        (start, edge): (f32, [(f32, f32); 2]),
+        habit: &Habit,
         drawn: Option<&dyn Fn(Vec2) -> f32>,
     ) -> Self {
+        let (start, edge) = habit.blade;
         let across = dir.cross(normal);
         let at = |x: f32, y: f32| {
             let far = x.hypot(y);
@@ -155,7 +195,7 @@ impl Kite {
         // The stalks of a tuft share their wood.
         let (foot, tip) = (at(0.0, start), at(0.0, 0.98));
         let sides = [1.0, -1.0].map(|side| edge.map(|(wide, up)| at(side * wide, up)));
-        let rib = drawn.map_or(tip, |_| at(0.0, 0.58));
+        let rib = drawn.map_or(tip, |_| at(0.0, habit.rib));
         let middle = (foot + tip) * 0.5;
         let reach = [[foot; 2], sides[0], sides[1]]
             .as_flattened()

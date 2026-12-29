@@ -150,6 +150,9 @@ impl Default for Seasons {
 /// air once the leaves fall.
 pub(crate) const FLOWER_STALKS: &str = "flower stalks";
 
+/// The part that holds the leaves that turn late, see [`super::WoodyParams::leaf_late`].
+pub(crate) const SHADED_LEAVES: &str = "shaded leaves";
+
 /// What a season does to one part.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Change {
@@ -193,7 +196,9 @@ impl Seasons {
                     return Change::Drop;
                 }
                 if Self::turns(name) {
-                    return self.paint(texture, self.autumn, self.autumn_edge, self.turned);
+                    // Leaves in the shade are behind the others.
+                    let late = if name == SHADED_LEAVES { 0.4 } else { 1.0 };
+                    return self.paint(texture, self.autumn, self.autumn_edge, self.turned * late);
                 }
                 Change::Keep
             }
@@ -222,15 +227,15 @@ impl Seasons {
     fn turns(name: &str) -> bool {
         matches!(
             name,
-            "leaves" | "yellowing leaves" | "needles" | "blades" | "fronds"
+            "leaves" | SHADED_LEAVES | "yellowing leaves" | "needles" | "blades" | "fronds"
         )
     }
 
     /// Whether a deciduous plant loses the part called `name` in winter.
     fn falls(&self, name: &str) -> bool {
         match name {
-            "leaves" | "yellowing leaves" | "dead leaves" | "needles" | "dead needles"
-            | "fronds" | "old fronds" | "dead fronds" => true,
+            "leaves" | SHADED_LEAVES | "yellowing leaves" | "dead leaves" | "needles"
+            | "dead needles" | "fronds" | "old fronds" | "dead fronds" => true,
             "flowers" | "umbels" | "petals" | "centres" => true,
             "fruits" => !self.fruit_stays,
             _ => false,
