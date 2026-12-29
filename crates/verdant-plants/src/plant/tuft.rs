@@ -7,10 +7,12 @@
 //! either passes through a face of the other.
 
 use std::collections::HashMap;
+use std::hash::BuildHasherDefault;
 
 use glam::{IVec3, Vec2, Vec3};
 
 use super::mosaic::{Cells, Stretch, apart, nearest};
+use crate::meshdata::WordHasher;
 use crate::relief::Pose;
 use crate::texture::LeafShape;
 
@@ -351,12 +353,10 @@ impl Faces {
             let v = (d.x * qx + d.y * qy + d.z * qz) / det;
             let t = (fx[i] * qx + fy[i] * qy + fz[i] * qz) / det;
             hit[i] = (det.abs() >= 1e-12)
-                & (u >= 0.0)
-                & (u <= 1.0)
+                & (0.0..=1.0).contains(&u)
                 & (v >= 0.0)
                 & (u + v <= 1.0)
-                & (t >= 0.0)
-                & (t <= 1.0);
+                & (0.0..=1.0).contains(&t);
         }
         hit.iter().fold(false, |any, &hit| any | hit)
     }
@@ -411,7 +411,7 @@ impl Wood {
 /// The blades laid so far, by the place of their middle.
 pub(super) struct Tufts {
     cell: f32,
-    laid: HashMap<IVec3, Vec<Kite>>,
+    laid: HashMap<IVec3, Vec<Kite>, BuildHasherDefault<WordHasher>>,
 }
 
 impl Tufts {
@@ -419,7 +419,7 @@ impl Tufts {
     pub fn new(size: f32) -> Self {
         Self {
             cell: (size * 1.7).max(1e-3),
-            laid: HashMap::new(),
+            laid: HashMap::default(),
         }
     }
 

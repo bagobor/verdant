@@ -1674,6 +1674,15 @@ upright panicles at the twig ends (`WoodyParams::candle`, `TextureSpec::Candle`,
   had been cancelled at its 60 minutes on every pull request since the ash; its limit
   is now 90. The job ran the generator's tests twice, one run after the other, and came
   within half a minute of that limit; the two runs are now two jobs side by side.
+- `LAID` is gone since 2026-12-29: `woody::studied` keeps the result of all the passes
+  that only measure (`STUDIED`, one plant to a thread), so each level runs only the pass
+  that draws it. The other changes of that day look at fewer things and find the same:
+  a needle card's cells are cut finer (`CardParts`), leaves, wood and panicles near a
+  bud come from a grid (`Cells`), `Faces` tests the triangles of a leaf together, and
+  `each_texel` draws a picture on all cores. All must stay exact: a list may hold more
+  than is needed and never less, in the order it had before, or the snapshot changes.
+  To compare two builds use the instructions that `/usr/bin/time -l` counts; seconds
+  change with what else runs on the machine.
 - A review of the four trees found five defects, each with a test now:
   - The underside of the leaf was the currant's: `veined_below()` listed
     `PalmateCompound` and `draw` had no picture for it. `palm_below` draws the stalk,

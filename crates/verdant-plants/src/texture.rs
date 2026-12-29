@@ -3671,6 +3671,14 @@ struct CardParts {
     strokes: Vec<u32>,
 }
 
+impl CombCard {
+    /// All strokes of the cell `q` is in.
+    fn listed(&self, q: Vec2) -> &[u32] {
+        let (x, y) = comb_cell(q, self.half);
+        &self.cells[y * COMB_GRID.0 + x]
+    }
+}
+
 impl CardParts {
     fn new(strokes: &[CombStroke], cells: &[Vec<u32>], half: f32, band: f32) -> Self {
         let cell = Vec2::new(2.0 * half / COMB_GRID.0 as f32, 1.0 / COMB_GRID.1 as f32);
@@ -3896,10 +3904,12 @@ fn comb_hit(q: Vec2, texel: f32) -> CombHit {
 
 /// See [`CombHit`], for any card drawn needle by needle.
 fn card_hit(card: &'static CombCard, q: Vec2, texel: f32) -> CombHit {
-    let strokes = card.parts.at(q, card.half).unwrap_or_else(|| {
-        let (x, y) = comb_cell(q, card.half);
-        &card.cells[y * COMB_GRID.0 + x]
-    });
+    let strokes = card.parts.at(q, card.half);
+    card_hit_among(card, strokes.unwrap_or_else(|| card.listed(q)), q, texel)
+}
+
+/// [`card_hit`], looking at these strokes only.
+fn card_hit_among(card: &'static CombCard, strokes: &[u32], q: Vec2, texel: f32) -> CombHit {
     let mut hit = CombHit {
         d: -1.0,
         twig: f32::MAX,
@@ -10856,6 +10866,47 @@ pub fn mip_chain_from(drawn: &[&[u8]], size: u32, masked: bool) -> (Vec<u8>, u32
 mod tests {
     use super::*;
     use crate::relief::{Cut, Relief};
+
+    #[test]
+    fn the_strokes_of_a_part_tell_all_that_those_of_its_cell_do() {
+        for card in [comb_card(), rosette_card(), brush_card(), whorl_card()] {
+            let mut rng = crate::rng::Rng::new(3);
+            for _ in 0..40_000 {
+                let q = Vec2::new((rng.f32() * 2.0 - 1.0) * card.half, rng.f32());
+                let Some(few) = card.parts.at(q, card.half) else {
+                    continue;
+                };
+                let all = card.listed(q);
+                assert!(few.len() <= all.len());
+                for texel in [1.0 / 512.0, 1.0 / 32.0] {
+                    let of = |strokes| {
+                        let hit = card_hit_among(card, strokes, q, texel);
+                        let on = hit.on.map(|(s, t, side)| {
+                            (std::ptr::from_ref(s), t.to_bits(), side.to_bits())
+                        });
+                        (hit.d.to_bits(), hit.twig.to_bits(), on)
+                    };
+                    assert_eq!(of(few), of(all), "at {q}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_picture_is_the_same_on_one_thread_and_on_many() {
+        for size in [ALONE, ALONE + 1, 100, 256] {
+            let mut out = vec![Vec2::ZERO; (size * size) as usize];
+            each_texel(&mut out, size, |uv| uv);
+            for (i, &uv) in out.iter().enumerate() {
+                let (x, y) = (i as u32 % size, i as u32 / size);
+                let inv = 1.0 / size as f32;
+                assert_eq!(
+                    uv,
+                    Vec2::new((x as f32 + 0.5) * inv, (y as f32 + 0.5) * inv)
+                );
+            }
+        }
+    }
 
     #[test]
     fn a_currant_leafs_underside_shows_its_veins() {

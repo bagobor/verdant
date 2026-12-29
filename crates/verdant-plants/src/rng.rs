@@ -130,3 +130,24 @@ pub fn fbm(uv: Vec2, freq: (i32, i32), octaves: u32, seed: u32) -> f32 {
     }
     sum / total
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_corner_of_the_noise_is_what_the_noise_is_there() {
+        for seed in [0, 7, 4_000_000_000] {
+            for period in [(1, 1), (6, 9), (64, 3)] {
+                for (x, y) in (-9..80).flat_map(|x| (-9..12).map(move |y| (x, y))) {
+                    let p = Vec2::new(x as f32, y as f32);
+                    assert_eq!(
+                        noise_corner(p, period, seed).to_bits(),
+                        noise(p, period, seed).to_bits(),
+                        "{p} in {period:?}"
+                    );
+                }
+            }
+        }
+    }
+}

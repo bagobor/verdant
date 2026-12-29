@@ -11,11 +11,13 @@
 //! and is left out.
 
 use std::collections::{HashMap, HashSet};
+use std::hash::BuildHasherDefault;
 use std::rc::Rc;
 
-use glam::{Quat, Vec2, Vec3};
+use glam::{IVec3, Quat, Vec2, Vec3};
 
 use super::light::{Canopy, Foliage};
+use crate::meshdata::WordHasher;
 use crate::relief::{MOST, Pose, Relief};
 use crate::rng::Rng;
 
@@ -371,9 +373,11 @@ impl Mosaic {
                 if let Some((_, blade, disc, sheet)) = best {
                     mosaic.blades.insert((site.twig, site.node), blade);
                     mosaic.fed.insert(site.twig);
-                    let ball = (disc.centre, disc.centre, disc.radius + disc.half.length());
-                    discs_at.add(mosaic.discs.len(), &ball);
-                    mosaic.sheets_at.add(mosaic.sheets.len(), &sheet.ball());
+                    let wide = disc.radius + disc.half.length();
+                    discs_at.add_ball(mosaic.discs.len(), disc.centre, wide);
+                    let wide = sheet.around();
+                    let sheets_at = &mut mosaic.sheets_at;
+                    sheets_at.add_ball(mosaic.sheets.len(), sheet.centre, wide);
                     mosaic.discs.push(disc);
                     mosaic.sheets.push(sheet);
                     break;
@@ -487,55 +491,63 @@ fn stand(
     (panicles, room)
 }
 
-/// Stretches by the cells of a grid they reach into, to find those near a place without
-/// asking each.
+/// Stretches and balls by the cells of a grid, to find those near a place without asking
+/// each.
 #[derive(Default)]
 pub(super) struct Cells {
-    cells: HashMap<(i32, i32, i32), Vec<usize>>,
-    /// Those too long for the grid: every search asks them.
-    long: Vec<usize>,
+    cells: HashMap<IVec3, Vec<usize>, BuildHasherDefault<WordHasher>>,
+    /// Those too thick for the grid: every search asks them.
+    thick: Vec<usize>,
+    /// The radius of the largest ball: they are filed by their middles.
+    widest: f32,
 }
 
 impl Cells {
     /// The edge of a cell, metres.
     const EDGE: f32 = 0.5;
 
-    fn span(low: Vec3, high: Vec3) -> ((i32, i32, i32), (i32, i32, i32)) {
-        let cell = |p: Vec3| {
-            let p = (p / Self::EDGE).floor();
-            (p.x as i32, p.y as i32, p.z as i32)
-        };
-        (cell(low), cell(high))
+    fn cell(p: Vec3) -> IVec3 {
+        (p / Self::EDGE).floor().as_ivec3()
     }
 
     /// Files stretch number `index`.
     pub(super) fn add(&mut self, index: usize, &(a, b, r): &Stretch) {
-        let (low, high) = Self::span(a.min(b) - Vec3::splat(r), a.max(b) + Vec3::splat(r));
-        if (high.0 - low.0 + 1) * (high.1 - low.1 + 1) * (high.2 - low.2 + 1) > 64 {
-            self.long.push(index);
+        // Piece by piece, or a long one that runs askew would fill a block of cells.
+        let pieces = (a.distance(b) / Self::EDGE).ceil().max(1.0);
+        let r = Vec3::splat(r * 1.001 + 1e-4);
+        if r.x > 4.0 * Self::EDGE {
+            self.thick.push(index);
             return;
         }
-        for x in low.0..=high.0 {
-            for y in low.1..=high.1 {
-                for z in low.2..=high.2 {
-                    self.cells.entry((x, y, z)).or_default().push(index);
+        for k in 0..pieces as u32 {
+            let from = a.lerp(b, k as f32 / pieces);
+            let to = a.lerp(b, (k + 1) as f32 / pieces);
+            let (low, high) = (from.min(to) - r, from.max(to) + r);
+            for cell in block(Self::cell(low), Self::cell(high)) {
+                let filed = self.cells.entry(cell).or_default();
+                if filed.last() != Some(&index) {
+                    filed.push(index);
                 }
             }
         }
     }
 
-    /// The stretches that come within `reach` of `at`, and some others, by their numbers
-    /// from the first up: what is made of them does not depend on the grid.
-    fn near(&self, at: Vec3, reach: f32) -> Vec<usize> {
+    /// Files ball number `index`.
+    fn add_ball(&mut self, index: usize, centre: Vec3, radius: f32) {
+        let cell = Self::cell(centre);
+        self.cells.entry(cell).or_default().push(index);
+        self.widest = self.widest.max(radius);
+    }
+
+    /// The numbers of those that come within `reach` of `at`, and of some others, each
+    /// once and from the first up: what is made of them does not depend on the grid.
+    pub(super) fn near(&self, at: Vec3, reach: f32) -> Vec<usize> {
         // A little more than asked, for the rounding.
-        let reach = Vec3::splat(reach * 1.001 + 1e-4);
-        let (low, high) = Self::span(at - reach, at + reach);
-        let mut found = self.long.clone();
-        for x in low.0..=high.0 {
-            for y in low.1..=high.1 {
-                for z in low.2..=high.2 {
-                    found.extend(self.cells.get(&(x, y, z)).into_iter().flatten());
-                }
+        let reach = Vec3::splat((reach + self.widest) * 1.001 + 1e-4);
+        let mut found = self.thick.clone();
+        for cell in block(Self::cell(at - reach), Self::cell(at + reach)) {
+            if let Some(filed) = self.cells.get(&cell) {
+                found.extend_from_slice(filed);
             }
         }
         found.sort_unstable();
@@ -543,21 +555,23 @@ impl Cells {
         found
     }
 
-    /// Whether `ok` holds for every stretch that comes within `reach` of `at`. It may be
-    /// asked about others too, and about one more than once.
+    /// Whether `ok` holds for every one that comes within `reach` of `at`. It may be asked
+    /// about others too, and about one more than once.
     pub(super) fn all(&self, at: Vec3, reach: f32, ok: impl Fn(usize) -> bool) -> bool {
-        let (low, high) = Self::span(at - Vec3::splat(reach), at + Vec3::splat(reach));
-        self.long.iter().all(|&i| ok(i))
-            && (low.0..=high.0).all(|x| {
-                (low.1..=high.1).all(|y| {
-                    (low.2..=high.2).all(|z| {
-                        self.cells
-                            .get(&(x, y, z))
-                            .is_none_or(|cell| cell.iter().all(|&i| ok(i)))
-                    })
-                })
-            })
+        // A little more than asked, for the rounding.
+        let reach = Vec3::splat((reach + self.widest) * 1.001 + 1e-4);
+        self.thick.iter().all(|&i| ok(i))
+            && block(Self::cell(at - reach), Self::cell(at + reach))
+                .filter_map(|cell| self.cells.get(&cell))
+                .all(|filed| filed.iter().all(|&i| ok(i)))
     }
+}
+
+/// The cells from `low` to `high`.
+fn block(low: IVec3, high: IVec3) -> impl Iterator<Item = IVec3> {
+    (low.x..=high.x).flat_map(move |x| {
+        (low.y..=high.y).flat_map(move |y| (low.z..=high.z).map(move |z| IVec3::new(x, y, z)))
+    })
 }
 
 /// How far a cyme's stalk turns aside at most.
@@ -789,9 +803,10 @@ struct Sheet {
     dir: Vec3,
     normal: Vec3,
     across: Vec3,
-    /// The length of the card and half its width.
+    /// The length of the card and half its width, and how far aside the blade gets.
     length: f32,
     wide: f32,
+    widest: f32,
     /// As [`Stance::step`].
     step: f32,
     /// See [`Habit::fine`].
@@ -830,15 +845,17 @@ impl Sheet {
             .zip(heights)
             .map(|(at, height)| (at - Vec2::Y * relief.middle()).extend(height).length())
             .fold(0.0, f32::max);
+        let outline = if blade.three {
+            habit.outline_three
+        } else {
+            habit.outline
+        };
+        let wide = blade.length * habit.aspect * 0.5;
         let used = &heights[..relief.points().count()];
         let low = used.iter().copied().fold(f32::MAX, f32::min);
         let high = used.iter().copied().fold(f32::MIN, f32::max);
         Self {
-            outline: if blade.three {
-                habit.outline_three
-            } else {
-                habit.outline
-            },
+            outline,
             heights,
             // A little more for what is beside the pattern.
             span: ((low - 0.03) * blade.length, (high + 0.03) * blade.length),
@@ -849,7 +866,8 @@ impl Sheet {
             normal: blade.normal,
             across: blade.dir.cross(blade.normal).normalize_or(Vec3::X),
             length: blade.length,
-            wide: blade.length * habit.aspect * 0.5,
+            wide,
+            widest: wide * outline.iter().map(|&(_, w)| w).fold(0.0, f32::max),
             lines: Vec::new(),
             step: habit.stance.step,
             fine: habit.fine,
@@ -859,11 +877,11 @@ impl Sheet {
         }
     }
 
-    /// A ball around the blade and its stalk, as a stretch of no length.
-    fn ball(&self) -> Stretch {
+    /// The radius of a ball about its middle that holds the blade and its stalk.
+    fn around(&self) -> f32 {
         let (bud, joint) = self.stalk;
         let stalk = bud.distance(self.centre).max(joint.distance(self.centre));
-        (self.centre, self.centre, self.reach.max(stalk))
+        self.reach.max(stalk)
     }
 
     /// Works out the edge and the creases, which only a leaf that is clear of the wood
@@ -982,6 +1000,19 @@ impl Sheet {
         if first.min(last) > self.span.1 + room || first.max(last) < self.span.0 - room {
             return false;
         }
+        // Much of the rest passes beside it: the same along the other two axes.
+        let (first, last) = (a + along * start - self.joint, a + along * end - self.joint);
+        let beside = |axis: Vec3, low: f32, high: f32| {
+            let (first, last) = (first.dot(axis), last.dot(axis));
+            first.min(last) > high + 1e-4 || first.max(last) < low - 1e-4
+        };
+        let (foot, tip) = (self.outline[0].0, self.outline[self.outline.len() - 1].0);
+        let up = |v: f32| (v - self.relief.joint) * self.length;
+        if beside(self.across, -self.widest - room, self.widest + room)
+            || beside(self.dir, up(foot) - room, up(tip) + room)
+        {
+            return false;
+        }
         let steps = (((end - start) * square.sqrt() / self.step).ceil() as u32).max(1);
         let mut before: Option<Vec3> = None;
         for k in 0..=steps {
@@ -1094,6 +1125,43 @@ mod tests {
     use super::*;
     use crate::relief::Cut;
     use crate::texture::LeafShape;
+
+    #[test]
+    fn a_grid_finds_all_that_comes_near() {
+        let mut rng = Rng::new(5);
+        let mut place = |wide: f32| {
+            Vec3::new(
+                rng.range(-wide, wide),
+                rng.range(-wide, wide),
+                rng.range(-wide, wide),
+            )
+        };
+        let (mut wood, mut balls) = (Cells::default(), Cells::default());
+        let mut stretches: Vec<Stretch> = Vec::new();
+        for i in 0..400 {
+            let foot = place(4.0);
+            let long = [0.02, 0.4, 3.0][i % 3];
+            let thick = if i % 50 == 0 { 2.5 } else { place(0.2).x.abs() };
+            let stretch = (foot, foot + place(long), thick);
+            wood.add(i, &stretch);
+            balls.add_ball(i, foot, thick);
+            stretches.push(stretch);
+        }
+        for i in 0..400 {
+            let (at, reach) = (place(5.0), [0.01, 0.2, 1.1][i % 3]);
+            let (found, held) = (wood.near(at, reach), balls.near(at, reach));
+            assert!(found.is_sorted() && held.is_sorted());
+            for (k, &(a, b, thick)) in stretches.iter().enumerate() {
+                if nearest(a, b, at).distance(at) <= reach + thick {
+                    assert!(found.contains(&k), "stretch {k} is near {at}");
+                    assert!(!wood.all(at, reach, |i| i != k), "stretch {k} is near {at}");
+                }
+                if a.distance(at) <= reach + thick {
+                    assert!(held.contains(&k), "ball {k} is near {at}");
+                }
+            }
+        }
+    }
 
     /// Three upright shoots a hand apart with a bud every 2 cm.
     fn shoots() -> Vec<Site> {

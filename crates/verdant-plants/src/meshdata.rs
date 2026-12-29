@@ -407,11 +407,11 @@ fn first_use(indices: &[u32], vertex_count: usize) -> (usize, Vec<u32>) {
     (next as usize, remap)
 }
 
-/// A quick hash of a few 32-bit words, for [`positions_differ`] and [`merge_copies`].
-/// The standard hasher is built to withstand chosen keys, which a mesh's own positions
-/// are not.
+/// A quick hash of a few 32-bit words, for [`positions_differ`], [`merge_copies`] and the
+/// grids things are looked up in. The standard hasher is built to withstand chosen keys,
+/// which a mesh's own positions are not.
 #[derive(Default)]
-struct WordHasher(u64);
+pub(crate) struct WordHasher(u64);
 
 impl std::hash::Hasher for WordHasher {
     fn finish(&self) -> u64 {
