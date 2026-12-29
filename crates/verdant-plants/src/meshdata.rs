@@ -792,6 +792,10 @@ impl MeshData {
     fn thin_tubes(&mut self, error: f32, anchors: &[Anchor], locks: &mut [bool]) {
         let mut indices = Vec::with_capacity(self.indices.len());
         let mut copied = 0;
+        // In order from one side of the plant to the other: a tube looks only at those
+        // between its own two sides.
+        let mut across: Vec<&Anchor> = anchors.iter().collect();
+        across.sort_unstable_by(|a, b| a.pos.x.total_cmp(&b.pos.x));
         for tube in &self.tubes {
             let (first, ring, path) = (tube.first, tube.ring, &tube.path);
             let (mut lo, mut hi) = (Vec3::MAX, Vec3::MIN);
@@ -800,7 +804,8 @@ impl MeshData {
                 hi = hi.max(*pos + radius * 1.5 + 1e-3);
             }
             let mut held = vec![false; path.len()];
-            for anchor in anchors {
+            let start = across.partition_point(|a| a.pos.x < lo.x);
+            for anchor in across[start..].iter().take_while(|a| a.pos.x <= hi.x) {
                 let a = anchor.pos;
                 if a.cmplt(lo).any() || a.cmpgt(hi).any() {
                     continue;
