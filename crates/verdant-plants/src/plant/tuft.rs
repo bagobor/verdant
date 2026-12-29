@@ -264,10 +264,11 @@ impl Kite {
         ]
     }
 
-    fn cuts(&self, other: &Self) -> bool {
+    /// The lines it is drawn with: its midrib and its outline.
+    fn edges(&self) -> [(Vec3, Vec3); 8] {
         let ([a, b], [c, d]) = (self.sides[0], self.sides[1]);
         let (foot, tip) = (self.foot, self.tip);
-        let edges = [
+        [
             (foot, self.rib),
             (self.rib, tip),
             (foot, a),
@@ -276,11 +277,7 @@ impl Kite {
             (d, tip),
             (a, b),
             (c, d),
-        ];
-        let faces = other.faces();
-        edges
-            .iter()
-            .any(|&(a, b)| faces.iter().any(|face| pierces(a, b, face)))
+        ]
     }
 
     /// Whether it keeps clear of the wood that runs through `seat` along `twig`.
@@ -310,6 +307,59 @@ fn pierces(a: Vec3, b: Vec3, face: &[Vec3; 3]) -> bool {
     let q = s.cross(e);
     let v = d.dot(q) / det;
     v >= 0.0 && u + v <= 1.0 && (0.0..=1.0).contains(&(f.dot(q) / det))
+}
+
+/// The six faces of a [`Kite`] side by side, a corner and the two sides that leave it, for
+/// telling what passes through any of them in one go. The last two lanes repeat the first
+/// face, so that the compiler has whole vectors to work with.
+struct Faces {
+    corner: [[f32; 8]; 3],
+    along: [[f32; 8]; 3],
+    across: [[f32; 8]; 3],
+}
+
+impl Faces {
+    fn of(blade: &Kite) -> Self {
+        let faces = blade.faces();
+        let lanes = |at: &dyn Fn(&[Vec3; 3]) -> Vec3| {
+            let all: [Vec3; 8] = std::array::from_fn(|i| at(&faces[if i < 6 { i } else { 0 }]));
+            [all.map(|v| v.x), all.map(|v| v.y), all.map(|v| v.z)]
+        };
+        Self {
+            corner: lanes(&|f| f[0]),
+            along: lanes(&|f| f[1] - f[0]),
+            across: lanes(&|f| f[2] - f[0]),
+        }
+    }
+
+    /// [`pierces`], for all of them: the same sums in the same order, so that it finds the
+    /// same to the last bit.
+    fn pierced(&self, a: Vec3, b: Vec3) -> bool {
+        let d = b - a;
+        let ([px, py, pz], [ex, ey, ez], [fx, fy, fz]) = (&self.corner, &self.along, &self.across);
+        let mut hit = [false; 8];
+        for i in 0..8 {
+            let hx = d.y * fz[i] - fy[i] * d.z;
+            let hy = d.z * fx[i] - fz[i] * d.x;
+            let hz = d.x * fy[i] - fx[i] * d.y;
+            let det = ex[i] * hx + ey[i] * hy + ez[i] * hz;
+            let (sx, sy, sz) = (a.x - px[i], a.y - py[i], a.z - pz[i]);
+            let u = (sx * hx + sy * hy + sz * hz) / det;
+            let qx = sy * ez[i] - ey[i] * sz;
+            let qy = sz * ex[i] - ez[i] * sx;
+            let qz = sx * ey[i] - ex[i] * sy;
+            let v = (d.x * qx + d.y * qy + d.z * qz) / det;
+            let t = (fx[i] * qx + fy[i] * qy + fz[i] * qz) / det;
+            hit[i] = (det.abs() >= 1e-12)
+                & (u >= 0.0)
+                & (u <= 1.0)
+                & (v >= 0.0)
+                & (u + v <= 1.0)
+                & (t >= 0.0)
+                & (t <= 1.0);
+        }
+        hit.iter().fold(false, |any, &hit| any | hit)
+    }
 }
 
 /// Whether a stretch of wood, as thick as it is, keeps off the triangle `face`.
@@ -400,9 +450,14 @@ impl Tufts {
 
 /// Whether `blade` would cut through one of `near`.
 pub(super) fn taken(blade: &Kite, near: &[Kite]) -> bool {
+    let (faces, edges) = (Faces::of(blade), blade.edges());
     near.iter().any(|other| {
         let reach = blade.reach + other.reach;
-        blade.middle.distance_squared(other.middle) < reach * reach
-            && (blade.cuts(other) || other.cuts(blade))
+        if blade.middle.distance_squared(other.middle) >= reach * reach {
+            return false;
+        }
+        let theirs = Faces::of(other);
+        edges.iter().any(|&(a, b)| theirs.pierced(a, b))
+            || other.edges().iter().any(|&(a, b)| faces.pierced(a, b))
     })
 }

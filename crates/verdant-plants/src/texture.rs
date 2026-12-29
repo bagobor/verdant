@@ -3518,11 +3518,20 @@ struct CombStroke {
     band: f32,
 }
 
+impl CombStroke {
+    /// Whether it fills a band about it where needles are too small to draw: a twig does,
+    /// and a larch's short shoot, whose rosette fills a disc.
+    fn banded(&self) -> bool {
+        self.part == CombPart::Twig || (self.part == CombPart::Bud && self.band > 0.0)
+    }
+}
+
 /// The strokes of a card drawn needle by needle (a fir's, a larch's) and, for each
 /// cell of a grid over it, those that come near the cell.
 struct CombCard {
     strokes: Vec<CombStroke>,
     cells: Vec<Vec<u32>>,
+    parts: CardParts,
     /// Half the card's width against its length.
     half: f32,
     /// Half a needle's width: where a texel is wider than a needle, the needles of a
@@ -3580,9 +3589,11 @@ fn comb_card() -> &'static CombCard {
             at = to;
         }
         let cells = card_cells(&strokes, half);
+        let parts = CardParts::new(&strokes, &cells, half, COMB_BAND);
         CombCard {
             strokes,
             cells,
+            parts,
             half,
             needle: COMB_HALF,
             band: COMB_BAND,
@@ -3609,6 +3620,82 @@ fn card_cells(strokes: &[CombStroke], half: f32) -> Vec<Vec<u32>> {
         }
     }
     cells
+}
+
+/// Into how many parts each side of a cell of [`COMB_GRID`] is cut, see [`CardParts`].
+const COMB_PARTS: usize = 4;
+
+/// The cells of a card's grid cut finer, each part with those strokes of its cell that have
+/// a say in what [`card_hit`] finds at a point in it. Any other is further from all of the
+/// part than one of these is: it neither covers the point nor comes nearest to it.
+struct CardParts {
+    /// Where the strokes of each part start in `strokes`, and one more for the end.
+    starts: Vec<u32>,
+    strokes: Vec<u32>,
+}
+
+impl CardParts {
+    fn new(strokes: &[CombStroke], cells: &[Vec<u32>], half: f32, band: f32) -> Self {
+        let cell = Vec2::new(2.0 * half / COMB_GRID.0 as f32, 1.0 / COMB_GRID.1 as f32);
+        let part = cell / COMB_PARTS as f32;
+        // From the middle of a part to its corners, and a little for the rounding.
+        let around = part.length() * 0.5 * 1.01 + 1e-5;
+        let mut out = Self {
+            starts: vec![0],
+            strokes: Vec::new(),
+        };
+        let mut near = Vec::new();
+        for (i, listed) in cells.iter().enumerate() {
+            let at = Vec2::new((i % COMB_GRID.0) as f32, (i / COMB_GRID.0) as f32);
+            for k in 0..COMB_PARTS * COMB_PARTS {
+                let step = Vec2::new((k % COMB_PARTS) as f32, (k / COMB_PARTS) as f32);
+                let middle = Vec2::new(-half, 0.0) + at * cell + (step + 0.5) * part;
+                near.clear();
+                near.extend(listed.iter().map(|&i| {
+                    let s = &strokes[i as usize];
+                    (i, s, segment(middle, s.a, s.b).0)
+                }));
+                // The furthest the nearest stroke, twig and band can be from a point in
+                // this part.
+                let (mut edge, mut twig, mut fill) = (f32::MAX, f32::MAX, f32::MAX);
+                for &(_, s, far) in &near {
+                    let far = far + around;
+                    edge = edge.min(far);
+                    if s.part == CombPart::Twig {
+                        twig = twig.min(far);
+                    }
+                    if s.banded() {
+                        fill = fill.min(far - s.band * band);
+                    }
+                }
+                let tells = |&&(_, s, far): &&(u32, &CombStroke, f32)| {
+                    let far = far - around;
+                    far - s.half <= edge
+                        || (s.part == CombPart::Twig && far <= twig)
+                        || (s.banded() && far - s.band * band <= fill)
+                };
+                out.strokes.extend(near.iter().filter(tells).map(|n| n.0));
+                out.starts.push(out.strokes.len() as u32);
+            }
+        }
+        out
+    }
+
+    /// The strokes to look at for the point `q` of a card of this `half` width; `None` for
+    /// a point off the card.
+    fn at(&self, q: Vec2, half: f32) -> Option<&[u32]> {
+        let x = (q.x + half) / (2.0 * half) * COMB_GRID.0 as f32;
+        let y = q.y * COMB_GRID.1 as f32;
+        let on = (0.0..COMB_GRID.0 as f32).contains(&x) && (0.0..COMB_GRID.1 as f32).contains(&y);
+        if !on {
+            return None;
+        }
+        let within = |v: f32| ((v.fract() * COMB_PARTS as f32) as usize).min(COMB_PARTS - 1);
+        let cell = y as usize * COMB_GRID.0 + x as usize;
+        let part = (cell * COMB_PARTS + within(y)) * COMB_PARTS + within(x);
+        let (from, to) = (self.starts[part], self.starts[part + 1]);
+        Some(&self.strokes[from as usize..to as usize])
+    }
 }
 
 /// The grid cell of a point of the card, the nearest one for a point off it.
@@ -3772,7 +3859,10 @@ fn comb_hit(q: Vec2, texel: f32) -> CombHit {
 
 /// See [`CombHit`], for any card drawn needle by needle.
 fn card_hit(card: &'static CombCard, q: Vec2, texel: f32) -> CombHit {
-    let (x, y) = comb_cell(q, card.half);
+    let strokes = card.parts.at(q, card.half).unwrap_or_else(|| {
+        let (x, y) = comb_cell(q, card.half);
+        &card.cells[y * COMB_GRID.0 + x]
+    });
     let mut hit = CombHit {
         d: -1.0,
         twig: f32::MAX,
@@ -3780,7 +3870,7 @@ fn card_hit(card: &'static CombCard, q: Vec2, texel: f32) -> CombHit {
     };
     let mut top = None;
     let mut band = -1.0f32;
-    for &i in &card.cells[y * COMB_GRID.0 + x] {
+    for &i in strokes {
         let s = &card.strokes[i as usize];
         let (dist, t) = segment(q, s.a, s.b);
         let half = match s.part {
@@ -3793,19 +3883,17 @@ fn card_hit(card: &'static CombCard, q: Vec2, texel: f32) -> CombHit {
             }
             CombPart::Twig => {
                 hit.twig = hit.twig.min(dist);
-                band = band.max(s.band * card.band - dist);
                 s.half
             }
             CombPart::Bud => {
-                // A larch's short shoot: its rosette fills a disc about it.
-                if s.band > 0.0 {
-                    band = band.max(s.band * card.band - dist);
-                }
                 s.half
                     * (1.0 - (2.0 * t - 1.0).powi(2) * 0.6)
                     * (1.0 - card.bud * smoothstep(0.45, 1.0, t))
             }
         };
+        if s.banded() {
+            band = band.max(s.band * card.band - dist);
+        }
         let inside = half - dist;
         if inside > hit.d {
             hit.d = inside;
@@ -4028,9 +4116,11 @@ fn rosette_card() -> &'static CombCard {
             s.b = s.a + d * fits.max(0.0);
         }
         let cells = card_cells(&strokes, half);
+        let parts = CardParts::new(&strokes, &cells, half, ROSETTE_BAND);
         CombCard {
             strokes,
             cells,
+            parts,
             half,
             needle: ROSETTE_HALF,
             band: ROSETTE_BAND,
@@ -4375,9 +4465,11 @@ fn brush_card() -> &'static CombCard {
                 .all(|p| p.x.abs() <= half && (0.0..=1.0).contains(&p.y))
         });
         let cells = card_cells(&strokes, half);
+        let parts = CardParts::new(&strokes, &cells, half, BRUSH_BAND);
         CombCard {
             strokes,
             cells,
+            parts,
             half,
             needle: BRUSH_HALF,
             band: BRUSH_BAND,
@@ -4724,9 +4816,11 @@ fn whorl_card() -> &'static CombCard {
                 .all(|p| p.x.abs() <= half && (0.0..=1.0).contains(&p.y))
         });
         let cells = card_cells(&strokes, half);
+        let parts = CardParts::new(&strokes, &cells, half, WHORL_BAND);
         CombCard {
             strokes,
             cells,
+            parts,
             half,
             needle: WHORL_HALF,
             band: WHORL_BAND,
