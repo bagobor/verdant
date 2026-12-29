@@ -142,6 +142,11 @@ pub enum LeafShape {
     /// Palmate: seven toothed leaflets spreading like fingers from the end of a long
     /// stalk, the middle one longest (horse chestnut).
     PalmateCompound,
+    /// A pedunculate oak's leaf, one to a card: broadest past its middle, with four or
+    /// five rounded lobes a side, a pale vein to each of them, a small ear on both sides
+    /// of its foot and next to no stalk. The leaves of a shoot are crowded in a tuft
+    /// around its end, see [`LeafShape::tufted`] and `lobed_single`.
+    Lobed,
 }
 
 impl LeafShape {
@@ -197,7 +202,7 @@ impl LeafShape {
     /// Every leaf a broad-leaved plant can carry, for the panel's lists: the shapes of
     /// [`LeafShape::BROAD`] and then [`LeafShape::COMPOUND`]. Random recipes still pick
     /// from the first five of `BROAD` only, so they draw what they did.
-    pub const LEAVES: [LeafShape; 22] = [
+    pub const LEAVES: [LeafShape; 23] = [
         LeafShape::Ovate,
         LeafShape::Lanceolate,
         LeafShape::Round,
@@ -220,6 +225,7 @@ impl LeafShape {
         LeafShape::PinnateNarrow,
         LeafShape::PinnateRound,
         LeafShape::PalmateCompound,
+        LeafShape::Lobed,
     ];
 
     pub fn label(self) -> &'static str {
@@ -256,6 +262,7 @@ impl LeafShape {
             LeafShape::PinnateNarrow => "Pinnate, narrow (rowan)",
             LeafShape::PinnateRound => "Pinnate, rounded (robinia)",
             LeafShape::PalmateCompound => "Palmate (horse chestnut)",
+            LeafShape::Lobed => "Lobed, in tufts (oak)",
         }
     }
 
@@ -281,6 +288,7 @@ impl LeafShape {
             LeafShape::PinnateNarrow => &ROWAN_OUTLINE,
             LeafShape::PinnateRound => &LOCUST_OUTLINE,
             LeafShape::PalmateCompound => &PALM_OUTLINE,
+            LeafShape::Lobed => &LOBED_OUTLINE,
             _ => &[(0.0, 1.0), (1.0, 1.0)],
         }
     }
@@ -292,6 +300,13 @@ impl LeafShape {
             LeafShape::Digitate => &BRAMBLE_OUTLINE_THREE,
             _ => self.outline(),
         }
+    }
+
+    /// Whether `leaf_spray` counts the leaves of a tuft around the end of a shoot, each a
+    /// folded blade with a card of its own, where the other shapes draw a spray of them
+    /// on one card.
+    pub fn tufted(self) -> bool {
+        self == LeafShape::Lobed
     }
 
     /// Whether the card of a single leaf shows most of its stalk: that of a pinnate leaf
@@ -309,7 +324,7 @@ impl LeafShape {
         match self {
             LeafShape::Palmate => CURRANT_FOOT,
             LeafShape::Digitate => BRAMBLE_FOOT,
-            LeafShape::Crenate => 0.0,
+            LeafShape::Crenate | LeafShape::Lobed => 0.0,
             LeafShape::PalmateCompound => PALM_HUB,
             _ => 0.05,
         }
@@ -324,7 +339,7 @@ impl LeafShape {
             LeafShape::Palmate => (0.42, 1.0 - CURRANT_FOOT - 0.05),
             // A bramble's from the stalk of its end leaflet.
             LeafShape::Digitate => (0.85 - BRAMBLE_FOOT, 0.95 - BRAMBLE_FOOT),
-            LeafShape::Crenate => (0.8, 0.97),
+            LeafShape::Crenate | LeafShape::Lobed => (0.8, 0.97),
             // A horse chestnut's from the stalk drawn between the two leaflets at its foot.
             LeafShape::PalmateCompound => (0.97, 1.0 - 0.8 * PALM_HUB),
             _ => (1.0, 1.0 - 0.5 * self.joint()),
@@ -366,6 +381,7 @@ impl LeafShape {
             LeafShape::PinnateNarrow => 0.56,
             LeafShape::PinnateRound => 0.38,
             LeafShape::PalmateCompound => PALM_ASPECT,
+            LeafShape::Lobed => LOBED_ASPECT,
         }
     }
 
@@ -433,6 +449,8 @@ impl LeafShape {
             LeafShape::PalmateCompound => 0.9,
             // A black locust's is a pale grey-green beneath, matt.
             LeafShape::PinnateRound => 0.9,
+            // An oak's is a pale, greyish green beneath, matt.
+            LeafShape::Lobed => 0.55,
             _ => 0.0,
         }
     }
@@ -525,10 +543,13 @@ pub enum BarkStyle {
     /// strands of a rope, with deep furrows between them; a ridge is flat on top and
     /// cracked across into long blocks (black locust).
     Roped,
+    /// Deep fissures up the stem, with narrow ridges between them that are cracked
+    /// across into short plates. Its young skin is smooth and silver grey (oak).
+    Cleft,
 }
 
 impl BarkStyle {
-    pub const ALL: [BarkStyle; 26] = [
+    pub const ALL: [BarkStyle; 27] = [
         BarkStyle::Furrowed,
         BarkStyle::Smooth,
         BarkStyle::Birch,
@@ -555,6 +576,7 @@ impl BarkStyle {
         BarkStyle::Winged,
         BarkStyle::Lenticelled,
         BarkStyle::Roped,
+        BarkStyle::Cleft,
     ];
 
     pub fn label(self) -> &'static str {
@@ -585,6 +607,7 @@ impl BarkStyle {
             BarkStyle::Winged => "Winged (spindle)",
             BarkStyle::Lenticelled => "Lenticelled (rowan)",
             BarkStyle::Roped => "Roped (black locust)",
+            BarkStyle::Cleft => "Cleft (oak)",
         }
     }
 
@@ -787,7 +810,7 @@ impl TextureSpec {
                 spray: 0..=1,
                 ..
             } | TextureSpec::Leaf {
-                shape: LeafShape::Digitate | LeafShape::Crenate,
+                shape: LeafShape::Digitate | LeafShape::Crenate | LeafShape::Lobed,
                 ..
             }
         )
@@ -1050,6 +1073,10 @@ fn draw(spec: &TextureSpec, paint: &Paint, size: u32) -> (Vec<u8>, Vec<u8>) {
                 shape: LeafShape::Crenate,
                 ..
             } => spindle_below,
+            TextureSpec::Leaf {
+                shape: LeafShape::Lobed,
+                ..
+            } => lobed_below,
             TextureSpec::Leaf {
                 shape: LeafShape::PinnatePointed,
                 ..
@@ -1657,13 +1684,17 @@ fn bark(style: BarkStyle, color: Rgb, seed: u32, youth: f32, uv: Vec2) -> Texel 
                     * (1.0 - 0.45 * scar),
             )
         }
-        BarkStyle::Plated => {
+        BarkStyle::Plated | BarkStyle::Cleft => {
             // Fissures wander up the stem and now and then run into each other, and
             // the ridges between them are cracked across into plates. A plate is one
             // cell of a net stretched along the stem, with a ragged edge: it has its
             // own shade and thickness and stands off the stem at one end, like a
-            // scale that has begun to lift.
-            const NET: (i32, i32) = (20, 6);
+            // scale that has begun to lift. An oak's fissures are closer, wider and run
+            // on for longer, and its plates are shorter.
+            let (net, runs, gape) = match style {
+                BarkStyle::Cleft => ((22, 8), (15, 2), 0.24),
+                _ => ((20, 6), (11, 3), 0.15),
+            };
             let bend = Vec2::new(
                 fbm(uv, (5, 4), 3, seed + 21) - 0.5,
                 fbm(uv, (4, 6), 3, seed + 22) - 0.5,
@@ -1673,10 +1704,10 @@ fn bark(style: BarkStyle, color: Rgb, seed: u32, youth: f32, uv: Vec2) -> Texel 
                 fbm(uv, (20, 26), 2, seed + 24) - 0.5,
             );
             let at = uv + bend * 0.06 + ragged * 0.014;
-            let (edge, cell, within) = facets(at, NET, seed);
-            let own = |k: u32| noise(cell, NET, seed + 11 + k);
-            let run = fbm(at, (11, 3), 3, seed + 31);
-            let fissure = smoothstep(0.0, 0.15, (2.0 * run - 1.0).abs());
+            let (edge, cell, within) = facets(at, net, seed);
+            let own = |k: u32| noise(cell, net, seed + 11 + k);
+            let run = fbm(at, runs, 3, seed + 31);
+            let fissure = smoothstep(0.0, gape, (2.0 * run - 1.0).abs());
             // Some plates part from their neighbours by a hairline, some by a gap.
             let crack = smoothstep(0.0, 0.04 + 0.1 * own(3), edge);
             let grain = fbm(uv, (72, 10), 3, seed + 17);
@@ -2148,7 +2179,7 @@ fn bark(style: BarkStyle, color: Rgb, seed: u32, youth: f32, uv: Vec2) -> Texel 
     // A fir's skin has resin blisters where another has lenticels: the same low
     // bumps across the stem, a little darker than the skin and not pale cork.
     let (young, bump) = match style {
-        BarkStyle::Ridged => (SKIN_GREY, LENTICEL),
+        BarkStyle::Ridged | BarkStyle::Cleft => (SKIN_GREY, LENTICEL),
         BarkStyle::Flaked => (SKIN_BROWN, LENTICEL),
         BarkStyle::Checked => (SKIN_SILVER, scale3(SKIN_SILVER, 0.72)),
         BarkStyle::Corky => (SKIN_ASH, scale3(SKIN_ASH, 0.7)),
@@ -2506,6 +2537,10 @@ fn leaf_outline(shape: LeafShape, p: Vec2) -> (f32, f32) {
         }
         LeafShape::Crenate => {
             let at = spindle_single(Vec2::new(q.x, p.y));
+            (at.d, at.vein)
+        }
+        LeafShape::Lobed => {
+            let at = lobed_single(Vec2::new(q.x, p.y));
             (at.d, at.vein)
         }
         LeafShape::Tuft => tuft(q, aspect),
@@ -4604,6 +4639,7 @@ fn spray_aspect(shape: LeafShape) -> f32 {
         LeafShape::Palmate => CURRANT_CARD,
         LeafShape::Digitate => 1.0,
         LeafShape::Crenate => SPINDLE_ASPECT,
+        LeafShape::Lobed => LOBED_ASPECT,
         _ => SPRAY_ASPECT,
     }
 }
@@ -4695,7 +4731,7 @@ fn spray_count(shape: LeafShape, spray: u32) -> u32 {
         LeafShape::Paired => BOX_MOST,
         LeafShape::Spined => HOLLY_MOST,
         LeafShape::Palmate => CURRANT_MOST,
-        LeafShape::Digitate | LeafShape::Crenate => 1,
+        LeafShape::Digitate | LeafShape::Crenate | LeafShape::Lobed => 1,
         _ if shape.zigzag() => 26,
         _ => 9,
     })
@@ -6866,6 +6902,7 @@ fn laid_spray(shape: LeafShape, count: u32, p: Vec2) -> Option<LaidAt> {
         ))),
         LeafShape::Digitate => Some(bramble_single(Vec2::new(p.x * 0.5, p.y))),
         LeafShape::Crenate => Some(spindle_single(Vec2::new(p.x * SPINDLE_ASPECT * 0.5, p.y))),
+        LeafShape::Lobed => Some(lobed_single(Vec2::new(p.x * LOBED_ASPECT * 0.5, p.y))),
         LeafShape::Palmate => Some(currant_card(
             count,
             Vec2::new(p.x * CURRANT_CARD * 0.5, p.y),
@@ -7087,6 +7124,12 @@ fn laid_texel(
                 SPINDLE_VEIN,
                 main * 0.85,
             )
+        } else if shape == LeafShape::Lobed {
+            // The midrib is yellow-green and thins towards the tip, the veins to the
+            // lobes are finer and fade into the blade.
+            let main = 0.0105 * (1.0 - 0.72 * at.within.y);
+            let main = 1.0 - smoothstep(main * 0.5, main + 0.003, at.within.x.abs());
+            mix3(mix3(c, LOBED_VEIN, vein * 0.4), LOBED_VEIN, main * 0.85)
         } else {
             mix3(c, pale, vein * 0.4)
         };
@@ -7119,7 +7162,10 @@ fn laid_texel(
         // A leaf alone on its card is wrinkled: the blade bulges between sunken veins.
         height: if shape == LeafShape::Palmate && count <= 1 {
             mottle * 0.25 + 0.28 * smoothstep(0.0, 0.05, middle.vein)
-        } else if matches!(shape, LeafShape::Digitate | LeafShape::Crenate) {
+        } else if matches!(
+            shape,
+            LeafShape::Digitate | LeafShape::Crenate | LeafShape::Lobed
+        ) {
             mottle * 0.1 + 0.27 * middle.bulge
         } else {
             mottle * 0.25
@@ -7142,7 +7188,7 @@ fn leaf(
     );
     let alone = matches!(
         shape,
-        LeafShape::Palmate | LeafShape::Digitate | LeafShape::Crenate
+        LeafShape::Palmate | LeafShape::Digitate | LeafShape::Crenate | LeafShape::Lobed
     );
     if laid && spray > 1 || alone && cells <= 0.0 {
         return laid_texel(shape, color, accent, spray_count(shape, spray), uv, texel);
@@ -7738,6 +7784,202 @@ fn spindle_below(uv: Vec2) -> f32 {
     let grain = noise(q * 0.8, (256, 256), 89) - 0.5;
     let raised = main.max(side) * smoothstep(-0.01, 0.0, at.d);
     0.5 + 0.5 * raised - (0.2 * net - 0.08 * grain) * (1.0 - raised)
+}
+
+/// Width of the card of an oak's leaf next to its length.
+pub(crate) const LOBED_ASPECT: f32 = 0.74;
+/// The midrib and the stalk of an oak's leaf from above.
+const LOBED_VEIN: Rgb = [0.56, 0.62, 0.26];
+/// See [`LeafShape::outline`].
+const LOBED_OUTLINE: [(f32, f32); 11] = [
+    (0.0, 0.14),
+    (0.08, 0.16),
+    (0.18, 0.32),
+    (0.27, 0.5),
+    (0.4, 0.74),
+    (0.55, 0.92),
+    (0.66, 0.92),
+    (0.78, 0.78),
+    (0.88, 0.58),
+    (0.95, 0.4),
+    (1.0, 0.1),
+];
+/// The right edge of an oak's leaf, up from the foot of its stalk, in lengths of the card:
+/// a small ear, then the lobes, which grow to the third and shrink again. A round curve
+/// runs through the points.
+const LOBED_RIM: [(f32, f32); 35] = [
+    (0.007, -0.01),
+    (0.008, 0.035),
+    (0.03, 0.034),
+    (0.044, 0.055),
+    (0.036, 0.082),
+    (0.03, 0.115),
+    (0.052, 0.158),
+    (0.104, 0.198),
+    (0.138, 0.232),
+    (0.144, 0.27),
+    (0.118, 0.292),
+    (0.098, 0.315),
+    (0.126, 0.35),
+    (0.192, 0.382),
+    (0.238, 0.422),
+    (0.244, 0.468),
+    (0.205, 0.492),
+    (0.166, 0.503),
+    (0.176, 0.532),
+    (0.245, 0.565),
+    (0.3, 0.605),
+    (0.31, 0.655),
+    (0.264, 0.686),
+    (0.206, 0.69),
+    (0.2, 0.714),
+    (0.246, 0.752),
+    (0.268, 0.802),
+    (0.242, 0.842),
+    (0.19, 0.844),
+    (0.166, 0.864),
+    (0.182, 0.902),
+    (0.158, 0.94),
+    (0.112, 0.944),
+    (0.068, 0.976),
+    (0.0, 0.99),
+];
+/// The veins on the right half: one to the end of each lobe, bent towards the tip, and two
+/// fainter ones that end in a bay.
+const LOBED_VEINS: [&[(f32, f32)]; 7] = [
+    &[(0.0, 0.155), (0.055, 0.2), (0.13, 0.252)],
+    &[(0.0, 0.255), (0.1, 0.35), (0.23, 0.447)],
+    &[(0.0, 0.395), (0.15, 0.54), (0.29, 0.637)],
+    &[(0.0, 0.555), (0.13, 0.69), (0.253, 0.8)],
+    &[(0.0, 0.7), (0.085, 0.81), (0.166, 0.91)],
+    &[(0.0, 0.325), (0.08, 0.412), (0.15, 0.49)],
+    &[(0.0, 0.475), (0.1, 0.59), (0.19, 0.69)],
+];
+
+/// An oak's leaf at a point of its card.
+struct LobedAt {
+    /// How far inside the edge it is, and how far from a side vein, faint ones further.
+    d: f32,
+    side: f32,
+    /// Where it lies: across from the midrib and along it.
+    at: Vec2,
+}
+
+/// The curve through [`LOBED_RIM`], in short straight pieces.
+fn lobed_rim() -> &'static [Vec2] {
+    static RIM: std::sync::OnceLock<Vec<Vec2>> = std::sync::OnceLock::new();
+    RIM.get_or_init(|| {
+        const PIECES: usize = 3;
+        let last = LOBED_RIM.len() - 1;
+        // Past the tip the curve goes on into the other half.
+        let at = |k: usize| match k.checked_sub(last) {
+            Some(over) => Vec2::from(LOBED_RIM[last - over]) * Vec2::new(-1.0, 1.0),
+            None => Vec2::from(LOBED_RIM[k]),
+        };
+        let mut curve = Vec::with_capacity(LOBED_RIM.len() * PIECES);
+        for k in 0..last {
+            let (a, b, c, d) = (at(k.saturating_sub(1)), at(k), at(k + 1), at(k + 2));
+            for piece in 0..PIECES {
+                let t = piece as f32 / PIECES as f32;
+                // Catmull and Rom's cubic from `b` to `c`.
+                curve.push(
+                    0.5 * (2.0 * b
+                        + (c - a) * t
+                        + (2.0 * a - 5.0 * b + 4.0 * c - d) * t * t
+                        + (3.0 * b - a - 3.0 * c + d) * t * t * t),
+                );
+            }
+        }
+        curve.push(at(last));
+        curve
+    })
+}
+
+/// An oak's leaf at `q`, in card lengths from the foot of its card.
+fn lobed_blade(q: Vec2) -> LobedAt {
+    const MARGIN: f32 = 0.06;
+    // The two halves differ: the lobes of the left stand between those of the right, and
+    // are a little shorter. The midrib winds with them.
+    let wind = 0.008 * (q.y * 9.5).sin() * smoothstep(0.0, 0.3, q.y);
+    let x = q.x - wind;
+    let y = if x < 0.0 {
+        q.y + 0.042 * (std::f32::consts::PI * q.y.clamp(0.0, 1.0)).sin()
+    } else {
+        q.y
+    };
+    let q = Vec2::new(if x < 0.0 { -x * 1.05 } else { x }, y);
+    let at = Vec2::new(x, y);
+    let mut off = 2.0 * MARGIN;
+    let near = |a: Vec2, b: Vec2, than: f32| {
+        a.x.min(b.x) - q.x < than
+            && q.x - a.x.max(b.x) < than
+            && a.y.min(b.y) - q.y < than
+            && q.y - a.y.max(b.y) < than
+    };
+    // Inside if the edge crosses the line away from the midrib an odd number of times.
+    let mut inside = false;
+    for pair in lobed_rim().windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        if near(a, b, off) {
+            off = off.min(segment(q, a, b).0);
+        }
+        if (a.y > q.y) != (b.y > q.y) && q.x < a.x + (q.y - a.y) / (b.y - a.y) * (b.x - a.x) {
+            inside = !inside;
+        }
+    }
+    if !inside {
+        return LobedAt {
+            d: -off,
+            side: f32::MAX,
+            at,
+        };
+    }
+    let mut side = f32::MAX;
+    for (k, line) in LOBED_VEINS.iter().enumerate() {
+        let faint = if k < 5 { 0.0 } else { 0.0045 };
+        for pair in line.windows(2) {
+            let (a, b) = (Vec2::from(pair[0]), Vec2::from(pair[1]));
+            if near(a, b, side) {
+                side = side.min(segment(q, a, b).0 + faint);
+            }
+        }
+    }
+    LobedAt { d: off, side, at }
+}
+
+/// An oak's leaf at `q`, in card lengths from the foot of its card.
+fn lobed_single(q: Vec2) -> LaidAt {
+    let mut laid = LaidAt::NOTHING;
+    let on = lobed_blade(q);
+    if !laid.cover(on.d) {
+        return laid;
+    }
+    let (wall, own) = membrane(q, 34.0);
+    let rim = smoothstep(0.0, 0.04, on.d);
+    let far = smoothstep(0.0, 0.05, on.side.min(on.at.x.abs()));
+    laid.vein = (on.side * 1.5 + 0.002).min(wall * 3.5 + 0.0125);
+    laid.within = Vec2::new(on.at.x, on.at.y.clamp(0.0, 1.0));
+    laid.up = 0.3;
+    // The blade bulges between its veins, so one flank of each bulge is lit.
+    laid.lit = 0.95 + 0.08 * own + 0.05 * far * rim;
+    laid.gloss = 0.035 * far * rim;
+    laid.bulge = 0.75 * far * rim + 0.2 * smoothstep(0.0, 0.006, wall);
+    laid
+}
+
+/// The underside of an oak's leaf at `uv` of its card, as [`currant_below`]: matt, with a
+/// strong pale midrib, a raised vein to each lobe and a faint net.
+fn lobed_below(uv: Vec2) -> f32 {
+    let q = Vec2::new((uv.x - 0.5) * LOBED_ASPECT, 1.0 - uv.y);
+    let on = lobed_blade(q);
+    let width = mix(0.017, 0.004, q.y.clamp(0.0, 1.0));
+    let main = 1.0 - smoothstep(width * 0.5, width, on.at.x.abs());
+    let side = 0.75 * (1.0 - smoothstep(0.0025, 0.0085, on.side));
+    let (wall, _) = membrane(q, 34.0);
+    let net = 1.0 - smoothstep(0.0008, 0.0026, wall);
+    let grain = noise(q * 0.8, (256, 256), 89) - 0.5;
+    let raised = main.max(side) * smoothstep(-0.01, 0.0, on.d);
+    0.5 + 0.5 * raised - (0.18 * net - 0.08 * grain) * (1.0 - raised)
 }
 
 /// The underside of an ash's leaf, see [`currant_below`]: the stalk and the midrib of
@@ -8703,6 +8945,7 @@ fn glow_at(spec: &TextureSpec, cells: f32, pattern: GlowPattern, uv: Vec2, texel
                     BarkStyle::Winged => (0.19, 0.208),
                     BarkStyle::Lenticelled => (0.175, 0.205),
                     BarkStyle::Roped => (0.1, 0.4),
+                    BarkStyle::Cleft => (0.1, 0.4),
                 };
                 1.0 - smoothstep(low, high, bark(style, color, seed, 0.0, uv).height)
             }

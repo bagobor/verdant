@@ -595,6 +595,44 @@ fn tree(p: &WoodyParams, name: &str) -> Vec<AgeRange> {
     }
     ranges.extend(organs(p, 0.3, h * 0.12));
     match name {
+        // A young oak is a leafy cone nearly as broad as it is tall, with a straight
+        // leader and slender side shoots from near the ground. The limbs catch the
+        // leader up and make the dome. An old tree grows wider than it is tall on a
+        // massive, short trunk, and dead wood stands in its head.
+        "Oak" => {
+            for r in [
+                through(late(range("height", h * 0.19, h * 1.32), 0.55), h * 0.52),
+                // In the open 59 cm through at 75 years, 118 at 180 and 158 at 290.
+                curved("trunk_radius", h * 0.19 / 105.0, p.trunk_radius * 2.4, 2.2),
+                through(
+                    late(range("limbs", 1.0, p.limbs * 1.1), CROWN_SLOWING),
+                    1.15,
+                ),
+                // One less on every branch of three orders is a third of the crown, so the
+                // number stays.
+                range("branches", p.branches as f32, p.branches as f32),
+                late(range("branch_start", 0.05, 0.27), CROWN_SLOWING),
+                late(range("branch_angle", 66.0, 72.0), CROWN_SLOWING),
+                late(range("upward", 0.35, 0.15), CROWN_SLOWING),
+                late(range("branch_length", 0.66, 0.74), CROWN_SLOWING),
+                late(range("crown_taper", 1.0, 0.0), CROWN_SLOWING),
+                range("gnarl", p.gnarl * 0.5, 1.15),
+                // Four orders already: an old crown has more twigs, not a fifth.
+                late(range("levels", 1.8, p.levels as f32), CROWN_SLOWING),
+                late(range("ramify", p.ramify, p.ramify * 0.9), CROWN_SLOWING),
+                // A crown whose fourth order is still short casts little shade, and would
+                // keep every twig.
+                through(range("shed", p.shed * 0.4, p.shed), p.shed * 1.5),
+                range("leaf_size", p.leaf_size * 0.85, p.leaf_size * 1.15),
+                range("leaf_density", p.leaf_density * 2.0, p.leaf_density * 0.8),
+                // Dead wood stood in 53 of 55 crowns of 150 to 330 years.
+                late(range("dead", 0.0, p.dead.max(0.08)), 2.0),
+                late(range("broken", 0.0, p.broken.max(0.05)), 2.0),
+                late(range("withered", 0.0, p.withered.max(0.14)), 3.0),
+            ] {
+                set(&mut ranges, r);
+            }
+        }
         // Birch: a pioneer that grows fast and dies young; an old one is no giant.
         "Birch" => set(
             &mut ranges,
@@ -1773,7 +1811,7 @@ mod tests {
     #[test]
     fn aging_twice_is_aging_once() {
         let mut params = PlantKind::Tree.preset(0);
-        params.growth_mut().unwrap().age = 0.36;
+        params.growth_mut().unwrap().age = 0.44;
         for seed in 1..20 {
             let once = params.aged(seed).into_owned();
             let twice = once.aged(seed).into_owned();
@@ -1781,11 +1819,11 @@ mod tests {
             let PlantParams::Tree(p) = &once else {
                 panic!()
             };
-            // 1.35 + (3 - 1.35) * 0.36 / 0.74 = 2.15, or 2.25 for a tree mature at
-            // 0.66: the third order has only just come out.
-            assert_eq!(p.levels, 3);
+            // 1.8 + (4 - 1.8) * 0.44 / 0.74 = 3.11, or 3.27 for a tree mature at 0.66:
+            // the fourth order has only just come out.
+            assert_eq!(p.levels, 4);
             assert!((0.1..0.3).contains(&p.shoots), "{}", p.shoots);
-            assert!(p.height < 4.2, "{}", p.height);
+            assert!(p.height < 5.0, "{}", p.height);
         }
     }
 
@@ -1800,7 +1838,7 @@ mod tests {
             .clone();
         let mut at = |age: f32| {
             growth.age = age;
-            growth.value(&r, 6.5)
+            growth.value(&r, 6.6)
         };
         let before = (at(0.7) - at(0.6)) / 0.1;
         let steps: Vec<f32> = [0.7, 0.75, 0.8, 0.85, 0.9, 0.95, 1.0]
