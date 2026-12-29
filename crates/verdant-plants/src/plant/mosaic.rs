@@ -191,6 +191,8 @@ struct Roof {
     light: Vec3,
     radius: f32,
     half: Vec3,
+    /// The length of `half`.
+    long: f32,
 }
 
 /// The size of a leaf in full light and in deep shade, next to the mean: shade leaves are
@@ -302,6 +304,7 @@ impl Mosaic {
                         light,
                         radius: d.radius,
                         half: d.half,
+                        long: d.half.length(),
                     })
                 })
                 .collect();
@@ -729,11 +732,21 @@ impl Disc {
     /// likely to be in the way of the next try as well.
     fn shaded(&self, others: &mut [Roof]) -> Option<f32> {
         let mut sum = 0.0;
+        let long = self.half.length();
         for i in 0..others.len() {
             let other = others[i];
             let between = other.centre - self.centre;
             let up = between.dot(other.light);
+            if up <= -LAYER || up >= FAR {
+                continue;
+            }
             let room = self.radius + other.radius;
+            // Too far aside even if the midribs pointed at each other; a little more than
+            // that, for the rounding.
+            let most = (room + long + other.long) * 1.001 + 1e-4;
+            if between.length_squared() - up * up > most * most {
+                continue;
+            }
             let aside = if self.half == Vec3::ZERO {
                 between.length_squared() - up * up
             } else {

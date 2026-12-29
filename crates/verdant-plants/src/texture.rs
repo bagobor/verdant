@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::meshdata::perpendicular;
 use crate::{
     plant::{CardAtlas, VoxelPalette},
-    rng::{Rng, fbm, noise},
+    rng::{Rng, fbm, noise, noise_corner},
 };
 
 /// Colour as sRGB components in `[0, 1]`.
@@ -1173,21 +1173,16 @@ pub fn render_with(spec: &TextureSpec, paint: &Paint, size: u32) -> TextureData 
 /// The colour and the normal map of `spec` at exactly `size` texels.
 fn draw(spec: &TextureSpec, paint: &Paint, size: u32) -> (Vec<u8>, Vec<u8>) {
     let n = (size * size) as usize;
-    let mut rgba = vec![0u8; n * 4];
-    let mut heights = vec![0f32; n];
     let inv = 1.0 / size as f32;
-    for y in 0..size {
-        for x in 0..size {
-            let uv = Vec2::new((x as f32 + 0.5) * inv, (y as f32 + 0.5) * inv);
-            let texel = shade(spec, paint, uv, inv);
-            let i = (y * size + x) as usize;
-            for c in 0..3 {
-                rgba[i * 4 + c] = (texel.color[c].clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-            }
-            rgba[i * 4 + 3] = (texel.alpha.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-            heights[i] = texel.height;
-        }
-    }
+    let mut texels = vec![([0u8; 4], 0f32); n];
+    each_texel(&mut texels, size, |uv| {
+        let texel = shade(spec, paint, uv, inv);
+        let [r, g, b] = texel.color;
+        let color = [r, g, b, texel.alpha].map(|c| (c.clamp(0.0, 1.0) * 255.0 + 0.5) as u8);
+        (color, texel.height)
+    });
+    let rgba = texels.iter().flat_map(|t| t.0).collect();
+    let heights: Vec<f32> = texels.iter().map(|t| t.1).collect();
     let tiles = spec.tiles();
     let strength = match spec {
         TextureSpec::Bark { .. } | TextureSpec::Deadwood { .. } => 5.0,
@@ -1240,13 +1235,55 @@ fn draw(spec: &TextureSpec, paint: &Paint, size: u32) -> (Vec<u8>, Vec<u8>) {
             } => palm_below,
             _ => currant_below,
         };
-        for (i, alpha) in normal.iter_mut().skip(3).step_by(4).enumerate() {
-            let (x, y) = (i as u32 % size, i as u32 / size);
-            let uv = Vec2::new((x as f32 + 0.5) * inv, (y as f32 + 0.5) * inv);
-            *alpha = (below(uv).clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+        let mut veins = vec![0u8; n];
+        each_texel(&mut veins, size, |uv| {
+            (below(uv).clamp(0.0, 1.0) * 255.0 + 0.5) as u8
+        });
+        for (alpha, vein) in normal.iter_mut().skip(3).step_by(4).zip(veins) {
+            *alpha = vein;
         }
     }
     (rgba, normal)
+}
+
+/// How many rows of a picture a thread draws at a time.
+const ROWS: usize = 8;
+/// Pictures up to this size are drawn on one thread: starting others would take longer.
+const ALONE: u32 = 32;
+
+/// Sets every texel of a picture of `size` to what `draw` gives for the middle of it, on
+/// as many threads as the machine has cores. No texel depends on another, so the picture
+/// is the same on any number of them. Where there are no threads (in a browser) the
+/// calling one draws it all.
+fn each_texel<T: Send>(out: &mut [T], size: u32, draw: impl Fn(Vec2) -> T + Sync) {
+    let inv = 1.0 / size as f32;
+    let rows = std::sync::Mutex::new(out.chunks_mut(ROWS * size as usize).enumerate());
+    let work = || {
+        loop {
+            let next = rows.lock().map(|mut rows| rows.next());
+            let Ok(Some((block, texels))) = next else {
+                break;
+            };
+            for (i, texel) in texels.iter_mut().enumerate() {
+                let (x, y) = (i % size as usize, block * ROWS + i / size as usize);
+                *texel = draw(Vec2::new((x as f32 + 0.5) * inv, (y as f32 + 0.5) * inv));
+            }
+        }
+    };
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let blocks = (size as usize).div_ceil(ROWS);
+    let others = if size <= ALONE {
+        0
+    } else {
+        cores.min(blocks) - 1
+    };
+    std::thread::scope(|scope| {
+        for _ in 0..others {
+            // One that does not start leaves its rows to the rest.
+            let _ = std::thread::Builder::new().spawn_scoped(scope, work);
+        }
+        work();
+    });
 }
 
 fn normal_map(heights: &[f32], size: u32, wrap: bool, strength: f32) -> Vec<u8> {
@@ -2639,8 +2676,8 @@ fn facets(uv: Vec2, cells: (i32, i32), seed: u32) -> (f32, Vec2, Vec2) {
     let home = p.floor();
     let point = |c: Vec2| {
         c + Vec2::new(
-            0.15 + 0.7 * noise(c, cells, seed + 1),
-            0.15 + 0.7 * noise(c, cells, seed + 2),
+            0.15 + 0.7 * noise_corner(c, cells, seed + 1),
+            0.15 + 0.7 * noise_corner(c, cells, seed + 2),
         )
     };
     let mut nearest = (f32::MAX, home, Vec2::ZERO);
