@@ -162,6 +162,9 @@ pub(super) struct Mosaic {
     discs: Vec<Disc>,
     sheets: Vec<Sheet>,
     wood: Vec<Stretch>,
+    /// Where the sheets and the wood are, by their numbers.
+    sheets_at: Cells,
+    wood_at: Cells,
     /// Where the panicles and cymes point and how long they are, by their branch and bud.
     panicles: HashMap<(usize, u32), (Vec3, f32)>,
     /// The branches that carry a leaf.
@@ -232,11 +235,18 @@ impl Mosaic {
             .map(|(i, f)| (canopy.light_on(f), i))
             .collect();
         order.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+        let mut discs_at = Cells::default();
+        let mut wood_at = Cells::default();
+        for (i, stretch) in wood.iter().enumerate() {
+            wood_at.add(i, stretch);
+        }
         let mut mosaic = Self {
             blades: HashMap::with_capacity(sites.len()),
             discs: Vec::with_capacity(sites.len()),
             sheets: Vec::with_capacity(sites.len()),
-            wood: wood.clone(),
+            sheets_at: Cells::default(),
+            wood,
+            wood_at,
             panicles,
             fed: HashSet::new(),
             top: sites.iter().map(|s| s.pos.y).fold(0.0, f32::max),
@@ -276,10 +286,12 @@ impl Mosaic {
             // The centre of its blade comes no further than this from the bud.
             let span =
                 stalk * LENGTHS[LENGTHS.len() - 1] + (site.radius - THIN).max(0.0) + 0.6 * length;
-            let mut near: Vec<Roof> = mosaic
-                .discs
-                .iter()
-                .filter_map(|d| {
+            let far = (span + FAR).hypot(span + 0.5 * length);
+            let mut near: Vec<Roof> = discs_at
+                .near(site.pos, far)
+                .into_iter()
+                .filter_map(|i| {
+                    let d = &mosaic.discs[i];
                     let light = (sky + d.normal).normalize_or(sky);
                     let between = d.centre - site.pos;
                     let up = between.dot(light);
@@ -293,18 +305,22 @@ impl Mosaic {
                     })
                 })
                 .collect();
+            let close = span + length;
             let mut sheets: Vec<&Sheet> = mosaic
-                .sheets
-                .iter()
+                .sheets_at
+                .near(site.pos, close)
+                .into_iter()
+                .map(|i| &mosaic.sheets[i])
                 .filter(|s| {
                     let room = span + length + s.reach.max(s.stalk.0.distance(s.centre));
                     s.centre.distance_squared(site.pos) < room * room
                 })
                 .collect();
-            let close = span + length;
-            let mut wood: Vec<Stretch> = wood
-                .iter()
-                .copied()
+            let mut wood: Vec<Stretch> = mosaic
+                .wood_at
+                .near(site.pos, close)
+                .into_iter()
+                .map(|i| mosaic.wood[i])
                 .filter(|&(a, b, _)| {
                     nearest(a, b, site.pos).distance_squared(site.pos) < close * close
                 })
@@ -352,6 +368,9 @@ impl Mosaic {
                 if let Some((_, blade, disc, sheet)) = best {
                     mosaic.blades.insert((site.twig, site.node), blade);
                     mosaic.fed.insert(site.twig);
+                    let ball = (disc.centre, disc.centre, disc.radius + disc.half.length());
+                    discs_at.add(mosaic.discs.len(), &ball);
+                    mosaic.sheets_at.add(mosaic.sheets.len(), &sheet.ball());
                     mosaic.discs.push(disc);
                     mosaic.sheets.push(sheet);
                     break;
@@ -379,18 +398,26 @@ impl Mosaic {
 
     /// The leaves and the wood that come within `reach` of `p`.
     pub fn near(&self, p: Vec3, reach: f32) -> Near<'_> {
-        let by = |&&(a, b, r): &&Stretch| nearest(a, b, p).distance(p) < reach + r;
+        let by = |&(a, b, r): &Stretch| nearest(a, b, p).distance(p) < reach + r;
         Near {
             sheets: self
-                .sheets
-                .iter()
+                .sheets_at
+                .near(p, reach + GAP)
+                .into_iter()
+                .map(|i| &self.sheets[i])
                 .filter(|s| {
                     let (bud, joint) = s.stalk;
                     s.centre.distance(p) < s.reach + GAP + reach
                         || nearest(bud, joint, p).distance(p) < reach + STALK
                 })
                 .collect(),
-            wood: self.wood.iter().filter(by).copied().collect(),
+            wood: self
+                .wood_at
+                .near(p, reach)
+                .into_iter()
+                .map(|i| self.wood[i])
+                .filter(by)
+                .collect(),
         }
     }
 }
@@ -417,7 +444,7 @@ fn stand(
     for (number, bearer) in bearers.iter().enumerate() {
         let spin = number as f32 * 2.399_963;
         if let Some(hang) = bearer.hang {
-            if let Some((dir, taken)) = hung(bearer, hang, spin, wood, &room) {
+            if let Some((dir, taken)) = hung(bearer, hang, spin, (wood, &room), &cells) {
                 panicles.insert((bearer.twig, bearer.node), (dir, bearer.length));
                 let end = bearer.pos + dir * bearer.length;
                 // What stands looks for its room among the cells, see below.
@@ -494,6 +521,25 @@ impl Cells {
         }
     }
 
+    /// The stretches that come within `reach` of `at`, and some others, by their numbers
+    /// from the first up: what is made of them does not depend on the grid.
+    fn near(&self, at: Vec3, reach: f32) -> Vec<usize> {
+        // A little more than asked, for the rounding.
+        let reach = Vec3::splat(reach * 1.001 + 1e-4);
+        let (low, high) = Self::span(at - reach, at + reach);
+        let mut found = self.long.clone();
+        for x in low.0..=high.0 {
+            for y in low.1..=high.1 {
+                for z in low.2..=high.2 {
+                    found.extend(self.cells.get(&(x, y, z)).into_iter().flatten());
+                }
+            }
+        }
+        found.sort_unstable();
+        found.dedup();
+        found
+    }
+
     /// Whether `ok` holds for every stretch that comes within `reach` of `at`. It may be
     /// asked about others too, and about one more than once.
     pub(super) fn all(&self, at: Vec3, reach: f32, ok: impl Fn(usize) -> bool) -> bool {
@@ -521,12 +567,14 @@ fn hung(
     bearer: &Bearer,
     (high, low): (f32, f32),
     spin: f32,
-    wood: &[Stretch],
-    room: &[Stretch],
+    (wood, room): (&[Stretch], &[Stretch]),
+    cells: &Cells,
 ) -> Option<(Vec3, Stretch)> {
     let reach = bearer.length + low + bearer.reach;
-    let near = |&&(a, b, r): &&Stretch| nearest(a, b, bearer.pos).distance(bearer.pos) < reach + r;
-    let around: Vec<Stretch> = wood.iter().chain(room).filter(near).copied().collect();
+    let near = |&(a, b, r): &Stretch| nearest(a, b, bearer.pos).distance(bearer.pos) < reach + r;
+    let numbered = |i: usize| *wood.get(i).unwrap_or_else(|| &room[i - wood.len()]);
+    let found = cells.near(bearer.pos, reach).into_iter();
+    let around: Vec<Stretch> = found.map(numbered).filter(near).collect();
     (0..2 * ASIDE).find_map(|k| {
         let a = spin + k as f32 * 2.399_963;
         let share = k as f32 / (2 * ASIDE) as f32;
@@ -796,6 +844,13 @@ impl Sheet {
             stout: false,
             relief,
         }
+    }
+
+    /// A ball around the blade and its stalk, as a stretch of no length.
+    fn ball(&self) -> Stretch {
+        let (bud, joint) = self.stalk;
+        let stalk = bud.distance(self.centre).max(joint.distance(self.centre));
+        (self.centre, self.centre, self.reach.max(stalk))
     }
 
     /// Works out the edge and the creases, which only a leaf that is clear of the wood
