@@ -5880,6 +5880,7 @@ fn a_dog_rose_blossoms_with_five_notched_petals() {
             petals: 5,
             florets: 1,
             notch,
+            blush: 0.0,
         };
         render_with(&blossom, &Paint::default(), 512)
     };
@@ -7385,16 +7386,19 @@ fn stalks_and_blades(plant: &Plant) -> (Vec<Patch>, Vec<Patch>) {
         .partition(|(_, uv)| uv.iter().all(|at| (at[0] - 0.5).abs() < 1e-4))
 }
 
-/// Whether the place `p` on a face of a leaf shows leaf: the rest of its picture is clear.
-fn painted(picture: &verdant_plants::texture::TextureData, (at, uv): &Patch, p: V3) -> bool {
+/// Where in its picture the place `p` on a face of a leaf is, 0 to 1, from the top.
+fn on_picture((at, uv): &Patch, p: V3) -> [f32; 2] {
     let (a, b, c) = (sub(at[1], at[0]), sub(at[2], at[0]), sub(p, at[0]));
     let (aa, ab, bb) = (dot(a, a), dot(a, b), dot(b, b));
     let (ca, cb, det) = (dot(c, a), dot(c, b), aa * bb - ab * ab);
     let (v, w) = ((bb * ca - ab * cb) / det, (aa * cb - ab * ca) / det);
-    let [x, y] = [0, 1].map(|k| {
-        let at = uv[0][k] * (1.0 - v - w) + uv[1][k] * v + uv[2][k] * w;
-        ((at * picture.size as f32) as u32).min(picture.size - 1)
-    });
+    [0, 1].map(|k| uv[0][k] * (1.0 - v - w) + uv[1][k] * v + uv[2][k] * w)
+}
+
+/// Whether the place `p` on a face of a leaf shows leaf: the rest of its picture is clear.
+fn painted(picture: &verdant_plants::texture::TextureData, face: &Patch, p: V3) -> bool {
+    let [x, y] =
+        on_picture(face, p).map(|at| ((at * picture.size as f32) as u32).min(picture.size - 1));
     picture.rgba[((y * picture.size + x) * 4 + 3) as usize] > 127
 }
 
@@ -7895,6 +7899,78 @@ fn a_rowans_leaves_cut_through_nothing() {
                 hits[0]
             );
         }
+    }
+}
+
+const APPLE: usize = 2;
+
+/// The leaves of an apple tree keep clear of each other, of its wood and of its fruit: one
+/// blade in fifty may cross another. A young tree has its buds closer together, and more do.
+#[test]
+fn an_apples_leaves_keep_clear_of_each_other_and_of_its_wood() {
+    for seed in seeds() {
+        for (age, most) in [(0.1, 12), (0.35, 30), (0.7, 50)] {
+            let plant = generate(&aged(PlantKind::Tree, APPLE, seed, age));
+            let leaf = plant.parts.iter().find(|p| p.name == "leaves");
+            let picture =
+                verdant_plants::texture::render(&leaf.expect("leaves").material.texture, 512);
+            let others: Vec<Patch> = plant
+                .parts
+                .iter()
+                .filter(|p| !p.material.thin)
+                .flat_map(|p| faces(&p.mesh))
+                .collect();
+            let (stalks, blades) = stalks_and_blades(&plant);
+            let all: Vec<&Patch> = blades.iter().chain(&stalks).collect();
+            let of = leaf_of(&all);
+            let leaves = of[..blades.len()]
+                .iter()
+                .collect::<std::collections::HashSet<_>>()
+                .len();
+            // The stalks of a spur meet at its bud: what counts is the blade above them.
+            let on_blade =
+                |face: &Patch, p: V3| on_picture(face, p)[1] < 0.72 && painted(&picture, face, p);
+            let crossed = |others: &[Patch], own: bool| {
+                let touched = std::cell::RefCell::new(std::collections::HashSet::new());
+                cuts(&blades, others, |i, j, p| {
+                    let on = on_blade(&blades[i], p)
+                        && (!own || of[i] != of[j] && on_blade(&others[j], p));
+                    if on {
+                        touched.borrow_mut().insert(of[i]);
+                    }
+                    false
+                });
+                touched.into_inner().len()
+            };
+            for (what, hit) in [
+                ("wood or fruit", crossed(&others, false)),
+                ("leaves", crossed(&blades, true)),
+            ] {
+                assert!(
+                    hit * most <= leaves,
+                    "seed {seed}, age {age}: {what} through {hit} of {leaves} leaves"
+                );
+            }
+        }
+    }
+}
+
+/// An apple tree bears once it is grown, inside its crown and not on the shoots at its top.
+#[test]
+fn an_apple_bears_inside_its_crown() {
+    for seed in seeds() {
+        assert_eq!(
+            generate(&aged(PlantKind::Tree, APPLE, seed, 0.1))
+                .mass
+                .fruits,
+            0.0,
+            "seed {seed}: a sapling's apples"
+        );
+        let plant = generate(&aged(PlantKind::Tree, APPLE, seed, 0.7));
+        assert!((20.0..90.0).contains(&plant.mass.fruits), "seed {seed}");
+        let fruits = &part(&plant, "fruits").positions;
+        let high = fruits.iter().filter(|p| p[1] > 0.95 * plant.height).count();
+        assert_eq!(high, 0, "seed {seed}: fruit on the topmost shoots");
     }
 }
 

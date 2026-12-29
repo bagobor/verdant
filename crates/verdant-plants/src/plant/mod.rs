@@ -1376,6 +1376,11 @@ pub struct WoodyParams {
     /// `flower_corymb` and one blossom to a head it is a shallow cup.
     #[serde(default)]
     pub flower_notch: f32,
+    /// How pink the buds of a head and the rims of its open flowers are, 0 to 1. Above 0 the
+    /// flowers of the head are an apple's, with petals that part from each other and yellow
+    /// anthers, and `flower_notch` has no say in them.
+    #[serde(default)]
+    pub flower_blush: f32,
     /// On a plant with `leaf_stalk`: the length of the string the `flower_head` blossoms of a
     /// head hang along (a raceme, as a currant's), and `flower_size` the width of one of
     /// them. `flower_density` then counts the strings at a bud of the older wood.
@@ -1392,6 +1397,11 @@ pub struct WoodyParams {
     /// rose's hip.
     #[serde(default = "berry")]
     pub fruit_length: f32,
+    /// How deep the hollows at the two ends of a fruit are, 0 none and 1 as an apple's. On a
+    /// plant whose leaves stand in tufts, fruits with hollows hang from its spurs, one to
+    /// `fruit_cluster` together, and few near the top of the crown.
+    #[serde(default)]
+    pub fruit_dimple: f32,
     /// Fruits per cluster.
     pub fruit_cluster: u32,
     /// How far fruits hang below the twig, metres.
@@ -1544,6 +1554,7 @@ impl Default for WoodyParams {
             flower_head: 1,
             flower_corymb: false,
             flower_notch: 0.0,
+            flower_blush: 0.0,
             flower_hang: 0.0,
             flower_color: [0.98, 0.9, 0.92],
             flower_centre: [0.95, 0.8, 0.2],
@@ -1551,6 +1562,7 @@ impl Default for WoodyParams {
             fruit_density: 0.12,
             fruit_size: 0.04,
             fruit_length: BERRY,
+            fruit_dimple: 0.0,
             fruit_cluster: 1,
             fruit_hang: 0.06,
             fruit_seat: 0.0,
@@ -1668,7 +1680,10 @@ impl WoodyParams {
                 shed: 0.025,
                 ..Self::default()
             },
-            // Apple
+            // An apple (*Malus domestica*), grown on without the saw for some decades: a
+            // short trunk parts low into a few heavy crooked limbs, the crown is about as
+            // broad as the tree is tall, round and dense with fine crooked twigs. The leaves
+            // stand in rosettes on spurs, each on a card of its own.
             2 => Self {
                 wood: Wood {
                     density: 950.0,
@@ -1679,28 +1694,53 @@ impl WoodyParams {
                     bark_falloff: 1.0,
                     ..Wood::default()
                 },
-                height: 4.2,
-                trunk_radius: 0.16,
-                levels: 3,
-                branches: 7,
-                branch_start: 0.3,
-                branch_angle: 58.0,
-                branch_length: 0.7,
-                gnarl: 0.8,
-                upward: 0.3,
-                crown_taper: 0.0,
-                bark: BarkStyle::Scaly,
-                bark_color: [0.34, 0.28, 0.24],
-                leaf_shape: LeafShape::Ovate,
-                leaf_size: 0.34,
-                leaf_density: 7.0,
-                leaf_color: [0.17, 0.38, 0.09],
+                height: 2.3,
+                trunk_radius: 0.17,
+                levels: 4,
+                branches: 11,
+                branch_falloff: 1.1,
+                branch_start: 0.5,
+                branch_angle: 64.0,
+                branch_length: 0.8,
+                limbs: 2.0,
+                gnarl: 1.15,
+                upward: 0.2,
+                crown_taper: 0.3,
+                ramify: 0.62,
+                light: 0.15,
+                shed: 0.15,
+                bark: BarkStyle::Crusted,
+                bark_color: [0.42, 0.39, 0.35],
+                young_wood: 0.6,
+                young_bark: 0.02,
+                leaf_shape: LeafShape::Serrate,
+                leaf_spray: 8,
+                leaf_size: 0.115,
+                leaf_density: 7.2,
+                leaf_color: [0.14, 0.23, 0.075],
+                leaf_accent: [0.23, 0.32, 0.1],
+                leaf_droop: 0.45,
+                leaf_relief: 1.0,
+                // Blossom is off: the preset stands in September. In May heads of five, pink in
+                // the bud and white when open, 3 to 4 cm across, sit on the spurs.
+                flowers: false,
+                flower_density: 1.6,
+                flower_size: 0.1,
+                flower_petals: 5,
+                flower_head: 5,
+                flower_corymb: true,
+                flower_blush: 0.8,
+                flower_color: [0.96, 0.93, 0.93],
+                flower_centre: [0.74, 0.78, 0.42],
                 fruits: true,
-                fruit_density: 0.16,
-                fruit_size: 0.085,
-                fruit_hang: 0.07,
-                fruit_color: [0.82, 0.1, 0.08],
-                fruit_blush: [0.7, 0.78, 0.22],
+                fruit_density: 0.4,
+                fruit_size: 0.08,
+                fruit_length: 0.9,
+                fruit_dimple: 1.0,
+                fruit_cluster: 2,
+                fruit_hang: 0.03,
+                fruit_color: [0.78, 0.13, 0.08],
+                fruit_blush: [0.7, 0.68, 0.22],
                 ..Self::default()
             },
             // Cherry blossom
@@ -5621,6 +5661,7 @@ pub(crate) fn leaf_material(shape: LeafShape, color: Rgb, accent: Rgb, spray: u3
                 | LeafShape::Digitate
                 | LeafShape::Crenate
                 | LeafShape::Lobed
+                | LeafShape::Serrate
         ) {
             0.95
         } else {
@@ -6143,6 +6184,7 @@ fn weigh(spec: &PlantSpec, parts: &[Part]) -> Mass {
                 mass.flowers += area * FLOWER_KG_PER_M2 + volume * GREEN_KG_PER_M3 * 0.5
             }
             TextureSpec::Fruit { .. }
+            | TextureSpec::Pome { .. }
             | TextureSpec::Berries { .. }
             | TextureSpec::Strig { .. }
             | TextureSpec::Pods { .. }

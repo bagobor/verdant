@@ -460,7 +460,7 @@ fn stand(
 /// Stretches by the cells of a grid they reach into, to find those near a place without
 /// asking each.
 #[derive(Default)]
-struct Cells {
+pub(super) struct Cells {
     cells: HashMap<(i32, i32, i32), Vec<usize>>,
     /// Those too long for the grid: every search asks them.
     long: Vec<usize>,
@@ -479,7 +479,7 @@ impl Cells {
     }
 
     /// Files stretch number `index`.
-    fn add(&mut self, index: usize, &(a, b, r): &Stretch) {
+    pub(super) fn add(&mut self, index: usize, &(a, b, r): &Stretch) {
         let (low, high) = Self::span(a.min(b) - Vec3::splat(r), a.max(b) + Vec3::splat(r));
         if (high.0 - low.0 + 1) * (high.1 - low.1 + 1) * (high.2 - low.2 + 1) > 64 {
             self.long.push(index);
@@ -496,7 +496,7 @@ impl Cells {
 
     /// Whether `ok` holds for every stretch that comes within `reach` of `at`. It may be
     /// asked about others too, and about one more than once.
-    fn all(&self, at: Vec3, reach: f32, ok: impl Fn(usize) -> bool) -> bool {
+    pub(super) fn all(&self, at: Vec3, reach: f32, ok: impl Fn(usize) -> bool) -> bool {
         let (low, high) = Self::span(at - Vec3::splat(reach), at + Vec3::splat(reach));
         self.long.iter().all(|&i| ok(i))
             && (low.0..=high.0).all(|x| {
@@ -1002,13 +1002,13 @@ impl Sheet {
 }
 
 /// The point of the line from `a` to `b` that is nearest to `p`.
-fn nearest(a: Vec3, b: Vec3, p: Vec3) -> Vec3 {
+pub(super) fn nearest(a: Vec3, b: Vec3, p: Vec3) -> Vec3 {
     let along = b - a;
     a + along * ((p - a).dot(along) / along.length_squared().max(1e-12)).clamp(0.0, 1.0)
 }
 
 /// How far the line from `a` to `b` is from the one from `c` to `d`.
-fn apart(a: Vec3, b: Vec3, c: Vec3, d: Vec3) -> f32 {
+pub(super) fn apart(a: Vec3, b: Vec3, c: Vec3, d: Vec3) -> f32 {
     let (u, v, w) = (b - a, d - c, a - c);
     let (uu, uv, vv) = (u.length_squared(), u.dot(v), v.length_squared());
     let flat = uu * vv - uv * uv;

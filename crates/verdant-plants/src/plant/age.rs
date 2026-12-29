@@ -1168,16 +1168,41 @@ fn tree(p: &WoodyParams, name: &str) -> Vec<AgeRange> {
                 set(&mut ranges, r);
             }
         }
-        // An old apple is low and broad, its limbs crooked and propped.
+        // An old apple is low and broad, its limbs heavy and crooked. A planted whip has its
+        // first limbs in a year or two and fills its place in twenty to thirty.
         "Apple tree" => {
-            set(
-                &mut ranges,
-                late(range("height", h * 0.15, h * 1.1), SLOWING),
-            );
-            set(
-                &mut ranges,
-                range("branch_angle", p.branch_angle * 0.7, 75.0),
-            );
+            for r in [
+                through(late(range("height", h * 0.32, h * 1.2), SLOWING), h * 0.7),
+                // 72 cm through at breast height on an old standard in Kent.
+                curved("trunk_radius", 0.012, p.trunk_radius * 1.75, 1.9),
+                through(
+                    late(range("limbs", 0.95, p.limbs * 1.08), CROWN_SLOWING),
+                    1.1,
+                ),
+                range("branches", p.branches as f32, p.branches as f32),
+                late(range("branch_start", 0.42, p.branch_start), CROWN_SLOWING),
+                late(
+                    range("branch_angle", 48.0, p.branch_angle * 1.06),
+                    CROWN_SLOWING,
+                ),
+                late(range("upward", 0.35, p.upward * 0.5), CROWN_SLOWING),
+                late(
+                    range("branch_length", 0.62, p.branch_length * 1.06),
+                    CROWN_SLOWING,
+                ),
+                late(range("crown_taper", 0.7, 0.1), CROWN_SLOWING),
+                range("gnarl", p.gnarl * 0.45, p.gnarl * 1.15),
+                late(range("levels", 1.8, p.levels as f32), CROWN_SLOWING),
+                late(range("ramify", p.ramify, p.ramify * 0.92), CROWN_SLOWING),
+                through(range("shed", p.shed * 0.4, p.shed), p.shed * 1.4),
+                range("leaf_size", p.leaf_size * 1.08, p.leaf_size * 0.95),
+                range("leaf_density", p.leaf_density * 0.6, p.leaf_density),
+                late(range("dead", 0.0, p.dead.max(0.05)), 2.0),
+                late(range("broken", 0.0, p.broken.max(0.03)), 2.0),
+                late(range("withered", 0.0, p.withered.max(0.08)), 3.0),
+            ] {
+                set(&mut ranges, r);
+            }
         }
         _ => {}
     }
