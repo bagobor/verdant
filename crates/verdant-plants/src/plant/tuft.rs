@@ -36,6 +36,8 @@ pub(super) struct Habit {
     pub sap: f32,
     /// How far the leader ends above the highest limb, in heights of that limb.
     pub over: f32,
+    /// How much shorter the lowest limb stays, for the shade of the ones above it.
+    pub shaded: f32,
     /// The length of a tuft's own shoot, in lengths of a leaf.
     pub shoot: (f32, f32),
     /// Its radius, in lengths of a leaf.
@@ -68,6 +70,7 @@ pub(super) struct Habit {
 const OAK: Habit = Habit {
     sap: 1.75,
     over: 0.05,
+    shaded: 0.6,
     shoot: (0.3, 0.7),
     stout: 0.013,
     step: 0.16,
@@ -88,6 +91,7 @@ const APPLE: Habit = Habit {
     // Its stem ends where the crown begins, and its limbs go on from there.
     sap: 2.7,
     over: 0.035,
+    shaded: 0.6,
     shoot: (0.12, 0.4),
     stout: 0.03,
     step: 0.13,
@@ -101,11 +105,26 @@ const APPLE: Habit = Habit {
     limber: false,
     shoots_block: false,
 };
+/// The same spur, with fewer leaves on it. They spread on long limp stalks and hang. The
+/// lowest limbs reach as far as any and carry the crown out wider than it is high.
+const CHERRY: Habit = Habit {
+    // It parts into its limbs before it is a man's height, and they make the tree.
+    sap: 5.0,
+    shaded: 0.1,
+    over: 0.025,
+    open: (1.5, 0.7),
+    blade: (0.14, [(0.21, 0.32), (0.21, 0.7)]),
+    level: 0.45,
+    // A crown like an umbrella: no spire above limbs that sink under their blossom.
+    limber: true,
+    ..APPLE
+};
 /// A slender shoot of the year with two to four pairs of leaves. The stalks of the lower ones
 /// are long and hold the blades out level, past those above.
 const MAPLE: Habit = Habit {
     sap: 2.0,
     over: 0.05,
+    shaded: 0.6,
     shoot: (0.5, 1.1),
     stout: 0.012,
     step: 0.7,
@@ -125,6 +144,7 @@ impl Habit {
         match shape {
             LeafShape::Serrate => &APPLE,
             LeafShape::FiveLobed => &MAPLE,
+            LeafShape::DoubleSerrate => &CHERRY,
             _ => &OAK,
         }
     }

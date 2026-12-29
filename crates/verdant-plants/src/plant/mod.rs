@@ -343,6 +343,31 @@ impl PlantParams {
         }
     }
 
+    /// Whether the plant is in blossom before its leaves, see [`WoodyParams::flower_first`].
+    pub fn blooms_bare(&self) -> bool {
+        match self {
+            PlantParams::Bush(p) | PlantParams::Tree(p) => {
+                p.flowers && p.flower_first && p.flower_density > 0.0
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether the season shown leaves the plant as it grew.
+    fn as_grown(&self) -> bool {
+        self.seasons().is_summer() && !self.blooms_bare()
+    }
+
+    /// What the season shown does to the part called `name`, drawn with `texture`: see
+    /// [`Seasons::change`]. A plant that blooms before its leaves shows none in summer, the
+    /// season that shows its blossom.
+    pub(crate) fn change(&self, name: &str, texture: &TextureSpec) -> season::Change {
+        if self.blooms_bare() && self.seasons().is_summer() && season::is_foliage(name) {
+            return season::Change::Drop;
+        }
+        self.seasons().change(self.kind(), name, texture)
+    }
+
     pub fn seasons_mut(&mut self) -> &mut Seasons {
         match self {
             PlantParams::Grass(p) => &mut p.seasons,
@@ -1260,7 +1285,9 @@ pub struct WoodyParams {
     pub upward: f32,
     /// How sharply the ends of the outer branches turn up: the pull to the sky grows
     /// towards the end of a twig, and is next to nothing on the limbs. A horse
-    /// chestnut's lower limbs sweep down and turn up at their ends. 0: none.
+    /// chestnut's lower limbs sweep down and turn up at their ends. 0: none. Below 0 the
+    /// limbs arch over and their ends droop, the lowest furthest and the topmost not at all:
+    /// an old cherry's.
     #[serde(default)]
     pub upturn: f32,
     /// How plumb the last shoots hang, as an old silver birch's do: the limbs rise as
@@ -1383,9 +1410,16 @@ pub struct WoodyParams {
     pub flower_notch: f32,
     /// How pink the buds of a head and the rims of its open flowers are, 0 to 1. Above 0 the
     /// flowers of the head are an apple's, with petals that part from each other and yellow
-    /// anthers, and `flower_notch` has no say in them.
+    /// anthers. With `flower_first` the head is a cherry's: the umbels of a few spurs, each
+    /// flower a cup on a stalk of its own, its petals cut in by `flower_notch`.
     #[serde(default)]
     pub flower_blush: f32,
+    /// The blossoms open before the leaves, as a cherry's do. The heads then sit on the wood
+    /// itself, `flower_density` of them to a metre of every thin branch and on all its sides,
+    /// in the shade as in the light. The leaves grow, and stay out of sight in the season that
+    /// shows the blossom: without `flowers` the plant stands in leaf.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub flower_first: bool,
     /// On a plant with `leaf_stalk`: the length of the string the `flower_head` blossoms of a
     /// head hang along (a raceme, as a currant's), and `flower_size` the width of one of
     /// them. `flower_density` then counts the strings at a bud of the older wood.
@@ -1561,6 +1595,7 @@ impl Default for WoodyParams {
             flower_corymb: false,
             flower_notch: 0.0,
             flower_blush: 0.0,
+            flower_first: false,
             flower_hang: 0.0,
             flower_color: [0.98, 0.9, 0.92],
             flower_centre: [0.95, 0.8, 0.2],
@@ -1749,37 +1784,58 @@ impl WoodyParams {
                 fruit_blush: [0.7, 0.68, 0.22],
                 ..Self::default()
             },
-            // Cherry blossom
+            // A Yoshino cherry (*Prunus* x *yedoensis* 'Somei-yoshino') in full blossom, a few
+            // days before its leaves: a short stout trunk that forks low into heavy limbs, a
+            // crown wider than high, twigs strung with bunches of near-white flowers.
             3 => Self {
                 wood: Wood {
                     density: 900.0,
-                    flexibility: 1.0,
+                    flexibility: 0.9,
                     strength: 55.0,
-                    bark_base: 0.01,
+                    bark_base: 0.014,
                     bark_top: 0.001,
                     bark_falloff: 1.0,
                     ..Wood::default()
                 },
-                height: 5.0,
-                trunk_radius: 0.17,
-                levels: 3,
+                height: 2.2,
+                trunk_radius: 0.26,
+                levels: 4,
                 branches: 7,
-                branch_start: 0.28,
-                branch_angle: 55.0,
-                branch_length: 0.72,
-                gnarl: 0.7,
-                upward: 0.25,
-                bark: BarkStyle::Smooth,
-                bark_color: [0.27, 0.19, 0.17],
-                leaf_shape: LeafShape::Lanceolate,
-                leaf_size: 0.26,
-                leaf_density: 3.0,
-                leaf_color: [0.3, 0.42, 0.14],
+                branch_falloff: 1.25,
+                branch_start: 0.52,
+                branch_angle: 58.0,
+                branch_length: 0.85,
+                limbs: 4.2,
+                gnarl: 0.6,
+                upward: 0.15,
+                upturn: -0.5,
+                crown_taper: 0.8,
+                ramify: 0.8,
+                light: 0.15,
+                shed: 0.12,
+                bark: BarkStyle::Welted,
+                bark_color: [0.29, 0.25, 0.215],
+                young_wood: 0.6,
+                young_bark: 0.03,
+                leaf_shape: LeafShape::DoubleSerrate,
+                leaf_spray: 6,
+                leaf_size: 0.13,
+                leaf_density: 9.0,
+                leaf_color: [0.25, 0.42, 0.12],
+                leaf_accent: [0.32, 0.47, 0.15],
+                leaf_droop: 1.2,
+                leaf_relief: 1.0,
                 flowers: true,
-                flower_density: 2.6,
-                flower_size: 0.16,
-                flower_color: [0.99, 0.74, 0.82],
-                flower_centre: [0.85, 0.3, 0.42],
+                flower_first: true,
+                flower_corymb: true,
+                flower_density: 22.0,
+                flower_size: 0.15,
+                flower_petals: 5,
+                flower_head: 48,
+                flower_notch: 0.6,
+                flower_blush: 0.5,
+                flower_color: [1.0, 0.925, 0.93],
+                flower_centre: [0.72, 0.2, 0.3],
                 ..Self::default()
             },
             // A sugar maple (*Acer saccharum*) in October, open-grown: one straight stem with
@@ -5432,14 +5488,13 @@ impl Plant {
     /// the season's colours, and what it takes off left out. Every part that stays
     /// keeps its mesh.
     fn lay_season(&mut self) {
-        let seasons = self.spec.params.seasons();
-        if seasons.is_summer() {
+        let params = &self.spec.params;
+        if params.as_grown() {
             return;
         }
-        let kind = self.spec.kind();
         let mut took = Vec::new();
-        self.parts.retain_mut(|part| {
-            match seasons.change(kind, part.name, &part.material.texture) {
+        self.parts.retain_mut(
+            |part| match params.change(part.name, &part.material.texture) {
                 season::Change::Keep => true,
                 season::Change::Paint(texture) => {
                     part.material.texture = texture;
@@ -5449,8 +5504,8 @@ impl Plant {
                     took.push(part.name);
                     false
                 }
-            }
-        });
+            },
+        );
         self.season_took = took;
     }
 
@@ -5460,8 +5515,11 @@ impl Plant {
         if self.spec.params.look().crown_shade <= 0.0 {
             return None;
         }
+        // The leaves of a plant in blossom are not out yet: they shade nothing.
+        let hidden = |name: &str| self.spec.params.blooms_bare() && season::is_foliage(name);
+        let thin = |p: &&Part| p.material.thin && !hidden(p.name);
         let mut foliage = Vec::new();
-        for part in self.parts.iter().filter(|p| p.material.thin) {
+        for part in self.parts.iter().filter(thin) {
             let mesh = &part.mesh;
             for t in mesh.indices.as_chunks::<3>().0 {
                 let [a, b, c] = t.map(|i| Vec3::from_array(mesh.positions[i as usize]));
@@ -5696,6 +5754,7 @@ pub(crate) fn leaf_material(shape: LeafShape, color: Rgb, accent: Rgb, spray: u3
                 | LeafShape::Lobed
                 | LeafShape::Serrate
                 | LeafShape::FiveLobed
+                | LeafShape::DoubleSerrate
         ) {
             0.95
         } else {
@@ -5904,8 +5963,8 @@ pub fn generate(spec: &PlantSpec) -> Plant {
     if let Some(canopy) = plant.crown() {
         plant.shade_crown(&canopy);
     }
-    if !plant.spec.params.seasons().is_summer() {
-        // Still the summer plant: its crown shades the lower levels.
+    if !plant.spec.params.as_grown() {
+        // Still the whole plant: its crown shades the lower levels.
         plant.summer_crown = plant.crown().map(|c| SummerCrown(std::sync::Arc::new(c)));
         plant.lay_season();
         // What the season took off weighs nothing now.
@@ -6219,6 +6278,7 @@ fn weigh(spec: &PlantSpec, parts: &[Part]) -> Mass {
             | TextureSpec::Strig { petals: 1.., .. }
             | TextureSpec::Raceme { .. }
             | TextureSpec::Candle { .. }
+            | TextureSpec::Umbel { .. }
             | TextureSpec::Centre { .. } => {
                 mass.flowers += area * FLOWER_KG_PER_M2 + volume * GREEN_KG_PER_M3 * 0.5
             }

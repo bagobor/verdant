@@ -517,7 +517,7 @@ The alder brought the notched racquet:
   every tree wore one bark at every age and a sapling alder had an old tree's
   plates. At 0 the texture, the parts and the roughness are bit for bit what
   they were (`bark` returns before it draws any skin). A plant that needs
-  smooth young stems (cherry, poplar saplings) sets this one number.
+  smooth young stems (the cherry, poplar saplings) sets this one number.
 
 The Lombardy poplar brought the rhombic leaf and the netted bark:
 
@@ -2033,6 +2033,75 @@ leaves on long bare whips. The new one shares the tufts too and brought
 - Beside the photos: the old crown is lighter than the densest trees, and the lower levels
   show larger leaves.
 
+The cherry (tree preset 3, *Prunus × yedoensis* 'Somei-yoshino') was the sixth and the last
+of the oldest trees. The first one had leaves and single blossoms together on a few long
+limbs. The new one stands in full bloom without a leaf, as the real one does, and brought
+`LeafShape::DoubleSerrate`, `BarkStyle::Welted` and `WoodyParams::flower_first`.
+
+- Published (sources in the pull request): 10 to 15 m tall, an umbrella wider than high;
+  flowers before the leaves, 3 to 6 in an umbel on last year's twigs, 3 to 4 cm wide with
+  five notched petals, deep pink in the bud, near white when open; leaf 8 to 12 by 5 to 7 cm,
+  double serrate, paler beneath, its stalk 1 to 1.5 cm (Flora of China); bark dark with
+  lenticels in level rows. A fit through 157 street trees in Japan (NILIM) gives 9.1 m of
+  height, 0.53 m of trunk and 11.4 m of crown at 40 years, 10.8 m, 0.77 m and 15.5 m at 60,
+  and a crown wider than high from about 21 years on.
+- No source found, so read off photos: the number and the angles of the limbs, the height of
+  the fork, bunches to a metre of twig. No green wood was found measured; `Wood` is an
+  estimate.
+- **Blossom before leaves** (`flower_first`). `bunches` in `woody.rs` lays the blossom on
+  the wood. The leaves grow too, keep clear of the wood as ever, and are dropped while the
+  plant blooms; from autumn on they show and the flowers are gone, see "Seasons". The
+  parameter is left out of a file when it is off, so no other plant's exported hash moved.
+- **Bunches.** The first version drew an apple's flat head on a domed card, and close up it
+  looked like one. A cherry's flowers hang in umbels: each is a cup on a stalk of 2 to 2.5 cm,
+  and all stalks of an umbel start at one bud. `TextureSpec::Umbel` (`umbel` in `texture.rs`)
+  draws three spurs that way. It places the flowers in space and looks through them at each
+  texel, so they hide each other and turn their sides and backs. A petal is an oval with a
+  small notch, the sepals show between the petals, and some 30 stamens stand round a pink
+  throat. With petals broad enough to overlap, the flower read as a disc.
+- **The card of a bunch** (`MeshData::bunch_card`) is a square folded along a diagonal, two
+  triangles in place of four. The fold goes through the wood, and the middle stands
+  `BUNCH_SEAT` card widths off it, about the length of a spur. With a ball beside its twig
+  about 200 of 13 000 hung free. Lower levels grow a bunch about its twig, not about its
+  middle, for the same reason. The cards are smaller and three times as many as before.
+- **One cloud.** With their own normals the bunches were a speckle of light and dark.
+  `BUNCH_PUFF` leans them away from the middle of the crown. The petals keep the usual
+  translucency of 0.3: the light is divided between the two faces, and more of it through
+  the petals darkened the crown, at 1 a whole side of it.
+- **The leaf** was too broad (1.6 to 1), widest too low and without a drawn-out tip. It is
+  now twice as long as wide and widest near its middle, with some nine arched veins to a
+  side, fine glandular teeth, a tip that leans to one side, two glands at the foot of the
+  blade and a stalk of 1 to 1.5 cm (`CHERRY_OUTLINE` and the constants above it). A
+  `leaf_droop` of 1.2 lets the leaves hang from their spurs. The fold in `relief.rs` and the
+  kite in `tuft.rs` follow the outline: move all three together.
+- **The umbrella.** The stem parts low (`Habit::sap`), the lowest limb is hardly shaded
+  (`Habit::shaded`, a constant of `woody.rs` before), and an `upturn` below 0 bends the ends
+  of the low limbs down (`arching`). `Habit::limber` and a small `over` keep the leader just
+  above the limbs: without them seed 2 had a spire, and at 0.015 a limb of seed 7 passed it.
+- **The bark** has corky welts across the stem in belts, with pale lichen. A tile is three
+  times as tall on the stem as it is round, so marks across it need many rows and few
+  columns. Young wood is smooth and red-brown (`young_bark`).
+- Tests: `a_cherry_blooms_before_its_leaves`, `a_cherrys_stem_bears_no_blossom`,
+  `a_cherry_grows_broader_than_high`, `a_cherrys_leaves_keep_clear_…` (one leaf in 50 at most
+  at 0.7, one in 30 at 0.35, one in 12 at 0.1), and the two for all tufted trees above. A
+  cherry that has lost its top may have a limb 15% above the stump of its leader, and its
+  reach may differ by half from side to side: it has four or five limbs in all.
+- Counts at seed 1, in bloom: age 0 0.95 m, 2 700 triangles; 0.15 2.1 m, 11 400; 0.35 5.3 m,
+  15 200; 0.7 8.6 m, 165 300; 1 10.0 m, 215 500. Seeds 7 and 23 have 217 400 and 218 100 at
+  age 1. In leaf the tree of seed 7 has 187 800 at 0.7 and 311 000 at age 1. Levels: 165 300,
+  110 900, 78 100, 57 400; with cards the last two are 28 600 and 4 600; the voxel level is
+  21 700. The crown is 12 to 14 m wide at 0.7 and 15
+  to 17 m at age 1, the tree 8.6 to 10.0 and 9.9 to 11.6 m tall (seeds 1, 7 and 23). The trunk
+  at breast height is 0.44 to 0.63 m through at 0.7 and 0.54 to 0.60 m at age 1; the published
+  fit has 0.77 m at 60 years.
+- The voxel level bends more than other plants' (`voxels_are_the_same_plant_with_less`
+  allows the cherry 0.12): the blossom fills cells between low limbs that swing apart. Seeds
+  1 to 24 are at 0.090 to 0.118 usually and none floats; seeds 10, 19, 20 and 24 pass 0.5 at
+  most, 0.58 being the worst. A `flexibility` of 0.75 takes seed 3 from 0.118 to 0.113, and
+  stiffer wood than that is no cherry's.
+- Beside the photos: blossom in the shade is greyer, an old trunk is slimmer, and the lower
+  levels show larger bunches.
+
 Palms (`frond.rs`) plan the crown before the trunk, because the trunk bends under it:
 fronds and coconuts are drawn into `Frond` and `Nut` lists first, in the order the
 random numbers were always drawn, then the trunk is bent and everything is built. Dead
@@ -2214,7 +2283,7 @@ instead; `Lod::levels_for(n, cards, voxels)` puts it on the last level only
   at strength 2.5 (stems have ~30 phases). Seeds 1–60: no floats; counting edges
   pushed shorter as well (`out_of_shape`), worst max 0.24 (flowering bush), bushes ≤
   0.24, other trees ≤ 0.08; guarded in
-  `voxels_are_the_same_plant_with_less` (p95 0.1, max 0.5; it was 0.4 until the oak
+  `voxels_are_the_same_plant_with_less` (p95 0.1, 0.12 for the cherry, max 0.5; it was 0.4 until the oak
   grew in tufts, whose seed 7 is at 0.44, the next of forty at 0.37). Thorn-moss was at
   0.31 and lantern 0.26 while the beards counted as wood: cubes rooted on a strand swung
   with it, away from the crown. Without them both are under 0.01. `drawn_out` alone counts
@@ -3048,9 +3117,15 @@ counts as styled). `Season::Summer` is the default and changes nothing.
   stalk is on its card and falls with it. The stalks of candles, racemes and heads of
   berries stand on wood, in the bark's part, so they stay when the blossoms or fruits
   go. Looked at close up at seed 1, they read as twigs.
-- Not done: spring (fresh leaves, blossom), snow, marcescent leaves (young beech and
-  oak keep brown leaves through winter), and leaves varying in colour across one
-  crown: a part has one picture, and splitting it would change the geometry.
+- **A plant that blooms before its leaves** (`WoodyParams::flower_first`, the cherry) is
+  the one whose summer is spring. No generator reads the season here either: the leaves
+  always grow, and `PlantParams::change` drops them while the blossom shows. So a season
+  can have a part that the one before it had not, and `write_seasons` writes it with the
+  first season that has it. Its leaves shade nothing while it blooms (`crown`). They are
+  never seen green, except with `flowers` off.
+- Not done: spring for the other plants (fresh leaves, blossom), snow, marcescent leaves
+  (young beech and oak keep brown leaves through winter), and leaves varying in colour
+  across one crown: a part has one picture, and splitting it would change the geometry.
 
 ## Hedges
 

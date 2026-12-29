@@ -153,6 +153,14 @@ pub(crate) const FLOWER_STALKS: &str = "flower stalks";
 /// The part that holds the leaves that turn late, see [`super::WoodyParams::leaf_late`].
 pub(crate) const SHADED_LEAVES: &str = "shaded leaves";
 
+/// Whether the part called `name` holds the leaves of a bush or a tree.
+pub(crate) fn is_foliage(name: &str) -> bool {
+    matches!(
+        name,
+        "leaves" | SHADED_LEAVES | "yellowing leaves" | "dead leaves"
+    )
+}
+
 /// What a season does to one part.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Change {

@@ -229,6 +229,8 @@ const CRENATE_EDGE: [(f32, f32); 2] = [(0.31, 1.08), (0.7, 1.02)];
 const LOBED_CORNERS: [(f32, f32); 2] = [(0.328, 0.325), (0.336, 0.935)];
 /// Those of an apple's leaf.
 const APPLE_CORNERS: [(f32, f32); 2] = [(0.264, 0.37), (0.264, 0.8)];
+/// Those of a cherry's.
+const CHERRY_CORNERS: [(f32, f32); 2] = [(0.24, 0.27), (0.24, 0.73)];
 /// Those of a sugar maple's: beyond the point of the large lobe, and beyond that of the small
 /// one at the foot. A line from the end of the stalk to each runs along the lobe's main vein.
 /// The last number is how much a pleat lifts it.
@@ -436,10 +438,10 @@ impl Relief {
                 // blade is bent along its length as well without a point on the midrib. A
                 // tree carries tens of thousands of these.
                 middle(&mut knots, 1.0);
-                let corners = if shape == LeafShape::Lobed {
-                    LOBED_CORNERS
-                } else {
-                    APPLE_CORNERS
+                let corners = match shape {
+                    LeafShape::Lobed => LOBED_CORNERS,
+                    LeafShape::DoubleSerrate => CHERRY_CORNERS,
+                    _ => APPLE_CORNERS,
                 };
                 for (x, y) in corners {
                     pair(&mut knots, x, y, x, (1, 1));
@@ -716,6 +718,7 @@ mod tests {
                 LeafShape::Lobed,
                 LeafShape::Serrate,
                 LeafShape::FiveLobed,
+                LeafShape::DoubleSerrate,
             ];
             let whole = shapes.map(|s| (s, Relief::of(s, s.aspect(), cut)));
             let three = Relief::of(LeafShape::Digitate, LeafShape::Digitate.aspect(), cut);

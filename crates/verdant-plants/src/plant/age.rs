@@ -1204,6 +1204,51 @@ fn tree(p: &WoodyParams, name: &str) -> Vec<AgeRange> {
                 set(&mut ranges, r);
             }
         }
+        // Yoshino cherry, after 157 street trees measured in Japan: 9 m tall, 11 m wide and 53 cm
+        // through at 40 years, 11, 15 and 77 at 60. A young one is a vase of straight rising
+        // limbs. From twenty years on it grows wider than high.
+        "Cherry blossom" => {
+            for r in [
+                through(late(range("height", h * 0.3, h * 1.2), SLOWING), h * 0.72),
+                curved("trunk_radius", 0.012, p.trunk_radius * 1.6, 1.7),
+                through(
+                    late(range("limbs", 0.95, p.limbs * 1.1), CROWN_SLOWING),
+                    1.3,
+                ),
+                range("branches", p.branches as f32, p.branches as f32),
+                late(range("branch_start", 0.42, p.branch_start), CROWN_SLOWING),
+                late(
+                    range("branch_angle", 42.0, p.branch_angle * 1.08),
+                    CROWN_SLOWING,
+                ),
+                late(range("upward", 0.45, p.upward * 0.4), CROWN_SLOWING),
+                late(range("upturn", 0.0, p.upturn * 1.15), CROWN_SLOWING),
+                late(
+                    range("branch_length", 0.68, p.branch_length * 1.04),
+                    CROWN_SLOWING,
+                ),
+                late(
+                    range("crown_taper", 0.8, p.crown_taper * 0.8),
+                    CROWN_SLOWING,
+                ),
+                range("gnarl", p.gnarl * 0.45, p.gnarl * 1.25),
+                late(range("levels", 1.8, p.levels as f32), CROWN_SLOWING),
+                late(range("ramify", p.ramify, p.ramify * 0.95), CROWN_SLOWING),
+                through(range("shed", p.shed * 0.4, p.shed), p.shed * 1.4),
+                range("leaf_size", p.leaf_size * 1.08, p.leaf_size * 0.95),
+                range("leaf_density", p.leaf_density * 0.6, p.leaf_density),
+                // A young tree flowers here and there; the cloud comes with the years.
+                late(
+                    range("flower_density", p.flower_density * 0.35, p.flower_density),
+                    CROWN_SLOWING,
+                ),
+                late(range("dead", 0.0, p.dead.max(0.05)), 2.0),
+                late(range("broken", 0.0, p.broken.max(0.03)), 2.0),
+                late(range("withered", 0.0, p.withered.max(0.05)), 3.0),
+            ] {
+                set(&mut ranges, r);
+            }
+        }
         // Sugar maple: about five metres tall at ten years, and a foot more each year for the
         // next thirty or forty. A young one is a dense egg on a short smooth trunk, under a
         // leader that stays the highest shoot. An old one keeps that shape on a few heavy limbs.
