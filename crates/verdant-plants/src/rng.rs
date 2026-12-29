@@ -4,7 +4,7 @@
 use glam::{Vec2, Vec3};
 
 /// Small, fast, seedable generator (SplitMix64).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Rng(u64);
 
 impl Rng {
