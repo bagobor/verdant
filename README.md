@@ -594,7 +594,7 @@ distance, as Nanite's do. Trunk and limbs stay meshes.
 |---|---|---|
 | oak | 116538 / 92510 | 59690 / 8556 |
 | birch | 27701 / 22753 | 13136 / 1696 |
-| willow | 5456 / 4148 | 2894 / 524 |
+| willow | 14784 / 11547 | 6919 / 2716 |
 | berry bush | 9404 / 5933 | 3491 / 2380 |
 | thorn-moss tree | 5663 / 3508 | 3838 / 1173 |
 
@@ -641,7 +641,7 @@ at a distance. With `--cards` as well, the level before the last keeps its cards
 |---|---|---|---|
 | oak | 92510 | 8556 | 10688 |
 | birch | 22753 | 1696 | 2844 |
-| willow | 4148 | 524 | 2944 |
+| willow | 11547 | 2716 | 8384 |
 | berry bush | 5933 | 2380 | 4316 |
 | thorn-moss tree | 3508 | 1173 | 1337 |
 
@@ -669,16 +669,16 @@ at a distance. With `--cards` as well, the level before the last keeps its cards
 - In the file the voxels are one more part (`voxels`), opaque and single-sided, with
   a small texture of colour squares; `extras.verdant.lods` gives each level's
   `voxels` (true or false).
-- The viewer draws the voxels without shadows falling on them; they still cast theirs.
-  A cube's far side lies in the shadow of its near side, so with shadows the crown
-  loses the light that shines through leaves and comes out a third darker on the side
-  away from the sun. Without them a crown is within a few per cent of the full plant
-  for the thorn-moss tree and berry bush (mean brightness against the sky, from
-  both sides), 30 to 40% darker for the oak and the ash, whose separate leaves catch
-  light that a cube does not, and 22% and 26% brighter for the birch and the willow, whose open
-  crowns show dark wood and shade between their leaves where the cubes are solid. A
-  glTF file cannot say this, so an engine should leave the `voxels` part out of
-  receiving shadows itself.
+- The viewer draws the voxels without shadows falling on them; they still cast theirs. A
+  cube's far side lies in the shadow of its near side, so with shadows the crown loses
+  the light that shines through leaves and comes out a third darker on the side away
+  from the sun. Without them a crown is within a few per cent of the full plant for the
+  thorn-moss tree and berry bush (mean brightness against the sky, from both sides), 30
+  to 40% darker for the oak and the ash, whose separate leaves catch light that a cube
+  does not, and 22% and 30% brighter for the birch and the willow, whose open crowns
+  show dark wood and shade between their leaves where the cubes are solid. A glTF file
+  cannot say this, so an engine should leave the `voxels` part out of receiving shadows
+  itself.
 
 ```bash
 cargo run --release -- export --kind tree --preset oak --voxels
@@ -841,8 +841,8 @@ down reaction wood, which pulls (in broadleaved trees) or pushes (in conifers) a
 cancels part of the bending its weight causes. `Wood::reaction` is the stress that wood
 can hold, in MPa. A branch of radius r takes a moment of π r³ σ / 4 off its load before
 it sags, so thick limbs stay where they grew and only thin, heavily loaded twigs hang.
-The default is 2 MPa; the willow has 0, which is why it weeps. Files written before this
-property existed load with 0 and keep their shape.
+The default is 2 MPa; at 0 the limbs droop as far as their load bends them. Files
+written before this property existed load with 0 and keep their shape.
 
 | Reaction 0 | Reaction 30 MPa |
 |---|---|
@@ -986,8 +986,9 @@ The ranges change the plant's proportions, and the grower does the rest:
   the stretches of the slider: sapling, young, mature, old and very old.
 
 Species differ: a birch turns from brown to white, then dark and cleft at its foot, and
-its shoots hang longer as it ages, willows weep more, an
-old apple is low and broad, and a cypress keeps its branches to the ground.
+its shoots hang longer as it ages, a willow's trunk parts into its limbs as its curtain
+comes down to the ground, an old apple is low and broad, and a cypress keeps its branches
+to the ground.
 
 ![An oak and a Scots pine at five ages](docs/age.png)
 
@@ -1215,13 +1216,12 @@ carries the swing of the limb it grows from, and no stretch of a branch turns by
 than a quarter: one turned that far lies along the wind and is not pushed much further.
 
 So a stout oak hardly leans and only its twigs and leaves move, a birch leans a few
-centimetres, a willow's whips swing by half a metre, and the stems of a bush lean
-together while their branches swing. The trunk's deflection (for a bush, its stems'
-on average) becomes `bend`; the widest swing becomes `sway`, and the
-sway weights are each vertex's own swing as a share of it. `rate` comes from the
-stem's natural frequency, √(k/m) / 2π with k the force per metre of deflection: at
-0.3 Hz or more the plant keeps the shader's pace, a slower stem swings slower, down to
-0.3 of it.
+centimetres, the ends of a willow's strings swing by up to 6 m, and the stems of a
+bush lean together while their branches swing. The trunk's deflection (for a bush, its
+stems' on average) becomes `bend`; the widest swing becomes `sway`, and the sway weights
+are each vertex's own swing as a share of it. `rate` comes from the stem's natural
+frequency, √(k/m) / 2π with k the force per metre of deflection: at 0.3 Hz or more the
+plant keeps the shader's pace, a slower stem swings slower, down to 0.3 of it.
 
 For [palms](#palms) the trunk gives the lean and each frond its own swing. Conifers,
 grass, flowers and ferns still have a response set per kind.

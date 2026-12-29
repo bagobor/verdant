@@ -59,6 +59,9 @@ const DEEP: f32 = 0.2;
 /// How many times the blend distance of a corner's wind its bark may lie away and
 /// still count (see `Wood::wind_at`).
 const REACH: f32 = 8.0;
+/// Bark counts out to at least this many times the distance of the nearest bark, so that
+/// two corners far from any bark do not each follow another limb.
+const FAR: f32 = 1.5;
 
 /// How much a corner is lit as if it faced away from the middle of the crown, as the
 /// normals of foliage are often made: a crown is then lit as one rounded mass, not as
@@ -297,8 +300,9 @@ impl Wood {
     /// points of its triangles, weighted by distance so that the nearest bark leads and
     /// the wind changes smoothly from one corner to the next. `soft` is the distance
     /// within which bark counts alike; bark beyond [`REACH`] times it counts not at all,
-    /// so that much far bark cannot outweigh the bark beside `pos`. With none that near,
-    /// the wind is that of the nearest bark.
+    /// so that much far bark cannot outweigh the bark beside `pos`. Where the nearest bark
+    /// is itself that far, as under a willow's curtain, bark counts out to [`FAR`] times
+    /// its distance.
     fn wind_at(&self, pos: Vec3, phase: Option<u32>, soft: f32) -> Option<Wind> {
         let all: Vec<usize>;
         let ks: &[usize] = match phase {
@@ -312,8 +316,7 @@ impl Wood {
         let mut sway = 0.0f64;
         let mut limb = [0.0f64; 6];
         let mut phase_of_nearest = (f32::MAX, 0u32);
-        let mut nearest = (f32::MAX, 0.0f32, [0.0f32; 6]);
-        let reach2 = (REACH * soft) * (REACH * soft);
+        let mut close = Vec::with_capacity(ks.len());
         for &k in ks {
             let t = &self.triangles[k];
             let w = closest_on_triangle(pos, t.p);
@@ -322,16 +325,17 @@ impl Wood {
             if d2 < phase_of_nearest.0 {
                 phase_of_nearest = (d2, t.phase);
             }
-            if phase.is_none() {
-                continue;
-            }
+            close.push((t, w, d2));
+        }
+        if phase.is_none() {
+            close.clear();
+        }
+        let reach2 = ((REACH * soft) * (REACH * soft)).max(FAR * FAR * phase_of_nearest.0);
+        for (t, w, d2) in close {
             let sway_here = t.sway[0] * w[0] + t.sway[1] * w[1] + t.sway[2] * w[2];
             let limb_here: [f32; 6] = std::array::from_fn(|i| {
                 t.limb[0].0[i] * w[0] + t.limb[1].0[i] * w[1] + t.limb[2].0[i] * w[2]
             });
-            if d2 < nearest.0 {
-                nearest = (d2, sway_here, limb_here);
-            }
             if d2 >= reach2 {
                 continue;
             }
@@ -348,12 +352,9 @@ impl Wood {
             None => {
                 (!ks.is_empty()).then(|| Wind::new(0.0, 0.0, f32::from_bits(phase_of_nearest.1)))
             }
-            Some(phase) if total > 0.0 => Some(
+            Some(phase) => (total > 0.0).then(|| {
                 Wind::new((sway / total) as f32, 0.0, f32::from_bits(phase))
-                    .with_limb(Limb(limb.map(|l| (l / total) as f32))),
-            ),
-            Some(phase) => (!ks.is_empty()).then(|| {
-                Wind::new(nearest.1, 0.0, f32::from_bits(phase)).with_limb(Limb(nearest.2))
+                    .with_limb(Limb(limb.map(|l| (l / total) as f32)))
             }),
         }
     }

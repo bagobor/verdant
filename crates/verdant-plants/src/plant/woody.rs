@@ -23,11 +23,13 @@ use crate::{
     rng::Rng,
     texture::{
         BIRCH_SHOOT, BarkStyle, CANDLE_WIDE, CAPSULES, PODS_LONG, PODS_WIDE, RACEME_WIDE, RIPENESS,
-        Rgb, SHOOT_BROWN, TextureSpec, leaf_card_aspect, mix3,
+        Rgb, SHOOT_BROWN, TextureSpec, WILLOW_SHOOT, leaf_card_aspect, mix3,
     },
 };
 
 const GOLDEN_ANGLE: f32 = 2.399_963;
+/// How long the stem of a tree is against its height: what it bears rises above it.
+const STEM: f32 = 0.92;
 /// The share of a branch's cross-section that is left at its very tip, past everything
 /// that grows from it.
 const TIP_SHARE: f32 = 0.03;
@@ -59,10 +61,69 @@ const HANGS: f32 = 0.9;
 const ARCH_OVER: f32 = 0.9;
 /// How much longer than others a hanging shoot grows.
 const STRINGS: f32 = 1.2;
+/// How far the branches that carry a curtain arch over at their ends, as [`ARCH_OVER`].
+const LADEN: f32 = 2.0;
+/// How far a string of a curtain does.
+const STRAIGHT_DOWN: f32 = 1.2;
+/// The shortest and the longest string of a curtain with room to hang, in shares of
+/// [`WoodyParams::curtain`], and what grows where a limb touches the ground, metres.
+const STRING_LENGTH: (f32, f32) = (0.55, 1.1);
+const STUB: f32 = 0.05;
+/// The radius of such a string at its foot, metres.
+const STRING_RADIUS: f32 = 0.0045;
+/// How far above the ground a curtain ends, metres, and a bit more on a tall tree.
+const CLEAR_OF_THE_GROUND: f32 = 0.2;
+/// The share of the strings of a new order that hang there from the start.
+const FIRST_STRINGS: f32 = 0.2;
+const CURTAIN_SEED: u64 = 0x6B1D_52F3_08C7_A94E;
 /// How far a hanging shoot starts out below the way a branch would.
 const OVER_THE_SIDE: f32 = 0.6;
 /// What the topmost shoots of a stem have to grow by, in lengths of the stem.
 const TOP_SHOOT: f32 = 0.06;
+/// How far a limb under a curtain climbs with the shoots on it, against a straight one.
+const DOME_CLIMB: f32 = 1.35;
+/// What the topmost limbs of a dome have to grow by, as [`TOP_SHOOT`]: they close it.
+const DOME_TOP: f32 = 0.13;
+/// How far the side shoots about the tip of the leader spread, though the dome leaves them
+/// no room there, and how far out from it they do, in heights of the plant.
+const DOME_SPREAD: f32 = 0.11;
+const SPREAD_WITHIN: f32 = 0.16;
+/// How steeply the side shoots of a dome's limbs may rise: the sine of the angle, at the tip
+/// of the leader and well out from it.
+const DOME_SIDE: (f32, f32) = (0.05, 0.5);
+/// How the limbs of a dome crowd towards the tip of the stem: below 1 they do.
+const CROWDED: f32 = 0.7;
+/// How far above the tip of a stem that has `parted` its limbs may arch, in lengths of the
+/// stem.
+const DOME_RISE: f32 = 0.11;
+/// How much of its height the stem of a tree that has `parted` gives up, how far the last of
+/// its limbs straightens up over it, and how much of an oak limb's winding its wood has.
+const BOLE: f32 = 0.66;
+const TAKES_OVER: f32 = 0.75;
+const WINDING: f32 = 0.5;
+/// How many more joints its limbs have, and how much less they climb than they set out to.
+const WINDS: f32 = 1.7;
+const WINDS_UP: f32 = 0.25;
+/// Half the width of the dome, and how far down its round top reaches, against the height.
+const DOME: (f32, f32) = (0.52, 0.5);
+/// Half that width over a tree that still has its leader: its limbs end well below the tip.
+const YOUNG_DOME: f32 = 0.36;
+/// The least and the most of its length that what winds under it grows, to end at it.
+const GROWS_ON: (f32, f32) = (0.4, 1.5);
+/// How strongly the limb in the middle of the dome turns to its top, joint by joint.
+const TO_THE_TOP: f32 = 0.35;
+/// How far the side branches of the other limbs crowd towards their ends, and the strings
+/// on those branches: below 1 they do.
+const OUTWARDS: (f32, f32) = (0.95, 0.88);
+/// How much of the way to the top the middle limb grows, how many more branches than
+/// another limb it has, and how far these crowd to its end, as [`OUTWARDS`].
+const CLOSED: f32 = 0.9;
+const CROWNED: f32 = 1.8;
+const AT_THE_TOP: f32 = 0.6;
+/// How far the cards of a curtain stand off their string, as a share of other cards.
+const ALONG_THE_STRING: f32 = 0.08;
+/// How far each card of a curtain is turned about its string from the one above, radians.
+const TURNED_NEXT: f32 = 1.75;
 /// How much closer to a hanging shoot its leaves lie.
 const HANG_CLOSE: f32 = 0.55;
 /// The radii of a birch's stem, m, from which its foot turns to cork and at which it is all
@@ -224,11 +285,24 @@ pub(super) const HANDED_OVER: f32 = 0.3;
 const SHOOT_STAGGER: f32 = 0.7;
 const SHOOT_SEED: u64 = 0x5348_4f4f_5453;
 
+/// How far the trunk of `p` has parted into its limbs, see [`WoodyParams::parted`]: slowly
+/// at first and at last.
+fn parted(p: &WoodyParams) -> f32 {
+    let x = p.parted.clamp(0.0, 1.0);
+    x * x * x * (x * (x * 6.0 - 15.0) + 10.0)
+}
+
 /// Whether the plant's last order of branches is coming out (see `HANDED_OVER`). A
 /// thicket of canes has none to hand over: its side shoots grow in one summer, out of
-/// canes that have lost their leaves.
+/// canes that have lost their leaves. Nor has a curtain: its strings join one by one at their
+/// full length, or the tree would stand bare until the new ones had come down.
 fn handing_over(p: &WoodyParams) -> bool {
-    p.shoots < HANDED_OVER && !(p.leaf_stalk > 0.0 && p.panicle > 0.0)
+    p.shoots < HANDED_OVER && !(p.leaf_stalk > 0.0 && p.panicle > 0.0) && !hung_with_strings(p)
+}
+
+/// Whether the last order of branches is a curtain (see [`WoodyParams::curtain`]).
+fn hung_with_strings(p: &WoodyParams) -> bool {
+    p.hang > 0.0 && p.curtain > 0.0
 }
 const LENT_SEED: u64 = 0x4c45_4e54;
 const TUFT_SEED: u64 = 0x5455_4654;
@@ -405,7 +479,8 @@ fn hanging(p: &WoodyParams, level: u32, t: f32) -> f32 {
         hang * HANGS
     } else {
         let order = level as f32 / p.levels.max(1) as f32;
-        hang * ARCH_OVER * order * t * t
+        let over = if p.curtain > 0.0 { LADEN } else { ARCH_OVER };
+        hang * over * order * t * t
     }
 }
 
@@ -494,6 +569,8 @@ struct Grower<'a> {
     gone: u32,
     /// The top of each oak stem.
     crests: Vec<Crest>,
+    /// What the dome over the stem being grown falls away from.
+    summit: Vec3,
     /// Where the leaves of a plant that bears them in tufts lie.
     tufts: Tufts,
     near: Vec<Kite>,
@@ -549,6 +626,8 @@ struct Branch {
     /// How far the roots can still feed wood from its foot on, metres; no end to it for a
     /// plant that is not an oak.
     reach: f32,
+    /// The limb that takes over from a trunk that parts, see [`WoodyParams::parted`].
+    crowns: bool,
 }
 
 /// What a plan of leaves was laid for: the plant, and every bud, branch and bearer of
@@ -827,6 +906,7 @@ fn pass(
         shears: Shears::new(&p.clip, p.height, p.leaf_size, p.leaves),
         gone: 0,
         crests: Vec::new(),
+        summit: Vec3::ZERO,
         tufts: Tufts::new(p.leaf_size),
         near: Vec::new(),
     };
@@ -882,7 +962,12 @@ fn pass(
             )
         } else {
             let lean = r.unit_vec3() * 0.04 * p.gnarl * (1.0 - p.leader.clamp(0.0, 1.0));
-            (Vec3::ZERO, (Vec3::Y + lean).normalize(), p.height * 0.92)
+            let bole = 1.0 - BOLE * parted(p);
+            (
+                Vec3::ZERO,
+                (Vec3::Y + lean).normalize(),
+                p.height * STEM * bole,
+            )
         };
         // A cane arches over the way it leans, some further than others.
         let arch = if bushy && p.arch > 0.0 {
@@ -907,18 +992,23 @@ fn pass(
             v_start: 0.0,
             parent: None,
             collar: f32::INFINITY,
-            nominal: length,
+            nominal: if parted(p) > 0.0 {
+                p.height * STEM
+            } else {
+                length
+            },
             broken: false,
             dead: false,
             top: 1.0,
             shoot: 1.0,
             cane: p.panicle > 0.0 && s % 2 == 0,
+            crowns: false,
             leaves: 1.0,
             dither: 0.0,
             reach: if p.leaf_shape.tufted() {
                 p.height * SAP_REACH
             } else if p.apical > 0.0 {
-                length / p.apical
+                length.max(p.height * STEM * parted(p).ceil()) / p.apical
             } else {
                 f32::INFINITY
             },
@@ -1027,6 +1117,7 @@ impl Grower<'_> {
             }
         });
         let last_level = b.level >= p.levels;
+        let parted = parted(p);
         let arched = b.arch != Vec3::ZERO;
         let caned = p.panicle > 0.0;
         let mut segments = if arched {
@@ -1043,6 +1134,8 @@ impl Grower<'_> {
                 ZIGZAG_JOINTS
             } else if p.leaf_shape.tufted() && b.level + 2 < p.levels {
                 CROOK_JOINTS
+            } else if b.level == 1 && !last_level {
+                1.0 + (WINDS - 1.0) * parted
             } else {
                 1.0
             };
@@ -1060,15 +1153,29 @@ impl Grower<'_> {
             // bears the one on its end has none.
             segments = segments.min(if self.leaf_nodes(b) > 1 { 2 } else { 1 });
         }
+        // The strings hide all but one bend of the shoots they hang from, which then takes
+        // all the turning of three.
+        let bends = if !last_level && b.level > 2 && parted > 0.0 {
+            segments = segments.min(2);
+            1.0 + 0.8 * parted
+        } else {
+            1.0
+        };
         if last_level && p.hang > 0.0 {
             // One bend over the side and one plumb line are all a hanging shoot shows.
-            segments = segments.min(3);
+            segments = segments.min(if p.curtain > 0.0 { 2 } else { 3 });
         }
         if last_level && p.leaf_stalk <= 0.0 {
             // Leaves, blossoms and fruits sit in pairs at the joints of their twig: wind
             // bends a twig joint by joint, and anything fixed between two joints would
             // come off it.
-            segments = segments.max(self.leaf_nodes(b).div_ceil(2));
+            // The long strings of a curtain are nearly straight, and there are many.
+            let to_a_joint = if p.hang > 0.0 && p.curtain > 0.0 {
+                4
+            } else {
+                2
+            };
+            segments = segments.max(self.leaf_nodes(b).div_ceil(to_a_joint));
         }
         let sides = (10.0 - 2.5 * b.level as f32).max(3.0);
         // Where every leaf is built the thin wood between them has to cost less.
@@ -1092,7 +1199,13 @@ impl Grower<'_> {
         };
         // So has what a curtain of hanging shoots grows from.
         let sides = if p.hang > 0.0 && b.level > 1 {
-            sides.min(4.0)
+            // A string of a curtain is thinner than a pencil.
+            let string = last_level && p.curtain > 0.0;
+            sides.min(if string || (parted > 0.0 && b.level > 2) {
+                3.0
+            } else {
+                4.0
+            })
         } else {
             sides
         };
@@ -1107,7 +1220,9 @@ impl Grower<'_> {
             p.zigzag.max(0.0)
         };
         let floor = p.height * 0.03
-            + if p.leaves {
+            + if p.hang > 0.0 && p.curtain > 0.0 {
+                CLEAR_OF_THE_GROUND
+            } else if p.leaves {
                 p.leaf_size * (0.3 + p.leaf_droop * 0.6).min(1.0)
             } else {
                 0.0
@@ -1115,6 +1230,12 @@ impl Grower<'_> {
         // Walk the branch: it wanders, and turns towards (or away from) the sky. Every
         // walk draws the same numbers, however long the branch.
         let walk = |length: f32, r: &mut Rng| {
+            // More joints, each of them turned less.
+            let finer = if b.level == 1 && !last_level {
+                1.0 + (WINDS - 1.0) * parted
+            } else {
+                1.0
+            };
             let mut dir = b.dir;
             let mut pos = b.start;
             let mut path = Vec::with_capacity(segments as usize + 1);
@@ -1201,7 +1322,14 @@ impl Grower<'_> {
                     Some(canopy) if b.level > 0 => canopy.brighter(pos) * p.light * PHOTOTROPISM,
                     _ => Vec3::ZERO,
                 };
-                dir = (dir + wander + tropism + light).normalize_or(dir);
+                // The limb in the middle of a dome keeps to its top, however it winds.
+                let middle = if b.crowns {
+                    (self.summit - pos).normalize_or(Vec3::Y) * TO_THE_TOP * parted
+                } else {
+                    Vec3::ZERO
+                };
+                dir = (dir + wander / finer + tropism * bends + light / finer + middle)
+                    .normalize_or(dir);
                 if arched {
                     // Stiff at its foot, a cane stands nearly straight and then bends more and
                     // more towards its thin tip. A bramble's is limp and bends from the foot on.
@@ -1220,11 +1348,17 @@ impl Grower<'_> {
                 // Hanging branches trail above the ground instead of diving into it.
                 if (b.level > 0 || arched) && dir.y < 0.0 && pos.y + dir.y * step < floor {
                     dir.y = ((floor - pos.y) / step).clamp(dir.y, 0.0);
+                    if p.curtain > 0.0 {
+                        // Turned level, or a steep limb would still go under the ground.
+                        let level = Vec2::new(dir.x, dir.z).normalize_or(Vec2::X)
+                            * (1.0 - dir.y * dir.y).sqrt();
+                        dir = Vec3::new(level.x, dir.y, level.y);
+                    }
                     dir = dir.normalize_or(Vec3::X);
                 }
                 // An oak's limb loses its end bud time and again, and a side bud goes on:
                 // it snakes to and fro about the way it is going, and gets there.
-                let ahead = if p.leaf_shape.tufted() && !last_level {
+                let ahead = if (p.leaf_shape.tufted() || parted > 0.0) && !last_level {
                     let from = aside.reject_from_normalized(dir).normalize_or_zero();
                     let from = if from == Vec3::ZERO {
                         perpendicular(dir)
@@ -1234,7 +1368,12 @@ impl Grower<'_> {
                     let turn = if i == 0 { TAU } else { CROOK_TURN };
                     aside = Quat::from_axis_angle(dir, r.signed() * turn) * from;
                     let stiff = if b.level == 0 { CROOKED_STEM } else { 1.0 };
-                    let crook = CROOK * p.gnarl * stiff * swung.sin();
+                    let own = if p.leaf_shape.tufted() {
+                        1.0
+                    } else {
+                        WINDING * parted
+                    };
+                    let crook = CROOK * p.gnarl * stiff * own * swung.sin();
                     swung += r.range(CROOK_PACE.0, CROOK_PACE.1);
                     let mut ahead = (dir + aside * crook).normalize_or(dir);
                     if b.level > 0 && ahead.y < 0.0 && pos.y + ahead.y * step < floor {
@@ -1277,6 +1416,32 @@ impl Grower<'_> {
                     };
                     lo.max(stub.min(b.length))
                 }
+            }
+            // A limb that winds ends up elsewhere than it set out for: what grows under a dome
+            // ends where its own way meets the dome, and a limb grows on until it does.
+            None if parted > 0.0 && p.curtain > 0.0 && b.level > 0 && !last_level => {
+                let within = |length: f32| {
+                    let (path, ..) = walk(length, &mut r.clone());
+                    path.iter().skip(1).all(|point| self.in_dome(point.pos))
+                };
+                let most = b.length * if b.level == 1 { GROWS_ON.1 } else { 1.0 };
+                let fits = if within(most) {
+                    most
+                } else {
+                    let (mut lo, mut hi) = (b.length * GROWS_ON.0, most);
+                    for _ in 0..CUTS {
+                        let mid = (lo + hi) * 0.5;
+                        if within(mid) {
+                            lo = mid;
+                        } else {
+                            hi = mid;
+                        }
+                    }
+                    lo
+                };
+                // What grows from the end of the one in the middle closes the dome.
+                let fits = if b.crowns { fits * CLOSED } else { fits };
+                b.length + (fits - b.length) * parted
             }
             None => b.length,
         };
@@ -1452,9 +1617,11 @@ impl Grower<'_> {
                 let round = Vec2::new(around, self.bark_v);
                 let thin = drawn.last().is_some_and(|tip| tip.radius <= POINTED);
                 let mesh = self.out.part(bark, bark_of);
-                if p.leaf_stalk > 0.0 && b.level > 0 && thin {
-                    // The twigs between single leaves are most of the wood, and each
-                    // ends too thin to tell a ring from a point.
+                let string = last_level && p.hang > 0.0 && p.curtain > 0.0;
+                if string || p.leaf_stalk > 0.0 && b.level > 0 && thin {
+                    // The twigs between single leaves are most of the wood, as are the
+                    // strings of a curtain, and each ends too thin to tell a ring from a
+                    // point.
                     mesh.twig(drawn, rough, sides, round, b.phase, b.v_start);
                 } else {
                     mesh.tube_sunk(drawn, rough, sides, round, b.phase, b.v_start, sink);
@@ -1671,6 +1838,10 @@ impl Grower<'_> {
         }
 
         // Child branches.
+        if b.level == 0 {
+            self.summit = path[segments as usize].pos
+                + Vec3::Y * ((1.0 + DOME_RISE * parted) * b.nominal - b.length);
+        }
         let oak = p.leaf_shape.tufted();
         // Where a branch stands in the tables of an oak's branches: a limb first.
         let order = (b.level as usize)
@@ -1681,6 +1852,8 @@ impl Grower<'_> {
             * if b.level == 0 { 1.0 } else { p.ramify.max(0.0) }
             * if oak && b.level > 0 {
                 OAK_FORKS[order]
+            } else if b.crowns {
+                1.0 + (CROWNED - 1.0) * parted
             } else {
                 1.0
             })
@@ -1741,6 +1914,12 @@ impl Grower<'_> {
                 drag.merge(catch);
             }
         }
+        // The limbs of a trunk that parted are as long as those of the stem it would be.
+        let grows = if b.level == 0 && parted > 0.0 {
+            b.nominal
+        } else {
+            b.length
+        };
         let spin = r.f32() * TAU;
         let mut forks = Vec::with_capacity(count as usize);
         let mut shift = 0.0;
@@ -1775,21 +1954,53 @@ impl Grower<'_> {
             // An oak's axis loses itself in its last branch, which goes on from its end:
             // past it the axis would stick out as a stub.
             let goes_on = oak && node.is_none() && slot == last;
+            let domed = p.curtain > 0.0 && b.level + 1 < p.levels;
+            // Nor does the leader under a dome end bare: its limbs crowd towards its tip, and
+            // it bends over into the last.
+            let crowded = (domed && b.level == 0).then(|| {
+                let along = (slot as f32 + shift * 0.5) / last.max(1) as f32;
+                start + (1.0 - start) * along.min(1.0).powf(CROWDED)
+            });
+            // Those of a limb that winds up to a dome stand in the light at its end.
+            let crowded = crowded.or_else(|| {
+                (b.level > 0 && parted > 0.0).then(|| {
+                    let (end, most) = match (domed, b.crowns) {
+                        (true, true) => (AT_THE_TOP, 1.0),
+                        (true, false) => (OUTWARDS.0, 0.97),
+                        (false, _) => (OUTWARDS.1, 0.97),
+                    };
+                    let outwards = 1.0 - (1.0 - end) * parted;
+                    if b.crowns && slot == last {
+                        // Or its end would stand up out of the crown as a stub.
+                        tn + (1.0 - tn) * parted
+                    } else {
+                        (start + (1.0 - start) * tn.powf(outwards)).min(most)
+                    }
+                })
+            });
             let t = match node {
                 Some(node) => node as f32 / segments as f32,
                 None if goes_on => 1.0,
-                None => t,
+                None => crowded.unwrap_or(t),
             };
             let (pos, parent_dir, radius, sway, limb) = at(t);
             let (spin, base) = turn_base(parent_dir, spin, level);
             let azimuth = spin + turn + cr.signed() * 0.35;
             let angle = (p.branch_angle * cr.range(0.75, 1.2)).to_radians()
-                // Branches near the top point more steeply upwards.
-                * (1.0 - 0.45 * tn * tn)
+                // Branches near the top point more steeply upwards, but not those of a dome.
+                * (1.0 - if domed && b.level == 0 { 0.0 } else { 0.45 * tn * tn })
+                // The last limb of a trunk that parts goes on from its end.
+                * (1.0
+                    - if b.level == 0 {
+                        parted * TAKES_OVER * (slot as f32 / last.max(1) as f32)
+                    } else {
+                        0.0
+                    })
                 // Where the cone runs out to a point they stand about the leader.
                 * (1.0 - 0.6 * (p.crown_taper - 1.0).clamp(0.0, 1.0) * tn.powi(4))
                 * if oak && b.level > 0 { SIDE_ANGLE } else { 1.0 }
-                * if goes_on { GOES_ON } else { 1.0 };
+                * if goes_on { GOES_ON } else { 1.0 }
+                * if b.crowns && slot == last { GOES_ON } else { 1.0 };
             let hinge = Quat::from_axis_angle(parent_dir, azimuth) * base;
             let mut dir = Quat::from_axis_angle(hinge, angle) * parent_dir;
             if let Some(node) = node {
@@ -1840,9 +2051,33 @@ impl Grower<'_> {
             if leads {
                 dir = dir.lerp(Vec3::Y, UPRIGHT).normalize_or(Vec3::Y);
             }
+            if domed && b.level == 0 && slot == last {
+                // It closes the dome in the middle.
+                let top = (self.summit - pos).normalize_or(Vec3::Y);
+                dir = dir.lerp(top, parted).normalize_or(Vec3::Y);
+            }
             if oak && dir.y < 0.0 {
                 dir.y *= DIP;
                 dir = dir.normalize_or(Vec3::X);
+            }
+            // How near the tip of a dome's leader the branch starts, from 0 to 1.
+            let near = if domed && b.level > 0 {
+                let out = Vec2::new(pos.x - self.summit.x, pos.z - self.summit.z);
+                (1.0 - out.length() / (SPREAD_WITHIN * p.height.max(0.1))).max(0.0)
+            } else {
+                0.0
+            };
+            let steepest = if b.crowns && slot == last {
+                // The one at its tip carries on, and bends over from there.
+                DOME_SIDE.1
+            } else {
+                DOME_SIDE.1 + (DOME_SIDE.0 - DOME_SIDE.1) * near
+            };
+            if domed && b.level > 0 && dir.y > steepest {
+                // The side shoots of a dome's limbs lean out, or they would stand on it.
+                let level = Vec2::new(dir.x, dir.z).normalize_or(Vec2::X)
+                    * (1.0 - steepest * steepest).sqrt();
+                dir = Vec3::new(level.x, steepest, level.y);
             }
             if b.level == 0 && p.panicle > 0.0 {
                 // A fruiting shoot rises at 45 degrees whichever way its cane leans there.
@@ -1862,7 +2097,9 @@ impl Grower<'_> {
             } else {
                 profile
             };
-            let grown = p.branch_length * profile * cr.range(0.8, 1.15);
+            // The limbs of a dome all reach out to it.
+            let (least, most) = if domed { (0.92, 1.06) } else { (0.8, 1.15) };
+            let grown = p.branch_length * profile * cr.range(least, most);
             // The limbs of a trunk that parts into them are longer than it is.
             let grown = if b.level == 0 {
                 grown * p.limbs.max(0.0)
@@ -1882,18 +2119,25 @@ impl Grower<'_> {
                 let (out, dither) = self.shoot_out(index, k);
                 let full = p.shoots.max(SHORTEST_SHOOT);
                 (SHORTEST_SHOOT + (full - SHORTEST_SHOOT) * out, out, dither)
+            } else if b.level + 1 >= p.levels && p.shoots < 1.0 && hung_with_strings(p) {
+                // A new string is as long as the old ones, and more of them join by the year.
+                let started = (p.shoots - SHORTEST_SHOOT) / (1.0 - SHORTEST_SHOOT);
+                let share = FIRST_STRINGS + (1.0 - FIRST_STRINGS) * started;
+                let dither = self.shoot_out(index, k).1;
+                (1.0, if dither < share { 1.0 } else { 0.0 }, dither)
             } else if b.level + 1 >= p.levels && p.shoots < 1.0 {
                 (p.shoots.max(SHORTEST_SHOOT), 1.0, 0.0)
             } else {
                 (1.0, 1.0, 0.0)
             };
-            let length = b.length * grown * shoot;
+            let length = grows * grown * shoot;
             // A shoot that hangs has nothing to hold up, and grows long.
             let length = if b.level + 1 >= p.levels {
                 length * (1.0 + p.hang.max(0.0) * STRINGS)
             } else {
                 length
             };
+            let curtain = p.hang > 0.0 && p.curtain > 0.0 && b.level + 1 >= p.levels;
             let child_index = self.loads.len();
             // How thick this branch is where the child leaves it, bark included.
             let collar = {
@@ -1927,7 +2171,7 @@ impl Grower<'_> {
             // the closer it comes to what it can live on.
             // The top of a stem that rules its limbs is young itself, and its shoots short.
             let least = if p.apical > 0.0 && b.level == 0 {
-                b.length * TOP_SHOOT
+                grows * if domed { DOME_TOP } else { TOP_SHOOT }
             } else {
                 0.0
             };
@@ -1936,6 +2180,23 @@ impl Grower<'_> {
             let length = if reach.is_finite() {
                 let part = length / (reach * OWN_WOOD).max(1e-3);
                 length / (1.0 + part.powi(4)).powf(0.25)
+            } else {
+                length
+            };
+            let length = if curtain {
+                self.string(child_index, pos, floor) * shoot
+            } else {
+                length
+            };
+            // The leader is what the roots feed best: no branch of a dome climbs past its tip,
+            // and the further out the lower it ends.
+            let length = if domed {
+                let climb = dir.y * DOME_CLIMB * (1.0 - WINDS_UP * parted);
+                let most = self.under_dome(pos, Vec3::new(dir.x, climb, dir.z));
+                // Or all that hangs from the tip would hang in one strand.
+                let spread = DOME_SPREAD * p.height * near;
+                let most = most.max(least).max(grows * TOP_SHOOT).max(spread);
+                length.min(most) * fate.map_or(1.0, |fate| fate.evened)
             } else {
                 length
             };
@@ -1961,7 +2222,7 @@ impl Grower<'_> {
             } else if oak && b.level == 0 {
                 let shaded = 1.0 - SHADED.0 * (1.0 - tn).powf(SHADED.1);
                 length * shaded * fate.map_or(1.0, |fate| fate.evened)
-            } else if p.apical > 0.0 && b.level == 0 {
+            } else if p.apical > 0.0 && b.level == 0 && !domed {
                 length * fate.map_or(1.0, |fate| fate.evened)
             } else {
                 length
@@ -2019,7 +2280,12 @@ impl Grower<'_> {
             };
             // A shoot that hangs leaves its branch over the side, not upwards.
             let dir = if p.hang > 0.0 && b.level + 1 >= p.levels {
-                (dir - Vec3::Y * p.hang * OVER_THE_SIDE).normalize_or(dir)
+                let over = if curtain {
+                    STRAIGHT_DOWN
+                } else {
+                    OVER_THE_SIDE
+                };
+                (dir - Vec3::Y * p.hang * over).normalize_or(dir)
             } else {
                 dir
             };
@@ -2028,6 +2294,7 @@ impl Grower<'_> {
                 dir,
                 length,
                 radius: match &taper {
+                    _ if curtain && !shed => STRING_RADIUS,
                     _ if shed => 0.0,
                     _ if broken.is_some() => (radius * 0.62).min(foot * 0.55),
                     Some(taper) => foot * taper.child(forks.len()),
@@ -2038,6 +2305,8 @@ impl Grower<'_> {
                 .max(
                     if b.level + 1 >= p.levels && (zigzag > 0.0 || p.leaf_shape.tufted()) {
                         STOUT_TWIG.max(p.twig_radius)
+                    } else if curtain {
+                        STRING_RADIUS
                     } else {
                         p.trunk_radius * 0.02
                     },
@@ -2067,6 +2336,7 @@ impl Grower<'_> {
                 leaves,
                 dither,
                 reach,
+                crowns: domed && b.level == 0 && slot == last,
             };
             // A lower level of detail leaves out some twigs with all they carry.
             let bare = !p.leaves && !p.flowers && !p.organs.dress_twigs();
@@ -2153,6 +2423,7 @@ impl Grower<'_> {
     fn bark_of(&self, b: &Branch) -> (&'static str, impl FnOnce() -> MaterialSpec + use<>) {
         let (p, seed) = (self.p, self.seed);
         let (style, color, dead) = (p.bark, p.bark_color, b.dead);
+        let golden = p.curtain > 0.0;
         let young = (!dead && b.level >= p.levels).then_some(p.young_wood.clamp(0.0, 1.0));
         let young = young.filter(|&young| young > 0.0);
         // A limb much thinner than the trunk still wears its skin where the trunk has
@@ -2172,6 +2443,7 @@ impl Grower<'_> {
             } else if let Some(young) = young {
                 let brown = match style {
                     BarkStyle::Birch => BIRCH_SHOOT,
+                    _ if golden => WILLOW_SHOOT,
                     _ => SHOOT_BROWN,
                 };
                 bark_material(BarkStyle::Smooth, mix3(color, brown, young), seed)
@@ -2548,6 +2820,55 @@ impl Grower<'_> {
         (withers, dice.f32() < still)
     }
 
+    /// Half the width of the dome over the tree and how far down its round top reaches, metres.
+    fn dome(&self) -> (f32, f32) {
+        let wide = YOUNG_DOME + (DOME.0 - YOUNG_DOME) * parted(self.p);
+        (wide * self.p.height, DOME.1 * self.p.height)
+    }
+
+    /// Whether a place is under the dome of [`Self::under_dome`].
+    fn in_dome(&self, at: Vec3) -> bool {
+        let (wide, high) = self.dome();
+        let from = at - (self.summit - Vec3::Y * high);
+        let out = Vec2::new(from.x, from.z) / wide;
+        let up = from.y.max(0.0) / high;
+        out.length_squared() + up * up <= 1.0
+    }
+
+    /// How far a branch that sets out from `from` along `way` grows before it meets the dome
+    /// over the stem: half an egg as wide as [`DOME`] says, on a cylinder.
+    fn under_dome(&self, from: Vec3, way: Vec3) -> f32 {
+        let (wide, high) = self.dome();
+        let foot = self.summit - Vec3::Y * high;
+        // Where it leaves an egg squashed into a ball, whose top half ends the way up.
+        let leaves = |flat: f32| {
+            let scale = Vec3::new(1.0 / wide, flat / high, 1.0 / wide);
+            let (at, along) = ((from - foot) * scale, way * scale);
+            let (a, b) = (along.length_squared().max(1e-6), at.dot(along));
+            let room = 1.0 - at.length_squared();
+            ((b * b + a * room).max(0.0).sqrt() - b).max(0.0) / a
+        };
+        let side = leaves(0.0);
+        if from.y + way.y * side <= foot.y {
+            side
+        } else {
+            leaves(1.0)
+        }
+    }
+
+    /// How long the shoot with number `index` hangs down from `from`, see
+    /// [`WoodyParams::curtain`]: to within a hand or so of `floor` where it would trail.
+    fn string(&self, index: usize, from: Vec3, floor: f32) -> f32 {
+        let mut dice = Rng::new(
+            (u64::from(self.seed) << 32)
+                ^ (index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                ^ CURTAIN_SEED,
+        );
+        let grown = self.p.curtain * dice.range(STRING_LENGTH.0, STRING_LENGTH.1);
+        let room = ((from.y - floor) * dice.range(0.85, 1.0)).max(STUB);
+        grown.min(room)
+    }
+
     /// How far shoot `k` of branch `index` has come out while its order comes out, 0
     /// (not started) to 1, and the shoot's own number for rounding. The shoots start
     /// one after another, the last `SHOOT_STAGGER` of the way through, and all are
@@ -2579,10 +2900,12 @@ impl Grower<'_> {
         let mut weight = Weight::default();
         let mut drag = Weight::default();
         let leaf_aspect = leaf_card_aspect(p.leaf_shape, p.leaf_spray);
-        let segments = detailed(2.0, self.detail, 1);
+        // The cards of a curtain are pieces of its strings, end to end and straight.
+        let curtain = p.hang > 0.0 && p.curtain > 0.0;
+        let segments = detailed(if curtain { 1.0 } else { 2.0 }, self.detail, 1);
         let mut shift = 0.0;
         for i in 0..nodes {
-            let terminal = i + 1 == nodes;
+            let terminal = i + 1 == nodes && !curtain;
             let (slot, turn, level) = p.arrangement.place(i, false);
             let t = if terminal {
                 1.0
@@ -2592,7 +2915,13 @@ impl Grower<'_> {
                 if slot == i {
                     shift = own;
                 }
-                TWIG_BARE + (1.0 - TWIG_BARE) * (slot as f32 + shift) / nodes as f32
+                if curtain {
+                    // The last one ends where the string does.
+                    let last = (1.0 - 0.95 * p.leaf_size / b.length.max(1e-3)).max(0.0);
+                    last * (i as f32 + 0.3 * (own - 0.5)).max(0.0) / (nodes - 1).max(1) as f32
+                } else {
+                    TWIG_BARE + (1.0 - TWIG_BARE) * (slot as f32 + shift) / nodes as f32
+                }
             };
             let (pos, twig, _, swing, limb) = at(t);
             let sway = self.sway(swing);
@@ -2606,7 +2935,11 @@ impl Grower<'_> {
                 r.range(0.7, 1.2)
             };
             // Along a shoot that hangs they are pieces of it, and hang beside it.
-            let spread = spread * (1.0 - HANG_CLOSE * p.hang.clamp(0.0, 1.0));
+            let spread = if curtain {
+                spread * ALONG_THE_STRING
+            } else {
+                spread * (1.0 - HANG_CLOSE * p.hang.clamp(0.0, 1.0))
+            };
             // Where the crown runs out to a point its shoots stand close about the leader.
             let spread =
                 spread * (1.0 - 0.6 * (p.crown_taper - 1.0).clamp(0.0, 1.0) * b.top.powi(4));
@@ -2681,7 +3014,11 @@ impl Grower<'_> {
                 };
                 self.tuft(b, &stem, &shoot, outward, (shoot_seed, at), load);
             } else if p.leaves {
-                let length = p.leaf_size * r.range(0.75, 1.2);
+                let mut length = p.leaf_size * r.range(0.75, 1.2);
+                if curtain && dir.y < 0.0 {
+                    // The last card of a string is as long as the ground lets it be.
+                    length = length.min(((pos.y - CLEAR_OF_THE_GROUND) / -dir.y).max(STUB));
+                }
                 weight.add(
                     length * length * leaf_aspect * LEAF_KG_PER_M2,
                     pos + dir * length * 0.5,
@@ -2700,6 +3037,10 @@ impl Grower<'_> {
                 let facing = if self.shears.is_some() {
                     // A hedge's leaves face out of it.
                     (Vec3::Y * 0.3 + outward + loose).normalize()
+                } else if curtain {
+                    // A card on edge does not show, so the next one down is turned from it.
+                    Quat::from_rotation_y(index as f32 * GOLDEN_ANGLE + i as f32 * TURNED_NEXT)
+                        * Vec3::X
                 } else if p.leaf_rise > 0.0 {
                     let out = side.normalize_or(outward) + Vec3::Y * 0.35;
                     (sky.lerp(out, p.leaf_rise) + loose * 1.6).normalize_or(out)
@@ -4823,9 +5164,9 @@ mod tests {
     }
 
     #[test]
-    fn an_oak_and_a_birch_reach_about_as_far_on_every_side() {
+    fn oaks_birches_and_willows_reach_about_as_far_on_every_side() {
         std::thread::scope(|scope| {
-            for (name, seed) in ["Oak", "Birch"]
+            for (name, seed) in ["Oak", "Birch", "Willow"]
                 .into_iter()
                 .flat_map(|name| [1, 2, 3, 5, 7, 11, 23, 42].map(|seed| (name, seed)))
             {
@@ -4844,8 +5185,13 @@ mod tests {
                         });
                         reach.sort_by(f32::total_cmp);
                         let far = reach[SIDES - 1] / reach[SIDES / 2];
-                        // A young birch has few limbs to a side.
-                        let most = if name == "Birch" { 1.35 } else { 1.25 };
+                        // A young birch has few limbs to a side, and a willow has sides
+                        // with none.
+                        let most = match name {
+                            "Oak" => 1.25,
+                            "Birch" => 1.35,
+                            _ => 1.42,
+                        };
                         assert!(
                             far < most,
                             "{name}, seed {seed}, age {age}: one side reaches {far} times the median"

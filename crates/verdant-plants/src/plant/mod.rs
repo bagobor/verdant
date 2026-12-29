@@ -1269,6 +1269,16 @@ pub struct WoodyParams {
     /// length. 0: none.
     #[serde(default)]
     pub hang: f32,
+    /// How long the last shoots of a tree with `hang` grow, metres, whatever the branch
+    /// they grow from: a weeping willow's hang down for metres, side by side, as a curtain
+    /// that ends a little above the ground. 0: as long as their branch has them.
+    #[serde(default)]
+    pub curtain: f32,
+    /// How far the trunk of a tree with a `curtain` has parted into its limbs. 0: one
+    /// leader runs to the top. 1: the trunk ends at a third of the tree's height in a few
+    /// heavy limbs that wind up to the dome, and the last of them has taken the lead.
+    #[serde(default)]
+    pub parted: f32,
     /// How firmly the leader keeps its branches below it. The sap a branch gets has come
     /// up the stem to where it leaves, so a limb grows no longer than what the stem still
     /// has ahead of it, and a side branch than its limb: at 1 it stays well under that, at
@@ -1463,7 +1473,8 @@ pub struct WoodyParams {
     /// How far the last order of branches has grown, 0 to 1: a young plant's newest
     /// shoots are still short. 1 (the default) grows them to full length. Below 0.3
     /// the order is still coming out: its shoots start one after another, and the
-    /// branches they grow from still hold some of the leaves.
+    /// branches they grow from still hold some of the leaves. The strings of a `curtain`
+    /// have their full length at once, and it sets how many of them there are.
     pub shoots: f32,
     /// How the plant changes with age, from a sapling to a very old plant.
     pub growth: Growth,
@@ -1550,6 +1561,8 @@ impl Default for WoodyParams {
             candle: 0.0,
             upturn: 0.0,
             hang: 0.0,
+            curtain: 0.0,
+            parted: 0.0,
             apical: 0.0,
             twig_radius: 0.0,
             fruit_color: [0.8, 0.1, 0.08],
@@ -1751,34 +1764,44 @@ impl WoodyParams {
             // Willow
             5 => Self {
                 wood: Wood {
-                    density: 800.0,
-                    flexibility: 2.5,
-                    strength: 35.0,
-                    bark_base: 0.035,
-                    bark_top: 0.001,
+                    density: 770.0,
+                    flexibility: 1.88,
+                    strength: 36.0,
+                    bark_base: 0.03,
+                    bark_top: 0.0006,
                     bark_falloff: 2.0,
-                    reaction: 0.0,
-                    sink: 0.0,
                     ..Wood::default()
                 },
-                height: 6.0,
-                trunk_radius: 0.26,
-                levels: 3,
+                height: 11.8,
+                trunk_radius: 0.36,
+                levels: 4,
                 branches: 8,
-                branch_start: 0.3,
-                branch_angle: 60.0,
-                branch_length: 0.8,
-                gnarl: 0.45,
-                upward: -1.0,
-                crown_taper: 0.0,
-                bark_color: [0.33, 0.29, 0.22],
-                leaf_shape: LeafShape::Lanceolate,
-                leaf_spray: 7,
-                leaf_size: 0.6,
-                leaf_density: 7.0,
-                leaf_color: [0.34, 0.5, 0.14],
-                leaf_accent: [0.52, 0.6, 0.2],
-                leaf_droop: 1.5,
+                branch_falloff: 0.95,
+                ramify: 0.66,
+                limbs: 1.35,
+                branch_start: 0.5,
+                branch_angle: 50.0,
+                branch_length: 0.95,
+                gnarl: 0.55,
+                upward: 0.35,
+                hang: 1.2,
+                curtain: 8.0,
+                parted: 0.7,
+                apical: 0.6,
+                crown_taper: 0.1,
+                light: 0.2,
+                shed: 0.03,
+                bark_color: [0.4, 0.365, 0.31],
+                bark: BarkStyle::Braided,
+                young_wood: 1.0,
+                young_bark: 0.03,
+                leaf_shape: LeafShape::Trailing,
+                leaf_spray: 110,
+                leaf_size: 1.1,
+                leaf_density: 1.0,
+                leaf_color: [0.42, 0.54, 0.15],
+                leaf_accent: [0.58, 0.66, 0.22],
+                leaf_droop: 0.3,
                 ..Self::default()
             },
             // Moon willow: a willow with light in its leaf veins and in the bark near the
