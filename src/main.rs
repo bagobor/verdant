@@ -7,6 +7,7 @@
 //! `verdant mcp`      serves all of that to an agent, as a Model Context Protocol server.
 
 mod mcp;
+mod panel;
 
 use std::{cell::RefCell, f32::consts::FRAC_PI_4, path::PathBuf, process::ExitCode};
 
@@ -142,6 +143,10 @@ OPTIONS
                          same whether or not the desktop shows it (or there is one)
   --frames <n>           frames to wait before the screenshot (120)
   --ui                   draw the control panel into the screenshot
+  --tab <name>           the tab of settings the panel opens on: shape, foliage, bloom,
+                         surface, scene or export (shape); implies --ui
+  --find <text>          search the settings of every tab for this, as the panel's search
+                         field does; implies --ui
   --input <steps>        work the panel before the screenshot, as a pointer would. Steps
                          are separated by ';', positions are pixels of the screenshot:
                          click X Y; drag X1 Y1 X2 Y2; scroll X Y DY; wait FRAMES
@@ -189,6 +194,8 @@ struct Args {
     frames: u32,
     /// The panel is drawn into the screenshot, and worked by these steps first.
     ui: bool,
+    tab: panel::Tab,
+    find: String,
     input: Vec<Step>,
     out: Option<PathBuf>,
     all: bool,
@@ -391,6 +398,8 @@ fn parse_args() -> Result<Args, String> {
         headless: false,
         frames: 120,
         ui: false,
+        tab: panel::Tab::default(),
+        find: String::new(),
         input: Vec::new(),
         out: None,
         all: false,
@@ -497,6 +506,17 @@ fn parse_args() -> Result<Args, String> {
             "--weights" => args.weights = true,
             "--no-ui" => args.no_ui = true,
             "--ui" => args.ui = true,
+            "--tab" => {
+                let v = value(&arg)?;
+                args.tab = panel::Tab::from_slug(&v).ok_or(format!(
+                    "unknown tab '{v}': shape, foliage, bloom, surface, scene or export"
+                ))?;
+                args.ui = true;
+            }
+            "--find" => {
+                args.find = value(&arg)?;
+                args.ui = true;
+            }
             "--input" => {
                 args.input = Step::parse(&value("--input")?)?;
                 args.ui = true;
@@ -1001,7 +1021,17 @@ struct Viewer {
     hide_ui: bool,
     /// Width of the control panel, logical pixels.
     panel_width: f32,
-    stats: String,
+    /// The pointer is on a control, or holds one: it does not turn the view.
+    pointer_taken: bool,
+    /// What the picture says of the plant on show.
+    figures: Option<panel::Figures>,
+    /// The tab of settings on show, the tabs this plant has (as bits), and what the
+    /// settings and the list of plants are searched for.
+    tab: panel::Tab,
+    tabs: u8,
+    find: String,
+    picking: String,
+    history: panel::History,
     message: String,
     plant: Option<Plant>,
     screenshot: Option<PathBuf>,
@@ -1268,7 +1298,13 @@ fn view(args: Args) {
         wind_as_color: args.wind_as_color,
         hide_ui: args.no_ui || (args.screenshot.is_some() && !args.ui),
         panel_width: 0.0,
-        stats: String::new(),
+        pointer_taken: false,
+        figures: None,
+        tab: args.tab,
+        tabs: u8::MAX,
+        find: args.find.clone(),
+        picking: String::new(),
+        history: panel::History::default(),
         message: String::new(),
         plant: None,
         screenshot: args.screenshot,
@@ -1596,19 +1632,7 @@ fn regenerate(
         }
     }
 
-    viewer.stats = format!(
-        "{} triangles, {} vertices, {} materials\n{:.2} m tall, {:.2} m across\n{}",
-        plant.triangle_count(),
-        plant.vertex_count(),
-        plant.parts.len(),
-        plant.height,
-        plant.radius * 2.0,
-        weight_summary(&plant.mass, "\n")
-    );
-    if let Some(stems) = stem_summary(&plant) {
-        viewer.stats += "\n";
-        viewer.stats += &stems;
-    }
+    viewer.figures = Some(panel::Figures::of(&plant));
     if viewer.reframe {
         viewer.reframe = false;
         let spread = if viewer.patch {
@@ -1640,10 +1664,12 @@ fn orbit_input(
     viewer: Res<Viewer>,
     mut orbit: ResMut<Orbit>,
 ) {
-    // The panel covers the left of the window. Without a window nothing moves the view.
-    if window
-        .and_then(|w| w.cursor_position())
-        .is_none_or(|p| p.x < viewer.panel_width)
+    // The settings cover the left of the window and the bar its top. Without a window
+    // nothing moves the view.
+    if viewer.pointer_taken
+        || window
+            .and_then(|w| w.cursor_position())
+            .is_none_or(|p| p.x < viewer.panel_width)
     {
         return;
     }
@@ -1909,14 +1935,11 @@ struct Editor<'a> {
 /// A slider that leaves a value outside its range alone until it is dragged. By default
 /// egui pulls such a value into the range when the slider is drawn, and a preset or a
 /// parameter file would then be another plant for having been looked at.
-fn slider<'a, N: egui::emath::Numeric>(
-    value: &'a mut N,
+fn slider<N: egui::emath::Numeric>(
+    value: &mut N,
     range: std::ops::RangeInclusive<N>,
-    label: &str,
-) -> egui::Slider<'a> {
-    egui::Slider::new(value, range)
-        .clamping(egui::SliderClamping::Edits)
-        .text(label)
+) -> egui::Slider<'_> {
+    egui::Slider::new(value, range).clamping(egui::SliderClamping::Edits)
 }
 
 impl Editor<'_> {
@@ -1928,7 +1951,9 @@ impl Editor<'_> {
             }
             return;
         }
-        self.changed |= self.ui.add(slider(value, range, label)).changed();
+        if panel::row_shown(self.ui, label) {
+            self.changed |= panel::slider_row(self.ui, label, value, range);
+        }
     }
 
     fn u(&mut self, label: &str, value: &mut u32, range: std::ops::RangeInclusive<u32>) {
@@ -1939,7 +1964,9 @@ impl Editor<'_> {
             }
             return;
         }
-        self.changed |= self.ui.add(slider(value, range, label)).changed();
+        if panel::row_shown(self.ui, label) {
+            self.changed |= panel::slider_row(self.ui, label, value, range);
+        }
     }
 
     fn check(&mut self, label: &str, value: &mut bool) {
@@ -1947,7 +1974,9 @@ impl Editor<'_> {
             *value ^= moved.is_some();
             return;
         }
-        self.changed |= self.ui.checkbox(value, label).changed();
+        if panel::row_shown(self.ui, label) {
+            self.changed |= self.ui.checkbox(value, label).changed();
+        }
     }
 
     fn color(&mut self, label: &str, value: &mut Rgb) {
@@ -1961,14 +1990,14 @@ impl Editor<'_> {
             }
             return;
         }
+        if !panel::row_shown(self.ui, label) {
+            return;
+        }
         let mut srgb = value.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
-        self.ui.horizontal(|ui| {
-            if ui.color_edit_button_srgb(&mut srgb).changed() {
-                *value = srgb.map(|v| v as f32 / 255.0);
-                self.changed = true;
-            }
-            ui.label(label);
-        });
+        if panel::row(self.ui, label, |ui| ui.color_edit_button_srgb(&mut srgb)).changed() {
+            *value = srgb.map(|v| v as f32 / 255.0);
+            self.changed = true;
+        }
     }
 
     fn pick<T: Copy + PartialEq>(
@@ -1984,13 +2013,9 @@ impl Editor<'_> {
             }
             return;
         }
-        egui::ComboBox::from_label(label)
-            .selected_text(name(*value))
-            .show_ui(self.ui, |ui| {
-                for option in options {
-                    self.changed |= ui.selectable_value(value, *option, name(*option)).changed();
-                }
-            });
+        if panel::row_shown(self.ui, label) {
+            self.changed |= panel::pick_row(self.ui, label, value, options, name);
+        }
     }
 
     /// A slider in centimetres for a value kept in metres.
@@ -2003,8 +2028,11 @@ impl Editor<'_> {
             }
             return;
         }
+        if !panel::row_shown(self.ui, label) {
+            return;
+        }
         let mut cm = *metres * 100.0;
-        if self.ui.add(slider(&mut cm, range, label)).changed() {
+        if panel::slider_row(self.ui, label, &mut cm, range) {
             *metres = cm / 100.0;
             self.changed = true;
         }
@@ -2015,15 +2043,11 @@ impl Editor<'_> {
         if probing() {
             return body(self);
         }
-        let changed = self
-            .ui
-            .push_id(id, |ui| {
-                let mut inner = Editor { ui, changed: false };
-                body(&mut inner);
-                inner.changed
-            })
-            .inner;
-        self.changed |= changed;
+        self.changed |= panel::group(self.ui, id, |ui| {
+            let mut inner = Editor { ui, changed: false };
+            body(&mut inner);
+            inner.changed
+        });
     }
 
     /// Controls that belong to the one above them, set in from it.
@@ -2032,7 +2056,8 @@ impl Editor<'_> {
     }
 
     fn indent(&mut self, id: &str, body: impl FnOnce(&mut Editor)) {
-        if probing() {
+        // What a search finds is a list of rows from anywhere: nothing is set in.
+        if probing() || panel::searching() {
             return body(self);
         }
         let changed = self
@@ -2049,36 +2074,46 @@ impl Editor<'_> {
     /// A button: true when it was pressed. What is not a control is left out while
     /// `describe` goes through the panel, which makes it thousands of times.
     fn button(&mut self, label: &str) -> bool {
-        !probing() && self.ui.button(label).clicked()
+        !probing() && panel::row_shown(self.ui, label) && self.ui.button(label).clicked()
     }
 
     /// A line of text between the controls.
     fn note(&mut self, text: &str) {
+        if !probing() && !panel::searching() {
+            self.ui.weak(text);
+        }
+    }
+
+    /// A line that names the controls below it, where a section has many.
+    fn heading(&mut self, text: &str) {
         if !probing() {
-            self.ui.label(text);
+            panel::heading(self.ui, text);
         }
     }
 
     fn separator(&mut self) {
-        if !probing() {
+        if !probing() && !panel::searching() {
             self.ui.separator();
         }
     }
 
+    /// Controls under a title. The viewer shows the sections of one tab at a time, see
+    /// `panel::Tab::of`, or the rows a search finds in any of them.
     fn section(&mut self, title: &str, body: impl FnOnce(&mut Editor)) {
         if probing() {
             return body(self);
         }
-        let changed = egui::CollapsingHeader::new(title)
-            .default_open(true)
-            .show(self.ui, |ui| {
-                let mut inner = Editor { ui, changed: false };
-                body(&mut inner);
-                inner.changed
-            })
-            .body_returned
-            .unwrap_or(false);
-        self.changed |= changed;
+        let inside = |ui: &mut egui::Ui| {
+            let mut inner = Editor { ui, changed: false };
+            body(&mut inner);
+            inner.changed
+        };
+        self.changed |= match panel::enter(title) {
+            panel::Section::Hidden => return,
+            panel::Section::Open => panel::folding(self.ui, title, inside).unwrap_or(false),
+            panel::Section::Found => panel::group(self.ui, title, inside),
+        };
+        panel::leave();
     }
 }
 
@@ -2241,6 +2276,7 @@ fn wood_controls(e: &mut Editor, wood: &mut Wood) {
 
 fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
     e.section("Wood", |e| {
+        e.heading("Trunk");
         e.f(
             "height (m)",
             &mut p.height,
@@ -2250,6 +2286,9 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
         e.u("stems", &mut p.stems, 1..=60);
         e.f("stem spread (°)", &mut p.stem_spread, 0.0..=70.0);
         e.f("arching stems", &mut p.arch, 0.0..=1.5);
+        e.f("parted trunk", &mut p.parted, 0.0..=1.0);
+        e.f("straight leader", &mut p.leader, 0.0..=1.0);
+        e.heading("Branching");
         e.u("branching levels", &mut p.levels, 1..=6);
         e.u("branches", &mut p.branches, 2..=60);
         e.f("bare trunk", &mut p.branch_start, 0.02..=0.8);
@@ -2261,27 +2300,28 @@ fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
             Phyllotaxis::label,
         );
         e.f("branch length", &mut p.branch_length, 0.2..=1.0);
+        e.f("limb length", &mut p.limbs, 0.5..=5.0);
+        e.f("side branches", &mut p.ramify, 0.3..=4.0);
+        e.f("branches kept per order", &mut p.branch_falloff, 0.3..=1.3);
+        e.f("least twig radius (m)", &mut p.twig_radius, 0.0..=0.01);
+        e.heading("Habit");
         e.f("gnarl", &mut p.gnarl, 0.0..=2.5);
         e.f("zigzag at the nodes", &mut p.zigzag, 0.0..=1.5);
         e.f("ends turn up", &mut p.upturn, -1.0..=2.0);
         e.f("shoots hang", &mut p.hang, 0.0..=1.5);
         e.f("curtain (m)", &mut p.curtain, 0.0..=12.0);
-        e.f("parted trunk", &mut p.parted, 0.0..=1.0);
         e.f("leader rules", &mut p.apical, 0.0..=1.5);
-        e.f("least twig radius (m)", &mut p.twig_radius, 0.0..=0.01);
         e.f("upward / weeping", &mut p.upward, -1.5..=1.5);
+        e.f("crown taper", &mut p.crown_taper, 0.0..=2.0);
+        e.heading("Light and loss");
         e.f("competition for light", &mut p.light, 0.0..=2.0);
         e.f("shed below light", &mut p.shed, 0.0..=0.6);
-        e.f("side branches", &mut p.ramify, 0.3..=4.0);
-        e.f("branches kept per order", &mut p.branch_falloff, 0.3..=1.3);
         e.f("broken limbs", &mut p.broken, 0.0..=0.6);
         e.f("dead limbs", &mut p.dead, 0.0..=0.6);
-        e.f("crown taper", &mut p.crown_taper, 0.0..=2.0);
+        e.heading("Bark");
         e.pick("bark", &mut p.bark, &BarkStyle::ALL, BarkStyle::label);
         e.color("bark colour", &mut p.bark_color);
         e.f("young twigs", &mut p.young_wood, 0.0..=1.0);
-        e.f("straight leader", &mut p.leader, 0.0..=1.0);
-        e.f("limb length", &mut p.limbs, 0.5..=5.0);
         e.f("young skin below (m)", &mut p.young_bark, 0.0..=0.1);
     });
     e.section("Clipping", |e| {
@@ -2726,6 +2766,7 @@ fn attach_controls(e: &mut Editor, a: &mut Attach, rules: usize) {
 
 fn conifer_controls(e: &mut Editor, p: &mut ConiferParams) {
     e.section("Wood", |e| {
+        e.heading("Trunk and crown");
         e.pick(
             "crown",
             &mut p.habit,
@@ -2735,6 +2776,7 @@ fn conifer_controls(e: &mut Editor, p: &mut ConiferParams) {
         e.f("height (m)", &mut p.height, 1.0..=45.0);
         e.f("trunk radius (m)", &mut p.trunk_radius, 0.03..=0.8);
         e.f("bare trunk", &mut p.crown_start, 0.0..=0.8);
+        e.heading("Branches");
         e.u("rings of branches", &mut p.whorls, 3..=60);
         e.u("branches per ring", &mut p.branches_per_whorl, 3..=10);
         e.f("branch length", &mut p.branch_length, 0.04..=0.5);
@@ -2743,10 +2785,12 @@ fn conifer_controls(e: &mut Editor, p: &mut ConiferParams) {
         e.f("upper branches rise (°)", &mut p.lift, 0.0..=60.0);
         e.f("flat top", &mut p.nest, 0.0..=1.0);
         e.u("stems of its own (juniper)", &mut p.stems, 0..=6);
+        e.heading("Loss");
         e.f("lost and dead branches", &mut p.gaps, 0.0..=1.0);
         e.u("stubs on the trunk", &mut p.stubs, 0..=30);
         e.f("dead branches", &mut p.dead, 0.0..=0.6);
         e.f("withered sprigs", &mut p.withered, 0.0..=1.0);
+        e.heading("Bark");
         e.pick("bark", &mut p.bark, &BarkStyle::ALL, BarkStyle::label);
         e.color("bark colour", &mut p.bark_color);
         e.f("young skin below (m)", &mut p.young_bark, 0.0..=0.3);
@@ -2933,6 +2977,7 @@ fn ui(
     mut scene: ResMut<Scene>,
     mut glow: ResMut<GlowView>,
     script: Res<Script>,
+    mut themed: Local<bool>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?;
     if viewer.hide_ui {
@@ -2949,18 +2994,55 @@ fn ui(
             .layer_id(egui::LayerId::background())
             .max_rect(ctx.viewport_rect()),
     );
+    if !*themed {
+        panel::theme(ctx);
+        *themed = true;
+    }
     let viewer = &mut *viewer;
-    let width = egui::Panel::left("controls")
+    let margin = |x, y| egui::Margin::symmetric(x, y);
+    egui::Panel::top("bar")
         .resizable(false)
-        .exact_size(340.0)
+        .exact_size(panel::BAR)
+        .frame(panel::ground(margin(12, 0)))
         .show(&mut root, |ui| {
+            let mut shown = *scene;
+            panel::bar(ui, viewer, &mut shown);
+            // Written only on a change, so that the lights are not set every frame.
+            if shown != *scene {
+                *scene = shown;
+            }
+        });
+    let rail = egui::Panel::left("rail")
+        .resizable(false)
+        .exact_size(panel::RAIL)
+        .frame(panel::rail_ground())
+        .show_separator_line(false)
+        .show(&mut root, |ui| panel::rail(ui, viewer))
+        .response
+        .rect
+        .width();
+    let settings = egui::Panel::left("controls")
+        .resizable(false)
+        .exact_size(panel::SETTINGS)
+        .frame(panel::ground(egui::Margin {
+            left: 12,
+            right: 12 - panel::SCROLL as i8,
+            top: 10,
+            bottom: 10,
+        }))
+        .show(&mut root, |ui| {
+            // The search field ends where the rows below it end, short of the scroll bar.
+            let lane = egui::Margin {
+                right: panel::SCROLL as i8,
+                ..egui::Margin::ZERO
+            };
+            egui::Frame::new()
+                .inner_margin(lane)
+                .show(ui, |ui| panel::search(ui, &mut viewer.find));
+            ui.add_space(2.0);
             egui::ScrollArea::vertical().show(ui, |ui| {
-                let (mut shown, mut gain) = (*scene, glow.gain);
-                controls(ui, viewer, &mut wind, &mut shown, &mut gain);
-                // Written only on a change, so that the lights are not set every frame.
-                if shown != *scene {
-                    *scene = shown;
-                }
+                let mut gain = glow.gain;
+                controls(ui, viewer, &mut wind, &mut gain);
                 if gain != glow.gain {
                     glow.gain = gain;
                 }
@@ -2969,7 +3051,18 @@ fn ui(
         .response
         .rect
         .width();
-    viewer.panel_width = width;
+    viewer.panel_width = rail + settings;
+    panel::picture(ctx, viewer);
+    viewer.pointer_taken = ctx.egui_is_using_pointer()
+        || ctx.pointer_latest_pos().is_some_and(|at| {
+            at.y < panel::BAR
+                || ctx
+                    .layer_id_at(at)
+                    .is_some_and(|layer| layer.order != egui::Order::Background)
+        });
+    // A plant is a step to go back to once the pointer lets go of it.
+    let held = ctx.input(|input| input.pointer.any_down());
+    viewer.history.note(held, viewer.preset, &viewer.spec);
     Ok(())
 }
 
@@ -2997,80 +3090,31 @@ fn plant_controls(ui: &mut egui::Ui, params: &mut PlantParams, groups: &[GlowGro
 
 /// The age slider: the other controls are the plant at the age its preset describes.
 fn growth_controls(e: &mut Editor, growth: &mut verdant_plants::plant::Growth) {
-    e.f("age", &mut growth.age, 0.0..=1.0);
-    e.note(&format!(
-        "{}; the controls below are the plant at {:.2}",
-        verdant_plants::plant::age::stage(growth.age),
-        growth.mature
-    ));
-    e.separator();
+    // The viewer has the age in the bar across its top, see `panel::bar`.
+    e.section("Age", |e| {
+        e.f("age", &mut growth.age, 0.0..=1.0);
+        e.note(&format!(
+            "{}; the other controls are the plant at {:.2}",
+            verdant_plants::plant::age::stage(growth.age),
+            growth.mature
+        ));
+    });
 }
 
-fn controls(
-    ui: &mut egui::Ui,
-    viewer: &mut Viewer,
-    wind: &mut Wind,
-    scene: &mut Scene,
-    glow_gain: &mut f32,
-) {
-    ui.heading("Verdant");
-    ui.label("Drag to orbit, right-drag to pan, scroll to zoom.");
-    ui.separator();
+/// The name of a texture size in the list of them.
+fn size_name(size: u32) -> &'static str {
+    match size {
+        128 => "128",
+        256 => "256",
+        512 => "512",
+        1024 => "1024",
+        _ => "as started",
+    }
+}
 
-    let kind = viewer.spec.kind();
-    let mut new_kind = kind;
-    egui::ComboBox::from_label("kind")
-        .selected_text(kind.label())
-        .show_ui(ui, |ui| {
-            for k in PlantKind::ALL {
-                ui.selectable_value(&mut new_kind, k, k.label());
-            }
-        });
-    if new_kind != kind {
-        viewer.set(new_kind, 0);
-    }
-    let kind = new_kind;
-    let presets = kind.presets();
-    let mut preset = viewer.preset % presets.len();
-    egui::ComboBox::from_label("preset")
-        .selected_text(presets[preset])
-        .show_ui(ui, |ui| {
-            for (i, name) in presets.iter().enumerate() {
-                ui.selectable_value(&mut preset, i, *name);
-            }
-        });
-    if preset != viewer.preset {
-        viewer.set(kind, preset);
-    }
-    ui.horizontal(|ui| {
-        if ui
-            .add(egui::DragValue::new(&mut viewer.spec.seed).prefix("seed "))
-            .changed()
-        {
-            viewer.dirty = true;
-        }
-        if ui.button("Random").clicked() {
-            viewer.spec.seed = viewer
-                .spec
-                .seed
-                .wrapping_mul(1_664_525)
-                .wrapping_add(1_013_904_223)
-                % 100_000;
-            viewer.dirty = true;
-        }
-        if ui.button("Reset").clicked() {
-            viewer.set(kind, preset);
-        }
-    });
-    if ui
-        .add(egui::Slider::new(&mut viewer.spec.detail, 0.3..=2.0).text("mesh detail"))
-        .changed()
-    {
-        viewer.dirty = true;
-    }
-    ui.label(&viewer.stats);
-    ui.separator();
-
+/// The settings: the plant's, then the wind's, the view's and the export's. Which of
+/// them are drawn is the tab's or the search's to say, see `panel::show_only`.
+fn controls(ui: &mut egui::Ui, viewer: &mut Viewer, wind: &mut Wind, glow_gain: &mut f32) {
     let groups: Vec<GlowGroup> = GlowGroup::ALL
         .into_iter()
         .filter(|group| {
@@ -3085,163 +3129,159 @@ fn controls(
             })
         })
         .collect();
+    panel::show_only(viewer.tab, &viewer.find);
     viewer.dirty |= plant_controls(ui, &mut viewer.spec.params, &groups);
 
-    egui::CollapsingHeader::new("Wind")
-        .default_open(true)
-        .show(ui, |ui| {
-            ui.add(egui::Slider::new(&mut wind.strength, 0.0..=4.0).text("strength"));
-            let mut degrees = wind.direction.to_degrees();
-            if ui
-                .add(egui::Slider::new(&mut degrees, 0.0..=360.0).text("direction (°)"))
-                .changed()
-            {
-                wind.direction = degrees.to_radians();
-            }
-            ui.add(egui::Slider::new(&mut wind.gust, 0.0..=1.0).text("gusts"));
-            ui.add(egui::Slider::new(&mut wind.gust_scale, 0.05..=2.0).text("gust size"));
-            ui.add(egui::Slider::new(&mut wind.gust_speed, 0.0..=5.0).text("gust speed"));
-        });
-
-    egui::CollapsingHeader::new("View")
-        .default_open(true)
-        .show(ui, |ui| {
-            egui::ComboBox::from_label("scene")
-                .selected_text(scene.label())
-                .show_ui(ui, |ui| {
-                    for option in Scene::ALL {
-                        ui.selectable_value(scene, option, option.label());
-                    }
-                });
-            ui.add(egui::Slider::new(glow_gain, 0.0..=4.0).text("glow shown ×"));
-            ui.checkbox(&mut viewer.ground, "ground");
-            if ui.checkbox(&mut viewer.patch, "patch of plants").changed() {
-                viewer.dirty = true;
-                viewer.reframe = true;
-            }
-            if ui
-                .checkbox(
-                    &mut viewer.weights,
-                    "show wind weights (bend, sway, flutter as RGB)",
-                )
-                .changed()
-            {
-                viewer.dirty = true;
-            }
-            let mut size = viewer.texture_size;
-            egui::ComboBox::from_label("texture size")
-                .selected_text(size.to_string())
-                .show_ui(ui, |ui| {
-                    for option in [128, 256, 512, 1024] {
-                        ui.selectable_value(&mut size, option, option.to_string());
-                    }
-                });
-            if size != viewer.texture_size {
-                viewer.texture_size = size;
-                viewer.dirty = true;
-            }
-            if ui.button("Frame plant").clicked() {
-                viewer.reframe = true;
-                viewer.dirty = true;
-            }
-        });
-
-    egui::CollapsingHeader::new("Export")
-        .default_open(true)
-        .show(ui, |ui| {
-            ui.checkbox(
-                &mut viewer.wind_as_color,
-                "wind weights in COLOR_0 (default: _WIND)",
-            );
-            let (mut lods, mut lod) = (viewer.lods, viewer.lod);
-            ui.add(egui::Slider::new(&mut lods, 1..=6).text("levels of detail"));
-            lod = lod.min(lods - 1);
-            if lods > 1 {
-                ui.add(egui::Slider::new(&mut lod, 0..=lods - 1).text("level on show"));
-            }
-            let mut cards = viewer.cards;
-            ui.checkbox(
-                &mut cards,
-                "cards for small branches in the last two levels",
-            );
-            let mut voxels = viewer.voxels;
-            ui.checkbox(
-                &mut voxels,
-                "solid voxels for small branches in the last level",
-            );
-            if (lods, lod, cards, voxels) != (viewer.lods, viewer.lod, viewer.cards, viewer.voxels)
-            {
-                (viewer.lods, viewer.lod, viewer.cards, viewer.voxels) = (lods, lod, cards, voxels);
-                viewer.dirty = true;
-            }
-            ui.checkbox(
-                &mut viewer.lod_files,
-                "a file per level (name_lod1.glb, ...)",
-            );
-            ui.checkbox(
-                &mut viewer.save_params,
-                "save the parameters too (name.json)",
-            );
-            ui.checkbox(&mut viewer.collision, "collision shapes: limbs as capsules");
-            if viewer.collision {
-                ui.indent("collision", |ui| {
-                    ui.checkbox(&mut viewer.collision_leaves, "spheres over the foliage");
-                    ui.add(
-                        egui::Slider::new(&mut viewer.collision_thinnest, 0.005..=0.3)
-                            .text("thinnest limb, m"),
-                    );
-                });
-            }
-            ui.checkbox(&mut viewer.show_collision, "show the collision shapes");
-            if ui.button("Export .glb").clicked()
-                && let Some(plant) = &viewer.plant
-            {
-                let path = PathBuf::from("exports").join(export_name(&plant.spec, viewer.preset));
-                let options = ExportOptions {
-                    texture_size: viewer.texture_size,
-                    wind_as_color: viewer.wind_as_color,
-                    lods: viewer.lods,
-                    lod_files: viewer.lod_files,
-                    cards: viewer.cards,
-                    voxels: viewer.voxels,
-                    params_file: viewer.save_params,
-                    collision: viewer.collision_options(),
-                };
-                viewer.message = match write_glb(plant, &path, &options) {
-                    Ok(files) if files.len() > 1 => {
-                        format!("Saved {} and {} more", path.display(), files.len() - 1)
-                    }
-                    Ok(_) => format!("Saved {}", path.display()),
-                    Err(error) => format!("Export failed: {error}"),
-                };
-            }
-            ui.separator();
-            ui.label("Parameter file");
-            ui.text_edit_singleline(&mut viewer.params_path);
-            ui.horizontal(|ui| {
-                let path = PathBuf::from(viewer.params_path.trim());
-                if ui.button("Save parameters").clicked() {
-                    viewer.message = match viewer.spec.save(&path) {
-                        Ok(()) => format!("Saved {}", path.display()),
-                        Err(error) => format!("Saving failed: {error}"),
-                    };
-                }
-                if ui.button("Load parameters").clicked() {
-                    match PlantSpec::load(&path) {
-                        Ok(spec) => {
-                            viewer.spec = spec;
-                            viewer.dirty = true;
-                            viewer.reframe = true;
-                            viewer.message = format!("Loaded {}", path.display());
-                        }
-                        Err(error) => viewer.message = format!("Loading failed: {error}"),
-                    }
-                }
+    let mut e = Editor { ui, changed: false };
+    e.section("Wind", |e| {
+        e.f("strength", &mut wind.strength, 0.0..=4.0);
+        let mut degrees = wind.direction.to_degrees();
+        let was = degrees;
+        e.f("direction (°)", &mut degrees, 0.0..=360.0);
+        if degrees != was {
+            wind.direction = degrees.to_radians();
+        }
+        e.f("gusts", &mut wind.gust, 0.0..=1.0);
+        e.f("gust size", &mut wind.gust_scale, 0.05..=2.0);
+        e.f("gust speed", &mut wind.gust_speed, 0.0..=5.0);
+    });
+    e.section("View", |e| {
+        e.f("glow shown ×", glow_gain, 0.0..=4.0);
+        e.check("ground", &mut viewer.ground);
+        let (patch, weights) = (viewer.patch, viewer.weights);
+        e.check("patch of plants", &mut viewer.patch);
+        e.check(
+            "show wind weights (bend, sway, flutter as RGB)",
+            &mut viewer.weights,
+        );
+        viewer.reframe |= patch != viewer.patch;
+        viewer.dirty |= (patch, weights) != (viewer.patch, viewer.weights);
+        e.check("show the collision shapes", &mut viewer.show_collision);
+        if e.button("Frame plant") {
+            viewer.reframe = true;
+            viewer.dirty = true;
+        }
+    });
+    e.section("Detail", |e| {
+        let was = (
+            viewer.spec.detail,
+            viewer.texture_size,
+            viewer.lods,
+            viewer.cards,
+            viewer.voxels,
+        );
+        e.f("mesh detail", &mut viewer.spec.detail, 0.3..=2.0);
+        e.pick(
+            "texture size",
+            &mut viewer.texture_size,
+            &[128, 256, 512, 1024],
+            size_name,
+        );
+        // Which level is on show is picked on the picture, see `panel::picture`.
+        let mut lods = viewer.lods as u32;
+        e.u("levels of detail", &mut lods, 1..=6);
+        viewer.lods = lods as usize;
+        viewer.lod = viewer.lod.min(viewer.lods - 1);
+        e.check(
+            "cards for small branches in the last two levels",
+            &mut viewer.cards,
+        );
+        e.check(
+            "solid voxels for small branches in the last level",
+            &mut viewer.voxels,
+        );
+        let now = (
+            viewer.spec.detail,
+            viewer.texture_size,
+            viewer.lods,
+            viewer.cards,
+            viewer.voxels,
+        );
+        viewer.dirty |= was != now;
+    });
+    e.section("Export", |e| {
+        e.check(
+            "wind weights in COLOR_0 (default: _WIND)",
+            &mut viewer.wind_as_color,
+        );
+        e.check(
+            "a file per level (name_lod1.glb, ...)",
+            &mut viewer.lod_files,
+        );
+        e.check(
+            "save the parameters too (name.json)",
+            &mut viewer.save_params,
+        );
+        e.check("collision shapes: limbs as capsules", &mut viewer.collision);
+        if viewer.collision {
+            e.under(|e| {
+                e.check("spheres over the foliage", &mut viewer.collision_leaves);
+                e.f(
+                    "thinnest limb (m)",
+                    &mut viewer.collision_thinnest,
+                    0.005..=0.3,
+                );
             });
-            if !viewer.message.is_empty() {
-                ui.label(&viewer.message);
+        }
+        if panel::row_shown(e.ui, "Export .glb")
+            && panel::primary(e.ui, "Export .glb")
+            && let Some(plant) = &viewer.plant
+        {
+            let path = PathBuf::from("exports").join(export_name(&plant.spec, viewer.preset));
+            let options = ExportOptions {
+                texture_size: viewer.texture_size,
+                wind_as_color: viewer.wind_as_color,
+                lods: viewer.lods,
+                lod_files: viewer.lod_files,
+                cards: viewer.cards,
+                voxels: viewer.voxels,
+                params_file: viewer.save_params,
+                collision: viewer.collision_options(),
+            };
+            viewer.message = match write_glb(plant, &path, &options) {
+                Ok(files) if files.len() > 1 => {
+                    format!("Saved {} and {} more", path.display(), files.len() - 1)
+                }
+                Ok(_) => format!("Saved {}", path.display()),
+                Err(error) => format!("Export failed: {error}"),
+            };
+        }
+    });
+    e.section("Parameter file", |e| {
+        if panel::row_shown(e.ui, "path") {
+            e.ui.add(
+                egui::TextEdit::singleline(&mut viewer.params_path).desired_width(f32::INFINITY),
+            );
+        }
+        if !panel::row_shown(e.ui, "save and load parameters") {
+            return;
+        }
+        let path = PathBuf::from(viewer.params_path.trim());
+        e.ui.horizontal(|ui| {
+            if ui.button("Save parameters").clicked() {
+                viewer.message = match viewer.spec.save(&path) {
+                    Ok(()) => format!("Saved {}", path.display()),
+                    Err(error) => format!("Saving failed: {error}"),
+                };
+            }
+            if ui.button("Load parameters").clicked() {
+                match PlantSpec::load(&path) {
+                    Ok(spec) => {
+                        viewer.spec = spec;
+                        viewer.dirty = true;
+                        viewer.reframe = true;
+                        viewer.message = format!("Loaded {}", path.display());
+                    }
+                    Err(error) => viewer.message = format!("Loading failed: {error}"),
+                }
             }
         });
+    });
+    let (tabs, found) = panel::show_all();
+    viewer.tabs = tabs;
+    if !found && !viewer.find.trim().is_empty() {
+        ui.weak(format!("No setting is named \"{}\".", viewer.find.trim()));
+    }
 }
 
 #[cfg(test)]

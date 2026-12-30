@@ -37,7 +37,7 @@ three; the generator's code must never use Bevy.
 | One random recipe as a file | `RECIPE=50 cargo test --release --test generate -- --ignored recipe_dump --nocapture` |
 | Accept changed plants | `VERDANT_BLESS=1 cargo test --release -- presets_are` (see below) |
 | See every texture | `SWATCHES=/some/folder cargo test --release -- --ignored swatches --nocapture` |
-| The panel in a picture | `--ui --screenshot file.png`, worked first with `--input "click 75 509"` (see below) |
+| The controls in a picture | `--ui --screenshot file.png`; `--tab foliage` or `--find bark` picks what they show, `--input "click 300 454"` works them first (see below) |
 | A picture with no window | `--headless --screenshot file.png` (also with `--ui` and `--input`) |
 | 1000 trees, levels switching | `cargo run --release --example forest` |
 | Levels against full detail | `cargo run --release --example forest -- --compare /some/folder` |
@@ -166,25 +166,50 @@ opened from an agent session is often never shown by macOS.
   closes the window and waits for the main thread, which waits for the render thread.
 - In zsh, flags kept in a variable (`$FLAGS`) arrive as one argument, and a glob that
   matches nothing aborts the whole command line. Use a shell function for shared flags.
-- `--ui` draws the control panel into the screenshot (it is 340 pixels wide, and the
-  plant keeps the rest). `--input "<steps>"` works it first, as a pointer would, and
-  implies `--ui`. Steps are separated by `;`, positions are pixels of the screenshot:
-  `click X Y`, `drag X1 Y1 X2 Y2`, `scroll X Y DY` (negative moves down the panel),
-  `wait FRAMES`. The `--frames` before the picture count from the end of the script.
-  - Find positions by rendering first: `--input "scroll 170 500 -780"` shows the Organs
-    section of a tree, `-1500` its Trunk shape section. Rows are 21 pixels apart, a
-    slider's track runs from x 26 to 126 (44 to 144 where it is set in).
-  - A list opens on a click and its entries are 21 pixels apart below it: `click 75
-    509; click 60 555` picks the second entry of the list at 509.
-  - Positions move when the text above them changes its number of lines: the weight
-    line loses "leaves …" when the last leaf goes, and everything below moves up a row.
+- `--ui` draws the controls into the screenshot: a bar 40 pixels high across the top,
+  and below it a rail of tabs (64 wide) and the settings of one tab (348 wide). The
+  plant keeps what is right of x 412. `--tab <name>` opens another tab than Shape
+  (shape, foliage, bloom, surface, scene, export) and `--find <text>` searches the
+  settings of every tab, as typing into the search field does; both imply `--ui`.
+  `--input "<steps>"` works the controls first, as a pointer would, and implies `--ui`.
+  Steps are separated by `;`, positions are pixels of the screenshot: `click X Y`,
+  `drag X1 Y1 X2 Y2`, `scroll X Y DY` (negative moves down the settings), `wait
+  FRAMES`. The `--frames` before the picture count from the end of the script.
+  - Find positions by rendering first. Tabs are 36 pixels apart from y 62 (`click 32
+    98` is the second). Rows are 26 pixels apart. A slider's handle travels from x 235
+    to 317 (247 to 317 where it is set in): `drag 265 636 276 636` puts the slider at
+    y 636 on the middle of its range. The number beside it is a field of its own.
+  - A list opens on a click, its first entry 28 pixels below it and the next 26 apart:
+    `click 300 454; click 300 508` picks the second entry of the list at 454.
+  - `scroll 240 500 -600` moves down the settings. A click on a section's title folds
+    it.
+  - Positions move when a row above them appears or goes, or a section is folded.
     Render again before trusting old positions.
-  - With a script the panel does not animate and a scroll is sent as many small
+  - In the bar: the list of plants (`click 125 19`), Undo and Redo (x 1257 and 1311),
+    the scenes (Dusk at x 1426). On the picture: the level on show, bottom right
+    (`click 1549 876` is level 2 of 4), and the plant's figures, bottom left.
+  - With a script the controls do not animate and a scroll is sent as many small
     notches. Both are there because frames here are not of one length: egui eases a
     large wheel step in over a tenth of a second, and the same script landed 16 pixels
     apart on two runs.
-- The panel's sliders are made by `slider()` in `src/main.rs`, which leaves a value
-  outside its range alone until it is dragged. A plain `egui::Slider` pulls such a
+- The look and layout of the controls are in `src/panel.rs`; the settings themselves
+  are still made one after another by `Editor` in `src/main.rs`.
+  - A section goes to a tab by its title, in `panel::Tab::of`. A title nobody listed
+    is on the Shape tab, so a new section shows up without more work; list it to move
+    it. A tab with no section for the plant on show is not offered.
+  - A search draws every row whose name holds the text, under its section's title,
+    and all rows of a section whose title holds it. Controls drawn without `Editor`
+    ask `panel::row_shown` first, or a search shows them among rows that do not match.
+  - `e.heading("Trunk")` names a group of rows inside a long section. `describe` and
+    the tests do not see it.
+  - Each fact has one place. The age is in the bar, the scene beside it, the level on
+    show and the plant's figures on the picture: none of them has a row in a tab. The
+    `Age` section is drawn only where there is no bar (the tests).
+  - Undo keeps the plants the viewer showed (`panel::History`), one step for each
+    change let go of, so a drag is one step.
+- The sliders are made by `slider_row()` in `src/panel.rs` (the age in the bar by
+  `slider()` in `src/main.rs`), which leave a value outside its range alone until it
+  is moved. A plain `egui::Slider` or `egui::DragValue` pulls such a
   value into its range the moment it is drawn: switching thorns on in the panel turned
   their default, then 8 branch levels, into 3. `drawing_the_panel_changes_no_preset` and
   `controls_that_appear_change_nothing` (unit tests in `src/main.rs`, run by `cargo
@@ -3796,11 +3821,13 @@ that isn't obvious:
   levels, with or without organs; that is older than the organs.
 - **Scales and the smooth skin have no preset.** Both are reachable from the bark type
   list only and were seen as swatches, not on a plant.
-- **The panel was clicked through only in part.** With `--ui` and `--input`: the kind
-  of twig end, the Organs and Trunk shape sliders, one colour button, scrolling. The
-  Glow and Look sections, the lists of kind and preset, the seed buttons, export and
-  parameter files from the panel were seen drawn and never worked. No one has used the
-  panel in a window on this machine from an agent session.
+- **The controls were clicked through only in part.** With `--ui` and `--input`: the
+  tabs, the list of plants, the scenes, the level on show, a list, slider drags, Undo
+  and Redo, folding a section, scrolling; a search through `--find` only. The seed
+  buttons, the colour buttons, the number fields, typing into either search field,
+  export and parameter files were seen drawn and never worked. No one has used the
+  controls in a window on this machine from an agent session, so orbiting beside them
+  was checked by a trace of which pointer positions they claim, not by hand.
 
 ## Commits
 
