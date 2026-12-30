@@ -1005,6 +1005,20 @@ mod tests {
         };
         assert_eq!((spec.seed, tree.wood.density, tree.levels), (7, 410.0, 2));
 
+        // Roots are reached the same way, on any plant with wood: one value, or the
+        // whole setting with the rest at its defaults.
+        let rooted = plant(&json!({
+            "kind": "conifer",
+            "preset": "scots",
+            "changes": {
+                "params.Conifer.wood.roots": { "count": 9 },
+                "params.Conifer.wood.roots.exposed": 0.9,
+            },
+        }))
+        .unwrap();
+        let roots = rooted.params.wood().expect("a conifer has wood").roots;
+        assert_eq!((roots.count, roots.exposed, roots.flare), (9, 0.9, 1.0));
+
         // A whole part of the file at once, read as a file is: what it leaves out is
         // the default.
         // And a change inside that part, in the same call, finds what it left out.

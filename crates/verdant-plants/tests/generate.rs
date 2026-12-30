@@ -4053,6 +4053,219 @@ fn sunk_trunks_reach_into_the_ground_and_change_nothing_above_it() {
     assert!(failures.is_empty(), "sink:\n{}", failures.join("\n"));
 }
 
+/// The presets the root tests grow: the four trees the roots were modelled on, a tree
+/// that weeps, a bush of many stems, a palm and a recipe plant. With `VERDANT_PRESETS`,
+/// every woody preset whose name holds one of its words instead.
+fn root_cases() -> Vec<(PlantKind, usize)> {
+    let woody = [
+        PlantKind::Tree,
+        PlantKind::Bush,
+        PlantKind::Conifer,
+        PlantKind::Palm,
+        PlantKind::Recipe,
+    ];
+    if let Ok(only) = std::env::var("VERDANT_PRESETS") {
+        return woody
+            .into_iter()
+            .flat_map(|kind| (0..kind.presets().len()).map(move |i| (kind, i)))
+            .filter(|&(kind, i)| {
+                let name = kind.presets()[i].to_lowercase();
+                only.split(',')
+                    .any(|word| name.contains(&word.trim().to_lowercase()))
+            })
+            .collect();
+    }
+    let named = |kind: PlantKind, word: &str| {
+        let i = kind
+            .presets()
+            .iter()
+            .position(|name| name.to_lowercase() == word)
+            .unwrap_or_else(|| panic!("no {word} among the {} presets", kind.label()));
+        (kind, i)
+    };
+    vec![
+        named(PlantKind::Tree, "oak"),
+        named(PlantKind::Tree, "beech"),
+        named(PlantKind::Tree, "willow"),
+        named(PlantKind::Conifer, "norway spruce"),
+        named(PlantKind::Conifer, "scots pine"),
+        (PlantKind::Bush, 0),
+        (PlantKind::Palm, 0),
+        (PlantKind::Recipe, 0),
+    ]
+}
+
+/// The seeds the root tests grow: one, to keep the suite quick, or those of
+/// `VERDANT_SEEDS` for a sweep.
+fn root_seeds() -> Vec<u32> {
+    if std::env::var("VERDANT_SEEDS").is_ok() {
+        seeds()
+    } else {
+        vec![7]
+    }
+}
+
+/// A preset with roots at its foot.
+fn rooted(kind: PlantKind, preset: usize, seed: u32) -> PlantSpec {
+    let mut spec = PlantSpec::preset(kind, preset, seed);
+    let wood = spec.params.wood_mut().expect("it has wood");
+    wood.roots.count = verdant_plants::plant::Roots::COUNT;
+    spec
+}
+
+/// With roots, a plant holds together at every level in still air and in wind, its
+/// roots reach into the ground and stand still there, and every level is the same
+/// plant with less.
+#[test]
+fn roots_hold_at_every_level() {
+    let mut failures = Vec::new();
+    let count = lod_count().clamp(2, 6);
+    for (kind, preset) in root_cases() {
+        for seed in root_seeds() {
+            let name = format!(
+                "{} / {} / seed {seed}",
+                kind.label(),
+                kind.presets()[preset]
+            );
+            let spec = rooted(kind, preset, seed);
+            let plain = generate(&PlantSpec::preset(kind, preset, seed));
+            let lods = generate_lods(&spec, count);
+            let full = &lods[0].1;
+            if full.triangle_count() <= plain.triangle_count() {
+                failures.push(format!("{name}: no roots"));
+            }
+            let (lo, _) = bounds(full);
+            if lo[1] > -0.2 {
+                failures.push(format!("{name}: the roots reach down to {} m only", lo[1]));
+            }
+            if full.radius < plain.radius {
+                failures.push(format!("{name}: narrower with roots"));
+            }
+            let mut before = full.triangle_count();
+            for (index, (lod, plant)) in lods.iter().enumerate() {
+                if index > 0 {
+                    if !same(plant, &full.at_lod(lod)) {
+                        failures.push(format!("{name}, level {index}: not what at_lod gives"));
+                    }
+                    if plant.triangle_count() >= before {
+                        failures.push(format!("{name}, level {index}: no lighter"));
+                    }
+                    before = plant.triangle_count();
+                }
+                for (strength, time) in [(0.0, 0.0), (2.5, 1.7), (2.5, 4.3)] {
+                    let floating = floating_parts(plant, strength, time);
+                    if !floating.is_empty() {
+                        failures.push(format!(
+                            "{name}, level {index}, wind {strength} at {time} s: {floating:?}"
+                        ));
+                    }
+                }
+                // The wood in the ground stands still in any wind. (Leaves that hang
+                // into it, a weeping willow's, sway as they did.)
+                use verdant_plants::texture::TextureSpec::Bark;
+                let barks = plant
+                    .parts
+                    .iter()
+                    .filter(|part| matches!(part.material.texture, Bark { .. }));
+                for part in barks {
+                    let m = &part.mesh;
+                    for i in (0..m.positions.len()).filter(|&i| m.positions[i][1] <= 0.0) {
+                        let moved = wind_offset(
+                            plant,
+                            m.positions[i],
+                            m.normals[i],
+                            m.wind[i],
+                            m.limb[i],
+                            2.5,
+                            1.7,
+                        );
+                        if dot(moved, moved).sqrt() > 1e-4 {
+                            failures.push(format!(
+                                "{name}, level {index}: {} moves in the ground at {:?}",
+                                part.name, m.positions[i]
+                            ));
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "roots:\n{}", failures.join("\n"));
+}
+
+/// Roots stay with the levels that draw small branches as cards or voxels, with what
+/// is left of a plant that was cut down, and get collision shapes of their own.
+#[test]
+fn roots_go_with_cards_voxels_remains_and_collision() {
+    use verdant_plants::plant::CollisionOptions;
+    let mut failures = Vec::new();
+    for (kind, preset) in root_cases().into_iter().take(5) {
+        let name = format!("{} / {}", kind.label(), kind.presets()[preset]);
+        let spec = rooted(kind, preset, 7);
+        let full = generate(&spec);
+        let plain = generate(&PlantSpec::preset(kind, preset, 7));
+        for (cards, voxels) in [(true, false), (true, true)] {
+            for (index, lod) in Lod::levels_for(4, cards, voxels).iter().enumerate().skip(2) {
+                let level = full.at_lod(lod);
+                for (strength, time) in [(0.0, 0.0), (2.5, 1.7)] {
+                    let floating = floating_parts(&level, strength, time);
+                    if !floating.is_empty() {
+                        failures.push(format!(
+                            "{name}, level {index}, cards {cards}, voxels {voxels}, wind \
+                             {strength}: {floating:?}"
+                        ));
+                    }
+                }
+            }
+        }
+        // The flare and the roots that show are in the way as the trunk is.
+        let options = CollisionOptions::default();
+        let (with, without) = (full.collision(&options), plain.collision(&options));
+        let trunk = plain.spec.params.trunk_radius().expect("it has a trunk");
+        let low = |c: &verdant_plants::plant::Capsule| {
+            let out = c.b.x.hypot(c.b.z).max(c.a.x.hypot(c.a.z));
+            c.a.y.min(c.b.y) < trunk && out > trunk * 1.5
+        };
+        let (a, b) = (
+            with.capsules.iter().filter(|c| low(c)).count(),
+            without.capsules.iter().filter(|c| low(c)).count(),
+        );
+        if a < b + 3 {
+            failures.push(format!(
+                "{name}: {a} capsules at the foot, {b} without roots"
+            ));
+        }
+        // A stump keeps its roots; what fell lies beside it, and nothing floats.
+        for remains in [Remains::Stump, Remains::Felled, Remains::Fallen] {
+            for (face, years) in [(Face::Sawn, 0.0), (Face::Broken, 6.0)] {
+                let mut spec = weathered(kind, preset, 7, remains, face, years);
+                spec.params.wood_mut().unwrap().roots.count = verdant_plants::plant::Roots::COUNT;
+                let bare = generate(&weathered(kind, preset, 7, remains, face, years));
+                for (index, (_, plant)) in generate_lods(&spec, 3).iter().enumerate() {
+                    let floating = floating_parts(plant, 0.0, 0.0);
+                    if !floating.is_empty() {
+                        failures.push(format!(
+                            "{name}, {}, {years} years, level {index}: {floating:?}",
+                            remains.label()
+                        ));
+                    }
+                    if index == 0
+                        && remains != Remains::Fallen
+                        && bounds(plant).0[1] > bounds(&bare).0[1] - 0.1
+                    {
+                        failures.push(format!(
+                            "{name}, {}, {years} years: the stump lost its roots",
+                            remains.label()
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "roots:\n{}", failures.join("\n"));
+}
+
 #[test]
 fn broken_limbs_are_stubs_that_stay_on_the_tree() {
     let mut failures = Vec::new();
