@@ -37,7 +37,10 @@ pub struct WindUniform {
     /// [`TextureSpec::veined_below`], and up to 2 the whiter it is with down, see
     /// [`TextureSpec::felted_below`].
     pub shape: Vec4,
-    /// x: how much brighter or dimmer than set every glow is shown, see [`GlowView`].
+    /// x: how much brighter or dimmer than set every glow is shown, see [`GlowView`];
+    /// y: 1 on the cards and voxels of a far level that stand for leaves with an underside
+    /// of their own, see [`verdant_plants::texture::TextureSpec::far_below`]; z: on voxels, the share of the sun's light on them that is shown,
+    /// see [`verdant_plants::plant::VoxelPalette::sun`], and 0 on everything else.
     pub glow: Vec4,
     /// The plant's [`Pulse`]: rate, depth, travel, scatter.
     pub pulse: Vec4,
@@ -66,13 +69,20 @@ pub struct WindKey {
     /// Leaves whose underside is lit apart from their top, which costs a second sum over
     /// the lights where it shows.
     pub undersides: bool,
+    /// Cards or voxels that stand for such leaves: tops and undersides mixed in one pixel,
+    /// lit in one sum.
+    pub far: bool,
+    /// Voxels, which receive no shadows.
+    pub voxels: bool,
 }
 
 impl From<&WindExtension> for WindKey {
     fn from(extension: &WindExtension) -> Self {
         Self {
             cards: extension.wind.shape.y > 0.0,
-            undersides: extension.wind.shape.w > 0.0,
+            undersides: extension.wind.shape.w > 0.0 && extension.wind.glow.y <= 0.0,
+            far: extension.wind.glow.y > 0.0,
+            voxels: extension.wind.glow.z > 0.0,
         }
     }
 }
@@ -125,6 +135,15 @@ impl WindExtension {
         } else {
             0.0
         };
+        self.wind.glow.y = if spec.texture.far_below().is_some() {
+            1.0
+        } else {
+            0.0
+        };
+        self.wind.glow.z = match &spec.texture {
+            TextureSpec::Voxels(palette) => palette.sun(),
+            _ => 0.0,
+        };
         self.wind.shape.y = if matches!(spec.texture, TextureSpec::Cards(_)) {
             1.0
         } else {
@@ -149,8 +168,9 @@ impl MaterialExtension for WindExtension {
 
     /// Both vertex shaders read the limb matrix at locations 10 and 11, after
     /// everything Bevy's own mesh and prepass pipelines use. The fragment shader of
-    /// branch cards is told so (`PLANT_CARDS`), and that of leaves with an underside of
-    /// their own (`PLANT_UNDERSIDES`).
+    /// branch cards is told so (`PLANT_CARDS`), that of leaves with an underside of
+    /// their own (`PLANT_UNDERSIDES`), that of the cards and voxels that stand for such
+    /// leaves (`PLANT_FAR_UNDERSIDES`), and that of voxels (`PLANT_VOXELS`).
     fn specialize(
         _pipeline: &MaterialExtensionPipeline,
         descriptor: &mut RenderPipelineDescriptor,
@@ -163,6 +183,12 @@ impl MaterialExtension for WindExtension {
             }
             if key.bind_group_data.undersides {
                 fragment.shader_defs.push("PLANT_UNDERSIDES".into());
+            }
+            if key.bind_group_data.far {
+                fragment.shader_defs.push("PLANT_FAR_UNDERSIDES".into());
+            }
+            if key.bind_group_data.voxels {
+                fragment.shader_defs.push("PLANT_VOXELS".into());
             }
         }
         let limb = layout.0.get_layout(&[

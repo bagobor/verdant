@@ -176,9 +176,58 @@ impl CardAtlas {
         self.0.tris.len()
     }
 
+    /// The undersides of the leaves in its pictures, where they have one of their own.
+    /// The alpha of the atlas's normal map then says how much of each pixel shows one, and
+    /// its blue channel how much shows a leaf that has one, from [`NO_LEAF`] to 255: the
+    /// undersides seen from behind are those of the leaves whose tops show in front. The
+    /// normal's z is what x and y leave, see [`TextureSpec::plain_normal`].
+    pub fn below(&self) -> Option<Below> {
+        self.0.below
+    }
+
     /// The picture, `size` pixels square, see [`render`].
     pub fn render(&self, size: u32) -> TextureData {
         render(self, size)
+    }
+}
+
+/// The blue of a pixel without a leaf in the normal map of [`CardAtlas::below`]. High
+/// enough that a reader who takes it for the normal's z sees a normal facing outward.
+pub(super) const NO_LEAF: u8 = 191;
+
+/// The undersides of the leaves that a far level stands for: what the shader has to know
+/// to light them as it lights the undersides of the leaves themselves.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Below {
+    /// How pale they are, see [`TextureSpec::pale_below`], and how white with down, see
+    /// [`TextureSpec::felted_below`]: the mean over the leaves that have one.
+    pub pale: f32,
+    pub felted: f32,
+}
+
+/// Adds up [`Below`] over what a level draws.
+#[derive(Default)]
+pub(super) struct BelowSum {
+    leaves: f32,
+    pale: f32,
+    felted: f32,
+}
+
+impl BelowSum {
+    /// Takes in `area` of a part drawn with `spec`.
+    pub(super) fn add(&mut self, spec: &TextureSpec, area: f32) {
+        if spec.veined_below() {
+            self.leaves += area;
+            self.pale += spec.pale_below() * area;
+            self.felted += spec.felted_below() * area;
+        }
+    }
+
+    pub(super) fn mean(&self) -> Option<Below> {
+        (self.leaves > 0.0).then(|| Below {
+            pale: self.pale / self.leaves,
+            felted: self.felted / self.leaves,
+        })
     }
 }
 
@@ -189,6 +238,7 @@ struct Bake {
     /// Each card's triangles and where its picture lies in the atlas.
     tiles: Vec<Tile>,
     average: Rgb,
+    below: Option<Below>,
     /// A conifer's: its needles are thinner than a pixel, so [`render`] raises the
     /// pictures' alpha until as many pixels pass the cut as the needles cover.
     keep_coverage: bool,
@@ -223,6 +273,9 @@ struct BakeTri {
     normal: [Vec3; 3],
     tint: [f32; 3],
     source: u32,
+    /// It is a leaf that has an underside of its own, and the picture shows that.
+    leaf: bool,
+    below: bool,
 }
 
 impl Builder {
@@ -795,6 +848,7 @@ fn lay(spec: &PlantSpec, depth: u32, rings: bool) -> Option<Arc<Plan>> {
     let mut drawn = Vec::with_capacity(laid.len());
     let mut colour = [0.0f32; 3];
     let mut covered = 0.0f32;
+    let mut undersides = BelowSum::default();
     for (card, &(origin, size)) in laid.iter().zip(&tiles) {
         let cluster = &recording.clusters[card.cluster];
         let span = card.hi - card.lo;
@@ -858,6 +912,8 @@ fn lay(spec: &PlantSpec, depth: u32, rings: bool) -> Option<Arc<Plan>> {
                 normal: [Vec3::Z; 3],
                 tint: [0.0; 3],
                 source: source_of[part],
+                leaf: false,
+                below: false,
             };
             for (k, &i) in t.iter().enumerate() {
                 let i = i as usize;
@@ -879,10 +935,14 @@ fn lay(spec: &PlantSpec, depth: u32, rings: bool) -> Option<Arc<Plan>> {
                     Vec3::new(normal.dot(card.x), normal.dot(card.y), normal.dot(card.n));
                 tri.tint[k] = tint.get(i).copied().unwrap_or(0.0);
             }
-            let area = (tri.xy[1] - tri.xy[0])
-                .perp_dot(tri.xy[2] - tri.xy[0])
-                .abs();
-            let main = sources[source_of[part] as usize].spec.main_color();
+            let turn = (tri.xy[1] - tri.xy[0]).perp_dot(tri.xy[2] - tri.xy[0]);
+            let area = turn.abs();
+            let spec = &sources[source_of[part] as usize].spec;
+            // The front of a triangle runs anticlockwise, and y runs down the atlas.
+            tri.leaf = spec.veined_below();
+            tri.below = turn > 0.0 && tri.leaf;
+            undersides.add(spec, area);
+            let main = spec.main_color();
             for k in 0..3 {
                 colour[k] += main[k] * area;
             }
@@ -918,6 +978,7 @@ fn lay(spec: &PlantSpec, depth: u32, rings: bool) -> Option<Arc<Plan>> {
             }
         }
         tri.source.hash(&mut hasher);
+        (tri.leaf, tri.below).hash(&mut hasher);
     }
     for source in &sources {
         format!("{:?} {:?} {:?}", source.spec, source.paint, source.gradient).hash(&mut hasher);
@@ -931,6 +992,7 @@ fn lay(spec: &PlantSpec, depth: u32, rings: bool) -> Option<Arc<Plan>> {
         tris,
         tiles: drawn,
         average,
+        below: undersides.mean(),
         keep_coverage,
         id: hasher.finish(),
     }));
@@ -1074,7 +1136,9 @@ pub(super) fn linear3(c: Rgb) -> [f32; 3] {
 }
 
 /// The atlas of `atlas`, `size` pixels square: colour with the cut-out in alpha, and a
-/// normal map that keeps the leaves' facing.
+/// normal map that keeps the leaves' facing. Where leaves have an underside of their own,
+/// the blue and alpha of the normal map are the shares of a pixel that show such a leaf
+/// and its underside, see [`CardAtlas::below`]; the colour is the top's there too.
 pub fn render(atlas: &CardAtlas, size: u32) -> TextureData {
     let bake = &atlas.0;
     let size = size.clamp(64, 2048);
@@ -1093,8 +1157,11 @@ pub fn render(atlas: &CardAtlas, size: u32) -> TextureData {
         .collect();
     let mut rgba = vec![0u8; size_us * size_us * 4];
     let mut normals = [128u8, 128, 255, 255].repeat(size_us * size_us);
+    // The leaves and undersides the pictures show, times the samples, and the samples.
+    let mut shown = [0u64; 3];
     let mut filled = vec![false; size_us * size_us];
     let (mut depth, mut colour, mut normal) = (Vec::new(), Vec::new(), Vec::new());
+    let mut below = Vec::new();
     for tile in &bake.tiles {
         let scale = size as f32;
         let x0 = (tile.origin.x * scale).floor().max(0.0) as usize;
@@ -1111,6 +1178,8 @@ pub fn render(atlas: &CardAtlas, size: u32) -> TextureData {
         colour.resize(w * h, [0u8; 3]);
         normal.clear();
         normal.resize(w * h, Vec3::Z);
+        below.clear();
+        below.resize(w * h, [false; 2]);
         let corner = Vec2::new(x0 as f32, y0 as f32);
         for tri in &bake.tris[tile.tris.clone()] {
             let image = &images[tri.source as usize];
@@ -1165,6 +1234,7 @@ pub fn render(atlas: &CardAtlas, size: u32) -> TextureData {
                     }
                     depth[at] = d;
                     colour[at] = rgb;
+                    below[at] = [tri.leaf, tri.below];
                     normal[at] = (tri.normal[0] * w0 + tri.normal[1] * w1 + tri.normal[2] * w2)
                         .normalize_or(Vec3::Z);
                 }
@@ -1174,6 +1244,7 @@ pub fn render(atlas: &CardAtlas, size: u32) -> TextureData {
         for y in y0..y1 {
             for x in x0..x1 {
                 let (mut sum, mut nsum, mut count) = ([0u32; 3], Vec3::ZERO, 0u32);
+                let (mut leaf, mut turned) = (0u32, 0u32);
                 for sy in 0..ss {
                     for sx in 0..ss {
                         let at = ((y - y0) * ss + sy) * w + (x - x0) * ss + sx;
@@ -1182,6 +1253,8 @@ pub fn render(atlas: &CardAtlas, size: u32) -> TextureData {
                                 sum[k] += colour[at][k] as u32;
                             }
                             nsum += normal[at];
+                            leaf += below[at][0] as u32;
+                            turned += below[at][1] as u32;
                             count += 1;
                         }
                     }
@@ -1201,6 +1274,14 @@ pub fn render(atlas: &CardAtlas, size: u32) -> TextureData {
                     .normalize_or(Vec3::Z);
                 for k in 0..3 {
                     normals[i * 4 + k] = ((facing[k] * 0.5 + 0.5) * 255.0 + 0.5) as u8;
+                }
+                if bake.below.is_some() {
+                    let blue = (leaf * (255 - NO_LEAF) as u32 + count / 2) / samples;
+                    normals[i * 4 + 2] = NO_LEAF + blue as u8;
+                    normals[i * 4 + 3] = ((turned * 255 + count / 2) / samples) as u8;
+                    shown[0] += normals[i * 4 + 2] as u64 * count as u64;
+                    shown[1] += normals[i * 4 + 3] as u64 * count as u64;
+                    shown[2] += count as u64;
                 }
             }
         }
@@ -1245,7 +1326,7 @@ pub fn render(atlas: &CardAtlas, size: u32) -> TextureData {
                 if before[i] {
                     continue;
                 }
-                let (mut sum, mut count) = ([0u32; 3], 0u32);
+                let (mut sum, mut below, mut count) = ([0u32; 3], [0u32; 2], 0u32);
                 for (dx, dy) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1)] {
                     let (nx, ny) = (x as i32 + dx, y as i32 + dy);
                     if nx < 0 || ny < 0 || nx >= size as i32 || ny >= size as i32 {
@@ -1256,6 +1337,9 @@ pub fn render(atlas: &CardAtlas, size: u32) -> TextureData {
                         for k in 0..3 {
                             sum[k] += rgba[j * 4 + k] as u32;
                         }
+                        for k in 0..2 {
+                            below[k] += normals[j * 4 + 2 + k] as u32;
+                        }
                         count += 1;
                     }
                 }
@@ -1263,9 +1347,27 @@ pub fn render(atlas: &CardAtlas, size: u32) -> TextureData {
                     for k in 0..3 {
                         rgba[i * 4 + k] = ((sum[k] + count / 2) / neighbours) as u8;
                     }
+                    if bake.below.is_some() {
+                        for k in 0..2 {
+                            normals[i * 4 + 2 + k] = ((below[k] + count / 2) / neighbours) as u8;
+                        }
+                    }
                     filled[i] = true;
                 }
             }
+        }
+    }
+    // The rest takes the mean of the pictures, so that small mip levels keep it.
+    if bake.below.is_some() {
+        let mean = [0, 1].map(|k| ((shown[k] + shown[2] / 2) / shown[2].max(1)) as u8);
+        for (texel, _) in normals
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(&filled)
+            .filter(|(_, filled)| !**filled)
+        {
+            texel[2..].copy_from_slice(&mean);
         }
     }
     TextureData {

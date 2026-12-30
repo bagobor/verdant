@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::meshdata::perpendicular;
 use crate::{
-    plant::{CardAtlas, VoxelPalette},
+    plant::{Below, CardAtlas, VoxelPalette},
     rng::{Rng, fbm, noise, noise_corner},
 };
 
@@ -922,32 +922,40 @@ impl TextureSpec {
     /// Whether the picture has an underside of its own: the alpha of its normal map then
     /// says where the veins are as they show from below, see [`currant_below`]. Only a
     /// leaf alone on its card has one; on a card of many, leaves show either face.
+    ///
+    /// The far levels have one where the leaves they stand for do: their normal maps say
+    /// how much of each pixel is such leaves and shows an underside, see
+    /// [`CardAtlas::below`] and [`VoxelPalette::below`].
     pub fn veined_below(&self) -> bool {
-        matches!(
-            self,
-            TextureSpec::Leaf {
-                shape: LeafShape::Palmate
-                    | LeafShape::PalmateCompound
-                    | LeafShape::PinnatePointed
-                    | LeafShape::PinnateNarrow
-                    | LeafShape::PinnateRound,
-                spray: 0..=1,
-                ..
-            } | TextureSpec::Leaf {
-                shape: LeafShape::Digitate
-                    | LeafShape::Crenate
-                    | LeafShape::Lobed
-                    | LeafShape::Serrate
-                    | LeafShape::FiveLobed
-                    | LeafShape::DoubleSerrate,
-                ..
-            }
-        )
+        self.far_below().is_some()
+            || matches!(
+                self,
+                TextureSpec::Leaf {
+                    shape: LeafShape::Palmate
+                        | LeafShape::PalmateCompound
+                        | LeafShape::PinnatePointed
+                        | LeafShape::PinnateNarrow
+                        | LeafShape::PinnateRound,
+                    spray: 0..=1,
+                    ..
+                } | TextureSpec::Leaf {
+                    shape: LeafShape::Digitate
+                        | LeafShape::Crenate
+                        | LeafShape::Lobed
+                        | LeafShape::Serrate
+                        | LeafShape::FiveLobed
+                        | LeafShape::DoubleSerrate,
+                    ..
+                }
+            )
     }
 
     /// How white the down on the underside is, 0 (next to none) to 1: a bramble's leaf is
     /// covered with a felt of short hairs below.
     pub fn felted_below(&self) -> f32 {
+        if let Some(below) = self.far_below() {
+            return below.felted;
+        }
         match self {
             TextureSpec::Leaf {
                 shape: LeafShape::Digitate,
@@ -957,8 +965,37 @@ impl TextureSpec {
         }
     }
 
+    /// The normal map of `picture`, drawn with this texture, as a renderer other than this
+    /// project's reads one: without what its alpha, and on branch cards its blue channel,
+    /// tell the plant shader.
+    pub fn plain_normal(&self, picture: &TextureData) -> Vec<u8> {
+        let mut normal = picture.normal.clone();
+        let cards = matches!(self, TextureSpec::Cards(_)) && self.far_below().is_some();
+        for texel in normal.as_chunks_mut::<4>().0 {
+            if cards {
+                let [x, y] = [texel[0], texel[1]].map(|v| v as f32 / 127.5 - 1.0);
+                let z = (1.0 - x * x - y * y).max(0.0).sqrt();
+                texel[2] = ((z * 0.5 + 0.5) * 255.0 + 0.5) as u8;
+            }
+            texel[3] = 255;
+        }
+        normal
+    }
+
+    /// The undersides of the leaves a far level's cards or voxels stand for.
+    pub fn far_below(&self) -> Option<Below> {
+        match self {
+            TextureSpec::Cards(atlas) => atlas.below(),
+            TextureSpec::Voxels(palette) => palette.below(),
+            _ => None,
+        }
+    }
+
     /// How pale the leaf is from below, see [`LeafShape::pale_below`].
     pub fn pale_below(&self) -> f32 {
+        if let Some(below) = self.far_below() {
+            return below.pale;
+        }
         match self {
             // Cards of many leaves show no veins of an underside, a currant's or a compound
             // leaf's, and white alone would make them look frosted.
