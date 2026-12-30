@@ -46,6 +46,10 @@ three; the generator's code must never use Bevy.
 | 500 000 trees, timed | `cargo run --release --example forest -- --scene taiga --count 500000 --profile --headless --modes plain,cards,voxels` |
 | Export with collision shapes | `cargo run --release -- export --kind tree --preset oak --collision --collision-leaves` |
 | Show them in a picture | `--show-collision --collision-leaves --headless --screenshot file.png` |
+| Export with the wind baked in | `cargo run --release -- export --kind tree --preset willow --wind-bake` (see "Wind outside the viewer") |
+| Export for the shaders in `engine/` | `cargo run --release -- export --kind tree --preset oak --wind-uvs` |
+| Check a baked file in Blender | `/Applications/Blender.app/Contents/MacOS/Blender -b --python engine/blender_check.py -- file.glb` (exported with `--wind-bake --lods 1`) |
+| The engine shaders against the wind | `cargo test --release --test engine` (`VERDANT_BLESS=1` writes `engine/wind_samples.json` anew) |
 | Format | `cargo fmt --all` |
 | Lint, as CI runs it | `cargo clippy --release --all-targets -- -D warnings` |
 | Lint the generator alone | `cargo clippy --release --all-targets -p verdant-plants -- -D warnings` |
@@ -3433,6 +3437,83 @@ The viewer and the forest example don't use it: they keep their own caches and l
   frame: Bevy prepares a changed material again, and thousands of them cost more than
   drawing the plants (the forest ran at 3.6 fps instead of 6.4).
 
+## Wind outside the viewer
+
+`crates/verdant-plants/src/wind.rs` is the shader's wind on the processor. Two export
+options stand on it (`ExportOptions::wind_uvs`, `ExportOptions::wind_bake`), and
+`engine/` holds the shader for Godot, Unity and Unreal.
+
+- **Five copies of the wind change together**: `wind.wesl`, `wind_offset` in
+  `crates/verdant-plants/tests/generate.rs`, `Moment::offset` and
+  `Moment::offset_packed` in `wind.rs`, and the block between the `VERDANT-WIND-CORE`
+  marks, which is the same text in the three files of `engine/`. The tests tie them:
+  `the_library_wind_is_the_wind_of_these_tests` (library against the tests' mirror),
+  `packed_wind_values_move_a_vertex_as_its_weights_do` (packed against raw), and
+  `tests/engine.rs`, which reads the block out of each shader file and works it line
+  by line on `engine/wind_samples.json`. Nothing ties `wind.wesl` to the rest but the
+  eye, as before.
+- The block is plain arithmetic on purpose: `float name = ...;`, `name = ...;`,
+  `if (...) {`, and `sin cos tanh abs sqrt min max`. That subset is valid HLSL and
+  Godot shading language at once, and `tests/engine.rs` has a reader for exactly it.
+  A new construct in the block needs the reader taught, or the test panics on it.
+- `engine/wind_samples.json` is written from made-up vertices (a fixed generator in
+  `tests/engine.rs`), not from presets, so a change of a plant leaves it alone. After a
+  change of the wind: `VERDANT_BLESS=1 cargo test --release --test engine`. The
+  plant's phase is a hash of its place (`fract(sin(..) * 43758.5)`), which single and
+  double precision work out differently: the file gives it, and a port is checked from
+  there on.
+- **No engine ran the shaders.** None of the three is installed here, nor slangc or
+  dxc. Checked: the block against the Rust wind (0.02 mm on 100 samples), and each
+  file through `glslangValidator` (brew's glslang: `-D -V -S vert -e main` for the
+  HLSL of Unity and Unreal, the Godot function pasted into a GLSL vertex shader), by
+  hand. Unchecked: everything around the block. Where each importer puts
+  `TEXCOORD_n` (Godot: `UV2` and `CUSTOM0` to `CUSTOM2`), the axes (glTFast and
+  UnityGLTF mirror X and flip V; Unreal turns (x, y, z) m into (x, z, y) cm), Godot's
+  mesh compression, Unreal's half-float UVs and how many UV channels its glTF importer
+  keeps are written from memory of those importers. Say so in anything that reports on
+  these files until someone runs them.
+- The packed layout (`wind::pack`, `wind::UV_NAMES`): six sets, the most needed
+  first, the plant's response and height multiplied in so that a shader needs no value
+  of the plant's. `COLOR_0` is left alone: Unreal and Godot keep colours in eight bits.
+  The sign of the rate says whether the plant has limbs. `--wind-uvs` leaves out
+  `_WIND` and the limb attributes, which those importers drop anyway.
+- **A file without the new options is the file it was.** `geometry_rest` writes the
+  buffer in the old order, and everything the options add to the JSON sits behind
+  them. The snapshot's fourth column holds this.
+- **The bake is morph targets, not a skin.** A limb does not turn as a rigid piece
+  (each stretch passes on a share of the swing, `w·o − L·o`), so joints cannot hold
+  it. The motion is a sum of (moment) × (vertex) terms, which a few shapes of the
+  whole plant hold: the eigenvectors of the keyframes' products (a Jacobi solver in
+  `wind.rs`, no new dependency) over up to 8192 sampled vertices, shared between the
+  levels. Plants with `limbs` come out exact at 11 moving targets. The others put the
+  whole offset through the arc, which is no such sum: 15 leave 0.04 to 0.06 mm (rms).
+- **Weights run from 0 to 1, and the last target is the mean.** The first version
+  had weights from −1 to 1. Blender's importer widens a shape key's slider by the
+  first keyframe alone (`min(coords[1:2])` in `animation_weight.py`, Blender 5.2), so
+  every weight that later went below 0 was held at 0, and the plant was centimetres
+  off. Now the motion's mean over the loop is a target of its own (weight 1
+  throughout) and each other column is spread over 0 to 1.
+  `baked_wind_follows_the_wind_and_loops` holds the range.
+- The loop closes by turning, over its last second (a quarter of a shorter loop),
+  into the wind one loop earlier: `g(t) = (1 − s)·f(t) + s·f(t − T)` with a smoothstep
+  `s`. Value and slope meet. Both winds keep every part on the plant, and so does
+  their mix (`nothing_floats_in_the_baked_wind` looks at a keyframe inside the mix).
+- Every level plays the same weights and moves by the full plant's response and
+  height. A few vertices of the simplified levels sit far from the sampled ones: the
+  spruce's lower levels are up to 5.7 mm off where its full level is 1.4 mm off.
+- The seasons' files share geometry, and targets would have to be shared the same
+  way: `write_seasons` refuses a bake. Not built.
+- Measured in Blender 5.2 with `engine/blender_check.py` (one level, 6 s at 30 fps,
+  29 keyframes looked at; rms and worst vertex): oak 0.001 and 0.005 mm, willow 0.001
+  and 0.005 mm, coconut palm 0.001 and 0.004 mm, spruce 0.042 and 1.28 mm, meadow
+  grass 0.053 and 0.58 mm. The script's numpy wind is a second port, checked against
+  the samples before it is used. Blender brings every level of a file in as an object
+  of its own, so the script wants `--lods 1`.
+- A bake of the oak (374 000 vertices, four levels) adds about 28 s of processor time
+  to the export's 6 s, most of it spread over the cores (`in_chunks`; one thread on
+  wasm): every vertex is moved by the wind 210 times. The file grows by 12 bytes a
+  vertex and target: the default oak from 65.5 MB to 177.9 MB.
+
 ## The forest example
 
 `examples/forest.rs` is one file, built to time levels of detail at scale. What it does
@@ -3711,6 +3792,8 @@ that isn't obvious:
 
 ## Known gaps
 
+- **The engine shaders have never run in an engine**, and the baked loop has only
+  been played in Blender. See "Wind outside the viewer".
 - **Near conifers cost the most.** The taiga at 500 000 trees runs at 20–21 fps on the
   M5 Air at 1920×1080 with shadows off (the default) in 2.6 GB, 3.5 GB while it
   grows. The clearing's 31–34 fps and 7.2 GB were measured before headless runs

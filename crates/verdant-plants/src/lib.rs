@@ -25,3 +25,4 @@ pub mod plant;
 pub mod relief;
 pub mod rng;
 pub mod texture;
+pub mod wind;

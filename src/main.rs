@@ -36,6 +36,7 @@ use verdant_plants::{
     },
     rng::Rng,
     texture::{self, BarkStyle, GlowPattern, LeafShape, Paint, Rgb, TextureSpec},
+    wind::BakeOptions,
 };
 use verdant_plants_bevy::{
     render,
@@ -157,6 +158,18 @@ OPTIONS
   --out <path>           output file, or folder with --all (exports/)
   --all                  export every preset of every kind (or of --kind)
   --wind-as-color        store wind weights in COLOR_0 instead of _WIND
+  --wind-uvs             store what the wind needs in TEXCOORD_1 to TEXCOORD_6, which
+                         Unity, Unreal and Godot keep on import, for the shaders in
+                         engine/ (and leave out _WIND and the limb attributes)
+  --wind-bake            bake the wind into the file as a looping animation of morph
+                         targets, which any glTF viewer plays (not with --seasons)
+  --wind-seconds <s>     length of the baked loop (6); this and the three below
+                         imply --wind-bake
+  --wind-fps <n>         keyframes a second (30)
+  --wind-strength <f>    strength of the baked wind (1)
+  --wind-targets <n>     the most morph targets, 2 to 24 (16; a tree, bush or palm
+                         takes 12 of them): fewer make a smaller file that leaves
+                         out the finest motion
   --lod-files            write each level to its own file (name_lod1.glb, ...)
                          instead of all levels into one
   --seasons              write name_summer.gltf, name_autumn.gltf and
@@ -200,6 +213,9 @@ struct Args {
     out: Option<PathBuf>,
     all: bool,
     wind_as_color: bool,
+    wind_uvs: bool,
+    /// The wind baked into an export as an animation.
+    wind_bake: Option<BakeOptions>,
     /// The plant's crown shade, if given.
     crown_shade: Option<f32>,
     /// Collision shapes in the export, and shown in the viewer.
@@ -404,6 +420,8 @@ fn parse_args() -> Result<Args, String> {
         out: None,
         all: false,
         wind_as_color: false,
+        wind_uvs: false,
+        wind_bake: None,
         crown_shade: None,
         collision: None,
         show_collision: false,
@@ -523,6 +541,28 @@ fn parse_args() -> Result<Args, String> {
             }
             "--all" => args.all = true,
             "--wind-as-color" => args.wind_as_color = true,
+            "--wind-uvs" => args.wind_uvs = true,
+            "--wind-bake" => {
+                args.wind_bake.get_or_insert_with(BakeOptions::default);
+            }
+            "--wind-seconds" | "--wind-fps" | "--wind-strength" => {
+                let given: f32 = number(&arg, value(&arg)?)?;
+                if !given.is_finite() || given < 0.0 {
+                    return Err(format!("{arg}: {given} is not a number from 0"));
+                }
+                let bake = args.wind_bake.get_or_insert_with(BakeOptions::default);
+                match arg.as_str() {
+                    "--wind-seconds" => bake.seconds = given,
+                    "--wind-fps" => bake.fps = given,
+                    _ => bake.wind.strength = given,
+                }
+            }
+            "--wind-targets" => {
+                let targets: usize = number(&arg, value(&arg)?)?;
+                args.wind_bake
+                    .get_or_insert_with(BakeOptions::default)
+                    .targets = targets.clamp(2, BakeOptions::MOST_TARGETS);
+            }
             "--crown-shade" => args.crown_shade = Some(number(&arg, value(&arg)?)?),
             "--collision" => {
                 args.collision.get_or_insert_with(CollisionOptions::default);
@@ -552,6 +592,9 @@ fn parse_args() -> Result<Args, String> {
     }
     if args.headless && args.screenshot.is_none() {
         return Err("--headless only takes a --screenshot: there is no window to look at".into());
+    }
+    if args.seasons && args.wind_bake.is_some() {
+        return Err("--wind-bake is not for --seasons: the seasons share one buffer".into());
     }
     if let Some(path) = &args.params {
         let spec = PlantSpec::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -641,6 +684,24 @@ fn plain<T: serde::Serialize>(value: &T) -> serde_json::Value {
     serde_json::from_str(&text).expect("JSON just written")
 }
 
+/// What an exported file says of the wind baked into it (`extras.verdant.wind_bake` of
+/// its first node), if any is: read from the file's JSON alone.
+fn wind_bake_of(file: &std::path::Path) -> Option<serde_json::Value> {
+    use std::io::Read;
+    let mut file = std::fs::File::open(file).ok()?;
+    let mut header = [0u8; 20];
+    file.read_exact(&mut header).ok()?;
+    if &header[..4] != b"glTF" || &header[16..] != b"JSON" {
+        return None;
+    }
+    let length = u32::from_le_bytes(header[12..16].try_into().ok()?) as usize;
+    let mut text = vec![0u8; length];
+    file.read_exact(&mut text).ok()?;
+    let root: serde_json::Value = serde_json::from_slice(&text).ok()?;
+    let baked = &root["nodes"][0]["extras"]["verdant"]["wind_bake"];
+    (!baked.is_null()).then(|| baked.clone())
+}
+
 fn export_name(spec: &PlantSpec, preset: usize) -> String {
     let kind = spec.kind();
     format!(
@@ -661,6 +722,8 @@ fn export(args: &Args) -> std::io::Result<()> {
         voxels: args.voxels,
         params_file: args.save_params,
         collision: args.collision,
+        wind_uvs: args.wind_uvs,
+        wind_bake: args.wind_bake,
     };
     let mut jobs: Vec<(PlantKind, usize)> = Vec::new();
     if args.all && args.loaded.is_none() {
@@ -742,6 +805,16 @@ fn export(args: &Args) -> std::io::Result<()> {
             if args.loaded.is_none() {
                 entry["preset"] = kind.presets()[preset % kind.presets().len()].into();
             }
+            if let Some(baked) = written.first().and_then(|file| wind_bake_of(file)) {
+                entry["wind_bake"] = serde_json::json!({
+                    "animation": baked["animation"],
+                    "seconds": baked["seconds"],
+                    "frames": baked["frames"],
+                    "targets": baked["targets"],
+                    "error_rms_mm": plain(&(baked["error"]["rms"].as_f64().unwrap_or(0.0) as f32 * 1000.0)),
+                    "error_worst_mm": plain(&(baked["error"]["worst"].as_f64().unwrap_or(0.0) as f32 * 1000.0)),
+                });
+            }
             report.push(entry);
             continue;
         }
@@ -770,6 +843,16 @@ fn export(args: &Args) -> std::io::Result<()> {
                     lod.keep * 100.0
                 },
                 lod.screen_height * 100.0
+            );
+        }
+        if let Some(baked) = written.first().and_then(|file| wind_bake_of(file)) {
+            println!(
+                "  wind  {} s loop, {} keyframes, {} morph targets, {:.2} mm from the wind (worst {:.2} mm)",
+                baked["seconds"].as_f64().unwrap_or(0.0),
+                baked["frames"],
+                baked["targets"],
+                baked["error"]["rms"].as_f64().unwrap_or(0.0) * 1000.0,
+                baked["error"]["worst"].as_f64().unwrap_or(0.0) * 1000.0,
             );
         }
         for file in written.iter().skip(1) {
@@ -1018,6 +1101,10 @@ struct Viewer {
     patch: bool,
     weights: bool,
     wind_as_color: bool,
+    wind_uvs: bool,
+    /// The panel's export bakes the wind as an animation, as these say.
+    wind_bake: bool,
+    wind_bake_options: BakeOptions,
     hide_ui: bool,
     /// Width of the control panel, logical pixels.
     panel_width: f32,
@@ -1296,6 +1383,9 @@ fn view(args: Args) {
         patch: args.patch,
         weights: args.weights,
         wind_as_color: args.wind_as_color,
+        wind_uvs: args.wind_uvs,
+        wind_bake: args.wind_bake.is_some(),
+        wind_bake_options: args.wind_bake.unwrap_or_default(),
         hide_ui: args.no_ui || (args.screenshot.is_some() && !args.ui),
         panel_width: 0.0,
         pointer_taken: false,
@@ -3205,6 +3295,29 @@ fn controls(ui: &mut egui::Ui, viewer: &mut Viewer, wind: &mut Wind, glow_gain: 
             &mut viewer.wind_as_color,
         );
         e.check(
+            "wind in TEXCOORD_1 to 6, for engine shaders",
+            &mut viewer.wind_uvs,
+        );
+        e.check(
+            "bake the wind as a looping animation",
+            &mut viewer.wind_bake,
+        );
+        if viewer.wind_bake {
+            e.under(|e| {
+                let bake = &mut viewer.wind_bake_options;
+                e.f("loop (s)", &mut bake.seconds, 2.0..=20.0);
+                e.f("keyframes a second", &mut bake.fps, 5.0..=60.0);
+                let mut targets = bake.targets as u32;
+                e.u(
+                    "morph targets at most",
+                    &mut targets,
+                    2..=BakeOptions::MOST_TARGETS as u32,
+                );
+                bake.targets = targets as usize;
+                e.f("baked wind strength", &mut bake.wind.strength, 0.0..=4.0);
+            });
+        }
+        e.check(
             "a file per level (name_lod1.glb, ...)",
             &mut viewer.lod_files,
         );
@@ -3237,6 +3350,8 @@ fn controls(ui: &mut egui::Ui, viewer: &mut Viewer, wind: &mut Wind, glow_gain: 
                 voxels: viewer.voxels,
                 params_file: viewer.save_params,
                 collision: viewer.collision_options(),
+                wind_uvs: viewer.wind_uvs,
+                wind_bake: viewer.wind_bake.then_some(viewer.wind_bake_options),
             };
             viewer.message = match write_glb(plant, &path, &options) {
                 Ok(files) if files.len() > 1 => {

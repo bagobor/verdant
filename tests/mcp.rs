@@ -81,6 +81,30 @@ fn an_agent_describes_changes_and_exports_a_plant() {
     assert_eq!(report[0]["seed"], 3);
     assert_eq!(report[0]["lods"].as_array().unwrap().len(), 2);
     assert!(std::fs::metadata(&glb).unwrap().len() > 10_000);
+    // The wind goes into a file as a loop any viewer plays, and into texture coordinates
+    // for an engine's shader; the report says how close the loop is to the wind.
+    let swaying = out.join("tulip_wind.glb");
+    let (report, failed) = call(
+        "export",
+        json!({
+            "kind": "flower", "preset": "tulip", "seed": 3, "lods": 1, "texture_size": 32,
+            "wind_seconds": 2, "wind_targets": 6, "wind_uvs": true, "out": swaying,
+        }),
+    );
+    assert!(!failed, "{report}");
+    let report: Value = serde_json::from_str(&report).unwrap();
+    let baked = &report[0]["wind_bake"];
+    assert_eq!(
+        (&baked["animation"], &baked["frames"], &baked["targets"]),
+        (&json!("wind"), &json!(60), &json!(6)),
+        "{report}"
+    );
+    assert!(baked["error_rms_mm"].as_f64().unwrap() < 5.0, "{report}");
+    let (error, failed) = call(
+        "export",
+        json!({ "kind": "flower", "out": out.join("no.glb"), "wind_fps": -3 }),
+    );
+    assert!(failed && error.contains("--wind-fps"), "{error}");
     // A second time it would take the place of the first.
     let again = json!({ "kind": "flower", "out": glb });
     let (error, failed) = call("export", again);

@@ -3,7 +3,8 @@
 Procedural plants: grass, flowers, bushes, trees, conifers, palms and ferns from a
 handful of parameters and a seed. Each plant comes with colour and normal textures, PBR
 materials, per-vertex wind weights, levels of detail (meshes, cards and voxels),
-collision shapes and `.glb` export.
+collision shapes and `.glb` export, with the wind baked in as a looping animation if
+asked for.
 
 This crate needs no engine and no GPU: its dependencies are glam, image, meshopt, serde
 and serde_json. It runs in build scripts, asset pipelines and engines other than Bevy.
