@@ -11,7 +11,10 @@
 import bevy_pbr::render::{
     forward_io::{VertexOutput, FragmentOutput},
     pbr_fragment::pbr_input_from_standard_material,
-    pbr_functions::{alpha_discard, apply_pbr_lighting, main_pass_post_lighting_processing},
+    pbr_functions::{
+        alpha_discard, apply_normal_mapping, apply_pbr_lighting, calculate_tbn_mikktspace,
+        main_pass_post_lighting_processing,
+    },
     pbr_types::{
         STANDARD_MATERIAL_FLAGS_UNLIT_BIT,
         STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS,
@@ -21,6 +24,7 @@ import bevy_pbr::render::{
 import bevy_pbr::render::pbr_bindings::{normal_map_texture, normal_map_sampler};
 import super::wind::{
     gradient, sheen, film, lightness, card_kept, underside, veined_underside, through_leaf,
+    card_below, card_normal, far_leaves, voxel_sun,
 };
 
 @fragment
@@ -78,6 +82,60 @@ fn fragment(
         pbr_input.material.base_color.a
     );
 
+// A card or voxel stands for leaves that show either face. One sum over the lights for
+// both: there are too many of these pixels in a forest for two.
+@if(PLANT_FAR_UNDERSIDES) {
+    let map = textureSample(normal_map_texture, normal_map_sampler, in.uv);
+@if(PLANT_CARDS)
+    let below = card_below(map, is_front);
+@if(PLANT_CARDS && VERTEX_TANGENTS)
+    pbr_input.N = apply_normal_mapping(
+        pbr_input.material.flags,
+        calculate_tbn_mikktspace(pbr_input.world_normal, in.world_tangent),
+        false,
+        is_front,
+        card_normal(map)
+    );
+@if(!PLANT_CARDS)
+    // The leaves of a cell show their tops to an eye above it, their undersides to one
+    // below, and as many of either to one beside it.
+    let below = map.a * (0.5 - 0.5 * normalize(in.world_normal).y);
+    let leaves = far_leaves(
+        pbr_input.material.base_color.rgb,
+        pbr_input.material.diffuse_transmission,
+        below
+    );
+    pbr_input.material.base_color = vec4<f32>(leaves.base, pbr_input.material.base_color.a);
+    pbr_input.material.diffuse_transmission = leaves.transmission;
+    pbr_input.material.perceptual_roughness =
+        mix(pbr_input.material.perceptual_roughness, 0.9, below);
+    pbr_input.material.reflectance =
+        pbr_input.material.reflectance * (1.0 - 0.5 * below);
+    // As the undersides of the leaves themselves, see below.
+    pbr_input.diffuse_occlusion = pbr_input.diffuse_occlusion * (1.0 + 2.0 * leaves.below);
+@if(PLANT_CARDS)
+    // The picture holds the normals of the faces that show from the front, tops and
+    // undersides alike. From behind the other faces show.
+    if !is_front {
+        pbr_input.N = -pbr_input.N;
+        pbr_input.world_normal = -pbr_input.world_normal;
+    }
+}
+
+// Voxels receive no shadows, see `spawn.rs`: the leaves in the shade of others are made up
+// for here. As in the leaves' own shader, shade takes the light they send back, and leaves
+// the light that comes through them and the light of the sky.
+@if(PLANT_VOXELS) {
+    let lit = voxel_sun();
+    let through = pbr_input.material.diffuse_transmission;
+    let kept = (1.0 - through) * lit + through;
+    pbr_input.material.base_color = vec4<f32>(
+        pbr_input.material.base_color.rgb * kept, pbr_input.material.base_color.a);
+    pbr_input.material.diffuse_transmission = through / kept;
+    pbr_input.material.reflectance = pbr_input.material.reflectance * lit;
+    pbr_input.diffuse_occlusion = pbr_input.diffuse_occlusion / lit;
+}
+
 // Sampled on both faces: a sample in a branch has no mip level.
 @if(PLANT_UNDERSIDES)
     let veins = textureSample(normal_map_texture, normal_map_sampler, in.uv).a;
@@ -96,7 +154,7 @@ fn fragment(
         pbr_input.material.perceptual_roughness = 0.9;
         pbr_input.material.reflectance = pbr_input.material.reflectance * 0.5;
 }
-@else {
+@elif(!PLANT_FAR_UNDERSIDES) {
         pbr_input.material.base_color = vec4<f32>(
             underside(pbr_input.material.base_color.rgb),
             pbr_input.material.base_color.a

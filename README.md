@@ -692,13 +692,12 @@ at a distance. With `--cards` as well, the level before the last keeps its cards
 - The viewer draws the voxels without shadows falling on them; they still cast theirs. A
   cube's far side lies in the shadow of its near side, so with shadows the crown loses
   the light that shines through leaves and comes out a third darker on the side away
-  from the sun. Without them a crown is within a few per cent of the full plant for the
-  thorn-moss tree and berry bush (mean brightness against the sky, from both sides), 30
-  to 40% darker for the oak and the ash, whose separate leaves catch light that a cube
-  does not, and 22% and 30% brighter for the birch and the willow, whose open crowns
-  show dark wood and shade between their leaves where the cubes are solid. A glTF file
-  cannot say this, so an engine should leave the `voxels` part out of receiving shadows
-  itself.
+  from the sun. It takes a share of the sunlight off them instead, for the shade of leaves
+  on leaves, and lights the undersides of the leaves they stand for. In summer most
+  crowns are within 15% of the full plant's mean brightness against the sky. The Lombardy
+  poplar and the holly come out 30 to 40% brighter, the silver fir and the hawthorn about
+  25% darker. A glTF file carries none of this, so an engine should leave the `voxels`
+  part out of receiving shadows itself.
 
 ```bash
 cargo run --release -- export --kind tree --preset oak --voxels

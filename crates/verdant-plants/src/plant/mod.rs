@@ -31,7 +31,7 @@ pub(crate) mod voxels;
 mod woody;
 
 pub use age::{AgeRange, Growth};
-pub use cards::CardAtlas;
+pub use cards::{Below, CardAtlas};
 pub use collision::{Capsule, Collision, CollisionOptions, Sphere};
 pub use hedge::{Clip, ClipShape};
 pub use organs::{Beard, Flesh, Fringe, OrganKind, Organs, Strands, Thorns, TipOrgan};

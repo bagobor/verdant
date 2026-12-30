@@ -29,7 +29,9 @@ struct WindUniform {
     // z: 1 while the wind runs with the clock, 0 while it is held at one moment;
     // w: 1 for leaves with an underside of their own, up to 2 the whiter it is with down.
     shape: vec4<f32>,
-    // x: how much brighter or dimmer than set the viewer shows every glow.
+    // x: how much brighter or dimmer than set the viewer shows every glow; y: 1 on
+    // cards and voxels that stand for leaves with an underside of their own;
+    // z: on voxels, the share of the sun's light on them that is shown.
     glow: vec4<f32>,
     // The glow's pulse. x: breaths per second; y: how far it dims, 0 to 1; z: waves
     // between the ground and the top; w: how far limbs are out of step, in breaths.
@@ -125,6 +127,49 @@ fn through_leaf(base: vec3<f32>, veins: f32) -> vec3<f32> {
     // Down holds back part of it.
     let felt = clamp(wind.shape.w - 1.0, 0.0, 1.0);
     return base * mix(vec3<f32>(2.1, 1.5, 1.6), vec3<f32>(3.9, 2.5, 2.8), vein) * (1.0 - 0.4 * felt);
+}
+
+// How much of a pixel of a card shows undersides of leaves, from its normal map. The alpha
+// says it for the front. From behind, the tops there are undersides and those tops: what is
+// left of the leaves, which the blue channel says (see `NO_LEAF` in cards.rs).
+fn card_below(map: vec4<f32>, is_front: bool) -> f32 {
+    let leaves = (map.b * 255.0 - 191.0) / 64.0;
+    return select(max(leaves - map.a, 0.0), map.a, is_front);
+}
+
+// The normal in that map, as the picture of a normal map holds it: z is what x and y leave.
+fn card_normal(map: vec4<f32>) -> vec3<f32> {
+    let across = map.rg * 2.0 - 1.0;
+    return vec3<f32>(map.rg, 0.5 + 0.5 * sqrt(max(1.0 - dot(across, across), 0.0)));
+}
+
+// The share of the sun's light on a voxel that reaches the leaves it stands for, the rest
+// of which stand in the shade of others.
+fn voxel_sun() -> f32 {
+    return wind.glow.z;
+}
+
+struct FarLeaves {
+    // The base colour of tops and undersides together, and the share of the light on it
+    // that comes through from the other face.
+    base: vec3<f32>,
+    transmission: f32,
+    // The share of undersides in the light that is sent back.
+    below: f32,
+};
+
+// Tops of colour `base` and undersides of the same leaves, `below` of the pixel, as one
+// surface that lets `transmission` of the light through.
+fn far_leaves(base: vec3<f32>, transmission: f32, below: f32) -> FarLeaves {
+    let under = veined_underside(base, 0.5) * below;
+    let back = (base * (1.0 - below) + under) * (1.0 - transmission);
+    let through = mix(base, through_leaf(base, 0.5), below) * transmission;
+    let all = back + through;
+    return FarLeaves(
+        all,
+        lightness(through) / max(lightness(all), 1e-4),
+        lightness(under) * (1.0 - transmission) / max(lightness(back), 1e-4),
+    );
 }
 
 // How strong the plant's iridescence is, 0 to 1.

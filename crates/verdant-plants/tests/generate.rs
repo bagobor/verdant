@@ -3209,6 +3209,152 @@ fn cards_are_the_same_plant_with_less() {
     assert!(failures.is_empty(), "cards:\n{}", failures.join("\n"));
 }
 
+/// Cards and voxels that stand for leaves with an underside of their own say so, and a
+/// card's picture says where it shows one.
+#[test]
+fn far_levels_know_the_undersides_of_their_leaves() {
+    use verdant_plants::{
+        plant::generate_lod,
+        texture::{self, TextureSpec},
+    };
+    let far = |preset, voxels| {
+        let spec = PlantSpec::preset(PlantKind::Tree, preset, 1);
+        let lods = Lod::levels_for(4, true, voxels);
+        let plant = generate_lod(&spec, lods.last().unwrap());
+        let drawn = plant
+            .parts
+            .iter()
+            .map(|part| part.material.texture.clone())
+            .find(|t| matches!(t, TextureSpec::Cards(_) | TextureSpec::Voxels(_)));
+        drawn.expect("a far level of cards or voxels")
+    };
+    // An oak's, an ash's and a horse chestnut's leaves have an underside of their own.
+    for preset in [0, 17, 20] {
+        for voxels in [false, true] {
+            let texture = far(preset, voxels);
+            let below = texture.far_below().expect("leaves with an underside");
+            assert!(texture.veined_below());
+            assert_eq!(texture.pale_below(), below.pale);
+            assert_eq!(texture.felted_below(), below.felted);
+        }
+        // Most leaves on a card show their top to its front, and some their underside.
+        let image = texture::render(&far(preset, false), 512);
+        let (mut turned, mut count) = (0.0, 0.0);
+        for (colour, normal) in image.rgba.chunks(4).zip(image.normal.chunks(4)) {
+            if colour[3] > 127 {
+                turned += normal[3] as f32 / 255.0;
+                count += 1.0;
+            }
+        }
+        let share: f32 = turned / count;
+        assert!(
+            share > 0.03 && share < 0.5,
+            "tree {preset}: {share:.2} of the cards show undersides from the front"
+        );
+    }
+    // A birch's cards of many leaves show either face as it is.
+    for voxels in [false, true] {
+        let texture = far(1, voxels);
+        assert_eq!(texture.far_below(), None);
+        assert!(!texture.veined_below());
+    }
+    let image = texture::render(&far(1, false), 512);
+    assert!(image.normal.chunks(4).all(|n| n[3] == 255));
+}
+
+/// Only leaves have undersides: a bramble's berries on a far level say they have none, so
+/// that they keep their colour from behind and from below.
+#[test]
+fn far_levels_tell_berries_from_leaves() {
+    use verdant_plants::{
+        plant::generate_lod,
+        texture::{self, TextureSpec},
+    };
+    let spec = PlantSpec::preset(PlantKind::Bush, 17, 1);
+    let red = |c: &[u8]| c[0] > 60 && c[0] as u32 > 2 * c[1] as u32;
+    let green = |c: &[u8]| c[1] > c[0] && c[1] > 60;
+    for voxels in [false, true] {
+        let levels = Lod::levels_for(4, true, voxels);
+        let plant = generate_lod(&spec, levels.last().unwrap());
+        let texture = plant
+            .parts
+            .iter()
+            .map(|part| part.material.texture.clone())
+            .find(|t| matches!(t, TextureSpec::Cards(_) | TextureSpec::Voxels(_)))
+            .expect("a far level of cards or voxels");
+        let image = texture::render(&texture, 512);
+        // How much of the pixels of a colour is leaves.
+        let leaves = |of: &dyn Fn(&[u8]) -> bool| {
+            let shares: Vec<f32> = image
+                .rgba
+                .chunks(4)
+                .zip(image.normal.chunks(4))
+                .filter(|(c, _)| c[3] > 127 && of(c))
+                .map(|(_, n)| match voxels {
+                    true => n[3] as f32 / 255.0,
+                    false => (n[2] as f32 - 191.0) / 64.0,
+                })
+                .collect();
+            assert!(shares.len() > 20, "voxels {voxels}: {}", shares.len());
+            shares.iter().sum::<f32>() / shares.len() as f32
+        };
+        let (berries, blades) = (leaves(&red), leaves(&green));
+        assert!(
+            berries < 0.5 && blades > 0.8,
+            "voxels {voxels}: berries {berries:.2}, leaves {blades:.2}"
+        );
+        // Another renderer gets a plain normal map.
+        for n in texture.plain_normal(&image).chunks(4) {
+            let n = [n[0], n[1], n[2], n[3]].map(|v| v as f32 / 127.5 - 1.0);
+            let length = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            assert!(n[3] == 1.0 && n[2] >= 0.0 && (length - 1.0).abs() < 0.02);
+        }
+        let Some(bricks) = &plant.bricks else {
+            assert!(!voxels);
+            continue;
+        };
+        let shares = || bricks.levels[0].colours.iter().map(|c| c[3]);
+        assert!(shares().max() > Some(200) && shares().min() < Some(128));
+    }
+}
+
+/// Voxels take part of the sun's light off for the shade in a crown in leaf, none for a
+/// bare one, and the bricks say the same as the cubes.
+#[test]
+fn voxels_know_the_shade_in_their_crown() {
+    use verdant_plants::{plant::Season, texture::TextureSpec};
+    let levels = Lod::levels_for(4, true, true);
+    let sun = |kind, preset, season| {
+        let plant = &in_season(kind, preset, 1, season, &levels[3..])[0];
+        let palette = plant
+            .parts
+            .iter()
+            .find_map(|part| match &part.material.texture {
+                TextureSpec::Voxels(palette) => Some(palette.clone()),
+                _ => None,
+            })
+            .expect("voxels");
+        let bricks = plant.bricks.as_ref().expect("bricks");
+        assert_eq!(bricks.sun, palette.sun());
+        assert_eq!(bricks.below, palette.below());
+        palette.sun()
+    };
+    for (kind, preset) in [
+        (PlantKind::Tree, 0),
+        (PlantKind::Bush, 7),
+        (PlantKind::Conifer, 0),
+    ] {
+        let summer = sun(kind, preset, Season::Summer);
+        assert!(summer > 0.5 && summer < 1.0, "{kind:?} {preset}: {summer}");
+        let winter = sun(kind, preset, Season::Winter);
+        if kind == PlantKind::Conifer {
+            assert_eq!(winter, summer, "a spruce keeps its needles");
+        } else {
+            assert!(winter > 0.95, "{kind:?} {preset} in winter: {winter}");
+        }
+    }
+}
+
 /// The bricks a renderer traces hold the voxel level: every copy's colours match its
 /// masks, the first copy fills the cells the cubes fill, and each next copy is coarser,
 /// down to a plant at most four cells high. Other levels have none.

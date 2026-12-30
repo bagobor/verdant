@@ -30,8 +30,8 @@ use std::{
 use glam::{IVec3, Vec2, Vec3};
 
 use super::{
-    MaterialSpec, Part, Plant, PlantSpec,
-    cards::{self, linear, linear3, sample, srgb},
+    MaterialSpec, Part, Plant, PlantKind, PlantSpec,
+    cards::{self, Below, BelowSum, linear, linear3, sample, srgb},
     season::Change,
 };
 use crate::{
@@ -52,8 +52,22 @@ const COARSEST: f32 = 8.0;
 /// shows a whole face from every side, the leaves in it about half their area.
 const FULLNESS: f32 = 0.6;
 
-/// How much bark counts towards a cell's colour, against leaves of the same area.
-const BARK_COLOUR: f32 = 0.1;
+/// How much bark counts towards a cell's colour, against leaves of the same area: seen
+/// from all around, a closed twig shows a quarter of its surface and a leaf half.
+const BARK_COLOUR: f32 = 0.5;
+/// The share of the sun's light on a voxel a viewer should show. A viewer can't cast
+/// shadows on the voxels (they stand in front of one another's faces by whole cells), so
+/// they all lie in full sun, while in the crown leaves shade leaves. Measured against the
+/// full plants in summer from two sides; what a single plant needs lies around its kind's
+/// value. Leaves that fell shade nothing, see [`voxelize`].
+fn sun(kind: PlantKind) -> f32 {
+    match kind {
+        PlantKind::Tree => 0.75,
+        PlantKind::Conifer => 0.7,
+        _ => 0.9,
+    }
+}
+
 /// How far inside a cell (in cells) drawn bark has to run to hold the cube on it.
 const DEEP: f32 = 0.2;
 /// How many times the blend distance of a corner's wind its bark may lie away and
@@ -104,7 +118,11 @@ pub struct VoxelPalette(Arc<Palette>);
 
 struct Palette {
     colours: Vec<[u8; 3]>,
+    /// How much of each colour's cells is leaves with an underside of their own, 0 to 255.
+    leaves: Vec<u8>,
     average: Rgb,
+    below: Option<Below>,
+    sun: f32,
     /// Two palettes with the same id are the same picture.
     id: u64,
 }
@@ -130,6 +148,20 @@ impl VoxelPalette {
     /// The colour of the voxels on the whole.
     pub fn main_color(&self) -> Rgb {
         self.0.average
+    }
+
+    /// The undersides of the leaves the voxels stand for, where they have one of their
+    /// own. The alpha of the picture's normal map then says how much of a cell they are,
+    /// the rest being bark, blossoms and fruits.
+    pub fn below(&self) -> Option<Below> {
+        self.0.below
+    }
+
+    /// The share of the sun's light on a voxel a viewer should show, 0 to 1: it stands for
+    /// the shade leaves cast on leaves, which voxels, drawn without shadows, lack. The
+    /// sky's light and the light through the leaves stay whole.
+    pub fn sun(&self) -> f32 {
+        self.0.sun
     }
 
     /// How many colours it holds.
@@ -167,6 +199,7 @@ impl VoxelPalette {
         let size = self.size();
         let across = self.across() as usize;
         let mut rgba = vec![0u8; (size * size * 4) as usize];
+        let mut normal = [128u8, 128, 255, 255].repeat((size * size) as usize);
         for y in 0..size as usize {
             for x in 0..size as usize {
                 let (bx, by) = (x / BLOCK as usize, y / BLOCK as usize);
@@ -180,12 +213,15 @@ impl VoxelPalette {
                 let c = self.0.colours.get(index).copied().unwrap_or([128; 3]);
                 let at = (y * size as usize + x) * 4;
                 rgba[at..at + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
+                if self.0.below.is_some() {
+                    normal[at + 3] = self.0.leaves.get(index).copied().unwrap_or(0);
+                }
             }
         }
         TextureData {
             size,
             rgba,
-            normal: [128u8, 128, 255, 255].repeat((size * size) as usize),
+            normal,
             masked: false,
             tiles: false,
             levels: Vec::new(),
@@ -216,6 +252,8 @@ struct Fill {
     turned: [f32; 3],
     /// What `turned` is weighed by: `weight` less what the season takes off.
     turned_weight: f32,
+    /// How much of `turned_weight` is leaves with an underside of their own.
+    leaves: f32,
     /// Bark of the cluster runs through it.
     wood: bool,
 }
@@ -231,6 +269,8 @@ struct Source {
     gradient: Option<([f32; 3], f32, f32)>,
     tints: Vec<f32>,
     bark: bool,
+    /// What it is drawn with in the plant's season, `None` where the season took it off.
+    shown: Option<texture::TextureSpec>,
 }
 
 /// What a season does to the colour a part gives the voxels.
@@ -434,15 +474,18 @@ pub(crate) fn plan(
     };
     for part in &parts {
         let look = spec.params.look().of(part.name);
-        let season = match spec.params.change(part.name, &part.material.texture) {
-            Change::Paint(texture) => Seasonal::Picture(
-                picture(&texture, look.paint(&texture)),
-                luminance(linear3(texture.main_color())),
+        let (season, shown) = match spec.params.change(part.name, &part.material.texture) {
+            Change::Paint(texture) => (
+                Seasonal::Picture(
+                    picture(&texture, look.paint(&texture)),
+                    luminance(linear3(texture.main_color())),
+                ),
+                Some(texture),
             ),
             // A bare tree's voxels stand for its twigs: the bark in them gives their
             // colour, the leaves that fell none.
-            Change::Drop => Seasonal::Gone,
-            Change::Keep => Seasonal::Same,
+            Change::Drop => (Seasonal::Gone, None),
+            Change::Keep => (Seasonal::Same, Some(part.material.texture.clone())),
         };
         let paint = look.paint(&part.material.texture);
         let image = picture(&part.material.texture, paint);
@@ -459,6 +502,7 @@ pub(crate) fn plan(
             gradient,
             tints: look.tint(&part.mesh, height, &part.material.texture),
             bark: matches!(part.material.texture, texture::TextureSpec::Bark { .. }),
+            shown,
         });
     }
     // A grid with nothing on it may still have something on a coarser one: more leaves
@@ -484,6 +528,7 @@ pub(crate) fn plan(
             linear3(bark_colour.map(|c| c as f32 / 255.0)),
             height / cells,
             budget,
+            sun(spec.kind()),
         ) {
             plan.bark_colour = bark_colour;
             return Some(Arc::new(plan));
@@ -505,6 +550,7 @@ fn voxelize(
     bark: [f32; 3],
     cell: f32,
     budget: usize,
+    sun: f32,
 ) -> Option<Plan> {
     // The grid is set half a cell aside across, so that a trunk standing at the origin
     // runs through the middles of cells: on their sides it fills two cells across, and
@@ -565,6 +611,9 @@ fn voxelize(
     // alone leaves out the small, sparse branches at the top of a conifer and the ends
     // of the long ones, which make its outline.
     let mut seeds: Vec<(IVec3, f32)> = Vec::new();
+    let mut undersides = BelowSum::default();
+    // The area of what grows on the wood, all of it and what the season leaves there.
+    let (mut foliage, mut left) = (0.0f32, 0.0f32);
     for cluster in &recording.clusters {
         if cluster.ranges.is_empty() {
             continue;
@@ -573,6 +622,7 @@ fn voxelize(
         for &(part, start, end) in &cluster.ranges {
             let mesh = &parts[part].mesh;
             let source = &sources[part];
+            let leaf = source.shown.as_ref().is_some_and(|s| s.veined_below());
             for t in mesh.indices[start..end].as_chunks::<3>().0 {
                 let p = t.map(|i| Vec3::from_array(mesh.positions[i as usize]));
                 let uv = t.map(|i| Vec2::from_array(mesh.uvs[i as usize]));
@@ -580,6 +630,13 @@ fn voxelize(
                 let area = 0.5 * (p[1] - p[0]).cross(p[2] - p[0]).length();
                 if area <= 1e-12 {
                     continue;
+                }
+                if !source.bark {
+                    foliage += area;
+                    if let Some(shown) = &source.shown {
+                        left += area;
+                        undersides.add(shown, area);
+                    }
                 }
                 let longest = (p[1] - p[0])
                     .length()
@@ -640,6 +697,7 @@ fn voxelize(
                     }
                     if let Some(turned) = turned {
                         fill.turned_weight += shown;
+                        fill.leaves += if leaf { shown } else { 0.0 };
                         for i in 0..3 {
                             fill.turned[i] += turned[i] * shown;
                         }
@@ -779,6 +837,9 @@ fn voxelize(
     let mut colours: Vec<[u8; 3]> = Vec::new();
     let mut index_of: HashMap<[u8; 3], usize> = HashMap::new();
     let mut colour_of: HashMap<IVec3, usize> = HashMap::new();
+    // The share of leaves with an underside of their own in each colour's cells, summed,
+    // and the number of the cells.
+    let mut leaves: Vec<(f32, f32)> = Vec::new();
     let mut sum = [0.0f32; 3];
     // A cell with bark only (one that ties a group to the wood) takes the colour of
     // the leaves around it: from far away it is part of the crown, not a block of wood.
@@ -789,6 +850,7 @@ fn voxelize(
     for f in dense.iter().map(|(c, _)| &grid[c]) {
         everything.weight += f.weight;
         everything.turned_weight += f.turned_weight;
+        everything.leaves += f.leaves;
         for i in 0..3 {
             everything.colour[i] += f.colour[i];
             everything.turned[i] += f.turned[i];
@@ -804,6 +866,7 @@ fn voxelize(
             if let Some(f) = leafy(&n).filter(|_| kept.contains(&n)) {
                 fill.weight += f.weight;
                 fill.turned_weight += f.turned_weight;
+                fill.leaves += f.leaves;
                 for i in 0..3 {
                     fill.colour[i] += f.colour[i];
                     fill.turned[i] += f.turned[i];
@@ -816,6 +879,7 @@ fn voxelize(
             fill.weight = everything.weight;
             fill.colour = everything.colour;
             fill.turned_weight = everything.turned_weight;
+            fill.leaves = everything.leaves;
             fill.turned = everything.turned;
         }
         let rgb = fill.colour.map(|v| v / fill.weight.max(1e-12));
@@ -835,6 +899,9 @@ fn voxelize(
             colours.len() - 1
         });
         colour_of.insert(*c, index);
+        leaves.resize(colours.len(), (0.0, 0.0));
+        leaves[index].0 += fill.leaves / fill.turned_weight.max(1e-12);
+        leaves[index].1 += 1.0;
         if seasonal {
             turned.resize(colours.len(), ([0.0; 3], 0.0));
             for i in 0..3 {
@@ -854,9 +921,24 @@ fn voxelize(
     let average = sum.map(|v| srgb(v / count));
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     colours.hash(&mut hasher);
+    let leaves: Vec<u8> = leaves
+        .iter()
+        .map(|(sum, count)| (sum / count.max(1.0) * 255.0 + 0.5) as u8)
+        .collect();
+    leaves.hash(&mut hasher);
+    let below = undersides.mean();
+    below
+        .map(|b| [b.pale, b.felted].map(f32::to_bits))
+        .hash(&mut hasher);
+    // A bare crown casts next to no shade on itself.
+    let sun = 1.0 - (1.0 - sun) * left / foliage.max(1e-12);
+    sun.to_bits().hash(&mut hasher);
     let palette = VoxelPalette(Arc::new(Palette {
         colours,
+        leaves,
         average,
+        below,
+        sun,
         id: hasher.finish(),
     }));
 
@@ -976,6 +1058,10 @@ pub struct Bricks {
     pub origin: Vec3,
     /// The middle of the crown: the light treats the crown as one mass rounded about it.
     pub middle: Vec3,
+    /// The share of the sun's light to show and the undersides of the leaves, as
+    /// [`VoxelPalette::sun`] and [`VoxelPalette::below`] of the level drawn in cubes.
+    pub sun: f32,
+    pub below: Option<Below>,
     /// The finest copy first, down to one whose cells fit in a brick or two.
     pub levels: Vec<BrickLevel>,
 }
@@ -985,8 +1071,9 @@ pub struct Bricks {
 pub struct BrickLevel {
     pub bricks: Vec<Brick>,
     /// sRGB colours of the filled cells, brick after brick, each brick's in the order
-    /// of its mask's bits.
-    pub colours: Vec<[u8; 3]>,
+    /// of its mask's bits. The fourth value is how much of the cell is leaves with an
+    /// underside of their own, see [`Bricks::below`].
+    pub colours: Vec<[u8; 4]>,
 }
 
 /// 4×4×4 cells: bit `x + 4y + 16z` of `mask` is cell (x, y, z) of the brick, which
@@ -999,8 +1086,8 @@ pub struct Brick {
 }
 
 impl BrickLevel {
-    fn of(cells: &[(IVec3, [f32; 3])]) -> Self {
-        let mut by_brick: std::collections::BTreeMap<(i32, i32, i32), Vec<(u32, [f32; 3])>> =
+    fn of(cells: &[(IVec3, [f32; 4])]) -> Self {
+        let mut by_brick: std::collections::BTreeMap<(i32, i32, i32), Vec<(u32, [f32; 4])>> =
             std::collections::BTreeMap::new();
         for (c, colour) in cells {
             let at = c.div_euclid(IVec3::splat(4));
@@ -1022,7 +1109,8 @@ impl BrickLevel {
             level.colours.extend(
                 filled
                     .iter()
-                    .map(|(_, c)| c.map(|v| (srgb(v) * 255.0 + 0.5) as u8)),
+                    .map(|(_, c)| [srgb(c[0]), srgb(c[1]), srgb(c[2]), c[3]])
+                    .map(|c| c.map(|v| (v * 255.0 + 0.5) as u8)),
             );
         }
         level
@@ -1032,14 +1120,14 @@ impl BrickLevel {
 /// A cell of a coarser copy is filled where two or more of its eight are, or where one
 /// is and nothing around it is: the outline of a thin spire stays, and a crown does not
 /// grow fatter with every copy.
-fn coarser(cells: &[(IVec3, [f32; 3])]) -> Vec<(IVec3, [f32; 3])> {
-    let mut merged: std::collections::BTreeMap<(i32, i32, i32), (u32, [f32; 3])> =
+fn coarser(cells: &[(IVec3, [f32; 4])]) -> Vec<(IVec3, [f32; 4])> {
+    let mut merged: std::collections::BTreeMap<(i32, i32, i32), (u32, [f32; 4])> =
         std::collections::BTreeMap::new();
     for (c, colour) in cells {
         let p = c.div_euclid(IVec3::splat(2));
-        let entry = merged.entry((p.x, p.y, p.z)).or_insert((0, [0.0; 3]));
+        let entry = merged.entry((p.x, p.y, p.z)).or_insert((0, [0.0; 4]));
         entry.0 += 1;
-        for i in 0..3 {
+        for i in 0..4 {
             entry.1[i] += colour[i];
         }
     }
@@ -1065,14 +1153,21 @@ impl Plan {
     /// The cells of this plan, with the trunk, as bricks: a copy for every halving of
     /// the cells, until the whole plant is at most four cells high.
     pub(super) fn bricks(&self) -> Bricks {
-        let colours = &self.palette.0.colours;
-        let mut cells: Vec<(IVec3, [f32; 3])> = self
+        let Palette {
+            colours, leaves, ..
+        } = &*self.palette.0;
+        let light = |c: [u8; 3]| c.map(|v| linear(v as f32 / 255.0));
+        let mut cells: Vec<(IVec3, [f32; 4])> = self
             .cells
             .iter()
-            .map(|(c, i)| (*c, colours[*i].map(|v| linear(v as f32 / 255.0))))
+            .map(|(c, i)| {
+                let [r, g, b] = light(colours[*i]);
+                (*c, [r, g, b, leaves[*i] as f32 / 255.0])
+            })
             .collect();
         // A trunk is about half as wide as the cell it runs through: half its light.
-        let bark = self.bark_colour.map(|v| 0.5 * linear(v as f32 / 255.0));
+        let [r, g, b] = light(self.bark_colour).map(|v| 0.5 * v);
+        let bark = [r, g, b, 0.0];
         cells.extend(self.bark.iter().map(|c| (*c, bark)));
         cells.sort_by_key(|(c, _)| (c.x, c.y, c.z));
         let mut levels = vec![BrickLevel::of(&cells)];
@@ -1091,6 +1186,8 @@ impl Plan {
             cell: self.cell,
             origin: -self.shift,
             middle: self.middle,
+            sun: self.palette.sun(),
+            below: self.palette.below(),
             levels,
         }
     }

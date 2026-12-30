@@ -59,6 +59,9 @@ struct Set {
     levels: u32,
     // Bounding sphere of the finest copy, in the plant's space.
     bound: vec4<f32>,
+    // x: the share of the sun's light to show; y: how pale the leaves' underside is, z: how
+    // white with down.
+    light: vec4<f32>,
     // (first brick, bricks) of each copy.
     ranges: array<vec4<u32>, 4>,
 }
@@ -85,7 +88,8 @@ struct Counter {
 @group(0) @binding(1) var<storage, read> sets: array<Set>;
 // x: brick position (10 bits an axis, plus 512); y, z: mask; w: first colour.
 @group(0) @binding(2) var<storage, read> bricks: array<vec4<u32>>;
-// Linear colours as rgb9e5.
+// sRGB colours, a byte each, and how much of the cell is leaves with an underside of their
+// own.
 @group(0) @binding(3) var<storage, read> colours: array<u32>;
 @group(0) @binding(4) var<storage, read> instances: array<Instance>;
 // (plant | copy << 28, brick)
@@ -212,9 +216,11 @@ fn pack_rgb9e5(c: vec3<f32>) -> u32 {
     return min(m.r, 511u) | (min(m.g, 511u) << 9u) | (min(m.b, 511u) << 18u) | (u32(e) << 27u);
 }
 
-fn unpack_rgb9e5(p: u32) -> vec3<f32> {
-    let unit = exp2(f32(i32(p >> 27u) - 24));
-    return vec3<f32>(vec3(p & 511u, (p >> 9u) & 511u, (p >> 18u) & 511u)) * unit;
+fn unpack_colour(p: u32) -> vec4<f32> {
+    let c = unpack4x8unorm(p);
+    let linear = select(
+        pow((c.rgb + 0.055) / 1.055, vec3(2.4)), c.rgb / 12.92, c.rgb <= vec3(0.04045));
+    return vec4(linear, c.a);
 }
 
 fn bit_set(lo: u32, hi: u32, cell: vec3<i32>) -> bool {
@@ -225,16 +231,38 @@ fn bit_set(lo: u32, hi: u32, cell: vec3<i32>) -> bool {
     return ((hi >> (bit - 32u)) & 1u) != 0u;
 }
 
+fn lightness(c: vec3<f32>) -> f32 {
+    return dot(c, vec3(0.3, 0.55, 0.15));
+}
+
 // Lit colour of a hit, as Bevy lights the cubes of the voxel level: Lambert
 // with diffuse transmission (the leaves let `translucency` of the light through to the
 // faces turned from it), ambient light, and the reflection of both off a surface of
 // perceptual roughness 0.8 and reflectance 0.35 (GGX, Smith, Schlick, as Bevy). The
 // haze is laid over it in bricks_resolve.wgsl, once a pixel instead of once a hit.
-fn shade(albedo: vec3<f32>, normal: vec3<f32>, crown: vec3<f32>, at: vec3<f32>) -> vec3<f32> {
+// `light` (see Set) mixes the leaves' undersides in and takes the shade of leaves on leaves
+// off the sun, as `far_leaves` in wind.wesl and plant_fragment.wesl do for the cubes.
+fn shade(
+    cell: vec4<f32>,
+    light: vec4<f32>,
+    normal: vec3<f32>,
+    crown: vec3<f32>,
+    at: vec3<f32>,
+) -> vec3<f32> {
+    let albedo = cell.rgb;
     let n = normalize(mix(normal, crown, frame.sun.w));
     let through = frame.sun_dir.w;
     let nl = dot(n, frame.sun_dir.xyz);
-    let direct = frame.sun.rgb * ((1.0 - through) * max(nl, 0.0) + through * max(-nl, 0.0));
+    // An eye above a cell sees the tops of its leaves, one below their undersides.
+    let below = cell.a * (0.5 - 0.5 * n.y);
+    let matt = mix(vec3(0.25, 0.34, 0.2), vec3(0.64, 0.68, 0.54), light.z);
+    let under = mix(albedo, matt, light.y) * below;
+    let back = (albedo * (1.0 - below) + under) * (1.0 - through);
+    let passed = albedo * mix(vec3(1.0), vec3(2.1, 1.5, 1.6) * (1.0 - 0.4 * light.z), below)
+        * through;
+    // The sky reaches the undersides three times as much, see plant_fragment.wesl.
+    let open = 1.0 + 2.0 * lightness(under) * (1.0 - through) / max(lightness(back), 1e-4);
+    let direct = frame.sun.rgb * (back * light.x * max(nl, 0.0) + passed * max(-nl, 0.0));
     let eye = normalize(frame.camera.xyz - at);
     let nv = clamp(dot(n, eye), 0.0001, 1.0);
     // EnvBRDFApprox (Karis) at perceptual roughness 0.8.
@@ -243,7 +271,8 @@ fn shade(albedo: vec3<f32>, normal: vec3<f32>, crown: vec3<f32>, at: vec3<f32>) 
     let r = 0.8 * c0 + c1;
     let a004 = min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y;
     let ab = vec2(-1.04, 1.04) * a004 + r.zw;
-    let f0 = 0.16 * 0.35 * 0.35;
+    let reflectance = 0.35 * light.x * (1.0 - 0.5 * below);
+    let f0 = 0.16 * reflectance * reflectance;
     var reflected = frame.ambient.rgb * (f0 * ab.x + ab.y);
     if nl > 0.0 {
         let roughness = 0.64;
@@ -260,7 +289,7 @@ fn shade(albedo: vec3<f32>, normal: vec3<f32>, crown: vec3<f32>, at: vec3<f32>) 
         // `sun` is the light over pi, as Lambert's term takes it.
         reflected += frame.sun.rgb * 3.14159265 * d * v * f * nl;
     }
-    return albedo * (direct + frame.ambient.rgb) + reflected;
+    return direct + frame.ambient.rgb * (back * open + passed) + reflected;
 }
 
 @compute @workgroup_size(64)
@@ -388,8 +417,8 @@ fn raster(@builtin(global_invocation_id) id: vec3<u32>) {
             if bit >= 32u {
                 before = countOneBits(brick.y) + countOneBits(brick.z & ((1u << (bit - 32u)) - 1u));
             }
-            let albedo = unpack_rgb9e5(colours[brick.w + before]);
-            let colour = shade(albedo, normal, crown, point);
+            let cell = unpack_colour(colours[brick.w + before]);
+            let colour = shade(cell, shape.light, normal, crown, point);
             let value = (u64(bitcast<u32>(depth)) << 32u) | u64(pack_rgb9e5(colour));
             atomicMax(&visibility[u32(y) * width + u32(x)], value);
         }

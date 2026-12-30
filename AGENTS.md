@@ -1178,6 +1178,8 @@ uses them, and each draws the numbers it drew:
   normal of a back face, so that it is lit from below, and sums the light through the leaf
   apart in a colour of its own, as Bevy has one colour for both. That is a second sum over
   the lights on back faces, so only these leaves have that shader (`PLANT_UNDERSIDES`).
+  Cards and voxels that stand for such leaves have one of their own
+  (`PLANT_FAR_UNDERSIDES`, see "Branch cards").
   With normals turned and nothing more, undersides were near black: the scene has no light
   off the ground, and the shader trebles the sky's for a face that looks down. Exports
   carry an opaque normal map and no underside.
@@ -2222,6 +2224,18 @@ conifers read it (`PlantKind::has_cards`).
 - `TextureSpec::Cards` is `#[serde(skip)]`: it lives only in a grown plant, never in a
   parameter file. Export matches materials on name and texture, because two carded
   levels have two different atlases under one name.
+- **Undersides.** A cluster of leaves with an underside of their own (`veined_below`)
+  shows both faces to either side. `render()` writes two shares per pixel to the atlas's
+  normal map: undersides seen from the front in alpha, leaves of any side in blue
+  (`NO_LEAF` for none, 255 for all; the shader rebuilds the normal's z from x and y, see
+  `card_normal`). From behind, a pixel shows the leaf share less the front's undersides.
+  `Below` holds how pale and felted the undersides are, and `far_leaves` in `wind.wesl`
+  mixes the two faces and the light through them. One leaf share for a whole card turned
+  berries, blossoms and twigs white from behind, so keep it per pixel
+  (`far_levels_tell_berries_from_leaves`). Without it
+  the oak's cards were at 0.74 of the full plant's brightness and the apple's at 0.56; now
+  they are at 1.03 and 0.99. The generic `underside()` must stay off there: on top of this
+  it put the oak at 1.26. Exports write a plain normal map (`TextureSpec::plain_normal`).
 - **Traps.** The plan regrows the whole plant for every carded level (about 3× the
   export time). A card seen edge-on is a thin line of leaves, so the viewer's shader
   fades cards out between |n·v| 0.45 and 0.2 (`card_kept` in `wind.wesl`, switched on
@@ -2314,6 +2328,22 @@ instead; `Lod::levels_for(n, cards, voxels)` puts it on the last level only
   the dense cells' fixed order: a float sum over a `HashMap` changed with its order,
   and the same seed gave other colours): a brown
   cube is many times thicker than the twig in it and stands out.
+- **Light.** Three things make a crown of cubes as bright as the leaves it stands for.
+  The undersides, as on cards (`VoxelPalette::below`; an eye above a cell sees tops, one
+  below it undersides), by the leaf share of each colour, which is the alpha of the
+  palette's normal map and of `BrickLevel.colours`. The bark's weight in a cell's colour (`BARK_COLOUR`, a half: a
+  closed twig shows a quarter of its surface where a leaf shows half; at a tenth the pale
+  twigs were missing). The shade of leaves on leaves: cubes catch the whole sun, so
+  `sun()` gives the share of it a kind's crown shows (trees 0.75, conifers 0.7, bushes
+  0.9). It goes back to 1 as the season takes the leaves, or a bare tree would darken.
+  It dims the light the sun reflects off a cube and nothing else: with the light through
+  the leaves dimmed too, crowns seen against the sun went dark. The three values come from
+  renders of all presets in summer. An estimate per plant from the leaf area along the sun's
+  rays was tried and gave a mean error of 0.10 against 0.12, too little for a ray march in
+  every plant.
+  The brick tracer (`bricks.wgsl`) lights its own hits and gets the same numbers through
+  `Set.light`: change one and change the other. `voxels_know_the_shade_in_their_crown`
+  and `far_levels_know_the_undersides_of_their_leaves` hold the data.
 - **Traps.** Voxels shadowed themselves: the far side of a cube lies in its near
   side's shadow, so the light Bevy's diffuse transmission lets through leaves was
   lost and the oak's crown came out at 0.66 of the full plant's mean brightness
@@ -2321,8 +2351,8 @@ instead; `Lod::levels_for(n, cards, voxels)` puts it on the last level only
   `NotShadowReceiver` (the first oak 0.95, berry 0.92, thorn 1.08, the first birch 1.14, the
   new one 1.22, the first willow 1.26, the new one 1.30;
   crown pixels against the sky at yaw 34 and 214, `--pitch 0 --look 0.75 --zoom
-  1.3`). The rest is coverage: solid cubes hide the dark wood and shade an open crown
-  shows. Normals leaning out of the crown (`CROWN_NORMAL`) matter little either way
+  1.3`; all before the light above). The rest is coverage: solid cubes hide the dark wood
+  and shade an open crown shows. Normals leaning out of the crown (`CROWN_NORMAL`) matter little either way
   (the oak's median with self-shadow: 27 with fully outward normals, 48 with face
   normals, against 104). A glTF file can't carry the flag. Voxels skip `simplify` (it
   would round the cubes off). The first version filled every cell a twig ran through and
@@ -3663,11 +3693,20 @@ that isn't obvious:
   are off by default; shadow proxies take about two thirds off that (see "Shadow
   proxies" above, measured on a busy machine). `NANITE_PLAN.md` is the plan (opaque
   needles, shared parts, bone wind).
-- **Voxels and cards of trees with separate leaves are too dark.** Against the full
-  plant's crown (yaw 34 and 214, as under "Voxels") the oak's voxels are at 0.61 and
-  0.72, its cards at 0.71 and 0.81, and the ash's voxels at 0.58 and 0.71. The horse
-  chestnut's are at 0.93 and 0.96, and the oak's plain last level at 0.97 and 0.99. The
-  cause is not found.
+- **Some voxel levels are still off in brightness.** Against the full plant's crown in
+  summer (mean of yaw 34 and 214) the crystal spruce's are at 1.42, the Lombardy poplar's
+  at 1.39, the holly's at 1.31, the juniper's and the larch's at 1.3, the silver fir's at
+  0.72, the hawthorn's at 0.77 and the ash's at 0.78. The share of the sun is one value for
+  a kind (see "Voxels"), and crowns differ in how open they are. In winter the birch's are
+  at 0.39 and the horse chestnut's at 0.58, as they were; the cause is not looked into.
+- **Bricks draw the wood as whole cells**, thicker and darker than the wood itself, so a
+  forest of them is darker than one of cubes: with `forest --count 40 --archetypes 8
+  --bias 0.12 --still --compare` the voxel picture's mean brightness is 13% under the full
+  plants' with bricks and 5% under with `--no-bricks` (17% and 8% before the light under
+  "Voxels").
+- **Glowing plants' cards and voxels are dark.** They drop the glow, so the voxels of the
+  moon willow, the glassleaf tree and the lantern tree are at 0.3 to 0.45 of the full
+  plant even by day.
 - **A tree of single leaves keeps every leaf at lower levels.** The ash's levels at
   age 0.7 are 337 000, 219 000, 152 000 and 137 000 triangles (the elm's 156 000 to
   56 000): the wood thins out, and a leaf goes from 9 triangles to 5 and 3, but none is

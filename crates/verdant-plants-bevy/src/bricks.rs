@@ -58,7 +58,7 @@ const HIZ_LEVELS: u32 = 7;
 /// Bands of distance at most: their edges fill 8 slots, 0 first and infinity last.
 const MOST_BANDS: usize = 7;
 /// Bytes of a set's header.
-const SET_SIZE: usize = 112;
+const SET_SIZE: usize = 128;
 /// Levels a set can hold.
 const LEVELS: usize = 8;
 
@@ -421,29 +421,6 @@ fn floats(out: &mut Vec<u8>, values: &[f32]) {
     }
 }
 
-/// Linear colour as rgb9e5, as the shaders unpack it.
-fn rgb9e5(c: Vec3) -> u32 {
-    let v = c.clamp(Vec3::ZERO, Vec3::splat(65408.0));
-    let top = v.max_element();
-    let mut e = (top.max(1e-30).log2().floor() as i32).max(-16) + 16;
-    let mut unit = (2.0f32).powi(e - 24);
-    if (top / unit + 0.5).floor() >= 512.0 {
-        e += 1;
-        unit *= 2.0;
-    }
-    let m = (v / unit + 0.5).floor().min(Vec3::splat(511.0));
-    m.x as u32 | (m.y as u32) << 9 | (m.z as u32) << 18 | (e as u32) << 27
-}
-
-fn srgb_to_linear(c: u8) -> f32 {
-    let c = c as f32 / 255.0;
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }
-}
-
 fn upload(
     mut commands: Commands,
     device: Res<RenderDevice>,
@@ -484,6 +461,8 @@ fn upload(
         floats(&mut sets, &set.middle.to_array());
         words(&mut sets, &[levels.max(1) as u32]);
         floats(&mut sets, &[centre.x, centre.y, centre.z, radius]);
+        let (pale, felted) = set.below.map_or((0.0, 0.0), |b| (b.pale, b.felted));
+        floats(&mut sets, &[set.sun, pale, felted, 0.0]);
         for l in 0..LEVELS {
             let Some(level) = set.levels.get(l) else {
                 words(&mut sets, &[brick_count, 0]);
@@ -504,12 +483,7 @@ fn upload(
             }
             brick_count += level.bricks.len() as u32;
             for c in &level.colours {
-                let linear = Vec3::new(
-                    srgb_to_linear(c[0]),
-                    srgb_to_linear(c[1]),
-                    srgb_to_linear(c[2]),
-                );
-                words(&mut colours, &[rgb9e5(linear)]);
+                words(&mut colours, &[u32::from_le_bytes(*c)]);
             }
             colour_count += level.colours.len() as u32;
         }
