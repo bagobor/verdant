@@ -1,0 +1,77 @@
+name: Pages
+
+# Builds the viewer for a browser (tools/build-web.sh) and puts it on GitHub Pages.
+#
+# Turning Pages on is a repository setting and the owner's step: Settings, Pages, Source
+# "GitHub Actions". Until then the build job still runs, so a change that breaks the
+# browser build shows on main, and the deploy job is skipped.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Actions are pinned to commit SHAs, the version in a comment beside each; raise them on
+# purpose.
+
+concurrency:
+  # One deployment at a time; a newer commit waits for the one under way and replaces
+  # any that is still waiting.
+  group: pages
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  # The same toolchain as ci.yml; raise both together.
+  RUST_TOOLCHAIN: "1.100.0"
+
+jobs:
+  build:
+    name: browser build
+    # The image's clang writes wasm32, which meshopt's C++ needs (tools/web/env.sh).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-12
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: web
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # wasm-bindgen's tool in the version Cargo.lock names, kept in the cache with the
+      # rest of ~/.cargo/bin; the build script takes it from PATH.
+      - name: wasm-bindgen
+        run: |
+          want=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/[^0-9.]/, ""); print; exit }' Cargo.lock)
+          if [ "$(wasm-bindgen --version 2>/dev/null | awk '{ print $2 }')" != "$want" ]; then
+            cargo install wasm-bindgen-cli --version "$want" --locked
+          fi
+      - run: tools/build-web.sh
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: web/dist
+
+  deploy:
+    name: deploy
+    needs: build
+    # Only once the owner has turned Pages on.
+    if: github.event.repository.has_pages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

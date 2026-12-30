@@ -5,16 +5,32 @@
 //! `verdant list`     prints the plant kinds and their presets.
 //! `verdant describe` prints every parameter of a plant, for writing parameter files.
 //! `verdant mcp`      serves all of that to an agent, as a Model Context Protocol server.
+//!
+//! Built for a browser (`tools/build-web.sh`) it is the viewer alone, see `web`.
 
+// A browser build never runs the commands that print and write, so the linker leaves
+// their code out; the desktop build still reports code nothing uses.
+#![cfg_attr(target_arch = "wasm32", allow(dead_code))]
+
+#[cfg(not(target_arch = "wasm32"))]
 mod mcp;
+#[cfg(target_arch = "wasm32")]
+mod web;
 
-use std::{cell::RefCell, f32::consts::FRAC_PI_4, path::PathBuf, process::ExitCode};
+#[cfg(not(target_arch = "wasm32"))]
+use std::process::ExitCode;
+use std::{
+    cell::RefCell,
+    f32::consts::FRAC_PI_4,
+    path::{Path, PathBuf},
+};
 
 use bevy::{
     camera::Hdr,
     core_pipeline::tonemapping::Tonemapping,
     input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll, MouseScrollUnit},
     light::{CascadeShadowConfigBuilder, NotShadowReceiver},
+    platform::time::Instant,
     post_process::bloom::{Bloom, BloomCompositeMode, BloomPrefilter},
     prelude::*,
     render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk},
@@ -24,6 +40,8 @@ use bevy_egui::{
     EguiContexts, EguiInput, EguiPlugin, EguiPreUpdateSet, EguiPrimaryContextPass, egui,
     input::egui_wants_any_pointer_input,
 };
+#[cfg(target_arch = "wasm32")]
+use verdant_plants::export::glb_files;
 use verdant_plants::{
     export::{ExportOptions, write_glb, write_seasons},
     plant::{
@@ -349,7 +367,54 @@ impl Args {
     }
 }
 
-fn parse_args() -> Result<Args, String> {
+/// The options that take no value. In a page's address `?cards` and `?cards=1` both
+/// turn one on and `?cards=0` leaves it off; every other option needs its value.
+#[cfg(any(test, target_arch = "wasm32"))]
+const SWITCHES: [&str; 16] = [
+    "patch",
+    "weights",
+    "no-ui",
+    "wind-as-color",
+    "collision",
+    "collision-leaves",
+    "show-collision",
+    "lod-files",
+    "cards",
+    "voxels",
+    "save-params",
+    // What a page refuses, by name.
+    "headless",
+    "ui",
+    "all",
+    "json",
+    "seasons",
+];
+
+/// The query of a page's address as command-line words: `?kind=tree&preset=oak&seed=7`
+/// reads as `--kind tree --preset oak --seed 7`. `decode` undoes the `%20`s.
+#[cfg(any(test, target_arch = "wasm32"))]
+fn query_words(query: &str, decode: impl Fn(&str) -> String) -> Vec<String> {
+    let mut out = Vec::new();
+    let pairs = query.trim_start_matches('?').split('&');
+    for pair in pairs.filter(|pair| !pair.is_empty()) {
+        let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+        let name = decode(name);
+        let value = decode(&value.replace('+', " "));
+        if SWITCHES.contains(&name.as_str()) {
+            if !matches!(value.as_str(), "0" | "false" | "off" | "no") {
+                out.push(format!("--{name}"));
+            }
+        } else {
+            out.push(format!("--{name}"));
+            out.push(value);
+        }
+    }
+    out
+}
+
+/// Reads the options from `words`: the command line without the program's name, or what
+/// a page's address says (`query_words`).
+fn parse_args(words: impl IntoIterator<Item = String>) -> Result<Args, String> {
     let mut args = Args {
         wood: [None; 8],
         remains: None,
@@ -409,7 +474,7 @@ fn parse_args() -> Result<Args, String> {
         json: false,
     };
     let mut preset: Option<String> = None;
-    let mut it = std::env::args().skip(1);
+    let mut it = words.into_iter();
     while let Some(arg) = it.next() {
         let mut value = |name: &str| it.next().ok_or(format!("{name} needs a value"));
         fn number<T: std::str::FromStr>(name: &str, text: String) -> Result<T, String> {
@@ -556,8 +621,9 @@ fn parse_args() -> Result<Args, String> {
     Ok(args)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn main() -> ExitCode {
-    let args = match parse_args() {
+    let args = match parse_args(std::env::args().skip(1)) {
         Ok(args) => args,
         Err(error) => {
             eprintln!("verdant: {error}");
@@ -592,9 +658,24 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         }
-        _ => view(args),
+        _ => view(args, String::new()),
     }
     ExitCode::SUCCESS
+}
+
+/// In a browser the viewer is all there is, and the page's address stands in for the
+/// command line: `?kind=tree&preset=oak&seed=7&age=0.7`. An option the address gets wrong
+/// leaves the first plant on show and says so over the view.
+#[cfg(target_arch = "wasm32")]
+fn main() {
+    let (args, refused) = match parse_args(web::arguments()).and_then(web::only_viewing) {
+        Ok(args) => (args, String::new()),
+        Err(error) => (
+            parse_args([]).expect("no options are always right"),
+            format!("The address was not followed: {error}"),
+        ),
+    };
+    view(args, refused);
 }
 
 fn slug(name: &str) -> String {
@@ -1024,8 +1105,17 @@ struct Viewer {
     collision_thinnest: f32,
     /// Draw the collision shapes over the plant.
     show_collision: bool,
-    /// Parameter file to save to and load from.
+    /// Parameter file to save to and load from; in a browser, the name of the download.
     params_path: String,
+    /// What the viewer is busy with, shown over the view while it lasts.
+    note: String,
+    /// Why the page's address was not followed, shown over the view until the plant
+    /// changes.
+    refused: String,
+    /// A control is held with the pointer.
+    dragging: bool,
+    /// How long the plant on show took to grow, seconds.
+    grew_in: f32,
 }
 
 impl Viewer {
@@ -1253,7 +1343,7 @@ struct Ground;
 #[derive(Component)]
 struct PlantPart;
 
-fn view(args: Args) {
+fn view(args: Args, refused: String) {
     let kind = args.kind.unwrap_or(PlantKind::Tree);
     let spec = args.spec(kind, args.preset);
     let viewer = Viewer {
@@ -1289,8 +1379,13 @@ fn view(args: Args) {
         show_collision: args.show_collision,
         params_path: match &args.params {
             Some(path) => path.display().to_string(),
+            None if SLICED => "plant.json".into(),
             None => "exports/plant.json".into(),
         },
+        note: String::new(),
+        refused,
+        dragging: false,
+        grew_in: 0.0,
     };
     let mut app = App::new();
     if args.headless {
@@ -1313,6 +1408,14 @@ fn view(args: Args) {
         app.add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
                 title: "Verdant".into(),
+                // In a browser the window is the page's canvas, as large as the page
+                // makes it; the wheel and the right button are the viewer's there.
+                #[cfg(target_arch = "wasm32")]
+                canvas: Some(web::CANVAS.into()),
+                #[cfg(target_arch = "wasm32")]
+                fit_canvas_to_parent: true,
+                #[cfg(target_arch = "wasm32")]
+                prevent_default_event_handling: true,
                 ..default()
             }),
             ..default()
@@ -1338,6 +1441,7 @@ fn view(args: Args) {
             distance: 10.0,
         })
         .init_resource::<TextureCache>()
+        .init_resource::<Growing>()
         .init_resource::<Shot>()
         .insert_resource(Script {
             steps: args.input,
@@ -1359,11 +1463,13 @@ fn view(args: Args) {
                 orbit_input.run_if(not(egui_wants_any_pointer_input)),
                 place_camera,
                 draw_collision,
-                screenshot,
             )
                 .chain(),
-        )
-        .run();
+        );
+    // A page has no file to save a picture to.
+    #[cfg(not(target_arch = "wasm32"))]
+    app.add_systems(Update, screenshot.after(draw_collision));
+    app.run();
 }
 
 impl Viewer {
@@ -1502,9 +1608,43 @@ fn instances(viewer: &Viewer, plant: &Plant) -> Vec<Transform> {
     out
 }
 
+/// Whether the work on a plant is handed out over frames. A browser has one thread: the
+/// page stands still while it works, so the viewer says what it is doing first, grows
+/// the plant in one frame and draws its pictures in the frames after. On a desktop all
+/// of it happens within the frame that asked.
+const SLICED: bool = cfg!(target_arch = "wasm32");
+
+/// The longest a frame works on the parts of a plant before it lets the page draw.
+const SLICE: std::time::Duration = std::time::Duration::from_millis(12);
+
+/// A plant that took this long to grow is not grown again while a slider is still held.
+const LIVE: f32 = 0.08;
+
+/// A plant on its way to the screen, see [`SLICED`].
+#[derive(Resource, Default)]
+struct Growing {
+    /// Frames the note has been on show: the work starts once the page has drawn it.
+    noted: u32,
+    job: Option<Job>,
+}
+
+struct Job {
+    started: Instant,
+    full: Plant,
+    /// The level on show.
+    plant: Plant,
+    transforms: Vec<Transform>,
+    /// The one material of every part while the wind weights are shown.
+    weights: Option<Handle<StandardMaterial>>,
+    /// The parts ready so far, in the plant's order: the mesh, the material unless the
+    /// weights are shown, and whether the part is voxels.
+    ready: Vec<(Handle<Mesh>, Option<Handle<PlantMaterial>>, bool)>,
+}
+
 fn regenerate(
     mut commands: Commands,
     mut viewer: ResMut<Viewer>,
+    mut growing: ResMut<Growing>,
     mut orbit: ResMut<Orbit>,
     mut cache: ResMut<TextureCache>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -1521,39 +1661,69 @@ fn regenerate(
             Visibility::Hidden
         };
     }
-    if !viewer.dirty {
-        return;
-    }
-    viewer.dirty = false;
-    for entity in &old {
-        commands.entity(entity).despawn();
-    }
-
-    let full = generate(&viewer.spec);
-    let level = Lod::levels_for(viewer.lods, viewer.cards, viewer.voxels)
-        [viewer.lod.min(viewer.lods.clamp(1, 6) - 1)];
-    let plant = full.at_lod(&level);
-    let transforms = instances(&viewer, &plant);
-    // Wind weights are stored as vertex colours, which an unlit plain material shows as they are.
-    let weights = viewer.weights.then(|| {
-        plain_materials.add(StandardMaterial {
-            unlit: true,
-            cull_mode: None,
-            ..default()
-        })
-    });
-    for part in &plant.parts {
-        let mesh = meshes.add(render::mesh(&part.mesh));
-        if let Some(material) = &weights {
-            for transform in &transforms {
-                commands.spawn((
-                    Mesh3d(mesh.clone()),
-                    MeshMaterial3d(material.clone()),
-                    *transform,
-                    PlantPart,
-                ));
+    let (viewer, growing) = (&mut *viewer, &mut *growing);
+    if viewer.dirty {
+        // A change while a plant is on its way starts over.
+        growing.job = None;
+        if SLICED {
+            if viewer.dragging && viewer.grew_in > LIVE {
+                viewer.note = "Let go to grow the plant".into();
+                growing.noted = 0;
+                return;
             }
-        } else {
+            if growing.noted < 2 {
+                viewer.note = "Growing…".into();
+                growing.noted += 1;
+                return;
+            }
+        }
+        viewer.dirty = false;
+        if viewer.plant.is_some() {
+            viewer.refused.clear();
+        }
+        let started = Instant::now();
+        let full = generate(&viewer.spec);
+        let level = Lod::levels_for(viewer.lods, viewer.cards, viewer.voxels)
+            [viewer.lod.min(viewer.lods.clamp(1, 6) - 1)];
+        let plant = full.at_lod(&level);
+        // Wind weights are stored as vertex colours, which an unlit plain material shows
+        // as they are.
+        let weights = viewer.weights.then(|| {
+            plain_materials.add(StandardMaterial {
+                unlit: true,
+                cull_mode: None,
+                ..default()
+            })
+        });
+        growing.job = Some(Job {
+            started,
+            transforms: instances(viewer, &plant),
+            full,
+            plant,
+            weights,
+            ready: Vec::new(),
+        });
+        if SLICED {
+            viewer.note = "Growing… drawing its textures".into();
+            return;
+        }
+    }
+    let Some(job) = &mut growing.job else {
+        return;
+    };
+    let frame = Instant::now();
+    while let Some(part) = job.plant.parts.get(job.ready.len()) {
+        if SLICED && !job.ready.is_empty() && frame.elapsed() > SLICE {
+            viewer.note = format!(
+                "Growing… part {} of {}",
+                job.ready.len() + 1,
+                job.plant.parts.len()
+            );
+            return;
+        }
+        let mesh = meshes.add(render::mesh(&part.mesh));
+        let voxels = matches!(part.material.texture, TextureSpec::Voxels(_));
+        let material = job.weights.is_none().then(|| {
             let paint = part.material.paint();
             let (color, normal) = cache.get(
                 &part.material.texture,
@@ -1561,7 +1731,6 @@ fn regenerate(
                 viewer.texture_size,
                 &mut images,
             );
-            let voxels = matches!(part.material.texture, TextureSpec::Voxels(_));
             let glow = part.material.glow;
             let glow_map = glow.is_on().then(|| {
                 cache.glow(
@@ -1572,26 +1741,51 @@ fn regenerate(
                     &mut images,
                 )
             });
-            let material = plant_materials.add(PlantMaterial {
+            plant_materials.add(PlantMaterial {
                 base: render::standard_material(&part.material, color, normal, glow_map.flatten()),
-                extension: WindExtension::new(plant.wind, plant.height)
+                extension: WindExtension::new(job.plant.wind, job.plant.height)
                     .with_pulse(viewer.spec.params.glow().pulse)
                     .with_look(&part.material),
-            });
-            for transform in &transforms {
-                let mut entity = commands.spawn((
-                    Mesh3d(mesh.clone()),
-                    MeshMaterial3d(material.clone()),
-                    *transform,
-                    PlantPart,
-                ));
-                // A voxel crown would shadow itself: the far side of every cube lies in the
-                // shadow of its own near side, light through the leaves is lost, and the
-                // crown comes out a third darker than the leaves it stands for. It still
-                // casts its shadow on the ground and the wood.
-                if voxels {
-                    entity.insert(NotShadowReceiver);
+            })
+        });
+        job.ready.push((mesh, material, voxels));
+    }
+
+    // Every part is ready: the plant on show goes and this one takes its place.
+    let Some(job) = growing.job.take() else {
+        return;
+    };
+    growing.noted = 0;
+    viewer.note.clear();
+    for entity in &old {
+        commands.entity(entity).despawn();
+    }
+    let plant = &job.plant;
+    for (mesh, material, voxels) in job.ready {
+        for transform in &job.transforms {
+            let Some(material) = &material else {
+                if let Some(weights) = &job.weights {
+                    commands.spawn((
+                        Mesh3d(mesh.clone()),
+                        MeshMaterial3d(weights.clone()),
+                        *transform,
+                        PlantPart,
+                    ));
                 }
+                continue;
+            };
+            let mut entity = commands.spawn((
+                Mesh3d(mesh.clone()),
+                MeshMaterial3d(material.clone()),
+                *transform,
+                PlantPart,
+            ));
+            // A voxel crown would shadow itself: the far side of every cube lies in the
+            // shadow of its own near side, light through the leaves is lost, and the
+            // crown comes out a third darker than the leaves it stands for. It still
+            // casts its shadow on the ground and the wood.
+            if voxels {
+                entity.insert(NotShadowReceiver);
             }
         }
     }
@@ -1605,7 +1799,7 @@ fn regenerate(
         plant.radius * 2.0,
         weight_summary(&plant.mass, "\n")
     );
-    if let Some(stems) = stem_summary(&plant) {
+    if let Some(stems) = stem_summary(plant) {
         viewer.stats += "\n";
         viewer.stats += &stems;
     }
@@ -1629,7 +1823,17 @@ fn regenerate(
         }
         orbit.distance = (size * 1.5 + 0.1) / viewer.zoom;
     }
-    viewer.plant = Some(full);
+    viewer.grew_in = job.started.elapsed().as_secs_f32();
+    if SLICED {
+        // The page's console keeps the times, for whoever wants to compare builds.
+        info!(
+            "grew {} in {:.2} s: {} triangles",
+            plant.spec.kind().label(),
+            viewer.grew_in,
+            plant.triangle_count()
+        );
+    }
+    viewer.plant = Some(job.full);
 }
 
 fn orbit_input(
@@ -2496,12 +2700,9 @@ fn recipe_controls(e: &mut Editor, p: &mut RecipeParams) {
         e.f("ground patch (m)", &mut p.patch, 0.0..=1.5);
         e.f("stem spread (°)", &mut p.spread, 0.0..=60.0);
         if e.button("random recipe") {
-            let nanos = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(1, |d| d.as_nanos() as u64);
             let glow = p.glow;
             let look = p.look;
-            *p = RecipeParams::random(&mut Rng::new(nanos));
+            *p = RecipeParams::random(&mut Rng::new(clock()));
             p.glow = glow;
             p.look = look;
             e.changed = true;
@@ -2551,6 +2752,16 @@ fn recipe_controls(e: &mut Editor, p: &mut RecipeParams) {
 }
 
 /// The rule "add an axis rule" makes: a twig, where the first rule is a stem.
+/// A number that differs from one press of a button to the next.
+fn clock() -> u64 {
+    #[cfg(target_arch = "wasm32")]
+    return web::clock();
+    #[cfg(not(target_arch = "wasm32"))]
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(1, |d| d.as_nanos() as u64)
+}
+
 fn added_rule() -> AxisRule {
     AxisRule {
         length: 0.4,
@@ -2970,6 +3181,28 @@ fn ui(
         .rect
         .width();
     viewer.panel_width = width;
+    viewer.dragging = ctx.egui_is_using_pointer();
+    // What the viewer is busy with, or else what it made of the page's address.
+    let note = if viewer.note.is_empty() {
+        &viewer.refused
+    } else {
+        &viewer.note
+    };
+    if !note.is_empty() {
+        // Over the middle of what the panel leaves free.
+        let middle = (width + ctx.viewport_rect().width()) * 0.5;
+        egui::Area::new("note".into())
+            .order(egui::Order::Foreground)
+            .interactable(false)
+            .pivot(egui::Align2::CENTER_TOP)
+            .fixed_pos([middle, 16.0])
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                    ui.label(note);
+                });
+            });
+    }
     Ok(())
 }
 
@@ -3207,41 +3440,113 @@ fn controls(
                     params_file: viewer.save_params,
                     collision: viewer.collision_options(),
                 };
-                viewer.message = match write_glb(plant, &path, &options) {
-                    Ok(files) if files.len() > 1 => {
-                        format!("Saved {} and {} more", path.display(), files.len() - 1)
+                viewer.message = match save_export(plant, &path, &options) {
+                    Ok(files) if files > 1 => {
+                        format!("Saved {} and {} more", path.display(), files - 1)
                     }
                     Ok(_) => format!("Saved {}", path.display()),
                     Err(error) => format!("Export failed: {error}"),
                 };
             }
             ui.separator();
-            ui.label("Parameter file");
+            ui.label(if SLICED {
+                "Parameter file (the name of the download)"
+            } else {
+                "Parameter file"
+            });
             ui.text_edit_singleline(&mut viewer.params_path);
             ui.horizontal(|ui| {
                 let path = PathBuf::from(viewer.params_path.trim());
                 if ui.button("Save parameters").clicked() {
-                    viewer.message = match viewer.spec.save(&path) {
+                    viewer.message = match save_params(&viewer.spec, &path) {
                         Ok(()) => format!("Saved {}", path.display()),
                         Err(error) => format!("Saving failed: {error}"),
                     };
                 }
-                if ui.button("Load parameters").clicked() {
-                    match PlantSpec::load(&path) {
-                        Ok(spec) => {
+                let load = if SLICED {
+                    "Load parameters…"
+                } else {
+                    "Load parameters"
+                };
+                if ui.button(load).clicked() {
+                    match load_params(&path) {
+                        Ok(Some(spec)) => {
                             viewer.spec = spec;
                             viewer.dirty = true;
                             viewer.reframe = true;
                             viewer.message = format!("Loaded {}", path.display());
                         }
+                        // A browser asks the user for the file; it comes a little later.
+                        Ok(None) => {}
                         Err(error) => viewer.message = format!("Loading failed: {error}"),
                     }
                 }
             });
+            #[cfg(target_arch = "wasm32")]
+            if let Some((name, text)) = web::picked() {
+                match PlantSpec::from_json(&text) {
+                    Ok(spec) => {
+                        viewer.spec = spec;
+                        viewer.dirty = true;
+                        viewer.reframe = true;
+                        viewer.message = format!("Loaded {name}");
+                    }
+                    Err(error) => viewer.message = format!("Loading {name} failed: {error}"),
+                }
+            }
             if !viewer.message.is_empty() {
                 ui.label(&viewer.message);
             }
         });
+}
+
+/// Writes the export to `path` and the files that go with it, and says how many there
+/// are. A browser has no folder to write to: there each file is a download under its
+/// own name.
+fn save_export(plant: &Plant, path: &Path, options: &ExportOptions) -> std::io::Result<usize> {
+    #[cfg(not(target_arch = "wasm32"))]
+    return write_glb(plant, path, options).map(|files| files.len());
+    #[cfg(target_arch = "wasm32")]
+    {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let files = glb_files(plant, &name, options)?;
+        for (name, bytes) in &files {
+            let kind = if name.ends_with(".json") {
+                "application/json"
+            } else {
+                "model/gltf-binary"
+            };
+            web::download(name, bytes, kind).map_err(std::io::Error::other)?;
+        }
+        Ok(files.len())
+    }
+}
+
+/// Saves the plant's parameters to `path`; in a browser, as a download of that name.
+fn save_params(spec: &PlantSpec, path: &Path) -> std::io::Result<()> {
+    #[cfg(not(target_arch = "wasm32"))]
+    return spec.save(path);
+    #[cfg(target_arch = "wasm32")]
+    {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let name = if name.is_empty() { "plant.json" } else { &name };
+        web::download(name, (spec.to_json() + "\n").as_bytes(), "application/json")
+            .map_err(std::io::Error::other)
+    }
+}
+
+/// The plant of the parameter file at `path`. A browser asks the user for a file
+/// instead and returns nothing: the file's text reaches `controls` through
+/// `web::picked` when the browser has read it.
+fn load_params(path: &Path) -> std::io::Result<Option<PlantSpec>> {
+    #[cfg(not(target_arch = "wasm32"))]
+    return PlantSpec::load(path).map(Some);
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = path;
+        web::pick_text(".json").map_err(std::io::Error::other)?;
+        Ok(None)
+    }
 }
 
 #[cfg(test)]
@@ -3265,6 +3570,38 @@ mod tests {
             }
             _ if a != b => out.push(format!("{path}: {a} -> {b}")),
             _ => {}
+        }
+    }
+
+    /// A page's address gives the plant and the camera as the command line does.
+    #[test]
+    fn an_address_reads_as_a_command_line() {
+        let decode = |text: &str| text.replace("%61", "a");
+        let words = query_words(
+            "?kind=tree&preset=o%61k&seed=7&age=0.7&cards&voxels=0&&yaw=-30",
+            decode,
+        );
+        assert_eq!(
+            words,
+            [
+                "--kind", "tree", "--preset", "oak", "--seed", "7", "--age", "0.7", "--cards",
+                "--yaw", "-30"
+            ]
+        );
+        let args = parse_args(words).unwrap();
+        assert_eq!(args.kind, Some(PlantKind::Tree));
+        assert_eq!((args.preset, args.seed, args.age), (0, 7, Some(0.7)));
+        assert_eq!((args.cards, args.voxels, args.yaw), (true, false, -30.0));
+        assert!(query_words("", decode).is_empty());
+        // An option without its value is the parser's to refuse.
+        assert!(parse_args(query_words("?seed", decode)).is_err());
+        // Every switch is an option the parser takes without a value. The picture is there
+        // for `--headless`, which the parser refuses without one.
+        for switch in SWITCHES {
+            let words = [&format!("--{switch}"), "--screenshot", "plant.png"];
+            if let Err(error) = parse_args(words.map(String::from)) {
+                panic!("--{switch}: {error}");
+            }
         }
     }
 

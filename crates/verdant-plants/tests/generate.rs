@@ -1,7 +1,7 @@
 //! Every preset of every kind must give a sound mesh and a glTF file that parses.
 
 use verdant_plants::{
-    export::{ExportOptions, glb, glb_levels, write_glb},
+    export::{ExportOptions, glb, glb_files, glb_levels, write_glb},
     plant::{
         Face, Lod, Plant, PlantKind, PlantParams, PlantSpec, Remains, Wood, generate, generate_lods,
     },
@@ -1282,18 +1282,14 @@ fn export_writes_level_and_parameter_files() {
     let spec = PlantSpec::preset(PlantKind::Bush, 1, 5);
     let plant = generate(&spec);
     let path = dir.join("bush.glb");
-    let written = write_glb(
-        &plant,
-        &path,
-        &ExportOptions {
-            texture_size: 64,
-            lods: 3,
-            lod_files: true,
-            params_file: true,
-            ..ExportOptions::default()
-        },
-    )
-    .unwrap();
+    let options = ExportOptions {
+        texture_size: 64,
+        lods: 3,
+        lod_files: true,
+        params_file: true,
+        ..ExportOptions::default()
+    };
+    let written = write_glb(&plant, &path, &options).unwrap();
     let names: Vec<String> = written
         .iter()
         .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
@@ -1313,6 +1309,13 @@ fn export_writes_level_and_parameter_files() {
             .sum();
         assert!(triangles < last, "{}", file.display());
         last = triangles;
+    }
+    // A caller with no folder gets the same files as names and bytes.
+    let files = glb_files(&plant, "bush.glb", &options).unwrap();
+    assert_eq!(files.len(), written.len());
+    for ((name, bytes), file) in files.iter().zip(&written) {
+        assert_eq!(*name, file.file_name().unwrap().to_string_lossy());
+        assert_eq!(*bytes, std::fs::read(file).unwrap(), "{name}");
     }
     // The parameter file gives the same plant back.
     let loaded = PlantSpec::load(&written[3]).unwrap();
