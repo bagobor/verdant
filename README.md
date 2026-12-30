@@ -62,28 +62,40 @@ minutes.
 
 ### Viewer
 
-Drag to orbit, right-drag to pan, scroll to zoom. The panel on the left has:
+Drag to orbit, right-drag to pan, scroll to zoom.
 
-- **Kind, preset, seed, mesh detail.** Detail changes how finely the plant is built (and
-  with it some of its shape); for lighter versions of the same plant see
-  [Levels of detail](#levels-of-detail).
-- **Parameters of the kind**: sizes, counts, angles, colours, leaf and bark types, and the
-  optional parts (flowers, fruits, berries, cones, coconuts).
-- **Wood properties** (trees, bushes, conifers, palms): density, flexibility, strength,
-  and the bark thickness at the ground and at the top with the gradient between them.
-- **Glow**: for the wood, leaves, flowers and fruits the plant has, a pattern, colour and
-  strength, where along the plant it is strongest, and the pulse. See [Glow](#glow).
-- **Look**: for the same groups, a gradient to a second colour, iridescence, how much
-  light leaves and petals let through, cells between the veins, and the shape of leaves
-  (twist, rolled tip, wavy edge). See [Colour and surface](#colour-and-surface).
-- **Wind**: direction, strength and gusts.
-- **View**: the scene (day, dusk, night, black light), how strongly glow is shown,
-  ground, a patch of 25 plants, the wind weights as colours, texture size.
-- **Export**: writes the current plant to `exports/` with the chosen number of levels of
-  detail, optionally with branch cards on the last two or voxels on the last, and shows
-  any one of the levels. It also saves or loads the plant's parameters as a file.
+The bar across the top has the plant (a list of every kind and preset, which a few
+letters narrow down), the seed, the age of plants that have one, Undo and Redo
+(Cmd+Z, Shift+Cmd+Z; Ctrl on Windows and Linux), and the scene: day, dusk, night or
+black light.
 
-The panel also shows the plant's triangle count, size and estimated weight.
+The settings on the left are in tabs, and a tab is offered when the plant has
+something for it:
+
+- **Shape**: sizes, counts and angles of stems and branches, clipping, the bark, and
+  the wood's properties (density, flexibility, strength, and the bark thickness at the
+  ground and at the top with the gradient between them).
+- **Foliage**: leaves, needles or fronds.
+- **Bloom**: flowers, fruits, berries, cones, coconuts and the organs.
+- **Surface**: colours, the season, and for the wood, leaves, flowers and fruits the
+  plant has, its look (a gradient to a second colour, iridescence, how much light
+  leaves and petals let through, cells between the veins, twist, rolled tip, wavy
+  edge; see [Colour and surface](#colour-and-surface)) and its glow (a pattern, colour
+  and strength, where along the plant it is strongest, and the pulse; see
+  [Glow](#glow)).
+- **Scene**: the wind's direction, strength and gusts; how strongly glow is shown, the
+  ground, a patch of 25 plants, the wind weights as colours, the collision shapes.
+- **Export**: mesh detail (how finely the plant is built, and with it some of its
+  shape; for lighter versions of the same plant see
+  [Levels of detail](#levels-of-detail)), texture size, the number of levels of
+  detail, optionally with branch cards on the last two or voxels on the last, and the
+  button that writes the plant to `exports/`. It also saves or loads the plant's
+  parameters as a file.
+
+The field above the settings searches every tab by the name of a setting.
+
+On the picture, bottom left, stand the plant's triangle count, size, estimated weight
+and stem thickness; hover for more. Bottom right picks the level of detail on show.
 
 `--screenshot file.png` saves a 1600×900 picture of the view and quits; add
 `--headless` to render it with no window at all, on a machine without a desktop or
@@ -574,7 +586,8 @@ How two programs read a six-level file:
 cargo run --release -- export --kind tree --preset oak --lods 4 --lod-files
 ```
 
-The viewer shows any level (`--lod <n>`, or "level on show" in the panel).
+The viewer shows any level (`--lod <n>`, or the level numbers at the bottom right of the
+picture).
 
 The simplifier (`MeshData::simplify`, `Lod::simplify`) works on trunks, branches and
 stems only; leaves and petals are a few triangles under a picture each, and fruits are
@@ -961,7 +974,7 @@ For a palm `--withered` adds yellowing fronds to the oldest tenth that always ar
 ### Age
 
 Trees, bushes, conifers and palms have an age, from a sapling (0) to a very old plant
-(1), set by the `age` slider at the top of the panel, `--age` on the command line, or
+(1), set by the `age` slider in the bar across the viewer, `--age` on the command line, or
 `age` in the MCP tools. A preset is the plant at maturity, 0.7: a tree is mature at
 about seven tenths of its life. Each seed matures a little earlier or later, between
 0.66 and 0.74. That spread fades in over the first tenth away from 0.7, so the slider
@@ -1001,7 +1014,7 @@ The ranges change the plant's proportions, and the grower does the rest:
   and some leaves wither on the twig, yellow and then curled and brown, more of both
   high in the crown, while the lower limbs stay green. Old bushes get dead stems and
   withered leaves the same way, old conifers grey dead branches under the living crown
-  and rusty sprigs near the top, and old palms more yellowing fronds. The panel names
+  and rusty sprigs near the top, and old palms more yellowing fronds. The viewer names
   the stretches of the slider: sapling, young, mature, old and very old.
 
 Species differ: a birch turns from brown to white, then dark and cleft at its foot, and
