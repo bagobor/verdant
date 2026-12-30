@@ -997,7 +997,9 @@ and it shows where it is thicker than the soil over it.
 Roots do not sway. Lower levels of detail drop the thin ones and move none, the
 collision capsules cover the thick ones, the wood's mass counts them, and a stump
 keeps its roots. They cost about 1 000 triangles on a grown tree and up to 1 700 on an old
-one. The MCP tools reach every value through `changes`
+one. Values beyond what the generator grows are held to its limits (32 roots a stem,
+40 trunk radii of spread), so a parameter file can't ask for a plant that never ends.
+The MCP tools reach every value through `changes`
 (`params.Tree.wood.roots.exposed`), and the panel has them under "Roots" on the Shape
 tab.
 

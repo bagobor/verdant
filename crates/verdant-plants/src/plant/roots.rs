@@ -80,7 +80,8 @@ const INTO_FORK: f32 = 0.6;
 #[serde(default)]
 pub struct Roots {
     /// How many main roots leave the foot of the trunk; 0 grows no roots. Trees have 5
-    /// to 15. A stem thinner than the thickest one grows fewer.
+    /// to 15. A stem thinner than the thickest one grows fewer, and none grows more than
+    /// [`Roots::MOST`]. The other values have limits of the same kind, see the constants.
     pub count: u32,
     /// How far the main roots run before they end, in trunk radii (the trunk is
     /// measured above the swell of its foot). Most of that length lies under the
@@ -118,6 +119,31 @@ impl Default for Roots {
 impl Roots {
     /// The number of main roots `--roots` and the panel's switch turn on.
     pub const COUNT: u32 = 7;
+    /// The most main roots a stem grows, whatever `count` asks for.
+    pub const MOST: u32 = 32;
+    /// The furthest the roots run, in trunk radii, whatever `spread` asks for.
+    pub const FURTHEST: f32 = 40.0;
+    /// The highest `flare`, the fastest `taper` and the deepest `depth` that are grown.
+    pub const HIGHEST_FLARE: f32 = 8.0;
+    pub const FASTEST_TAPER: f32 = 6.0;
+    pub const DEEPEST: f32 = 10.0;
+
+    /// These roots with every value inside what is grown. A parameter file or an MCP
+    /// call can hold any number, and ones that are no number: a billion roots or a
+    /// spread without end would never finish. Every value the panel offers is inside
+    /// these limits and stays as it is.
+    fn within_limits(self) -> Self {
+        // `max` and `min` give the other value where one is no number.
+        let within = |value: f32, low: f32, high: f32| value.max(low).min(high);
+        Self {
+            count: self.count.min(Self::MOST),
+            spread: within(self.spread, 1.0, Self::FURTHEST),
+            exposed: within(self.exposed, 0.0, 1.0),
+            flare: within(self.flare, 0.0, Self::HIGHEST_FLARE),
+            taper: within(self.taper, 0.0, Self::FASTEST_TAPER),
+            depth: within(self.depth, 0.0, Self::DEEPEST),
+        }
+    }
 
     /// Whether the plant grows roots at all.
     pub fn on(&self) -> bool {
@@ -230,7 +256,7 @@ pub(crate) fn grow(
     lod: &Lod,
     detail: f32,
 ) -> bool {
-    let roots = &wood.roots;
+    let roots = &wood.roots.within_limits();
     if !roots.on() {
         return false;
     }
@@ -312,6 +338,10 @@ pub(crate) fn grow(
 }
 
 /// The roots of one stem: `count` main roots and their forks.
+/// The most rings along one root. The longest root inside [`Roots::FURTHEST`] takes
+/// about 1 200 at its shortest steps, so this ends only a root that does not advance.
+const MOST_RINGS: usize = 2048;
+
 fn of_stem(stem: &Stem, roots: &Roots, count: u32, rng: &mut Rng) -> Vec<Root> {
     // At the bark the roots share the foot of the stem, swell and all: the swell is
     // the roots' own wood. Further out they are sized by the trunk above it.
@@ -468,7 +498,9 @@ fn main(
             slim *= PAST_FORK;
             next += 1;
         }
-        if past >= length {
+        // The count of rings ends a root whose steps come to nothing: on a stem of no
+        // thickness a step has no length.
+        if past >= length || path.len() >= MOST_RINGS {
             break;
         }
         // Steps are short where the root curves down off the trunk. The last one may
@@ -543,7 +575,7 @@ fn fork(
     let mut here = radius;
     let mut slim = 1.0f32;
     let mut top = 0.0f32;
-    while along < length {
+    while along < length && path.len() < MOST_RINGS {
         let ahead = (stride(here, from.radius * 0.5, length / 3.0) * under(top))
             .min(length - along)
             .max(radius * 0.2);
@@ -850,6 +882,58 @@ mod tests {
                 ..Roots::default()
             }
         );
+    }
+
+    /// A parameter file or an MCP call can ask for anything. The roots are grown as far
+    /// as the limits go, and the plant is done in the time a plant takes.
+    #[test]
+    fn values_out_of_all_bounds_grow_roots_within_the_limits() {
+        let wild = |wood: &mut Wood| {
+            wood.roots = Roots {
+                count: u32::MAX,
+                spread: f32::INFINITY,
+                exposed: f32::NAN,
+                flare: 1e30,
+                taper: f32::NAN,
+                depth: f32::INFINITY,
+            };
+        };
+        let most = |wood: &mut Wood| {
+            wood.roots = Roots {
+                count: Roots::MOST,
+                spread: Roots::FURTHEST,
+                exposed: 0.0,
+                flare: Roots::HIGHEST_FLARE,
+                taper: 0.0,
+                depth: Roots::DEEPEST,
+            };
+        };
+        let (kind, preset) = (PlantKind::Bush, 0);
+        let plain = generate(&spec(kind, preset, 1, |_| {}));
+        let wild = generate(&spec(kind, preset, 1, wild));
+        let most = generate(&spec(kind, preset, 1, most));
+        let roots = roots_of(&wild, &plain);
+        assert!(!roots.is_empty());
+        assert!(
+            roots
+                .iter()
+                .all(|root| root.len() <= MOST_RINGS && root.iter().all(|p| p.0.is_finite())),
+            "a root runs on without end, or to nowhere"
+        );
+        // The same roots as the limits themselves ask for.
+        assert_eq!(wild.wood, most.wood);
+        assert_eq!(wild.triangle_count(), most.triangle_count());
+        // The values the panel offers are inside the limits.
+        let offered = Roots {
+            count: 16,
+            spread: 30.0,
+            exposed: 1.0,
+            flare: 4.0,
+            taper: 3.0,
+            depth: 2.0,
+        };
+        assert_eq!(offered.within_limits(), offered);
+        assert_eq!(Roots::default().within_limits(), Roots::default());
     }
 
     /// Prints what roots cost, by part: `cargo test --release -p verdant-plants --lib --

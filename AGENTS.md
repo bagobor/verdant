@@ -2690,6 +2690,12 @@ Both are off by default and change no old plant (the stored hashes pass untouche
 `Wood::roots` (`plant/roots.rs`), off by default (`count` 0): no old plant changes, and
 only the last column of `presets.snapshot` moved when the field was added.
 
+- **Limits.** `roots::grow` reads the values through `Roots::within_limits`
+  (`MOST`, `FURTHEST`, `HIGHEST_FLARE`, `FASTEST_TAPER`, `DEEPEST`), and a root ends
+  at `MOST_RINGS` rings. A parameter file or an MCP call can hold a billion roots, an
+  endless spread or a value that is no number; before the limits each of those ran
+  without end. Every value the panel offers is inside them, so widen a slider and its
+  limit together. `values_out_of_all_bounds_grow_roots_within_the_limits` holds it.
 - **Where they grow.** `grow_with` calls `roots::grow` once the plant is built and
   `Stature::of` has counted its stems. A root is a tube that starts near the ground,
   so grown earlier it would count as a stem and thicken the trunk. The limbs for
