@@ -1334,6 +1334,9 @@ fn main() {
 - Plants with the same textures share them: a hundred oaks render the bark once.
   `PlantsPlugin { texture_size, kept_textures }` sets their size and how many are kept
   for plants still to come. Removing the component takes the plant's parts away.
+- Plants grow on Bevy's `AsyncComputeTaskPool`, each on one thread. A game that calls
+  `generate` and `render_with` on threads of its own wraps them in
+  `texture::on_threads(1, ..)`: otherwise each texture is drawn on all cores.
 - `VerdantPlant::named` finds a preset by name or part of one; `VerdantPlant::new` takes
   any `PlantSpec`, from a parameter file too.
 

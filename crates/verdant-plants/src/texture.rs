@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::meshdata::perpendicular;
 use crate::{
     plant::{CardAtlas, VoxelPalette},
-    rng::{Rng, fbm, noise},
+    rng::{Rng, fbm, noise, noise_corner},
 };
 
 /// Colour as sRGB components in `[0, 1]`.
@@ -1173,21 +1173,16 @@ pub fn render_with(spec: &TextureSpec, paint: &Paint, size: u32) -> TextureData 
 /// The colour and the normal map of `spec` at exactly `size` texels.
 fn draw(spec: &TextureSpec, paint: &Paint, size: u32) -> (Vec<u8>, Vec<u8>) {
     let n = (size * size) as usize;
-    let mut rgba = vec![0u8; n * 4];
-    let mut heights = vec![0f32; n];
     let inv = 1.0 / size as f32;
-    for y in 0..size {
-        for x in 0..size {
-            let uv = Vec2::new((x as f32 + 0.5) * inv, (y as f32 + 0.5) * inv);
-            let texel = shade(spec, paint, uv, inv);
-            let i = (y * size + x) as usize;
-            for c in 0..3 {
-                rgba[i * 4 + c] = (texel.color[c].clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-            }
-            rgba[i * 4 + 3] = (texel.alpha.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-            heights[i] = texel.height;
-        }
-    }
+    let mut texels = vec![([0u8; 4], 0f32); n];
+    each_texel(&mut texels, size, |uv| {
+        let texel = shade(spec, paint, uv, inv);
+        let [r, g, b] = texel.color;
+        let color = [r, g, b, texel.alpha].map(|c| (c.clamp(0.0, 1.0) * 255.0 + 0.5) as u8);
+        (color, texel.height)
+    });
+    let rgba = texels.iter().flat_map(|t| t.0).collect();
+    let heights: Vec<f32> = texels.iter().map(|t| t.1).collect();
     let tiles = spec.tiles();
     let strength = match spec {
         TextureSpec::Bark { .. } | TextureSpec::Deadwood { .. } => 5.0,
@@ -1240,13 +1235,96 @@ fn draw(spec: &TextureSpec, paint: &Paint, size: u32) -> (Vec<u8>, Vec<u8>) {
             } => palm_below,
             _ => currant_below,
         };
-        for (i, alpha) in normal.iter_mut().skip(3).step_by(4).enumerate() {
-            let (x, y) = (i as u32 % size, i as u32 / size);
-            let uv = Vec2::new((x as f32 + 0.5) * inv, (y as f32 + 0.5) * inv);
-            *alpha = (below(uv).clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+        let mut veins = vec![0u8; n];
+        each_texel(&mut veins, size, |uv| {
+            (below(uv).clamp(0.0, 1.0) * 255.0 + 0.5) as u8
+        });
+        for (alpha, vein) in normal.iter_mut().skip(3).step_by(4).zip(veins) {
+            *alpha = vein;
         }
     }
     (rgba, normal)
+}
+
+/// How many rows of a picture a thread draws at a time.
+const ROWS: usize = 8;
+/// Pictures up to this size are drawn on one thread: starting others would take longer.
+const ALONE: u32 = 32;
+
+thread_local! {
+    /// The most threads a picture asked for on this thread is drawn on, see [`on_threads`].
+    static THREADS: std::cell::Cell<usize> = const { std::cell::Cell::new(usize::MAX) };
+}
+
+/// Runs `work` with every picture it draws on this thread drawn on at most `threads`
+/// threads, the calling one among them. Without it a picture takes every core, which
+/// suits a tool that has nothing else to do. A program that already grows plants on
+/// several threads, or draws frames meanwhile, passes 1. Growing a plant's voxel level
+/// draws pictures too, so call [`generate`](crate::plant::generate) inside `work` as
+/// well. The pictures are the same on any number of threads.
+///
+/// ```
+/// use verdant_plants::{
+///     plant::{PlantKind, PlantSpec, generate},
+///     texture::{on_threads, render_with},
+/// };
+///
+/// let spec = PlantSpec::preset(PlantKind::Grass, 0, 1);
+/// let pictures: Vec<_> = on_threads(1, || {
+///     let plant = generate(&spec);
+///     let materials = plant.parts.iter().map(|part| &part.material);
+///     materials
+///         .map(|m| render_with(&m.texture, &m.paint(), 64))
+///         .collect()
+/// });
+/// # assert!(!pictures.is_empty());
+/// ```
+pub fn on_threads<R>(threads: usize, work: impl FnOnce() -> R) -> R {
+    /// Puts the number back, also when `work` panics.
+    struct Before(usize);
+    impl Drop for Before {
+        fn drop(&mut self) {
+            THREADS.set(self.0);
+        }
+    }
+    let _before = Before(THREADS.replace(threads.max(1)));
+    work()
+}
+
+/// Sets every texel of a picture of `size` to what `draw` gives for the middle of it, on
+/// as many threads as the machine has cores or [`on_threads`] allows. No texel depends on
+/// another, so the picture is the same on any number of them. Where there are no threads
+/// (in a browser) the calling one draws it all.
+fn each_texel<T: Send>(out: &mut [T], size: u32, draw: impl Fn(Vec2) -> T + Sync) {
+    let inv = 1.0 / size as f32;
+    let rows = std::sync::Mutex::new(out.chunks_mut(ROWS * size as usize).enumerate());
+    let work = || {
+        loop {
+            let next = rows.lock().map(|mut rows| rows.next());
+            let Ok(Some((block, texels))) = next else {
+                break;
+            };
+            for (i, texel) in texels.iter_mut().enumerate() {
+                let (x, y) = (i % size as usize, block * ROWS + i / size as usize);
+                *texel = draw(Vec2::new((x as f32 + 0.5) * inv, (y as f32 + 0.5) * inv));
+            }
+        }
+    };
+    let most = THREADS.get();
+    let others = if size <= ALONE || most == 1 {
+        0
+    } else {
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let blocks = (size as usize).div_ceil(ROWS);
+        cores.min(blocks).min(most) - 1
+    };
+    std::thread::scope(|scope| {
+        for _ in 0..others {
+            // One that does not start leaves its rows to the rest.
+            let _ = std::thread::Builder::new().spawn_scoped(scope, work);
+        }
+        work();
+    });
 }
 
 fn normal_map(heights: &[f32], size: u32, wrap: bool, strength: f32) -> Vec<u8> {
@@ -2639,8 +2717,8 @@ fn facets(uv: Vec2, cells: (i32, i32), seed: u32) -> (f32, Vec2, Vec2) {
     let home = p.floor();
     let point = |c: Vec2| {
         c + Vec2::new(
-            0.15 + 0.7 * noise(c, cells, seed + 1),
-            0.15 + 0.7 * noise(c, cells, seed + 2),
+            0.15 + 0.7 * noise_corner(c, cells, seed + 1),
+            0.15 + 0.7 * noise_corner(c, cells, seed + 2),
         )
     };
     let mut nearest = (f32::MAX, home, Vec2::ZERO);
@@ -3518,11 +3596,20 @@ struct CombStroke {
     band: f32,
 }
 
+impl CombStroke {
+    /// Whether it fills a band about it where needles are too small to draw: a twig does,
+    /// and a larch's short shoot, whose rosette fills a disc.
+    fn banded(&self) -> bool {
+        self.part == CombPart::Twig || (self.part == CombPart::Bud && self.band > 0.0)
+    }
+}
+
 /// The strokes of a card drawn needle by needle (a fir's, a larch's) and, for each
 /// cell of a grid over it, those that come near the cell.
 struct CombCard {
     strokes: Vec<CombStroke>,
     cells: Vec<Vec<u32>>,
+    parts: CardParts,
     /// Half the card's width against its length.
     half: f32,
     /// Half a needle's width: where a texel is wider than a needle, the needles of a
@@ -3580,9 +3667,11 @@ fn comb_card() -> &'static CombCard {
             at = to;
         }
         let cells = card_cells(&strokes, half);
+        let parts = CardParts::new(&strokes, &cells, half, COMB_BAND);
         CombCard {
             strokes,
             cells,
+            parts,
             half,
             needle: COMB_HALF,
             band: COMB_BAND,
@@ -3609,6 +3698,90 @@ fn card_cells(strokes: &[CombStroke], half: f32) -> Vec<Vec<u32>> {
         }
     }
     cells
+}
+
+/// Into how many parts each side of a cell of [`COMB_GRID`] is cut, see [`CardParts`].
+const COMB_PARTS: usize = 4;
+
+/// The cells of a card's grid cut finer, each part with those strokes of its cell that have
+/// a say in what [`card_hit`] finds at a point in it. Any other is further from all of the
+/// part than one of these is: it neither covers the point nor comes nearest to it.
+struct CardParts {
+    /// Where the strokes of each part start in `strokes`, and one more for the end.
+    starts: Vec<u32>,
+    strokes: Vec<u32>,
+}
+
+impl CombCard {
+    /// All strokes of the cell `q` is in.
+    fn listed(&self, q: Vec2) -> &[u32] {
+        let (x, y) = comb_cell(q, self.half);
+        &self.cells[y * COMB_GRID.0 + x]
+    }
+}
+
+impl CardParts {
+    fn new(strokes: &[CombStroke], cells: &[Vec<u32>], half: f32, band: f32) -> Self {
+        let cell = Vec2::new(2.0 * half / COMB_GRID.0 as f32, 1.0 / COMB_GRID.1 as f32);
+        let part = cell / COMB_PARTS as f32;
+        // From the middle of a part to its corners, and a little for the rounding.
+        let around = part.length() * 0.5 * 1.01 + 1e-5;
+        let mut out = Self {
+            starts: vec![0],
+            strokes: Vec::new(),
+        };
+        let mut near = Vec::new();
+        for (i, listed) in cells.iter().enumerate() {
+            let at = Vec2::new((i % COMB_GRID.0) as f32, (i / COMB_GRID.0) as f32);
+            for k in 0..COMB_PARTS * COMB_PARTS {
+                let step = Vec2::new((k % COMB_PARTS) as f32, (k / COMB_PARTS) as f32);
+                let middle = Vec2::new(-half, 0.0) + at * cell + (step + 0.5) * part;
+                near.clear();
+                near.extend(listed.iter().map(|&i| {
+                    let s = &strokes[i as usize];
+                    (i, s, segment(middle, s.a, s.b).0)
+                }));
+                // The furthest the nearest stroke, twig and band can be from a point in
+                // this part.
+                let (mut edge, mut twig, mut fill) = (f32::MAX, f32::MAX, f32::MAX);
+                for &(_, s, far) in &near {
+                    let far = far + around;
+                    edge = edge.min(far);
+                    if s.part == CombPart::Twig {
+                        twig = twig.min(far);
+                    }
+                    if s.banded() {
+                        fill = fill.min(far - s.band * band);
+                    }
+                }
+                let tells = |&&(_, s, far): &&(u32, &CombStroke, f32)| {
+                    let far = far - around;
+                    far - s.half <= edge
+                        || (s.part == CombPart::Twig && far <= twig)
+                        || (s.banded() && far - s.band * band <= fill)
+                };
+                out.strokes.extend(near.iter().filter(tells).map(|n| n.0));
+                out.starts.push(out.strokes.len() as u32);
+            }
+        }
+        out
+    }
+
+    /// The strokes to look at for the point `q` of a card of this `half` width; `None` for
+    /// a point off the card.
+    fn at(&self, q: Vec2, half: f32) -> Option<&[u32]> {
+        let x = (q.x + half) / (2.0 * half) * COMB_GRID.0 as f32;
+        let y = q.y * COMB_GRID.1 as f32;
+        let on = (0.0..COMB_GRID.0 as f32).contains(&x) && (0.0..COMB_GRID.1 as f32).contains(&y);
+        if !on {
+            return None;
+        }
+        let within = |v: f32| ((v.fract() * COMB_PARTS as f32) as usize).min(COMB_PARTS - 1);
+        let cell = y as usize * COMB_GRID.0 + x as usize;
+        let part = (cell * COMB_PARTS + within(y)) * COMB_PARTS + within(x);
+        let (from, to) = (self.starts[part], self.starts[part + 1]);
+        Some(&self.strokes[from as usize..to as usize])
+    }
 }
 
 /// The grid cell of a point of the card, the nearest one for a point off it.
@@ -3772,7 +3945,12 @@ fn comb_hit(q: Vec2, texel: f32) -> CombHit {
 
 /// See [`CombHit`], for any card drawn needle by needle.
 fn card_hit(card: &'static CombCard, q: Vec2, texel: f32) -> CombHit {
-    let (x, y) = comb_cell(q, card.half);
+    let strokes = card.parts.at(q, card.half);
+    card_hit_among(card, strokes.unwrap_or_else(|| card.listed(q)), q, texel)
+}
+
+/// [`card_hit`], looking at these strokes only.
+fn card_hit_among(card: &'static CombCard, strokes: &[u32], q: Vec2, texel: f32) -> CombHit {
     let mut hit = CombHit {
         d: -1.0,
         twig: f32::MAX,
@@ -3780,7 +3958,7 @@ fn card_hit(card: &'static CombCard, q: Vec2, texel: f32) -> CombHit {
     };
     let mut top = None;
     let mut band = -1.0f32;
-    for &i in &card.cells[y * COMB_GRID.0 + x] {
+    for &i in strokes {
         let s = &card.strokes[i as usize];
         let (dist, t) = segment(q, s.a, s.b);
         let half = match s.part {
@@ -3793,19 +3971,17 @@ fn card_hit(card: &'static CombCard, q: Vec2, texel: f32) -> CombHit {
             }
             CombPart::Twig => {
                 hit.twig = hit.twig.min(dist);
-                band = band.max(s.band * card.band - dist);
                 s.half
             }
             CombPart::Bud => {
-                // A larch's short shoot: its rosette fills a disc about it.
-                if s.band > 0.0 {
-                    band = band.max(s.band * card.band - dist);
-                }
                 s.half
                     * (1.0 - (2.0 * t - 1.0).powi(2) * 0.6)
                     * (1.0 - card.bud * smoothstep(0.45, 1.0, t))
             }
         };
+        if s.banded() {
+            band = band.max(s.band * card.band - dist);
+        }
         let inside = half - dist;
         if inside > hit.d {
             hit.d = inside;
@@ -4028,9 +4204,11 @@ fn rosette_card() -> &'static CombCard {
             s.b = s.a + d * fits.max(0.0);
         }
         let cells = card_cells(&strokes, half);
+        let parts = CardParts::new(&strokes, &cells, half, ROSETTE_BAND);
         CombCard {
             strokes,
             cells,
+            parts,
             half,
             needle: ROSETTE_HALF,
             band: ROSETTE_BAND,
@@ -4375,9 +4553,11 @@ fn brush_card() -> &'static CombCard {
                 .all(|p| p.x.abs() <= half && (0.0..=1.0).contains(&p.y))
         });
         let cells = card_cells(&strokes, half);
+        let parts = CardParts::new(&strokes, &cells, half, BRUSH_BAND);
         CombCard {
             strokes,
             cells,
+            parts,
             half,
             needle: BRUSH_HALF,
             band: BRUSH_BAND,
@@ -4724,9 +4904,11 @@ fn whorl_card() -> &'static CombCard {
                 .all(|p| p.x.abs() <= half && (0.0..=1.0).contains(&p.y))
         });
         let cells = card_cells(&strokes, half);
+        let parts = CardParts::new(&strokes, &cells, half, WHORL_BAND);
         CombCard {
             strokes,
             cells,
+            parts,
             half,
             needle: WHORL_HALF,
             band: WHORL_BAND,
@@ -10725,6 +10907,72 @@ pub fn mip_chain_from(drawn: &[&[u8]], size: u32, masked: bool) -> (Vec<u8>, u32
 mod tests {
     use super::*;
     use crate::relief::{Cut, Relief};
+
+    #[test]
+    fn the_strokes_of_a_part_tell_all_that_those_of_its_cell_do() {
+        for card in [comb_card(), rosette_card(), brush_card(), whorl_card()] {
+            let mut rng = crate::rng::Rng::new(3);
+            for _ in 0..40_000 {
+                let q = Vec2::new((rng.f32() * 2.0 - 1.0) * card.half, rng.f32());
+                let Some(few) = card.parts.at(q, card.half) else {
+                    continue;
+                };
+                let all = card.listed(q);
+                assert!(few.len() <= all.len());
+                for texel in [1.0 / 512.0, 1.0 / 32.0] {
+                    let of = |strokes| {
+                        let hit = card_hit_among(card, strokes, q, texel);
+                        let on = hit.on.map(|(s, t, side)| {
+                            (std::ptr::from_ref(s), t.to_bits(), side.to_bits())
+                        });
+                        (hit.d.to_bits(), hit.twig.to_bits(), on)
+                    };
+                    assert_eq!(of(few), of(all), "at {q}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_picture_is_the_same_on_one_thread_and_on_many() {
+        for size in [ALONE, ALONE + 1, 100, 256] {
+            let mut out = vec![Vec2::ZERO; (size * size) as usize];
+            each_texel(&mut out, size, |uv| uv);
+            for (i, &uv) in out.iter().enumerate() {
+                let (x, y) = (i as u32 % size, i as u32 / size);
+                let inv = 1.0 / size as f32;
+                assert_eq!(
+                    uv,
+                    Vec2::new((x as f32 + 0.5) * inv, (y as f32 + 0.5) * inv)
+                );
+            }
+        }
+    }
+
+    /// The threads that a picture of 256 texels is drawn on now.
+    fn drawn_on() -> std::collections::HashSet<std::thread::ThreadId> {
+        let mut out = vec![None; 256 * 256];
+        each_texel(&mut out, 256, |_| Some(std::thread::current().id()));
+        out.into_iter().flatten().collect()
+    }
+
+    #[test]
+    fn a_picture_is_drawn_on_no_more_threads_than_allowed() {
+        let own = std::collections::HashSet::from([std::thread::current().id()]);
+        // None at all is no way to draw a picture: the calling thread always does.
+        for few in [0, 1] {
+            assert_eq!(on_threads(few, drawn_on), own);
+        }
+        assert!(on_threads(2, drawn_on).len() <= 2);
+        on_threads(1, || {
+            on_threads(2, drawn_on);
+            assert_eq!(drawn_on(), own, "the inner number stayed");
+        });
+        assert_eq!(THREADS.get(), usize::MAX);
+        let failed = std::panic::catch_unwind(|| on_threads(1, || panic!("on purpose")));
+        assert!(failed.is_err());
+        assert_eq!(THREADS.get(), usize::MAX, "a panic left the number behind");
+    }
 
     #[test]
     fn a_currant_leafs_underside_shows_its_veins() {

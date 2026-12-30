@@ -351,7 +351,7 @@ pub(crate) const WIND_HZ: f32 = 0.3;
 struct Known<'a> {
     /// The loads of all branches, in the order they are grown. With them, branches sag
     /// and thicken under what they carry and give way to the wind.
-    plan: Option<Vec<Load>>,
+    plan: Option<&'a [Load]>,
     /// The shade in the crown: branches turn towards the light.
     canopy: Option<&'a Canopy>,
     /// What becomes of each branch, in the order they are grown.
@@ -665,39 +665,55 @@ struct Branch {
     crowns: bool,
 }
 
-/// What a plan of leaves was laid for: the plant, and every bud, branch and bearer of
-/// flowers that the planner was given.
-struct Asked {
-    params: WoodyParams,
-    seed: u32,
-    sites: Vec<mosaic::Site>,
-    wood: Vec<mosaic::Stretch>,
-    bearers: Vec<mosaic::Bearer>,
+/// What the passes that only measure found out about a plant: all its last pass, the one
+/// that draws it, has to know.
+struct Study {
+    canopy: Option<Canopy>,
+    fates: Option<Vec<Fate>>,
+    loads: Vec<Load>,
+    /// See [`Known::swing`].
+    swing: f32,
+    mosaic: Option<Mosaic>,
+    wood: Option<tuft::Wood>,
+    crests: Option<Vec<Crest>>,
+    /// See [`Grown::evened`].
+    evened: Vec<f32>,
 }
 
-impl Asked {
-    fn is(
-        &self,
-        p: &WoodyParams,
-        seed: u32,
-        sites: &[mosaic::Site],
-        wood: &[mosaic::Stretch],
-        bearers: &[mosaic::Bearer],
-    ) -> bool {
-        self.seed == seed
-            && self.sites == sites
-            && self.wood == wood
-            && self.bearers == bearers
-            && self.params == *p
-    }
+/// What a [`Study`] was made of.
+#[derive(PartialEq)]
+struct Asked {
+    params: WoodyParams,
+    detail: f32,
+    seed: u32,
+    rng: Rng,
 }
 
 thread_local! {
-    /// The plan of leaves this thread laid last, see [`build`]. The planner gives the
-    /// same plan for the same plant, so a plan is good for as long as the next plant
-    /// asks for the same one: the levels of detail of a plant all do.
-    static LAID: std::cell::RefCell<Option<(Asked, Rc<Mosaic>)>> =
+    /// The study this thread made last, see [`studied`].
+    static STUDIED: std::cell::RefCell<Option<(Asked, Rc<Study>)>> =
         const { std::cell::RefCell::new(None) };
+}
+
+/// [`study`], or the last one this thread made if it was of the same plant. Measuring
+/// takes six to eight passes where drawing takes one, and every level of detail of a plant
+/// is measured whole: they all ask for the same study.
+fn studied(p: &WoodyParams, detail: f32, seed: u32, rng: &Rng) -> Rc<Study> {
+    let asked = Asked {
+        params: p.clone(),
+        detail,
+        seed,
+        rng: rng.clone(),
+    };
+    let last = STUDIED.with_borrow(|last| {
+        let (of, study) = last.as_ref()?;
+        (*of == asked).then(|| study.clone())
+    });
+    last.unwrap_or_else(|| {
+        let study = Rc::new(study(p, detail, seed, rng));
+        STUDIED.set(Some((asked, study.clone())));
+        study
+    })
 }
 
 pub(crate) fn build(
@@ -707,26 +723,44 @@ pub(crate) fn build(
     rng: &mut Rng,
     out: &mut Builder,
 ) -> WindResponse {
-    let (grown, _, swing) = raise(p, detail, seed, rng, out);
+    let (grown, study) = raise(p, detail, seed, rng, out);
     // In metres here; `grow` turns both into shares of the plant's height.
     WindResponse {
         bend: grown.lean,
-        sway: swing,
+        sway: study.swing,
         flutter: if p.stems > 1 { 0.008 } else { 0.012 },
         rate: (grown.hz / WIND_HZ).clamp(0.3, 1.0),
         limbs: true,
     }
 }
 
-/// Grows the plant pass by pass. Returns what the last pass found out, which branches
-/// were shed, and the widest swing in the wind, metres.
+/// Grows the plant: measures it, then draws it. Returns what the last pass found out and
+/// what it was told.
 fn raise(
     p: &WoodyParams,
     detail: f32,
     seed: u32,
     rng: &mut Rng,
     out: &mut Builder,
-) -> (Grown, Option<Vec<Fate>>, f32) {
+) -> (Grown, Rc<Study>) {
+    let study = studied(p, detail, seed, rng);
+    let known = Known {
+        plan: Some(&study.loads),
+        canopy: study.canopy.as_ref(),
+        fates: study.fates.as_deref(),
+        swing: study.swing,
+        mosaic: study.mosaic.as_ref(),
+        wood: study.wood.as_ref(),
+        crests: study.crests.as_deref(),
+    };
+    let grown = pass(p, detail, seed, rng, out, known, 0);
+    let evened = study.evened.clone();
+    (Grown { evened, ..grown }, study)
+}
+
+/// Grows the plant pass by pass without drawing it. A level of detail has no say in what
+/// comes out: every pass here grows the whole plant.
+fn study(p: &WoodyParams, detail: f32, seed: u32, rng: &Rng) -> Study {
     // Light first. Grow the plant once to see where its foliage would be and how it
     // shades itself; branches then grow by the light they get and turn towards it.
     // Grow it again that way to see which twigs are still left in the dark: those are
@@ -801,7 +835,7 @@ fn raise(
         canopy = Some(shade);
         fates = Some(decided);
     }
-    let known = |plan: Option<Vec<Load>>, swing: f32| Known {
+    let known = |plan, swing| Known {
         plan,
         canopy: canopy.as_ref(),
         fates: fates.as_deref(),
@@ -816,7 +850,7 @@ fn raise(
     // carries, and to see how far the wind moves it; and a last time with the branches
     // answering to that weight.
     let forks = throwaway(known(None, f32::INFINITY));
-    let weighed = throwaway(known(Some(forks.loads), f32::INFINITY));
+    let weighed = throwaway(known(Some(&forks.loads[..]), f32::INFINITY));
     // Sway weights are shares of the widest swing; a little room is left, since the
     // branches of the last pass hang a little differently.
     let swing = (weighed.swing * 1.25).max(1e-4);
@@ -824,9 +858,9 @@ fn raise(
     // light passes saw, which grew it without weight.
     let limber = p.leaf_shape.tufted() && tuft::Habit::of(p.leaf_shape).limber;
     let sunk = (limber && p.broken <= 0.0).then(|| weighed.crests.clone());
-    let heavy = |plan: Vec<Load>| Known {
+    let heavy = || Known {
         crests: sunk.as_deref().or(crests.as_deref()),
-        ..known(Some(plan), swing)
+        ..known(Some(&weighed.loads[..]), swing)
     };
     // Single leaves look for their light among all the others, so every bud has to be
     // where it will be first: the last pass is grown once before, for the buds alone.
@@ -836,18 +870,8 @@ fn raise(
     // heads or candles at its twig ends, which the twigs bear that keep a leaf.
     let placed = p.leaves || sheds_bare(p) || corymbs(p) || candles(p);
     let mosaic = (p.leaf_stalk > 0.0 && (placed || panicles)).then(|| {
-        let grown = throwaway(heavy(weighed.loads.clone()));
+        let grown = throwaway(heavy());
         let sites = if placed { &grown.sites[..] } else { &[] };
-        // Every level of detail of a plant asks for the same leaves, and placing them
-        // is the longest step of growing it: the last answer is kept.
-        if let Some(laid) = LAID.with_borrow(|last| {
-            let (asked, laid) = last.as_ref()?;
-            asked
-                .is(p, seed, sites, &grown.wood, &grown.bearers)
-                .then(|| laid.clone())
-        }) {
-            return laid;
-        }
         let relief = relief_of(p, Cut::Full);
         let habit = Habit {
             leaf: p.leaf_size,
@@ -872,35 +896,20 @@ fn raise(
             fine: matches!(p.leaf_shape, crate::texture::LeafShape::PinnateRound),
             seed,
         };
-        let laid = Rc::new(Mosaic::lay(&habit, sites, &grown.wood, &grown.bearers));
-        let asked = Asked {
-            params: p.clone(),
-            seed,
-            sites: sites.to_vec(),
-            wood: grown.wood.clone(),
-            bearers: grown.bearers.clone(),
-        };
-        LAID.set(Some((asked, laid.clone())));
-        laid
+        Mosaic::lay(&habit, sites, &grown.wood, &grown.bearers)
     });
     let wary = p.leaf_shape.tufted() && tuft::Habit::of(p.leaf_shape).wary;
-    let wood = (wary && (p.leaves || pomes(p)))
-        .then(|| tuft::Wood::new(throwaway(heavy(weighed.loads.clone())).wood));
-    let grown = pass(
-        p,
-        detail,
-        seed,
-        rng,
-        out,
-        Known {
-            mosaic: mosaic.as_deref(),
-            wood: wood.as_ref(),
-            ..heavy(weighed.loads)
-        },
-        0,
-    );
-    let grown = Grown { evened, ..grown };
-    (grown, fates, swing)
+    let wood = (wary && (p.leaves || pomes(p))).then(|| tuft::Wood::new(throwaway(heavy()).wood));
+    Study {
+        loads: weighed.loads,
+        swing,
+        mosaic,
+        wood,
+        crests: sunk.or(crests),
+        evened,
+        canopy,
+        fates,
+    }
 }
 
 fn pass(
@@ -1136,11 +1145,7 @@ impl Grower<'_> {
         // What the branch carries besides leaves draws from generators of its own, so
         // that a plant with none of it is grown from the same numbers as ever.
         let mut dice = p.organs.any().then(|| organs::Dice::new(self.seed, index));
-        let load = self
-            .known
-            .plan
-            .as_ref()
-            .and_then(|plan| plan.get(index).cloned());
+        let load = self.known.plan.and_then(|plan| plan.get(index).cloned());
         // Strength: the bending stress at the foot of a round branch is 4M / (π r³).
         // The branch is at least thick enough to keep that below what the wood
         // withstands.
@@ -5531,7 +5536,7 @@ mod tests {
         let mut scrap = Builder::default();
         scrap.mute(true);
         let mut rng = Rng::new(u64::from(seed) ^ ((kind as u64) << 40));
-        let (grown, fates, _) = raise(&p, 1.0, seed, &mut rng, &mut scrap);
-        (grown, fates.unwrap())
+        let (grown, study) = raise(&p, 1.0, seed, &mut rng, &mut scrap);
+        (grown, study.fates.clone().unwrap())
     }
 }

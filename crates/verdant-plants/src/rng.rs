@@ -4,7 +4,7 @@
 use glam::{Vec2, Vec3};
 
 /// Small, fast, seedable generator (SplitMix64).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Rng(u64);
 
 impl Rng {
@@ -82,6 +82,21 @@ fn hash(x: i32, y: i32, seed: u32) -> f32 {
     (h >> 8) as f32 / (1u32 << 24) as f32
 }
 
+/// `v` within a period of `n` cells. Most are already, and a division costs more than the
+/// look.
+fn wrap(v: i32, n: i32) -> i32 {
+    if v >= 0 && v < n {
+        v
+    } else {
+        v.rem_euclid(n.max(1))
+    }
+}
+
+/// What [`noise`] is at the corner `p` of its cells, a point of whole numbers.
+pub fn noise_corner(p: Vec2, period: (i32, i32), seed: u32) -> f32 {
+    hash(wrap(p.x as i32, period.0), wrap(p.y as i32, period.1), seed)
+}
+
 /// Smooth value noise in `[0, 1]` that repeats every `period` cells on each axis.
 pub fn noise(p: Vec2, period: (i32, i32), seed: u32) -> f32 {
     let xi = p.x.floor();
@@ -90,7 +105,6 @@ pub fn noise(p: Vec2, period: (i32, i32), seed: u32) -> f32 {
     let fy = p.y - yi;
     let ux = fx * fx * (3.0 - 2.0 * fx);
     let uy = fy * fy * (3.0 - 2.0 * fy);
-    let wrap = |v: i32, n: i32| v.rem_euclid(n.max(1));
     let (x0, y0) = (wrap(xi as i32, period.0), wrap(yi as i32, period.1));
     let (x1, y1) = (wrap(xi as i32 + 1, period.0), wrap(yi as i32 + 1, period.1));
     let a = hash(x0, y0, seed);
@@ -115,4 +129,25 @@ pub fn fbm(uv: Vec2, freq: (i32, i32), octaves: u32, seed: u32) -> f32 {
         f = (f.0 * 2, f.1 * 2);
     }
     sum / total
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_corner_of_the_noise_is_what_the_noise_is_there() {
+        for seed in [0, 7, 4_000_000_000] {
+            for period in [(1, 1), (6, 9), (64, 3)] {
+                for (x, y) in (-9..80).flat_map(|x| (-9..12).map(move |y| (x, y))) {
+                    let p = Vec2::new(x as f32, y as f32);
+                    assert_eq!(
+                        noise_corner(p, period, seed).to_bits(),
+                        noise(p, period, seed).to_bits(),
+                        "{p} in {period:?}"
+                    );
+                }
+            }
+        }
+    }
 }
