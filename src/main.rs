@@ -3595,9 +3595,11 @@ mod tests {
         assert!(query_words("", decode).is_empty());
         // An option without its value is the parser's to refuse.
         assert!(parse_args(query_words("?seed", decode)).is_err());
-        // Every switch is an option the parser takes without a value.
+        // Every switch is an option the parser takes without a value. The picture is there
+        // for `--headless`, which the parser refuses without one.
         for switch in SWITCHES {
-            if let Err(error) = parse_args([format!("--{switch}")]) {
+            let words = [&format!("--{switch}"), "--screenshot", "plant.png"];
+            if let Err(error) = parse_args(words.map(String::from)) {
                 panic!("--{switch}: {error}");
             }
         }
