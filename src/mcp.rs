@@ -284,6 +284,12 @@ fn tools() -> Value {
                 "voxels": { "type": "boolean", "description": "Small branches as voxels in the last level" },
                 "texture_size": { "type": "integer", "minimum": 16, "description": "Texture width and height, pixels (512)" },
                 "wind_as_color": { "type": "boolean", "description": "Wind weights in COLOR_0 instead of _WIND" },
+                "wind_uvs": { "type": "boolean", "description": "What the wind needs in TEXCOORD_1 to TEXCOORD_6, which Unity, Unreal and Godot keep on import, for the shaders in engine/; leaves out _WIND and the limb attributes" },
+                "wind_bake": { "type": "boolean", "description": "Bake the wind into the file as a looping animation of morph targets named wind, which any glTF viewer plays" },
+                "wind_seconds": { "type": "number", "minimum": 0, "description": "Length of the baked loop, seconds (6); implies wind_bake" },
+                "wind_fps": { "type": "number", "minimum": 1, "description": "Keyframes a second (30); implies wind_bake" },
+                "wind_strength": { "type": "number", "minimum": 0, "description": "Strength of the baked wind (1); implies wind_bake" },
+                "wind_targets": { "type": "integer", "minimum": 2, "maximum": 24, "description": "The most morph targets (16; a tree, bush or palm takes 12 of them): fewer make a smaller file that leaves out the finest motion; implies wind_bake" },
                 "save_params": { "type": "boolean", "description": "Also write the parameter file beside the model" },
                 "collision": { "type": "boolean", "description": "Add collision shapes: capsules along the trunk and limbs (KHR_implicit_shapes, KHR_physics_rigid_bodies)" },
                 "collision_leaves": { "type": "boolean", "description": "Add spheres over the foliage as well; implies collision" },
@@ -378,7 +384,15 @@ fn call(name: &str, arguments: &Value) -> Result<Vec<Value>, String> {
             ];
             numbers(
                 arguments,
-                &["lods", "texture_size", "collision_thinnest"],
+                &[
+                    "lods",
+                    "texture_size",
+                    "collision_thinnest",
+                    "wind_seconds",
+                    "wind_fps",
+                    "wind_strength",
+                    "wind_targets",
+                ],
                 &mut command,
             )?;
             switches(
@@ -388,6 +402,8 @@ fn call(name: &str, arguments: &Value) -> Result<Vec<Value>, String> {
                     "cards",
                     "voxels",
                     "wind_as_color",
+                    "wind_uvs",
+                    "wind_bake",
                     "save_params",
                     "collision",
                     "collision_leaves",

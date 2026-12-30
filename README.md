@@ -89,8 +89,11 @@ something for it:
   shape; for lighter versions of the same plant see
   [Levels of detail](#levels-of-detail)), texture size, the number of levels of
   detail, optionally with branch cards on the last two or voxels on the last, and the
-  button that writes the plant to `exports/`. It also saves or loads the plant's
-  parameters as a file.
+  button that writes the plant to `exports/`. Two switches take the wind into that
+  file: packed into `TEXCOORD_1` to `6` for the engine shaders, or baked as a looping
+  animation whose length, keyframes, morph targets and strength the rows under it set
+  (see [Wind outside the viewer](#wind-outside-the-viewer)). It also saves or loads the
+  plant's parameters as a file.
 
 The field above the settings searches every tab by the name of a setting.
 
@@ -511,6 +514,11 @@ One `.glb` holds one plant:
   attributes) and the limb matrix in `_LIMB_DIAGONAL` (xx, yy, zz) and `_LIMB_ACROSS`
   (xy, xz, yz), see [Wind](#wind). An engine that ignores the limb matrix still gets
   plants that move; their limbs only stretch more.
+- With `--wind-uvs`: what the wind needs in `TEXCOORD_1` to `TEXCOORD_6`, in place of
+  `_WIND` and the limb attributes, for the Godot, Unity and Unreal shaders in
+  [`engine/`](engine/). With `--wind-bake`: the wind as morph targets and a looping
+  animation named `wind`, which a glTF viewer plays with no shader. See
+  [Wind outside the viewer](#wind-outside-the-viewer).
 - A base-colour and a normal texture per material, embedded as PNGs. Leaves, petals and
   blossoms use alpha `MASK` with a 0.5 cutoff and are double sided.
 - For a part that glows: the glow colour as `emissiveFactor`, its strength as
@@ -1282,7 +1290,101 @@ still lengthens a limb by the square of the turn, so on plants with `limbs` the 
 grows only a little past wind of strength 1, to at most 1.6 times as far. In wind of
 strength 2.5, 95% of the edges of a part stay within 7% of their length, 11% for old
 palm fronds (before the limb matrix: 10% for bark, 17% for palm fronds). The function
-is about seventy lines and ports directly to other shading languages.
+is about seventy lines; [`engine/`](engine/) holds it for Godot, Unity and Unreal.
+
+### Wind outside the viewer
+
+Two export options make a plant sway where `wind.wesl` does not run.
+
+**A baked loop.** `--wind-bake` writes a stretch of wind into the file as morph targets
+and an animation named `wind`:
+
+```bash
+cargo run --release -- export --kind tree --preset willow --wind-bake
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--wind-seconds <s>` | 6 | length of the loop |
+| `--wind-fps <n>` | 30 | keyframes a second |
+| `--wind-strength <f>` | 1 | strength of the baked wind |
+| `--wind-targets <n>` | 16 | the most morph targets, 2 to 24 |
+
+Each of the four implies `--wind-bake`. The MCP `export` tool takes the same as
+`wind_bake`, `wind_seconds`, `wind_fps`, `wind_strength` and `wind_targets`, and the
+library as `ExportOptions::wind_bake`.
+
+The wind moves a vertex by a sum of products, each something of the moment times
+something of the vertex: the lean, the swing of the limbs along the wind, across it and
+up and down, the trembling of the leaves. A few shapes of the whole plant therefore hold
+the motion. The exporter finds them from the motion itself (its principal components
+over a spread of vertices of every level) and writes each as a morph target. The last
+target is where the plant is on average, with weight 1 throughout; the others run
+between 0 and 1, the range Blender holds a shape key to. Every level of detail plays the
+same weights. A skin with joints was the other candidate and cannot hold this motion: a
+limb here does not turn as a rigid piece, each stretch of it passes on a share of the
+swing.
+
+The wind never repeats, so over the loop's last second it turns into the wind one loop
+earlier. The last keyframe is the first, and the plant runs into it at the speed it
+sets out with.
+
+Trees, bushes and palms take twelve targets and are then the shader's motion to a
+hundredth of a millimetre. Grass, flowers, ferns and conifers bend in an arc with every
+swing, which no handful of shapes holds, and take all sixteen. Measured in Blender 5.2
+on one level of each plant, against the wind at 29 keyframes of the 6 s loop
+([`engine/blender_check.py`](engine/blender_check.py)):
+
+| Plant | Vertices | Targets | Mean error (rms) | Worst vertex |
+|---|---|---|---|---|
+| Oak | 373 867 | 12 | 0.001 mm | 0.005 mm |
+| Willow | 41 375 | 12 | 0.001 mm | 0.005 mm |
+| Spruce | 8 022 | 16 | 0.042 mm | 1.28 mm |
+| Coconut palm | 1 095 | 12 | 0.001 mm | 0.004 mm |
+| Meadow grass | 600 | 16 | 0.053 mm | 0.58 mm |
+
+A target costs 12 bytes a vertex. Sizes of a default export (four levels, 512 pixel
+textures), where the lower levels of the spruce are up to 5.7 mm off at their worst
+vertex:
+
+| Plant | Plain | `--wind-bake` | `--wind-targets 8` | 8 targets: rms, worst |
+|---|---|---|---|---|
+| Oak | 65.5 MB | 177.9 MB | 140.4 MB | 1.9 mm, 17 mm |
+| Willow | 9.6 MB | 23.4 MB | 18.8 MB | 2.8 mm, 17 mm |
+| Spruce | 2.6 MB | 5.8 MB | 4.2 MB | 1.4 mm, 22 mm |
+| Coconut palm | 2.3 MB | 2.8 MB | 2.6 MB | 3.7 mm, 25 mm |
+| Meadow grass | 0.24 MB | 0.46 MB | 0.35 MB | 1.0 mm, 4.6 mm |
+
+The file's `extras.verdant.wind_bake` holds the loop's length, the wind and the error,
+and `verdant export` prints them. The wind blows towards 0.4 radians from +X, the
+viewer's default, over a plant at the origin: plants from one file sway in step, and
+gusts do not travel from plant to plant. `--seasons` takes no bake.
+
+Blender loads and plays these files; the numbers above come from it. three.js, glTFast
+and Godot read the same standard glTF (morph targets and a `weights` animation) and
+were not run.
+
+**Engine shaders.** `--wind-uvs` writes what the wind needs of each vertex into six
+texture coordinate sets, which Godot, Unity and Unreal keep on import where they drop
+`_WIND` and the limb attributes. The values are in metres with the plant's wind response
+multiplied in, so one shader with no value of the plant's moves every plant:
+
+| Set | Values |
+|---|---|
+| `TEXCOORD_1` | height the vertex bends as, how far it leans at strength 1 |
+| `TEXCOORD_2` | how far it follows its limb's swing, how far it trembles |
+| `TEXCOORD_3` | phase, how fast the plant sways (negative for a plant without limbs) |
+| `TEXCOORD_4` to `TEXCOORD_6` | the limb matrix: xx, yy; zz, xy; xz, yz |
+
+[`engine/`](engine/) has the shader for each engine, the steps to set a plant up, and
+[`wind_samples.json`](engine/wind_samples.json): a hundred vertices and where the wind
+moves them, to check a port against. A default oak grows from 65.5 MB to 71.7 MB.
+
+None of the three engines ran these shaders. The arithmetic they share is checked
+against the Rust wind on the samples, to 0.02 mm, and glslang compiled each file. What
+each importer does with the sets and the axes is written from its documentation and
+unchecked. [`engine/README.md`](engine/README.md) lists what was checked and what was
+not.
 
 ## Using the plants in a Bevy game
 
@@ -1704,6 +1806,9 @@ This is the fourth step of [FANTASY_PLAN.md](FANTASY_PLAN.md).
 | `crates/verdant-plants/src/relief.rs` | the folds of a single leaf along its veins |
 | `crates/verdant-plants/src/texture.rs` | procedural bark, skin, leaf, petal, blossom and fruit textures, their gradients and cells, and their glow maps |
 | `crates/verdant-plants/src/export.rs` | the `.glb` writer |
+| `crates/verdant-plants/src/wind.rs` | the wind on the processor: the shader's motion of a vertex, the values for `--wind-uvs`, the baked loop of `--wind-bake` |
+| `engine/` | the wind shader for Godot, Unity and Unreal, samples to check a port against, and a check of baked files in Blender |
+| `tests/engine.rs` | works the arithmetic of the shaders in `engine/` on the samples |
 | `crates/verdant-plants-bevy/src/wind.rs`, `crates/verdant-plants-bevy/src/shaders/` | the wind material and its shaders, which also scale and pulse the glow and draw gradients and iridescence |
 | `crates/verdant-plants-bevy/src/render.rs` | conversion to Bevy meshes, images and materials |
 | `crates/verdant-plants-bevy/src/spawn.rs` | `PlantsPlugin`: plants grown from `VerdantPlant` components on background threads |
@@ -1769,6 +1874,10 @@ The rules above come from these works:
 - Sagging is the bending of a finished branch under its whole weight, less what its
   reaction wood holds. A real branch corrects its posture year by year as it grows;
   here that is one stress for the whole plant.
+- No Godot, Unity or Unreal ran the shaders in `engine/`; see
+  [Wind outside the viewer](#wind-outside-the-viewer). A baked loop (`--wind-bake`)
+  holds one wind: its direction and strength are fixed, and three.js, glTFast and Godot
+  were not tried on it.
 - Sway from size covers trees, bushes and palms; the other kinds keep a response set
   per kind. The drag shares (0.1 of leaf area, 0.7 of wood) are single numbers for
   what in nature changes with wind speed and species. A branch swings about its rest

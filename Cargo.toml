@@ -31,11 +31,13 @@ license.workspace = true
 repository.workspace = true
 readme = "README.md"
 keywords = ["procedural", "plants", "vegetation", "bevy", "gamedev"]
-# The program's sources and its tests; the README's pictures stay on GitHub.
+# The program's sources and its tests, with the engine shaders one of them reads; the
+# README's pictures stay on GitHub.
 include = [
     "/src",
     "/examples",
     "/tests",
+    "/engine",
     "/README.md",
     "/LICENSE-MIT",
     "/LICENSE-APACHE",

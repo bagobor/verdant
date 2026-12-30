@@ -31,6 +31,13 @@
 //! Levels of detail ([`Lod`]) are further meshes in the same file that share the
 //! materials and textures of the full one, tied together with the `MSFT_lod` extension,
 //! or a file each ([`ExportOptions::lod_files`]).
+//!
+//! Two options make the plant sway where there is no Verdant shader. An engine's importer
+//! drops `_WIND` and the limb attributes, so [`ExportOptions::wind_uvs`] writes what the
+//! wind needs into `TEXCOORD_1` to `TEXCOORD_6` instead ([`wind::pack`]), for the shaders
+//! in the repository's `engine/` folder. [`ExportOptions::wind_bake`] writes a stretch of
+//! wind as morph targets and a looping animation named `wind` ([`wind::bake`]), which any
+//! glTF viewer plays.
 
 use std::{
     io,
@@ -43,10 +50,11 @@ use serde_json::{Value, json};
 use crate::{
     meshdata::MeshData,
     plant::{
-        CollisionOptions, Lod, Look, MaterialSpec, Part, Plant, PlantSpec, Season, cards, generate,
-        voxels,
+        CollisionOptions, Lod, Look, MaterialSpec, Part, Plant, PlantSpec, Season, WindResponse,
+        cards, generate, voxels,
     },
     texture::{self, GlowPattern, Paint, TextureSpec},
+    wind::{self, Bake, BakeOptions},
 };
 
 #[derive(Clone, Debug)]
@@ -73,6 +81,16 @@ pub struct ExportOptions {
     /// writes none. With [`ExportOptions::lod_files`], only the full plant's file has
     /// them.
     pub collision: Option<CollisionOptions>,
+    /// Write the wind values into `TEXCOORD_1` to `TEXCOORD_6`, in metres and with the
+    /// plant's wind response in them ([`wind::pack`]), and leave out `_WIND`,
+    /// `_LIMB_DIAGONAL` and `_LIMB_ACROSS`: Unity, Unreal and Godot keep texture
+    /// coordinates and drop attributes of the file's own. The shaders in the repository's
+    /// `engine/` folder read them.
+    pub wind_uvs: bool,
+    /// Bake a stretch of wind into the file as morph targets and a looping animation
+    /// named `wind` ([`wind::bake`]), for viewers and engines without a wind shader. Not
+    /// for [`write_seasons`].
+    pub wind_bake: Option<BakeOptions>,
 }
 
 impl Default for ExportOptions {
@@ -86,6 +104,8 @@ impl Default for ExportOptions {
             voxels: false,
             params_file: false,
             collision: None,
+            wind_uvs: false,
+            wind_bake: None,
         }
     }
 }
@@ -142,6 +162,21 @@ impl Document {
             }
             accessor["min"] = json!(lo.as_slice());
             accessor["max"] = json!(hi.as_slice());
+        }
+        self.accessors.push(accessor);
+        self.accessors.len() - 1
+    }
+
+    /// Numbers that are no vertex attribute: the times and weights of an animation.
+    fn scalars(&mut self, data: &[f32], bounds: bool) -> usize {
+        let bytes: Vec<u8> = data.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let view = self.view(&bytes, None);
+        let mut accessor = json!({ "bufferView": view, "componentType": FLOAT, "count": data.len(), "type": "SCALAR" });
+        if bounds {
+            let lo = data.iter().copied().fold(f32::MAX, f32::min);
+            let hi = data.iter().copied().fold(f32::MIN, f32::max);
+            accessor["min"] = json!([lo]);
+            accessor["max"] = json!([hi]);
         }
         self.accessors.push(accessor);
         self.accessors.len() - 1
@@ -240,12 +275,64 @@ pub fn glb(plant: &Plant, options: &ExportOptions) -> io::Result<Vec<u8>> {
     glb_levels(&levels, options)
 }
 
+/// Where the wind values of a vertex go in a file.
+struct WindAttributes<'a> {
+    /// The attribute of the wind weights: `_WIND` or `COLOR_0`.
+    weights: &'static str,
+    /// With [`ExportOptions::wind_uvs`]: the wind response and height of the plant the
+    /// packed values are for.
+    packed: Option<(&'a WindResponse, f32)>,
+}
+
+impl<'a> WindAttributes<'a> {
+    fn new(options: &ExportOptions, plant: &'a Plant) -> Self {
+        Self {
+            weights: if options.wind_as_color {
+                "COLOR_0"
+            } else {
+                "_WIND"
+            },
+            packed: options.wind_uvs.then_some((&plant.wind, plant.height)),
+        }
+    }
+}
+
 /// Writes the vertices and triangles of `mesh` into `doc`: the attributes of its
 /// primitive, and its indices.
-fn geometry(doc: &mut Document, mesh: &MeshData, wind_attribute: &str) -> (Value, usize) {
+fn geometry(doc: &mut Document, mesh: &MeshData, wind: &WindAttributes) -> (Value, usize) {
     let position = doc.floats(&mesh.positions, true);
     let normal = doc.floats(&mesh.normals, false);
     let uv = doc.floats(&mesh.uvs, false);
+    let Some((response, height)) = wind.packed else {
+        return geometry_rest(doc, mesh, wind.weights, position, normal, uv);
+    };
+    // Texture coordinates in the place of the attributes an engine's importer drops.
+    let mut attributes = json!({ "POSITION": position, "NORMAL": normal, "TEXCOORD_0": uv });
+    if wind.weights == "COLOR_0" {
+        attributes["COLOR_0"] = json!(doc.floats(&mesh.wind, false));
+    }
+    let packed: Vec<_> = (mesh.wind.iter().zip(&mesh.limb))
+        .map(|(weights, limb)| wind::pack(response, height, *weights, *limb))
+        .collect();
+    for set in 0..wind::UV_SETS {
+        let values: Vec<[f32; 2]> = packed.iter().map(|p| p[set]).collect();
+        attributes[format!("TEXCOORD_{}", set + 1)] = json!(doc.floats(&values, false));
+    }
+    let indices = doc.indices(&mesh.indices);
+    extra_attributes(doc, mesh, &mut attributes);
+    (attributes, indices)
+}
+
+/// [`geometry`] as it is without [`ExportOptions::wind_uvs`]: the buffer of such a file
+/// is laid out as it always was.
+fn geometry_rest(
+    doc: &mut Document,
+    mesh: &MeshData,
+    wind_attribute: &str,
+    position: usize,
+    normal: usize,
+    uv: usize,
+) -> (Value, usize) {
     let wind = doc.floats(&mesh.wind, false);
     let limb_diagonal = doc.floats(&mesh.limb_diagonal(), false);
     let limb_across = doc.floats(&mesh.limb_across(), false);
@@ -258,6 +345,12 @@ fn geometry(doc: &mut Document, mesh: &MeshData, wind_attribute: &str) -> (Value
         "_LIMB_ACROSS": limb_across,
     });
     attributes[wind_attribute] = json!(wind);
+    extra_attributes(doc, mesh, &mut attributes);
+    (attributes, indices)
+}
+
+/// The attributes only some plants have: glow, tint and shade.
+fn extra_attributes(doc: &mut Document, mesh: &MeshData, attributes: &mut Value) {
     if !mesh.glow.is_empty() {
         let glow: Vec<[f32; 1]> = mesh.glow.iter().map(|&g| [g]).collect();
         attributes["_GLOW"] = json!(doc.floats(&glow, false));
@@ -270,7 +363,6 @@ fn geometry(doc: &mut Document, mesh: &MeshData, wind_attribute: &str) -> (Value
         let shade: Vec<[f32; 1]> = mesh.shade.iter().map(|&t| [t]).collect();
         attributes["_SHADE"] = json!(doc.floats(&shade, false));
     }
-    (attributes, indices)
 }
 
 /// One `.glb` holding `levels`, the most detailed first.
@@ -330,11 +422,24 @@ fn gltf(
     let mut glows = false;
     let (mut tinted, mut iridescent, mut translucent) = (false, false, false);
     let mut shaded = false;
-    let wind_attribute = if options.wind_as_color {
-        "COLOR_0"
-    } else {
-        "_WIND"
+    let wind_attributes = WindAttributes::new(options, plant);
+    // The wind as morph targets: the same number for every part of every level.
+    let baked: Option<(BakeOptions, Bake)> = match (options.wind_bake, shared) {
+        (Some(_), Some(_)) => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the wind is not baked into the files of the seasons",
+            ));
+        }
+        (Some(bake), None) => {
+            let plants: Vec<&Plant> = levels.iter().map(|(_, level)| level).collect();
+            Some((bake, wind::bake(&plants, &bake)))
+        }
+        (None, _) => None,
     };
+    let target_count = baked
+        .as_ref()
+        .map_or(0, |(_, bake)| bake.weights.first().map_or(0, Vec::len));
     let name = format!("{}_{}", plant.spec.kind().slug(), plant.spec.seed);
     let mut meshes = Vec::new();
     let mut nodes = Vec::new();
@@ -489,14 +594,24 @@ fn gltf(
             }
             let (attributes, indices) = match shared {
                 Some(shared) => shared[index][k].clone(),
-                None => geometry(doc, &part.mesh, wind_attribute),
+                None => geometry(doc, &part.mesh, &wind_attributes),
             };
-            primitives.push(json!({
+            let mut primitive = json!({
                 "attributes": attributes,
                 "indices": indices,
                 "material": material,
                 "mode": 4,
-            }));
+            });
+            if let Some((_, bake)) = &baked
+                && target_count > 0
+            {
+                let targets: Vec<Value> = bake.targets[index][k]
+                    .iter()
+                    .map(|moved| json!({ "POSITION": doc.floats(moved, true) }))
+                    .collect();
+                primitive["targets"] = json!(targets);
+            }
+            primitives.push(primitive);
         }
         // The names engines pair up into LOD groups on import.
         let level_name = if levels.len() > 1 {
@@ -504,7 +619,20 @@ fn gltf(
         } else {
             name.clone()
         };
-        meshes.push(json!({ "name": level_name, "primitives": primitives }));
+        let mut mesh = json!({ "name": level_name, "primitives": primitives });
+        if target_count > 0 {
+            mesh["weights"] = json!(vec![0.0; target_count]);
+            // The names a viewer shows the targets by.
+            // The last one is the plant's mean place in the wind, on throughout.
+            let names: Vec<String> = (0..target_count)
+                .map(|i| match i + 1 == target_count {
+                    true => "wind_mean".to_string(),
+                    false => format!("wind_{i}"),
+                })
+                .collect();
+            mesh["extras"] = json!({ "targetNames": names });
+        }
+        meshes.push(mesh);
         nodes.push(json!({ "name": level_name, "mesh": index }));
         let mut entry = json!({
             "node": index,
@@ -531,11 +659,38 @@ fn gltf(
         "radius": plant.radius,
         "mass": plant.mass,
         "wind": plant.wind,
-        "wind_attribute": wind_attribute,
+        "wind_attribute": wind_attributes.weights,
         "limb_attributes": ["_LIMB_DIAGONAL", "_LIMB_ACROSS"],
         "lods": summary,
         "spec": plant.spec,
     } });
+    if options.wind_uvs {
+        // What the texture coordinate sets hold, for whoever writes a shader for them.
+        let verdant = nodes[0]["extras"]["verdant"]
+            .as_object_mut()
+            .expect("written above");
+        verdant.remove("limb_attributes");
+        if !options.wind_as_color {
+            verdant.remove("wind_attribute");
+        }
+        let sets: Vec<Value> = wind::UV_NAMES
+            .iter()
+            .enumerate()
+            .map(
+                |(i, names)| json!({ "attribute": format!("TEXCOORD_{}", i + 1), "values": names }),
+            )
+            .collect();
+        verdant.insert(
+            "wind_uvs".into(),
+            json!({
+                "sets": sets,
+                "units": "metres in the plant's own space (Y up), the plant's wind response \
+                          and height multiplied in; phase is 0 to 1; rate_limbs is how fast \
+                          the plant sways, negative for a plant without limbs",
+                "shaders": "engine/ in the Verdant repository",
+            }),
+        );
+    }
     let mut root = json!({
         "asset": { "version": "2.0", "generator": concat!("verdant ", env!("CARGO_PKG_VERSION")) },
         "scene": 0,
@@ -640,6 +795,37 @@ fn gltf(
     if !extensions.is_empty() {
         root["extensionsUsed"] = json!(extensions);
     }
+    if let Some((asked, bake)) = &baked {
+        let frames = bake.times.len().saturating_sub(1);
+        let seconds = bake.times.last().copied().unwrap_or(0.0);
+        nodes[0]["extras"]["verdant"]["wind_bake"] = json!({
+            "animation": "wind",
+            "seconds": seconds,
+            "frames": frames,
+            "fps": if seconds > 0.0 { frames as f32 / seconds } else { 0.0 },
+            "targets": target_count,
+            "wind": asked.wind,
+            // How far the baked motion is from the wind's, metres.
+            "error": { "rms": bake.error, "worst": bake.worst },
+        });
+        if target_count > 0 {
+            let times = doc.scalars(&bake.times, true);
+            let weights: Vec<f32> = bake.weights.iter().flatten().copied().collect();
+            let weights = doc.scalars(&weights, false);
+            // Every level plays the same weights.
+            let channels: Vec<Value> = (0..levels.len())
+                .map(|node| json!({ "sampler": 0, "target": { "node": node, "path": "weights" } }))
+                .collect();
+            root["animations"] = json!([{
+                "name": "wind",
+                "samplers": [{ "input": times, "output": weights, "interpolation": "LINEAR" }],
+                "channels": channels,
+            }]);
+            root["accessors"] = json!(doc.accessors);
+            root["bufferViews"] = json!(doc.views);
+            root["buffers"] = json!([{ "byteLength": doc.bin.len() }]);
+        }
+    }
     root["nodes"] = json!(nodes);
     Ok(root)
 }
@@ -721,15 +907,17 @@ pub fn write_seasons(
             (season, levels)
         })
         .collect();
+    if options.wind_bake.is_some() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the wind is not baked into the files of the seasons",
+        ));
+    }
     let summer = &grown[0].1;
-    let wind_attribute = if options.wind_as_color {
-        "COLOR_0"
-    } else {
-        "_WIND"
-    };
+    let wind_attributes = WindAttributes::new(options, &summer[0].1);
     // The summer plant's geometry, once.
     let mut doc = Document::default();
-    let mut geometry_of = |part: &Part| geometry(&mut doc, &part.mesh, wind_attribute);
+    let mut geometry_of = |part: &Part| geometry(&mut doc, &part.mesh, &wind_attributes);
     let mut shown: Vec<Vec<(&Part, (Value, usize))>> = summer
         .iter()
         .map(|(_, level)| level.parts.iter().map(|p| (p, geometry_of(p))).collect())

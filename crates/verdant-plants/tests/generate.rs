@@ -518,30 +518,42 @@ fn buried(p: V3, wood: &[[V3; 3]], reach: f32) -> bool {
 /// the plant doesn't count: it can't be seen. A twig starts on the axis of its stem, and
 /// a coarse level of detail can leave a short one sealed in there.
 fn floating_triangles(plant: &Plant, strength: f32, time: f32) -> Vec<(usize, usize)> {
+    let moved: Vec<Vec<V3>> = plant
+        .parts
+        .iter()
+        .map(|part| {
+            let m = &part.mesh;
+            (0..m.positions.len())
+                .map(|i| {
+                    add(
+                        m.positions[i],
+                        wind_offset(
+                            plant,
+                            m.positions[i],
+                            m.normals[i],
+                            m.wind[i],
+                            m.limb[i],
+                            strength,
+                            time,
+                        ),
+                    )
+                })
+                .collect()
+        })
+        .collect();
+    floating_where(plant, &moved)
+}
+
+/// [`floating_triangles`] of a plant whose vertices are at `moved`, part by part.
+fn floating_where(plant: &Plant, moved: &[Vec<V3>]) -> Vec<(usize, usize)> {
     use std::collections::HashMap;
     let tolerance = 0.0005 + plant.height * 0.0005;
     let mut triangles: Vec<[V3; 3]> = Vec::new();
     let mut owner: Vec<usize> = Vec::new();
     let mut within: Vec<usize> = Vec::new();
-    for (index, part) in plant.parts.iter().enumerate() {
+    for (index, (part, moved)) in plant.parts.iter().zip(moved).enumerate() {
         let m = &part.mesh;
         let first = within.len();
-        let moved: Vec<V3> = (0..m.positions.len())
-            .map(|i| {
-                add(
-                    m.positions[i],
-                    wind_offset(
-                        plant,
-                        m.positions[i],
-                        m.normals[i],
-                        m.wind[i],
-                        m.limb[i],
-                        strength,
-                        time,
-                    ),
-                )
-            })
-            .collect();
         for t in m.indices.chunks(3) {
             triangles.push([
                 moved[t[0] as usize],
@@ -9456,4 +9468,504 @@ fn files_from_before_hedges_grow_what_they_did() {
     assert!(p.clip.on());
     assert_eq!(p.clip.width, 1.5);
     assert_eq!(p.clip.length, verdant_plants::plant::Clip::default().length);
+}
+
+/// The preset of `kind` whose name has `word` in it, grown from `seed`.
+fn preset_named(kind: PlantKind, word: &str, seed: u32) -> Plant {
+    let index = kind
+        .presets()
+        .iter()
+        .position(|name| name.to_lowercase().contains(word))
+        .unwrap_or_else(|| panic!("no {word} among the presets of {}", kind.label()));
+    generate(&PlantSpec::preset(kind, index, seed))
+}
+
+/// Plants of every build the wind tells apart: with limbs and without, tall and small.
+fn wind_plants() -> Vec<(&'static str, Plant)> {
+    vec![
+        ("willow", preset_named(PlantKind::Tree, "willow", 7)),
+        ("hazel", preset_named(PlantKind::Bush, "hazel", 7)),
+        ("spruce", preset_named(PlantKind::Conifer, "spruce", 7)),
+        ("coconut palm", preset_named(PlantKind::Palm, "coconut", 7)),
+        (
+            "meadow grass",
+            preset_named(PlantKind::Grass, "meadow grass", 7),
+        ),
+        ("tulip", preset_named(PlantKind::Flower, "tulip", 7)),
+    ]
+}
+
+fn vec3(v: V3) -> glam::Vec3 {
+    glam::Vec3::from_array(v)
+}
+
+#[test]
+fn the_library_wind_is_the_wind_of_these_tests() {
+    use verdant_plants::wind::{self, Wind};
+    // The wind `wind_offset` above blows: along +X over a plant at the origin.
+    let blows = |strength: f32| Wind {
+        direction: 0.0,
+        strength,
+        gust: 0.5,
+        gust_scale: 0.35,
+        gust_speed: 1.2,
+    };
+    for (name, plant) in wind_plants() {
+        let near = 1e-5 + plant.height * 2e-6;
+        for (strength, time) in [(0.0, 0.3), (1.0, 0.0), (1.0, 2.9), (2.5, 1.7), (2.5, 4.3)] {
+            for part in &plant.parts {
+                let m = &part.mesh;
+                for i in (0..m.positions.len()).step_by(7) {
+                    let here = wind_offset(
+                        &plant,
+                        m.positions[i],
+                        m.normals[i],
+                        m.wind[i],
+                        m.limb[i],
+                        strength,
+                        time,
+                    );
+                    let there = wind::offset(
+                        &blows(strength),
+                        &plant.wind,
+                        plant.height,
+                        glam::Vec3::ZERO,
+                        vec3(m.positions[i]),
+                        vec3(m.normals[i]),
+                        m.wind[i],
+                        m.limb[i],
+                        time,
+                    );
+                    assert!(
+                        (there - vec3(here)).length() <= near,
+                        "{name}, {} vertex {i}, wind {strength} at {time} s: {there} and {here:?}",
+                        part.name
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn packed_wind_values_move_a_vertex_as_its_weights_do() {
+    use verdant_plants::wind::{self, Moment, Wind};
+    let origin = glam::Vec3::new(12.5, 0.0, -31.0);
+    for (name, plant) in wind_plants() {
+        let near = 2e-5 + plant.height * 4e-6;
+        for (strength, time) in [(0.0, 0.3), (0.6, 1.1), (1.0, 2.9), (3.0, 4.3)] {
+            let moment = Moment::new(
+                &Wind {
+                    strength,
+                    ..Wind::default()
+                },
+                origin,
+                time,
+            );
+            for part in &plant.parts {
+                let m = &part.mesh;
+                for i in (0..m.positions.len()).step_by(5) {
+                    let (position, normal) = (vec3(m.positions[i]), vec3(m.normals[i]));
+                    let whole = moment.offset(
+                        &plant.wind,
+                        plant.height,
+                        position,
+                        normal,
+                        m.wind[i],
+                        m.limb[i],
+                    );
+                    let packed = wind::pack(&plant.wind, plant.height, m.wind[i], m.limb[i]);
+                    let from_packed = moment.offset_packed(position, normal, &packed);
+                    assert!(
+                        (whole - from_packed).length() <= near,
+                        "{name}, {} vertex {i}, wind {strength} at {time} s: {whole} and {from_packed}",
+                        part.name
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The first node's `extras.verdant` of a file.
+fn verdant_extras(doc: &gltf::Document) -> serde_json::Value {
+    let extras = doc.nodes().next().unwrap().extras().as_ref().unwrap().get();
+    serde_json::from_str::<serde_json::Value>(extras).unwrap()["verdant"].clone()
+}
+
+#[test]
+fn glb_carries_the_wind_in_texture_coordinates_when_asked_to() {
+    use verdant_plants::wind;
+    for (name, plant) in wind_plants() {
+        for wind_as_color in [false, true] {
+            let options = ExportOptions {
+                texture_size: 32,
+                lods: 2,
+                wind_uvs: true,
+                wind_as_color,
+                ..ExportOptions::default()
+            };
+            let bytes = glb(&plant, &options).unwrap();
+            let (doc, buffers, _) =
+                gltf::import_slice(&bytes).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let mesh = doc.meshes().next().unwrap();
+            for (primitive, part) in mesh.primitives().zip(&plant.parts) {
+                // The attributes an engine drops are not there to be dropped.
+                let own: Vec<String> = primitive
+                    .attributes()
+                    .filter_map(|(semantic, _)| match semantic {
+                        gltf::Semantic::Extras(n) => Some(n),
+                        _ => None,
+                    })
+                    .collect();
+                assert!(
+                    !own.iter().any(|n| n == "WIND" || n.starts_with("LIMB")),
+                    "{name}: {own:?}"
+                );
+                assert_eq!(
+                    primitive.get(&gltf::Semantic::Colors(0)).is_some(),
+                    wind_as_color,
+                    "{name}"
+                );
+                let reader = primitive.reader(|b| Some(&buffers[b.index()]));
+                let m = &part.mesh;
+                for set in 0..wind::UV_SETS {
+                    let read: Vec<[f32; 2]> = reader
+                        .read_tex_coords(set as u32 + 1)
+                        .unwrap_or_else(|| panic!("{name}: no TEXCOORD_{}", set + 1))
+                        .into_f32()
+                        .collect();
+                    assert_eq!(read.len(), m.positions.len(), "{name}");
+                    for i in (0..read.len()).step_by(11) {
+                        let packed = wind::pack(&plant.wind, plant.height, m.wind[i], m.limb[i]);
+                        assert_eq!(read[i], packed[set], "{name}, {} vertex {i}", part.name);
+                    }
+                }
+                assert!(reader.read_tex_coords(7).is_none(), "{name}");
+            }
+            // The file says what the sets hold.
+            let extras = verdant_extras(&doc);
+            let sets = extras["wind_uvs"]["sets"].as_array().expect("wind_uvs");
+            assert_eq!(sets.len(), wind::UV_SETS);
+            assert_eq!(sets[0]["attribute"], "TEXCOORD_1");
+            assert_eq!(sets[0]["values"], serde_json::json!(["height", "lean"]));
+            assert_eq!(sets[5]["values"], serde_json::json!(["limb_xz", "limb_yz"]));
+            assert!(extras.get("limb_attributes").is_none());
+            assert_eq!(extras.get("wind_attribute").is_some(), wind_as_color);
+        }
+    }
+}
+
+/// The wind baked into a file, read back: the times and weights of its animation, and
+/// for each level the rest positions and the targets of every vertex, part after part.
+struct BakedFile {
+    times: Vec<f32>,
+    /// `weights[keyframe][target]`
+    weights: Vec<Vec<f32>>,
+    /// `levels[level] = (positions, targets[target][vertex])`
+    levels: Vec<(Vec<V3>, Vec<Vec<V3>>)>,
+    extras: serde_json::Value,
+}
+
+impl BakedFile {
+    fn read(name: &str, bytes: &[u8]) -> Self {
+        let (doc, buffers, _) = gltf::import_slice(bytes).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let extras = verdant_extras(&doc);
+        let count = extras["wind_bake"]["targets"].as_u64().unwrap() as usize;
+        let mut levels = Vec::new();
+        for mesh in doc.meshes() {
+            assert_eq!(mesh.weights().map(<[f32]>::len), Some(count), "{name}");
+            let mut positions = Vec::new();
+            let mut targets = vec![Vec::new(); count];
+            for primitive in mesh.primitives() {
+                let reader = primitive.reader(|b| Some(&buffers[b.index()]));
+                positions.extend(reader.read_positions().unwrap());
+                let mut read = reader.read_morph_targets();
+                assert_eq!(read.len(), count, "{name}");
+                for target in targets.iter_mut() {
+                    let (moved, normals, tangents) = read.next().unwrap();
+                    assert!(normals.is_none() && tangents.is_none(), "{name}");
+                    target.extend(moved.unwrap());
+                }
+            }
+            assert!(targets.iter().all(|t| t.len() == positions.len()), "{name}");
+            levels.push((positions, targets));
+        }
+        let animations: Vec<_> = doc.animations().collect();
+        assert_eq!(animations.len(), 1, "{name}");
+        assert_eq!(animations[0].name(), Some("wind"), "{name}");
+        // Every level plays, and all of them the same weights.
+        let channels: Vec<_> = animations[0].channels().collect();
+        assert_eq!(channels.len(), levels.len(), "{name}");
+        let mut played = Vec::new();
+        for (node, channel) in channels.iter().enumerate() {
+            assert_eq!(channel.target().node().index(), node, "{name}");
+            assert_eq!(
+                channel.target().property(),
+                gltf::animation::Property::MorphTargetWeights,
+                "{name}"
+            );
+            assert_eq!(
+                channel.sampler().interpolation(),
+                gltf::animation::Interpolation::Linear,
+                "{name}"
+            );
+            let reader = channel.reader(|b| Some(&buffers[b.index()]));
+            let times: Vec<f32> = reader.read_inputs().unwrap().collect();
+            let Some(gltf::animation::util::ReadOutputs::MorphTargetWeights(weights)) =
+                reader.read_outputs()
+            else {
+                panic!("{name}: the animation moves something else than weights")
+            };
+            let weights: Vec<f32> = weights.into_f32().collect();
+            assert_eq!(weights.len(), times.len() * count, "{name}");
+            played.push((times, weights));
+        }
+        assert!(played.iter().all(|p| *p == played[0]), "{name}");
+        let (times, weights) = played.swap_remove(0);
+        Self {
+            weights: weights.chunks(count).map(<[f32]>::to_vec).collect(),
+            times,
+            levels,
+            extras,
+        }
+    }
+
+    /// How far the baked wind moves vertex `i` of `level` at `keyframe`.
+    fn offset(&self, level: usize, keyframe: usize, i: usize) -> glam::Vec3 {
+        let mut sum = glam::Vec3::ZERO;
+        for (weight, target) in self.weights[keyframe].iter().zip(&self.levels[level].1) {
+            sum += vec3(target[i]) * *weight;
+        }
+        sum
+    }
+}
+
+#[test]
+fn baked_wind_follows_the_wind_and_loops() {
+    use verdant_plants::wind::{BakeOptions, Moment};
+    for (name, plant) in wind_plants() {
+        let bake = BakeOptions {
+            seconds: 4.0,
+            fps: 20.0,
+            ..BakeOptions::default()
+        };
+        let options = ExportOptions {
+            texture_size: 32,
+            lods: 2,
+            wind_bake: Some(bake),
+            ..ExportOptions::default()
+        };
+        let bytes = glb(&plant, &options).unwrap();
+        let file = BakedFile::read(name, &bytes);
+        let levels: Vec<Plant> = Lod::levels_for(2, false, false)
+            .iter()
+            .map(|lod| plant.at_lod(lod))
+            .collect();
+
+        // A loop of the length asked for, keyframes evenly apart.
+        assert_eq!(file.times.len(), 81, "{name}");
+        assert_eq!(file.times[0], 0.0, "{name}");
+        assert!((file.times[80] - 4.0).abs() < 1e-5, "{name}");
+        assert_eq!(file.extras["wind_bake"]["frames"], 80, "{name}");
+        // Weights stay from 0 to 1, the range of a slider in Blender, which holds them to
+        // it: each moving target goes all the way, and the last, the plant's mean place
+        // in the wind, is on throughout.
+        let count = file.weights[0].len();
+        assert!(
+            (2..=bake.targets).contains(&count),
+            "{name}: {count} targets"
+        );
+        for k in 0..count {
+            let most = file.weights.iter().map(|w| w[k]).fold(f32::MIN, f32::max);
+            let least = file.weights.iter().map(|w| w[k]).fold(f32::MAX, f32::min);
+            let range = if k + 1 == count {
+                (1.0, 1.0)
+            } else {
+                (0.0, 1.0)
+            };
+            assert_eq!((least, most), range, "{name}: target {k}");
+        }
+
+        // It ends as it began, and runs into its beginning as fast as it sets out from it:
+        // the steps on either side of the seam differ no more than steps do elsewhere.
+        assert_eq!(file.weights[80], file.weights[0], "{name}");
+        let (positions, _) = &file.levels[0];
+        let step = |from: usize, i: usize| file.offset(0, from + 1, i) - file.offset(0, from, i);
+        let (mut seam, mut elsewhere) = (0.0f32, 0.0f32);
+        for i in (0..positions.len()).step_by(13) {
+            seam = seam.max((step(0, i) - step(79, i)).length());
+            for from in 0..79 {
+                elsewhere = elsewhere.max((step(from + 1, i) - step(from, i)).length());
+            }
+        }
+        assert!(
+            seam <= elsewhere * 1.05 + 1e-6,
+            "{name}: the loop jumps by {seam} m a keyframe, {elsewhere} m elsewhere"
+        );
+
+        // Before the loop's last second, where the wind turns into the wind it began
+        // with, the baked plant is where the wind puts it: at every level.
+        let (mut squares, mut worst, mut counted) = (0.0f64, 0.0f32, 0usize);
+        for (level, grown) in levels.iter().enumerate() {
+            let (positions, _) = &file.levels[level];
+            assert_eq!(positions.len(), grown.vertex_count(), "{name}");
+            for keyframe in [0, 7, 23, 41, 59] {
+                let moment = Moment::new(&bake.wind, glam::Vec3::ZERO, file.times[keyframe]);
+                let mut i = 0;
+                for part in &grown.parts {
+                    let m = &part.mesh;
+                    for v in 0..m.positions.len() {
+                        if i % 3 == 0 {
+                            let blown = moment.offset(
+                                &plant.wind,
+                                plant.height,
+                                vec3(m.positions[v]),
+                                vec3(m.normals[v]),
+                                m.wind[v],
+                                m.limb[v],
+                            );
+                            let off = (file.offset(level, keyframe, i) - blown).length();
+                            squares += (off * off) as f64;
+                            worst = worst.max(off);
+                            counted += 1;
+                        }
+                        i += 1;
+                    }
+                }
+            }
+        }
+        let rms = (squares / counted as f64).sqrt() as f32;
+        // A fifth of a millimetre on a plant of a metre, two on a tree of ten.
+        let allowed = 0.0002 * plant.height.max(1.0);
+        assert!(
+            rms <= allowed * 0.25 && worst <= allowed * 4.0,
+            "{name}: the baked wind is {rms} m off (worst {worst} m)"
+        );
+        // The file says how close it is, over the whole loop.
+        let said = &file.extras["wind_bake"]["error"];
+        let (said_rms, said_worst) = (
+            said["rms"].as_f64().unwrap(),
+            said["worst"].as_f64().unwrap(),
+        );
+        assert!(
+            said_rms <= (allowed * 0.25) as f64 && said_worst <= (allowed * 4.0) as f64,
+            "{name}: {said}"
+        );
+        assert!(
+            worst as f64 <= said_worst + 1e-5,
+            "{name}: {worst} m, the file says {said_worst}"
+        );
+    }
+}
+
+#[test]
+fn fewer_wind_targets_make_a_smaller_file_that_is_further_off() {
+    use verdant_plants::wind::BakeOptions;
+    let plant = preset_named(PlantKind::Conifer, "spruce", 7);
+    let baked = |targets: usize| {
+        let options = ExportOptions {
+            texture_size: 32,
+            lods: 1,
+            wind_bake: Some(BakeOptions {
+                seconds: 3.0,
+                fps: 15.0,
+                targets,
+                ..BakeOptions::default()
+            }),
+            ..ExportOptions::default()
+        };
+        let bytes = glb(&plant, &options).unwrap();
+        let file = BakedFile::read("spruce", &bytes);
+        assert_eq!(file.weights[0].len(), targets);
+        (
+            bytes.len(),
+            file.extras["wind_bake"]["error"]["rms"].as_f64().unwrap(),
+        )
+    };
+    let (few, rough) = baked(4);
+    let (more, fine) = baked(10);
+    assert!(
+        few < more && rough > fine * 2.0,
+        "{few} bytes {rough} m, {more} bytes {fine} m"
+    );
+    // Still air moves nothing: no targets and no animation.
+    let options = ExportOptions {
+        texture_size: 32,
+        lods: 1,
+        wind_bake: Some(BakeOptions {
+            wind: verdant_plants::wind::Wind {
+                strength: 0.0,
+                ..Default::default()
+            },
+            ..BakeOptions::default()
+        }),
+        ..ExportOptions::default()
+    };
+    let bytes = glb(&plant, &options).unwrap();
+    let (doc, ..) = gltf::import_slice(&bytes).unwrap();
+    assert_eq!(doc.animations().count(), 0);
+    assert_eq!(verdant_extras(&doc)["wind_bake"]["targets"], 0);
+    // The seasons share one buffer: no bake there.
+    let refused = verdant_plants::export::write_seasons(
+        &plant.spec,
+        &scratch("wind-seasons"),
+        "spruce",
+        &ExportOptions {
+            wind_bake: Some(BakeOptions::default()),
+            ..ExportOptions::default()
+        },
+    );
+    assert!(refused.is_err());
+}
+
+#[test]
+fn nothing_floats_in_the_baked_wind() {
+    use verdant_plants::wind::{BakeOptions, Wind, bake};
+    // A strong wind, as in `nothing_floats`, and a loop short enough that the keyframes
+    // looked at include its last stretch, where two winds are mixed.
+    let options = BakeOptions {
+        wind: Wind {
+            strength: 2.5,
+            ..Wind::default()
+        },
+        seconds: 2.0,
+        fps: 12.0,
+        ..BakeOptions::default()
+    };
+    let mut failures = Vec::new();
+    for (name, plant) in all_plants(1.0) {
+        let baked = bake(&[&plant], &options);
+        // One keyframe in the wind itself, one where two winds are mixed.
+        for keyframe in [7, 21] {
+            let moved: Vec<Vec<V3>> = plant
+                .parts
+                .iter()
+                .zip(&baked.targets[0])
+                .map(|(part, targets)| {
+                    (0..part.mesh.positions.len())
+                        .map(|i| {
+                            let mut at = vec3(part.mesh.positions[i]);
+                            for (weight, target) in baked.weights[keyframe].iter().zip(targets) {
+                                at += vec3(target[i]) * *weight;
+                            }
+                            at.to_array()
+                        })
+                        .collect()
+                })
+                .collect();
+            let mut floating: std::collections::BTreeMap<&str, usize> = Default::default();
+            for (part, _) in floating_where(&plant, &moved) {
+                *floating.entry(plant.parts[part].name).or_default() += 1;
+            }
+            if !floating.is_empty() {
+                failures.push(format!("{name} at keyframe {keyframe}: {floating:?}"));
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "parts not joined to the plant in the baked wind:\n{}",
+        failures.join("\n")
+    );
 }
