@@ -72,9 +72,9 @@ black light.
 The settings on the left are in tabs, and a tab is offered when the plant has
 something for it:
 
-- **Shape**: sizes, counts and angles of stems and branches, clipping, the bark, and
-  the wood's properties (density, flexibility, strength, and the bark thickness at the
-  ground and at the top with the gradient between them).
+- **Shape**: sizes, counts and angles of stems and branches, clipping, the bark, the
+  wood's properties (density, flexibility, strength, and the bark thickness at the
+  ground and at the top with the gradient between them), and the [roots](#roots).
 - **Foliage**: leaves, needles or fronds.
 - **Bloom**: flowers, fruits, berries, cones, coconuts and the organs.
 - **Surface**: colours, the season, and for the wood, leaves, flowers and fruits the
@@ -971,6 +971,42 @@ yellowing and dead ones. The panel has them as "dead branches" and "withered spr
 For a palm `--withered` adds yellowing fronds to the oldest tenth that always are
 ("yellowing fronds").
 
+### Roots
+
+`wood.roots` (`--roots`, trees, bushes, conifers, palms and recipe stems) grows the
+main roots at the foot of the plant. It is off by default (`count` 0), and a plant
+without roots is the plant it was.
+
+Each stem that stands in the ground gets its roots. They leave the trunk's foot as
+buttresses in the trunk's own bark, run out along the ground, snake a little, fork
+once or twice and dive. At the bark they share the cross-section of the trunk's foot;
+within about two trunk diameters they thin to ropes, as the roots of real trees do.
+Verdant sizes them from the trunk, so the same settings show a collar of short
+ridges on a sapling and metres of root on an old tree: a root lies at a set depth,
+and it shows where it is thicker than the soil over it.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `count` | 0 (`--roots` sets 7) | main roots of the thickest stem; thinner stems get fewer |
+| `spread` | 6 | how far a main root runs, in trunk radii, most of it under the ground |
+| `exposed` | 0.6 | 0 buries the roots, 1 lays them on the ground |
+| `flare` | 1 | how high up the trunk the buttresses start, in trunk radii |
+| `taper` | 1 | how fast a root thins beyond the buttress; 0 keeps it thick |
+| `depth` | 0.4 | how deep the ends of the roots go, in metres |
+
+Roots do not sway. Lower levels of detail drop the thin ones and move none, the
+collision capsules cover the thick ones, the wood's mass counts them, and a stump
+keeps its roots. They cost about 1 000 triangles on a grown tree and up to 1 700 on an old
+one. Values beyond what the generator grows are held to its limits (32 roots a stem,
+40 trunk radii of spread), so a parameter file can't ask for a plant that never ends.
+The MCP tools reach every value through `changes`
+(`params.Tree.wood.roots.exposed`), and the panel has them under "Roots" on the Shape
+tab.
+
+![An old oak without and with roots](docs/roots.png)
+
+The old oak (`--age 1`), and the same tree with `--roots`.
+
 ### Age
 
 Trees, bushes, conifers and palms have an age, from a sapling (0) to a very old plant
@@ -1741,6 +1777,10 @@ The rules above come from these works:
   (1987); leaf counts of coconut from [the Japanese Journal of Tropical Agriculture](https://www.jstage.jst.go.jp/article/jsta1957/38/1/38_1_41/_article/-char/en);
   dead leaves kept as a skirt from the University of Florida's notes on
   [Washingtonia robusta](https://edis.ifas.ufl.edu/publication/ST670/pdf).
+- Roots: Day, Wiseman, Dickinson and Harris, [Contemporary concepts of root system
+  architecture of urban trees](https://uf.frec.vt.edu/wp-content/uploads/2022/02/2010Arboriculture2.pdf)
+  (2010); Crow, [The influence of soils and species on tree root depth](https://cdn.forestresearch.gov.uk/2005/11/fcin078.pdf),
+  Forestry Commission Information Note 78 (2005).
 - Wind on trees: Mayhead, Some drag coefficients for British forest trees derived from
   wind tunnel studies (1973); Vogel, [Drag and reconfiguration of broad leaves in high
   winds](https://doi.org/10.1093/jxb/40.8.941) (1989); Moore and Maguire, [Natural sway

@@ -32,7 +32,8 @@ use verdant_plants::{
         ConiferParams, Face, FernParams, FlowerParams, GlowGroup, GlowPlace, GrassFlower,
         GrassParams, Grows, LeafHabit, LeafRule, Lod, Mass, OrganKind, Organs, PalmParams,
         Phyllotaxis, Place, Plant, PlantGlow, PlantKind, PlantLook, PlantParams, PlantSpec,
-        RecipeParams, Remains, Season, Seasons, SeedHead, TipOrgan, Wood, WoodyParams, generate,
+        RecipeParams, Remains, Roots, Season, Seasons, SeedHead, TipOrgan, Wood, WoodyParams,
+        generate,
     },
     rng::Rng,
     texture::{self, BarkStyle, GlowPattern, LeafShape, Paint, Rgb, TextureSpec},
@@ -83,6 +84,10 @@ OPTIONS
   --bark-gradient <f>    1 thins evenly with height; more keeps thick bark low
   --reaction <MPa>       bending stress a branch offsets as it grows; 0 lets it hang
   --sink <m>             how far the trunk goes on below the ground
+  --roots                grow roots at the foot of the trunk: its flare, buttresses
+                         and the roots that run along the ground (none by default).
+                         Applies to --params too; their size and how much shows are
+                         parameters (`describe`, under wood.roots)
   --remains <what>       standing, stump, felled (the stump and the rest lying beside
                          it) or fallen (the trunk and thick limbs lying, bare); every
                          one is cut from the plant of the same seed. Applies to
@@ -215,6 +220,8 @@ struct Args {
     face: Option<Face>,
     years: Option<f32>,
     thinnest: Option<f32>,
+    /// Roots at the foot of the plant, if its wood grows none yet.
+    roots: bool,
     light: Option<f32>,
     shed: Option<f32>,
     broken: Option<f32>,
@@ -338,7 +345,7 @@ impl Args {
         spec
     }
 
-    /// Applies `--remains`, `--cut`, `--face`, `--years` and `--thinnest` to the
+    /// Applies `--remains`, `--cut`, `--face`, `--years`, `--thinnest` and `--roots` to the
     /// plant, if it has wood.
     fn cut_down(&self, spec: &mut PlantSpec) {
         let wood = match &mut spec.params {
@@ -353,6 +360,9 @@ impl Args {
         wood.thinnest = self.thinnest.unwrap_or(wood.thinnest).max(0.0);
         wood.face = self.face.unwrap_or(wood.face);
         wood.years = self.years.unwrap_or(wood.years).max(0.0);
+        if self.roots && !wood.roots.on() {
+            wood.roots.count = Roots::COUNT;
+        }
     }
 }
 
@@ -364,6 +374,7 @@ fn parse_args() -> Result<Args, String> {
         face: None,
         years: None,
         thinnest: None,
+        roots: false,
         light: None,
         shed: None,
         broken: None,
@@ -543,6 +554,7 @@ fn parse_args() -> Result<Args, String> {
             "--lods" => args.lods = number::<usize>("--lods", value("--lods")?)?.clamp(1, 6),
             "--lod" => args.lod = number("--lod", value("--lod")?)?,
             "--lod-files" => args.lod_files = true,
+            "--roots" => args.roots = true,
             "--cards" => args.cards = true,
             "--voxels" => args.voxels = true,
             "--save-params" => args.save_params = true,
@@ -2272,6 +2284,17 @@ fn wood_controls(e: &mut Editor, wood: &mut Wood) {
             e.f("thinnest wood kept", &mut wood.thinnest, 0.05..=1.0);
         }
     });
+    e.section("Roots", |e| {
+        let roots = &mut wood.roots;
+        e.u("main roots", &mut roots.count, 0..=16);
+        if roots.on() {
+            e.f("root spread (trunk radii)", &mut roots.spread, 2.0..=30.0);
+            e.f("roots showing", &mut roots.exposed, 0.0..=1.0);
+            e.f("root flare (trunk radii)", &mut roots.flare, 0.0..=4.0);
+            e.f("root taper", &mut roots.taper, 0.0..=3.0);
+            e.f("root depth (m)", &mut roots.depth, 0.0..=2.0);
+        }
+    });
 }
 
 fn woody_controls(e: &mut Editor, p: &mut WoodyParams, bush: bool) {
@@ -3369,7 +3392,8 @@ mod tests {
     /// find. The thorns' default, then 8 branch levels, was pulled to the slider's 3.
     #[test]
     fn controls_that_appear_change_nothing() {
-        let switches: [(&str, fn(&mut WoodyParams)); 6] = [
+        let switches: [(&str, fn(&mut WoodyParams)); 7] = [
+            ("roots", |p| p.wood.roots.count = Roots::COUNT),
             ("thorns", |p| p.organs.thorns.density = 5.0),
             ("hairs", |p| p.organs.fringe.density = 50.0),
             ("beards", |p| p.organs.beard.density = 1.0),

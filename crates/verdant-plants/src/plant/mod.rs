@@ -25,6 +25,7 @@ mod mosaic;
 mod organs;
 pub mod recipe;
 mod remains;
+pub mod roots;
 pub mod season;
 mod tuft;
 pub(crate) mod voxels;
@@ -36,6 +37,7 @@ pub use collision::{Capsule, Collision, CollisionOptions, Sphere};
 pub use hedge::{Clip, ClipShape};
 pub use organs::{Beard, Flesh, Fringe, OrganKind, Organs, Strands, Thorns, TipOrgan};
 pub use recipe::{Attach, AxisRule, Grows, LeafRule, Place, RecipeParams};
+pub use roots::Roots;
 pub use season::{LeafHabit, Season, Seasons};
 pub use voxels::{Brick, BrickLevel, Bricks, VoxelPalette};
 
@@ -306,6 +308,17 @@ impl PlantParams {
             PlantParams::Conifer(p) => Some(&p.wood),
             PlantParams::Palm(p) => Some(&p.wood),
             PlantParams::Recipe(p) => Some(&p.wood),
+            _ => None,
+        }
+    }
+
+    /// The wood of a tree, bush, conifer, palm or recipe plant, to change it.
+    pub fn wood_mut(&mut self) -> Option<&mut Wood> {
+        match self {
+            PlantParams::Bush(p) | PlantParams::Tree(p) => Some(&mut p.wood),
+            PlantParams::Conifer(p) => Some(&mut p.wood),
+            PlantParams::Palm(p) => Some(&mut p.wood),
+            PlantParams::Recipe(p) => Some(&mut p.wood),
             _ => None,
         }
     }
@@ -4447,6 +4460,8 @@ pub struct Wood {
     /// heart of the wood rots, the thin wood is gone and what is left sinks into the
     /// ground.
     pub years: f32,
+    /// The roots that show at the foot of the plant: none by default.
+    pub roots: Roots,
 }
 
 /// How a trunk parted from its stump, see [`Wood::face`].
@@ -4544,6 +4559,7 @@ impl Default for Wood {
             thinnest: 0.15,
             face: Face::Sawn,
             years: 0.0,
+            roots: Roots::default(),
         }
     }
 }
@@ -6136,6 +6152,39 @@ fn grow_with(
         }
     }
     let mut height = full_height.unwrap_or(height).max(0.01);
+    // The limbs, for collision shapes; optimizing the meshes forgets them.
+    let limbs = |parts: &[Part]| -> Vec<Vec<(Vec3, f32)>> {
+        parts
+            .iter()
+            .filter(|p| matches!(p.material.texture, TextureSpec::Bark { .. }))
+            .flat_map(|p| p.mesh.tube_paths().map(<[_]>::to_vec))
+            .collect()
+    };
+    let mut wood = limbs(&parts);
+    // Measured on the full plant, standing; its lower levels take it from there. Its
+    // roots are not stems: they are grown once the stems are counted.
+    let stature = if lod.is_full() {
+        Stature::of(&parts, &wood)
+    } else {
+        Stature::default()
+    };
+    if let Some(w) = spec.params.wood()
+        && roots::grow(
+            &mut parts,
+            w,
+            spec.seed,
+            height,
+            lod,
+            spec.detail.clamp(0.2, 3.0),
+        )
+    {
+        wood = limbs(&parts);
+        for part in &parts {
+            for p in &part.mesh.positions {
+                radius = radius.max(p[0].hypot(p[2]));
+            }
+        }
+    }
     let mut wind = wind;
     if matches!(
         spec.params,
@@ -6152,18 +6201,6 @@ fn grow_with(
             .collect()
     } else {
         Vec::new()
-    };
-    // The limbs, for collision shapes; optimizing the meshes forgets them.
-    let mut wood: Vec<Vec<(Vec3, f32)>> = parts
-        .iter()
-        .filter(|p| matches!(p.material.texture, TextureSpec::Bark { .. }))
-        .flat_map(|p| p.mesh.tube_paths().map(<[_]>::to_vec))
-        .collect();
-    // Measured on the full plant, standing; its lower levels take it from there.
-    let stature = if lod.is_full() {
-        Stature::of(&parts, &wood)
-    } else {
-        Stature::default()
     };
     for part in &mut parts {
         part.mesh.bake_bend(height);

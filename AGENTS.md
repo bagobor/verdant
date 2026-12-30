@@ -33,6 +33,7 @@ three; the generator's code must never use Bevy.
 | Every aging preset at more ages | `VERDANT_AGES=0,0.1,0.35,0.6,0.9 cargo test --release -- every_age` |
 | One plant at an age | `--age 0.2` in the viewer, export and screenshots; `AGE=0.2 PROBE=...` in `probe` |
 | One plant in a season | `--season autumn` (or `winter`) in the viewer, export and screenshots |
+| One plant with roots | `--roots` in the viewer, export and screenshots (see Roots) |
 | Every season sharing one buffer | `cargo run --release -- export --kind tree --preset oak --cards --seasons` |
 | One random recipe as a file | `RECIPE=50 cargo test --release --test generate -- --ignored recipe_dump --nocapture` |
 | Accept changed plants | `VERDANT_BLESS=1 cargo test --release -- presets_are` (see below) |
@@ -262,6 +263,7 @@ default camera unless flags say otherwise.
 | `crown-shade` | `--kind bush --preset berry` without and with `--crown-shade 1`, each shrunk to 800×450, side by side: 1600×450 |
 | `collision` | `--kind tree --preset oak --collision-leaves --show-collision`, shrunk to 800×450 |
 | `broken` | `--kind tree --preset oak --no-ui --wind 0` without and with `--broken 0.35`, each shrunk to 800×450, side by side: 1600×450 |
+| `roots` | `--kind tree --preset oak --age 1 --no-ui --wind 0 --zoom 4 --look 0.06 --pitch 14` without and with `--roots`, each shrunk to 800×450, side by side: 1600×450 |
 | `age` | `--kind tree --preset oak` and `--kind conifer --preset scots`, each `--no-ui --wind 0` with `--age 0`, `0.35`, `0.7`, `0.85`, `1`; columns 400–1200 of each, shrunk to 320×360, two rows of five with the age under each: 1600×760 |
 | `remains` | `--kind tree --preset oak` with no `--remains`, then `stump`, `felled`, `fallen`, each shrunk to 800×450, laid out 2×2: 1600×900 |
 | `remains-years` | `--kind tree --preset oak` with `--remains stump --face broken`, `--remains stump --years 1`, `--remains stump --face broken --years 8`, `--remains felled --years 0.5`, `--remains felled --years 3`, `--remains fallen --years 10`, each shrunk to 533×300, laid out 3×2: 1599×600 |
@@ -2682,6 +2684,79 @@ Both are off by default and change no old plant (the stored hashes pass untouche
   the ring at the ground, so lower levels keep it as they keep a tube's first ring. Callers sink
   only stems: woody `level == 0`, recipe `depth == 0`, the conifer and palm trunks.
   The ring lands in `Plant.wood` too, so the collision capsules follow it down.
+
+## Roots
+
+`Wood::roots` (`plant/roots.rs`), off by default (`count` 0): no old plant changes, and
+only the last column of `presets.snapshot` moved when the field was added.
+
+- **Limits.** `roots::grow` reads the values through `Roots::within_limits`
+  (`MOST`, `FURTHEST`, `HIGHEST_FLARE`, `FASTEST_TAPER`, `DEEPEST`), and a root ends
+  at `MOST_RINGS` rings. A parameter file or an MCP call can hold a billion roots, an
+  endless spread or a value that is no number; before the limits each of those ran
+  without end. Every value the panel offers is inside them, so widen a slider and its
+  limit together. `values_out_of_all_bounds_grow_roots_within_the_limits` holds it.
+- **Where they grow.** `grow_with` calls `roots::grow` once the plant is built and
+  `Stature::of` has counted its stems. A root is a tube that starts near the ground,
+  so grown earlier it would count as a stem and thicken the trunk. The limbs for
+  collision and remains (`Plant.wood`) and `radius` are taken again afterwards, so
+  roots get capsules and a stump keeps them.
+- **The one place growth reads a mesh back.** `roots::grow` finds the stems as
+  `Stature::of` does: bark tubes that start at or below 0.01 m. It reads three things
+  of each: where its ring at the ground is, how thick it is there (`Stem::radius`,
+  swell and all) and how thick it is `ABOVE_SWELL` foot radii up (`Stem::girth`).
+  Every level draws its stems the same that low down, which is why this is allowed;
+  `a_lower_level_drops_thin_roots_and_moves_none` fails the day one does not. If a
+  kind starts to draw its trunk's foot by level, hand the stem to `roots::grow` from
+  its builder.
+- **Random numbers.** Each stem's roots come from a generator seeded by the seed,
+  `ROOTS_SEED` and where the stem stands to the millimetre. The order of the stems
+  plays no part, so a stem a level leaves out takes only its own roots. No draw
+  depends on the level: every root is walked at every level, and one whose first
+  ring is thinner than `lod.simplify * height` is not drawn. A fork is thinner than
+  the root it leaves, so it never outlives it.
+- **Joined in wood.** A main root starts on the axis of its stem and a fork on the
+  axis of its root, so each begins inside wood and nothing floats. The oblique tube
+  that comes out of the bark is the buttress. Root points carry sway 0 and
+  `Limb::ZERO`; `bake_bend` gives a root's vertex the bend the trunk has at its
+  height, and nothing under the ground moves (`roots_hold_at_every_level`).
+- **Sizes** (see the table in `target/review/roots/notes.md` for what is published).
+  At the bark the main roots share the area of the stem's foot (`AREA`), swell
+  included: the swell is the roots' wood. Past the bark a root thins with
+  exp(-distance / (`RAPID_TAPER` x girth)) to `ROPE` of the share the girth would
+  give it. Sizing everything by the foot made roots 1.4 times too thick out on the
+  ground and added 43 to 64% to the wood's mass; sizing everything by the girth left
+  gaps between the buttresses, with the trunk standing in them like a post.
+- **What shows** is `Roots::level`: the axis of a root lies at a depth `exposed` sets
+  (`SOIL` under the litter at 0, the litter's `LITTER` alone at 1), the same for thick and thin, so a root
+  shows where it is thicker than that. Age raises exposure through the trunk's
+  radius alone; no age range touches the roots. Tried first: showing a share of the
+  root's own radius. Thin ropes then showed as far as thick ones and read as cables.
+- **The buttress** is `lift` in `roots::main`: the axis leaves the bark `flare` radii
+  up less its own radius, on a slope (`LEAVES`), and flattens over twice its drop
+  divided by that slope; inside the trunk it goes on up the same slope to the stem's
+  axis. Tried first: one parabola from the axis out. It started three radii up and
+  the roots stood round the trunk like tent poles.
+- **Weight.** The stretch of a root inside the stem (and half of a fork's first
+  stretch) comes off the mesh's volume, as `tube_sunk` takes off the sunk cylinder.
+- **Cost.** Steps are four radii long, three times that under the ground, and a fork
+  that would never come out of the ground is not grown (`Roots::forks`). About
+  1 000 triangles on a grown tree, up to 1 700 on an old one; `roots_cost` in
+  `roots.rs` prints them by part (`cargo test --release -p verdant-plants --lib --
+  --ignored roots_cost --nocapture`).
+- **Panel and tools.** The "Roots" section of `wood_controls`; "main roots" brings
+  out the rest and is in `controls_that_appear_change_nothing`. `--roots` sets
+  `count` to `Roots::COUNT` where it is 0, for a parameter file too. The MCP tools
+  reach every value through `changes` (`params.Tree.wood.roots.exposed`).
+- **By eye.** Look at the foot from low down and from above:
+  `--roots --zoom 4 --look 0.06 --pitch 14` and `--zoom 3 --look 0.03 --pitch 38`,
+  at `--age 0.25`, `0.7` and `1`. The sheets and photos are in
+  `target/review/roots/` (photos stay there).
+- **Not built.** Tap and sinker roots (unseen on a standing tree). Buttresses as
+  webs: a root is a round tube, so a buttress is a ridge, not a plank. Roots welded
+  into the trunk's mesh: they pass through it, as branches do. An uprooted trunk
+  with its root plate: `Remains::Fallen` still breaks at `cut`, and the roots stay
+  with the stump below it.
 
 ## Dead limbs and withered leaves
 
