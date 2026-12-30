@@ -285,7 +285,11 @@ fn start_growing(
         let own: Vec<String> = plant.materials.iter().map(|(n, _)| n.clone()).collect();
         let entries = surfaces.entries.clone();
         let (size, kept) = (surfaces.size, surfaces.kept);
-        let task = pool.spawn(async move { grow(&spec, &lod, &own, &entries, size, kept) });
+        // The pool keeps its few threads so that the game has the other cores: a picture
+        // is drawn on the thread that grows the plant and on no others.
+        let task = pool.spawn(async move {
+            texture::on_threads(1, || grow(&spec, &lod, &own, &entries, size, kept))
+        });
         // Replaces, and so cancels, a growth of the plant as it was before.
         commands
             .entity(entity)

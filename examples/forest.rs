@@ -1057,7 +1057,9 @@ fn start_growing(
                 let n = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let Some(&i) = sources.get(n) else { break };
                 let spot = &spots[i];
-                if send.send(grower.grow(i, spot)).is_err() {
+                // The other threads grow plants of their own meanwhile.
+                let grown = texture::on_threads(1, || grower.grow(i, spot));
+                if send.send(grown).is_err() {
                     break;
                 }
             }

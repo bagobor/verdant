@@ -1679,7 +1679,11 @@ upright panicles at the twig ends (`WoodyParams::candle`, `TextureSpec::Candle`,
   that draws it. The other changes of that day look at fewer things and find the same:
   a needle card's cells are cut finer (`CardParts`), leaves, wood and panicles near a
   bud come from a grid (`Cells`), `Faces` tests the triangles of a leaf together, and
-  `each_texel` draws a picture on all cores. All must stay exact: a list may hold more
+  `each_texel` draws a picture on all cores. That is for the export and the editor:
+  whoever grows plants on several threads or beside a running game wraps the growth in
+  `texture::on_threads(1, ..)`, as `start_growing` and the `forest` example do. The
+  voxel level draws pictures inside `at_lod`, so the wrap goes around the growth and not
+  only around `render_with`. All must stay exact: a list may hold more
   than is needed and never less, in the order it had before, or the snapshot changes.
   To compare two builds use the instructions that `/usr/bin/time -l` counts; seconds
   change with what else runs on the machine.

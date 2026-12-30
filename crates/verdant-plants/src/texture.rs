@@ -1251,10 +1251,50 @@ const ROWS: usize = 8;
 /// Pictures up to this size are drawn on one thread: starting others would take longer.
 const ALONE: u32 = 32;
 
+thread_local! {
+    /// The most threads a picture asked for on this thread is drawn on, see [`on_threads`].
+    static THREADS: std::cell::Cell<usize> = const { std::cell::Cell::new(usize::MAX) };
+}
+
+/// Runs `work` with every picture it draws on this thread drawn on at most `threads`
+/// threads, the calling one among them. Without it a picture takes every core, which
+/// suits a tool that has nothing else to do. A program that already grows plants on
+/// several threads, or draws frames meanwhile, passes 1. Growing a plant's voxel level
+/// draws pictures too, so call [`generate`](crate::plant::generate) inside `work` as
+/// well. The pictures are the same on any number of threads.
+///
+/// ```
+/// use verdant_plants::{
+///     plant::{PlantKind, PlantSpec, generate},
+///     texture::{on_threads, render_with},
+/// };
+///
+/// let spec = PlantSpec::preset(PlantKind::Grass, 0, 1);
+/// let pictures: Vec<_> = on_threads(1, || {
+///     let plant = generate(&spec);
+///     let materials = plant.parts.iter().map(|part| &part.material);
+///     materials
+///         .map(|m| render_with(&m.texture, &m.paint(), 64))
+///         .collect()
+/// });
+/// # assert!(!pictures.is_empty());
+/// ```
+pub fn on_threads<R>(threads: usize, work: impl FnOnce() -> R) -> R {
+    /// Puts the number back, also when `work` panics.
+    struct Before(usize);
+    impl Drop for Before {
+        fn drop(&mut self) {
+            THREADS.set(self.0);
+        }
+    }
+    let _before = Before(THREADS.replace(threads.max(1)));
+    work()
+}
+
 /// Sets every texel of a picture of `size` to what `draw` gives for the middle of it, on
-/// as many threads as the machine has cores. No texel depends on another, so the picture
-/// is the same on any number of them. Where there are no threads (in a browser) the
-/// calling one draws it all.
+/// as many threads as the machine has cores or [`on_threads`] allows. No texel depends on
+/// another, so the picture is the same on any number of them. Where there are no threads
+/// (in a browser) the calling one draws it all.
 fn each_texel<T: Send>(out: &mut [T], size: u32, draw: impl Fn(Vec2) -> T + Sync) {
     let inv = 1.0 / size as f32;
     let rows = std::sync::Mutex::new(out.chunks_mut(ROWS * size as usize).enumerate());
@@ -1270,12 +1310,13 @@ fn each_texel<T: Send>(out: &mut [T], size: u32, draw: impl Fn(Vec2) -> T + Sync
             }
         }
     };
-    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let blocks = (size as usize).div_ceil(ROWS);
-    let others = if size <= ALONE {
+    let most = THREADS.get();
+    let others = if size <= ALONE || most == 1 {
         0
     } else {
-        cores.min(blocks) - 1
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let blocks = (size as usize).div_ceil(ROWS);
+        cores.min(blocks).min(most) - 1
     };
     std::thread::scope(|scope| {
         for _ in 0..others {
@@ -10906,6 +10947,31 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The threads that a picture of 256 texels is drawn on now.
+    fn drawn_on() -> std::collections::HashSet<std::thread::ThreadId> {
+        let mut out = vec![None; 256 * 256];
+        each_texel(&mut out, 256, |_| Some(std::thread::current().id()));
+        out.into_iter().flatten().collect()
+    }
+
+    #[test]
+    fn a_picture_is_drawn_on_no_more_threads_than_allowed() {
+        let own = std::collections::HashSet::from([std::thread::current().id()]);
+        // None at all is no way to draw a picture: the calling thread always does.
+        for few in [0, 1] {
+            assert_eq!(on_threads(few, drawn_on), own);
+        }
+        assert!(on_threads(2, drawn_on).len() <= 2);
+        on_threads(1, || {
+            on_threads(2, drawn_on);
+            assert_eq!(drawn_on(), own, "the inner number stayed");
+        });
+        assert_eq!(THREADS.get(), usize::MAX);
+        let failed = std::panic::catch_unwind(|| on_threads(1, || panic!("on purpose")));
+        assert!(failed.is_err());
+        assert_eq!(THREADS.get(), usize::MAX, "a panic left the number behind");
     }
 
     #[test]
