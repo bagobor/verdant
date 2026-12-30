@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Verdant</title>
+<link rel="icon" href="data:,">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #1b1e1b; }
+  canvas { display: block; width: 100%; height: 100%; outline: none; touch-action: none; }
+  #note {
+    position: fixed; inset: 0; display: grid; place-content: center; gap: 12px;
+    font: 15px/1.4 system-ui, sans-serif; color: #d9e2d3; text-align: center; padding: 24px;
+  }
+  #note[hidden] { display: none; }
+  #bar { width: min(320px, 70vw); height: 4px; background: #333a33; border-radius: 2px; overflow: hidden; }
+  #bar i { display: block; height: 100%; width: 0; background: #8fbf6a; }
+  #note.failed #bar { display: none; }
+</style>
+</head>
+<body>
+<canvas id="verdant"></canvas>
+<div id="note"><div id="text">Loading Verdant…</div><div id="bar"><i></i></div></div>
+<script type="module">
+  // The size of verdant_bg.wasm, written here by tools/build-web.sh: a server that
+  // compresses the file reports the compressed size, which is no use for the bar.
+  const SIZE = __WASM_BYTES__;
+  const note = document.getElementById('note');
+  const text = document.getElementById('text');
+  const bar = document.querySelector('#bar i');
+  const fail = (message) => { note.hidden = false; note.classList.add('failed'); text.textContent = message; };
+
+  async function program() {
+    const response = await fetch('./verdant_bg.wasm');
+    if (!response.ok) throw new Error(`verdant_bg.wasm: ${response.status}`);
+    const reader = response.body.getReader();
+    const parts = [];
+    let got = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      parts.push(value);
+      got += value.length;
+      bar.style.width = `${Math.min(100, 100 * got / SIZE)}%`;
+      text.textContent = `Loading Verdant… ${(got / 1e6).toFixed(0)} of ${(SIZE / 1e6).toFixed(0)} MB`;
+    }
+    return new Blob(parts, { type: 'application/wasm' }).arrayBuffer();
+  }
+
+  if (!document.createElement('canvas').getContext('webgl2')) {
+    fail('Verdant draws with WebGL 2, which this browser does not offer.');
+  } else {
+    try {
+      const [{ default: init }, bytes] = await Promise.all([import('./verdant.js'), program()]);
+      text.textContent = 'Starting…';
+      // The first plant grows inside this call's first frames; the viewer says so itself.
+      await init({ module_or_path: bytes });
+      note.hidden = true;
+    } catch (error) {
+      // winit leaves its start-up by throwing; that one is no failure.
+      if (String(error).includes('Using exceptions for control flow')) {
+        note.hidden = true;
+      } else {
+        console.error(error);
+        fail(`Verdant did not start: ${error.message ?? error}`);
+      }
+    }
+  }
+</script>
+</body>
+</html>

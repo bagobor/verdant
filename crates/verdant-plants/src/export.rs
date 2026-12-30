@@ -644,6 +644,53 @@ fn gltf(
     Ok(root)
 }
 
+/// What [`write_glb`] writes, as file names and their bytes: the model under `name`
+/// (`oak.glb`), then one per lower level with [`ExportOptions::lod_files`]
+/// (`oak_lod1.glb`, ...), then the parameter file with [`ExportOptions::params_file`]
+/// (`oak.json`). For a caller with no folder to write to: a page in a browser hands
+/// them to its user as downloads. `plant` has to be the full plant.
+pub fn glb_files(
+    plant: &Plant,
+    name: &str,
+    options: &ExportOptions,
+) -> io::Result<Vec<(String, Vec<u8>)>> {
+    let named = |path: PathBuf| path.to_string_lossy().into_owned();
+    let mut files = Vec::new();
+    if options.lod_files {
+        let stem = Path::new(name).file_stem().unwrap_or_default();
+        let stem = stem.to_string_lossy();
+        for (index, lod) in Lod::levels_for(options.lods, options.cards, options.voxels)
+            .into_iter()
+            .enumerate()
+        {
+            let file = if index == 0 {
+                name.to_string()
+            } else {
+                format!("{stem}_lod{index}.glb")
+            };
+            // Collision shapes are the full plant's: they go into its file only, not
+            // fitted again to each lower level.
+            let level_options = ExportOptions {
+                collision: options.collision.filter(|_| index == 0),
+                ..options.clone()
+            };
+            files.push((
+                file,
+                glb_levels(&[(lod, plant.at_lod(&lod))], &level_options)?,
+            ));
+        }
+    } else {
+        files.push((name.to_string(), glb(plant, options)?));
+    }
+    if options.params_file {
+        files.push((
+            named(Path::new(name).with_extension("json")),
+            (plant.spec.to_json() + "\n").into_bytes(),
+        ));
+    }
+    Ok(files)
+}
+
 /// Writes the plant to `path`, creating the folder if needed, and returns the files
 /// written: the model, then one per lower level with [`ExportOptions::lod_files`]
 /// (`name_lod1.glb`, ...), then the parameter file with [`ExportOptions::params_file`].
@@ -652,37 +699,11 @@ pub fn write_glb(plant: &Plant, path: &Path, options: &ExportOptions) -> io::Res
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir)?;
     }
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
     let mut written = Vec::new();
-    if options.lod_files {
-        let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-        for (index, lod) in Lod::levels_for(options.lods, options.cards, options.voxels)
-            .into_iter()
-            .enumerate()
-        {
-            let file = if index == 0 {
-                path.to_path_buf()
-            } else {
-                path.with_file_name(format!("{stem}_lod{index}.glb"))
-            };
-            // Collision shapes are the full plant's: they go into its file only, not
-            // fitted again to each lower level.
-            let level_options = ExportOptions {
-                collision: options.collision.filter(|_| index == 0),
-                ..options.clone()
-            };
-            std::fs::write(
-                &file,
-                glb_levels(&[(lod, plant.at_lod(&lod))], &level_options)?,
-            )?;
-            written.push(file);
-        }
-    } else {
-        std::fs::write(path, glb(plant, options)?)?;
-        written.push(path.to_path_buf());
-    }
-    if options.params_file {
-        let file = path.with_extension("json");
-        plant.spec.save(&file)?;
+    for (name, bytes) in glb_files(plant, &name, options)? {
+        let file = path.with_file_name(name);
+        std::fs::write(&file, bytes)?;
         written.push(file);
     }
     Ok(written)

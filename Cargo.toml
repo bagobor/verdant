@@ -55,6 +55,26 @@ image.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
+# The viewer in a browser (`tools/build-web.sh`): the page's address, downloads and the
+# file picker. All three are in the build already, through Bevy.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = [
+    "Blob",
+    "BlobPropertyBag",
+    "Document",
+    "Element",
+    "File",
+    "FileList",
+    "HtmlAnchorElement",
+    "HtmlElement",
+    "HtmlInputElement",
+    "Location",
+    "Url",
+    "Window",
+] }
+
 [lints]
 workspace = true
 
@@ -64,6 +84,24 @@ workspace = true
 opt-level = 2
 
 [profile.dev.package."*"]
+opt-level = 3
+
+# The browser build. A page downloads all of it before it shows anything, so the engine is
+# built for size; the generator and the mesh library keep their speed, because a browser
+# grows a plant on one thread.
+# No `strip`: it removes the section wasm-bindgen reads the file's features from. The
+# build script has wasm-bindgen drop the names instead, which are half the file.
+[profile.web]
+inherits = "release"
+opt-level = "s"
+
+[profile.web.package.verdant-plants]
+opt-level = 3
+
+[profile.web.package.meshopt]
+opt-level = 3
+
+[profile.web.package.glam]
 opt-level = 3
 
 [workspace.lints.clippy]

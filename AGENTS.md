@@ -46,6 +46,8 @@ three; the generator's code must never use Bevy.
 | 500 000 trees, timed | `cargo run --release --example forest -- --scene taiga --count 500000 --profile --headless --modes plain,cards,voxels` |
 | Export with collision shapes | `cargo run --release -- export --kind tree --preset oak --collision --collision-leaves` |
 | Show them in a picture | `--show-collision --collision-leaves --headless --screenshot file.png` |
+| The viewer for a browser | `tools/build-web.sh` writes `web/dist` (see The browser build) |
+| Lint the browser build | `. tools/web/env.sh && cargo clippy --release --target wasm32-unknown-unknown --bin verdant -- -D warnings` |
 | Format | `cargo fmt --all` |
 | Lint, as CI runs it | `cargo clippy --release --all-targets -- -D warnings` |
 | Lint the generator alone | `cargo clippy --release --all-targets -p verdant-plants -- -D warnings` |
@@ -3407,6 +3409,72 @@ The viewer and the forest example don't use it: they keep their own caches and l
   `plant_prepass.wesl` declares itself. `update_wind` must never write materials every
   frame: Bevy prepares a changed material again, and thousands of them cost more than
   drawing the plants (the forest ran at 3.6 fps instead of 6.4).
+
+## The browser build
+
+`tools/build-web.sh` compiles the `verdant` binary for `wasm32-unknown-unknown` with the
+`web` profile, runs wasm-bindgen and writes `web/dist`. It draws with WebGL 2, which
+Bevy's `3d` feature already includes; no feature differs from the desktop build.
+
+- `src/main.rs` has two `main`s. The browser's parses the page's address
+  (`query_words`, `web::arguments`) with the same `parse_args` as the command line and
+  runs `view`; `web::only_viewing` refuses what belongs to the desktop, and the view
+  shows why (`Viewer::refused`). `mod mcp` is compiled out and the `screenshot` system
+  is not added. The commands that print and write still compile for wasm and nothing
+  calls them, so the file carries `allow(dead_code)` for that target only; the desktop
+  lint still finds dead code.
+- A new option without a value goes into `SWITCHES`, or `?name` in an address reads
+  as that option with an empty value after it. `an_address_reads_as_a_command_line`
+  checks that every switch parses alone, not that the list is complete.
+- A browser has one thread, no folders and no clock in `std`. `std::time::Instant` and
+  `SystemTime::now` panic there: use `bevy::platform::time::Instant` and `clock()`.
+  Files go through `save_export`, `save_params` and `load_params`, which download and
+  ask for a file in a browser (`web::download`, `web::pick_text`, `web::picked`).
+  `export::glb_files` gives an export as names and bytes; `write_glb` writes those.
+- `regenerate` works in stages kept in `Growing`: the plant, then the mesh and
+  textures of each part, then the swap. `SLICED` is true in a browser, where the
+  stages spread over frames (the note first, so the page has drawn it before the
+  thread is busy) and the old plant stays on show until the new one is whole. On a
+  desktop all stages run in the frame that asked, as before, so `--screenshot` counts
+  the same frames. A change while a plant is on its way drops the job and starts over.
+  `Viewer::dragging` holds a slow plant (`LIVE`) back until the pointer lets go.
+- The generator is already safe without threads: `texture::each_texel` falls back to
+  the calling thread when it cannot spawn.
+- meshopt is C++. `tools/web/env.sh` finds a clang that writes wasm32 and sets cargo's
+  `CC_`, `CXX_`, `AR_` and flag variables for the target; source it before any cargo
+  command for wasm. `tools/web/meshopt_wasm.h` supplies the `math.h` functions meshopt's
+  own wasm headers lack, and `crates/verdant-plants/src/wasm.rs` supplies `operator new`
+  and `operator delete` on Rust's allocator. A newer meshopt may need more of either:
+  the build fails with an undeclared identifier or the link with an undefined symbol.
+- wasm-bindgen's tool must be the version in `Cargo.lock`; another one fails with a
+  schema error. The script checks and installs the right one into `target/web-tools`.
+- WebGL 2 has no compute shaders and no storage buffers. Bevy logs what it turns off
+  (GPU preprocessing, clustering on the GPU, order-independent transparency, ambient
+  occlusion); the viewer uses none of them. The brick renderer and the forest example
+  were not tried in a browser.
+- Look at the page in a real browser with a visible tab, or in Playwright. A tab that
+  is hidden gets no frames, so the plant never arrives. The console prints each
+  plant's time ("grew Tree in 1.42 s").
+- Playwright's default page on a Retina Mac reports `devicePixelRatio` 1 while its
+  canvas gets two device pixels for each CSS pixel. The panel then draws at half size
+  and a click lands at twice its coordinates. Open a context with
+  `deviceScaleFactor: 2`.
+- A browser's maths library is not macOS's, as Linux's is not: the export of one plant
+  has the same counts in both, the trunk agrees to under a micrometre, and a small
+  share of twigs and leaves take other places (measured on the oak, seed 7: 142 of
+  31 921 young-bark vertices, 2 694 of 262 468 leaf vertices). The hashes in
+  `presets.snapshot` say nothing about a browser.
+- `wasm-opt` gets no `--all-features`: binaryen 133 then wrote a compact import
+  section, which Chromium refused ("Invalid import kind 127"). Left to itself it reads
+  the features from the file.
+- Sizes, measured: `verdant_bg.wasm` is 62.2 MB (14.0 MB gzipped) from wasm-bindgen
+  and 52.8 MB (14.4 MB gzipped) after `wasm-opt -Os`, which takes eight minutes of
+  processor time: smaller to unpack, no smaller to download. Half of the file as cargo
+  links it is the name section, which wasm-bindgen drops. `strip = true` in the profile
+  would drop it too, and with it the section wasm-bindgen reads the features from.
+- `.github/workflows/pages.yml` builds on every push to `main` and deploys only when
+  the repository has Pages on (`github.event.repository.has_pages`). Turning it on is
+  the owner's step.
 
 ## The forest example
 

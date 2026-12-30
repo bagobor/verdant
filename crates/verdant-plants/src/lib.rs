@@ -25,3 +25,5 @@ pub mod plant;
 pub mod relief;
 pub mod rng;
 pub mod texture;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+mod wasm;

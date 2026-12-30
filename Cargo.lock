@@ -5870,10 +5870,13 @@ dependencies = [
  "bevy",
  "bevy_egui",
  "image",
+ "js-sys",
  "serde",
  "serde_json",
  "verdant-plants",
  "verdant-plants-bevy",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]

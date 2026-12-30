@@ -93,6 +93,61 @@ from a script whose window would never be shown. The picture is the same either 
 cargo run --release -- --kind tree --preset oak --headless --screenshot oak.png
 ```
 
+### In a browser
+
+The viewer also runs in a browser, drawn with WebGL 2 into a page's canvas: the plant,
+the panel, wind, the scenes, glow and the levels of detail.
+
+```bash
+tools/build-web.sh
+```
+
+That writes `web/dist` (`index.html`, `verdant.js`, `verdant_bg.wasm`); serve the folder
+with any web server.
+
+```bash
+python3 -m http.server 8770 --bind 0.0.0.0 --directory web/dist
+```
+
+The build needs the Rust target (`rustup target add wasm32-unknown-unknown`) and a clang
+that writes wasm32 for the mesh library's C++. Apple's clang does not; `brew install
+emscripten` or `brew install llvm` brings one, and the clang of a Linux distribution
+does. The script installs wasm-bindgen's tool in the version `Cargo.lock` names into
+`target/web-tools` when the one on `PATH` is another, and runs `wasm-opt` when it finds
+it.
+
+The page's address takes the place of the command line. Every option of the viewer is
+a query parameter under the same name, and an option without a value is on when it is
+named:
+
+```
+http://localhost:8770/?kind=tree&preset=oak&seed=7&age=0.7
+http://localhost:8770/?kind=conifer&preset=spruce&scene=night&yaw=20&pitch=10&zoom=1.3&cards
+```
+
+What differs from the program on a desktop:
+
+- **One thread.** A browser grows the plant on the page's only thread, so the page
+  stands still while it does: a few seconds for the oak, about one for a spruce, on
+  an Apple M5. The viewer says "Growing…" first, grows the plant in one frame and
+  draws its textures over the frames after. A slider on a plant that takes longer
+  than a twelfth of a second grows it when you let go.
+- **Files are downloads.** "Export .glb" downloads the model, and with "a file per
+  level" and "save the parameters too" each of those files as well (a browser may ask
+  before it lets a page save several). "Save parameters" downloads the plant as JSON,
+  and "Load parameters…" asks for such a file. The parameter file is the desktop's
+  byte for byte. The model has the same vertex and triangle counts and the same
+  trunk; a small share of its twigs and leaves stand elsewhere, because a browser's
+  maths library rounds differently from macOS's, as Linux's does.
+- **The viewer only.** `export`, `list`, `describe`, `mcp`, `--screenshot`, `--headless`
+  and `--params` belong to the desktop program; the address refuses them and the view
+  says why. The forest example and the brick renderer are not built for a browser.
+
+The page downloads about 14 MB from a server that compresses (gzip) and unpacks to 53 MB,
+or 62 MB where the build had no `wasm-opt`. `.github/workflows/pages.yml` builds the page
+on every push to `main` and publishes it once GitHub Pages is on for the repository
+(Settings, Pages, Source: GitHub Actions); the workflow changes no setting itself.
+
 ### A forest for comparing levels of detail
 
 The `forest` example grows 1000 trees, each with its own seed, preset, turn and size,
@@ -1697,6 +1752,7 @@ This is the fourth step of [FANTASY_PLAN.md](FANTASY_PLAN.md).
 | `crates/verdant-plants-bevy/tests/spawn.rs`, `examples/grove.rs` | the plugin in an app without a GPU; a grove spawned with it |
 | `src/main.rs` | the viewer and the command line |
 | `src/mcp.rs` | `verdant mcp`, the tools for an agent |
+| `src/web.rs`, `web/index.html`, `tools/build-web.sh`, `tools/web/` | the viewer in a browser: the address as options, downloads and the file picker; the page; the build and its C++ toolchain |
 | `tests/mcp.rs` | starts `verdant mcp` and speaks to it as a client does |
 | `crates/verdant-plants/tests/generate.rs` | checks every preset: sound meshes, bounds, determinism, glTF round trip, parameter files, levels of detail, the simplifier and optimizer passes, glow, looks, organs, recipes (the presets and random ones), crown shade, collision shapes in the file, hedges cut to their body, that no part comes off the plant, in still air or in wind, and that every preset is still the plant stored in `crates/verdant-plants/tests/presets.snapshot` |
 
