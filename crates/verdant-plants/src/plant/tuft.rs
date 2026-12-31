@@ -235,6 +235,40 @@ impl Kite {
         }
     }
 
+    /// A flat card's picture: its foot, its tip and two places on each edge.
+    pub fn flat(foot: Vec3, tip: Vec3, sides: [[Vec3; 2]; 2]) -> Self {
+        let middle = (foot + tip) * 0.5;
+        let reach = [[foot; 2], sides[0], sides[1]]
+            .as_flattened()
+            .iter()
+            .map(|at| at.distance_squared(middle))
+            .fold(0.0, f32::max)
+            .sqrt();
+        Self {
+            foot,
+            tip,
+            rib: tip,
+            sides,
+            middle,
+            reach,
+        }
+    }
+
+    /// Its outline, round from the foot.
+    pub fn outline(&self) -> [Vec3; 6] {
+        let ([a, b], [c, d]) = (self.sides[0], self.sides[1]);
+        [self.foot, a, b, self.tip, d, c]
+    }
+
+    /// The middle of a ball around it, and the ball's radius.
+    pub fn middle(&self) -> Vec3 {
+        self.middle
+    }
+
+    pub fn reach(&self) -> f32 {
+        self.reach
+    }
+
     /// A ball of `radius` about `centre`, as three squares through its middle.
     pub fn ball(centre: Vec3, radius: f32) -> [Self; 3] {
         let square = |along: Vec3, across: Vec3| Self {
@@ -375,6 +409,18 @@ fn off_wood(face: &[Vec3; 3], &(a, b, radius): &Stretch) -> bool {
         && !over(b)
 }
 
+/// Whether the line from `a` to `b` passes through `blade`.
+pub(super) fn through(blade: &Kite, a: Vec3, b: Vec3) -> bool {
+    blade.faces().iter().any(|face| pierces(a, b, face))
+}
+
+/// Whether a stretch of wood keeps off `blade`.
+pub(super) fn off(blade: &Kite, wood: &Stretch) -> bool {
+    let &(a, b, thick) = wood;
+    let far = nearest(a, b, blade.middle).distance(blade.middle);
+    far > blade.reach + thick || blade.faces().iter().all(|face| off_wood(face, wood))
+}
+
 /// The wood of the whole plant, for leaves that keep clear of it.
 pub(super) struct Wood {
     stretches: Vec<Stretch>,
@@ -435,6 +481,21 @@ impl Tufts {
             for y in -1..=1 {
                 for z in -1..=1 {
                     if let Some(blades) = self.laid.get(&(home + IVec3::new(x, y, z))) {
+                        near.extend(blades);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Fills `near` with the blades that wood from `a` to `b` could touch.
+    pub fn along(&self, a: Vec3, b: Vec3, near: &mut Vec<Kite>) {
+        near.clear();
+        let (low, high) = (self.cell(a.min(b)), self.cell(a.max(b)));
+        for x in low.x - 1..=high.x + 1 {
+            for y in low.y - 1..=high.y + 1 {
+                for z in low.z - 1..=high.z + 1 {
+                    if let Some(blades) = self.laid.get(&IVec3::new(x, y, z)) {
                         near.extend(blades);
                     }
                 }

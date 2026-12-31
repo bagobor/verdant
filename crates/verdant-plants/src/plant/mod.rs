@@ -16,6 +16,7 @@ pub mod age;
 pub(crate) mod cards;
 pub mod collision;
 mod conifer;
+pub mod festive;
 mod flower;
 mod frond;
 mod grass;
@@ -25,7 +26,9 @@ mod mosaic;
 mod organs;
 pub mod recipe;
 mod remains;
+mod room;
 pub mod season;
+pub mod snow;
 mod tuft;
 pub(crate) mod voxels;
 mod woody;
@@ -33,6 +36,7 @@ mod woody;
 pub use age::{AgeRange, Growth};
 pub use cards::{Below, CardAtlas};
 pub use collision::{Capsule, Collision, CollisionOptions, Sphere};
+pub use festive::Festive;
 pub use hedge::{Clip, ClipShape};
 pub use organs::{Beard, Flesh, Fringe, OrganKind, Organs, Strands, Thorns, TipOrgan};
 pub use recipe::{Attach, AxisRule, Grows, LeafRule, Place, RecipeParams};
@@ -181,6 +185,7 @@ impl PlantKind {
                 "European larch",
                 "Douglas fir",
                 "Common juniper",
+                "Christmas tree",
             ],
             PlantKind::Palm => &["Coconut palm", "Date palm", "Young palm", "Sunset palm"],
             PlantKind::Fern => &["Forest fern", "Bracken", "Ember fern", "Flame fern"],
@@ -3692,6 +3697,22 @@ pub struct ConiferParams {
     /// 0 by default: one stem.
     #[serde(default)]
     pub stems: u32,
+    /// Needles round the shoot, 0 (the default) to 1. At 0 every needle is parted
+    /// into the plane of its spray, as a silver fir's: a spray seen from its edge is
+    /// a line. Above 0 a crest of needles stands on every spray, along its leading
+    /// shoot, as high as the needles reach to its sides at 1: a Nordmann fir, whose
+    /// needles cover the upper side of the shoot. A tree with flat sprays (`fan`).
+    #[serde(default)]
+    pub brush: f32,
+    /// What a decorated tree wears: baubles, lights, a garland and a star. A tree
+    /// with rings of branches only; nothing unless set.
+    #[serde(default)]
+    pub festive: Festive,
+    /// Snow lying on the sprays of needles, 0 (none, the default) to 1 (a heavy
+    /// fall): a white heap on every spray that faces the sky, more and deeper heaps
+    /// with more snow. The tree under it is the same tree.
+    #[serde(default)]
+    pub snow: f32,
     /// How the plant changes with age, from a sapling to a very old plant.
     pub growth: Growth,
 }
@@ -3810,6 +3831,9 @@ impl Default for ConiferParams {
             young_bark: 0.0,
             weep: 0.0,
             stems: 0,
+            festive: Festive::default(),
+            snow: 0.0,
+            brush: 0.0,
             growth: Growth::default(),
         }
     }
@@ -4087,6 +4111,50 @@ impl ConiferParams {
                 needle_shape: LeafShape::Whorls,
                 habit: ConiferHabit::Ascending,
                 stems: 2,
+                ..Self::default()
+            },
+            // Christmas tree: a Nordmann fir of about two metres as it is sold, a cone
+            // two thirds as wide as it is tall on a short bare foot, under a leader of
+            // a year. Its rings are its six whorls and the branches between them.
+            // Dressed: red and gold baubles, warm lights, a gold garland wound round it
+            // and a star on the leader.
+            10 => Self {
+                wood: Wood {
+                    density: 800.0,
+                    flexibility: 1.0,
+                    strength: 40.0,
+                    bark_base: 0.004,
+                    bark_top: 0.001,
+                    bark_falloff: 1.0,
+                    ..Wood::default()
+                },
+                height: 2.1,
+                trunk_radius: 0.054,
+                crown_start: 0.1,
+                whorls: 13,
+                branches_per_whorl: 9,
+                branch_length: 0.33,
+                droop: -8.0,
+                lift: 35.0,
+                crown_shape: 0.9,
+                bark: BarkStyle::Checked,
+                young_bark: 0.13,
+                bark_color: [0.5, 0.48, 0.44],
+                sprig_size: 0.3,
+                sprig_density: 14.0,
+                fan: 1.0,
+                brush: 1.0,
+                needle_shape: LeafShape::Comb,
+                needle_color: [0.06, 0.21, 0.06],
+                needle_accent: [0.22, 0.42, 0.14],
+                festive: Festive {
+                    baubles: 3.0,
+                    lights: 12.0,
+                    lights_colored: true,
+                    garland: 4.5,
+                    star: 0.2,
+                    ..Festive::default()
+                },
                 ..Self::default()
             },
             _ => Self::default(),
@@ -6126,9 +6194,21 @@ fn grow_with(
         .into_iter()
         .filter(|p| !p.mesh.is_empty())
         .collect();
+    // Snow lies on the plant as it stands: what is felled or fallen takes none.
+    if let PlantParams::Conifer(p) = &spec.params
+        && remains == Remains::Standing
+    {
+        snow::lay(&mut parts, p.snow, spec.seed);
+    }
     let mut height = 0.0f32;
     let mut radius = 0.0f32;
-    for part in &parts {
+    // A plant is as tall and as wide as it grew: the star on a dressed tree and the
+    // snow on its branches add nothing to it, or the tree would sway and shade
+    // differently for wearing them.
+    for part in parts
+        .iter()
+        .filter(|p| !festive::is_part(p.name) && !snow::is_part(p.name))
+    {
         for p in &part.mesh.positions {
             let p = Vec3::from_array(*p);
             height = height.max(p.y);
@@ -6183,8 +6263,21 @@ fn grow_with(
             .and_then(|plain| plain.parts.iter().find(|p| p.name == part.name))
             .map_or_else(|| furthest_sway(&part.mesh), |p| furthest_sway(&p.mesh));
         part.material.glow = spec.params.glow().of(part.name);
+        // A decoration shines as its own settings say, whatever the plant's glow is.
+        if let PlantParams::Conifer(p) = &spec.params
+            && let Some(glow) = p.festive.glow_of(part.name)
+        {
+            part.material.glow = glow;
+        }
+        // Snow is not of the plant: it neither glows nor takes its colours.
+        if snow::is_part(part.name) {
+            part.material.glow = Glow::default();
+        }
         part.mesh.glow = part.material.glow.along_to(&part.mesh, height, furthest);
         part.material.look = spec.params.look().of(part.name);
+        if snow::is_part(part.name) {
+            part.material.look = Look::default();
+        }
         // Cards and voxels stand in for leaves, and let as much light through.
         if part.name == voxels::PART || part.name == cards::PART {
             part.material.look.translucency = spec.params.look().of("leaves").translucency;
@@ -6259,6 +6352,8 @@ fn weigh(spec: &PlantSpec, parts: &[Part]) -> Mass {
             0.0
         };
         match part.material.texture {
+            // Decorations are not of the plant.
+            _ if festive::is_part(part.name) || snow::is_part(part.name) => {}
             _ if part.name == "cones" || part.name == "unripe cones" => {
                 mass.fruits += volume * CONE_KG_PER_M3
             }
@@ -6293,6 +6388,11 @@ fn weigh(spec: &PlantSpec, parts: &[Part]) -> Mass {
             TextureSpec::Cards(_) | TextureSpec::Voxels(_) => {}
             // A cut face is the end of wood that is weighed already.
             TextureSpec::EndGrain { .. } => {}
+            // Decorations wear it, and they are not of the plant.
+            TextureSpec::Lacquer { .. }
+            | TextureSpec::Tinsel { .. }
+            | TextureSpec::Glass { .. }
+            | TextureSpec::Snow { .. } => {}
         }
     }
     mass

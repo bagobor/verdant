@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
-use crate::meshdata::perpendicular;
+use crate::meshdata::{Crest, perpendicular};
 use crate::{
     plant::{Below, CardAtlas, VoxelPalette},
     rng::{Rng, fbm, noise, noise_corner},
@@ -829,6 +829,34 @@ pub enum TextureSpec {
         color: Rgb,
         blush: Rgb,
     },
+    /// One smooth colour with nothing drawn on it: the blown glass or lacquer of a
+    /// tree's decorations.
+    Lacquer {
+        color: Rgb,
+    },
+    /// A length of tinsel: strands of foil across a string that runs down the middle
+    /// of the picture, each strand of its own length, and here and there one that
+    /// glints. Nothing is drawn between the strands.
+    Tinsel {
+        color: Rgb,
+    },
+    /// Blown glass of one colour, wrapped round a ball from its top (the top of the
+    /// picture) to its bottom, with the room it hangs in drawn on it as a ball shows
+    /// it: the light sky above, a dark line where the sky meets the ground, and a
+    /// window as a small bright patch. A viewer without reflections shows a ball of
+    /// plain colour as a matt egg.
+    Glass {
+        color: Rgb,
+    },
+    /// Snow lying on a spray of needles, seen from above: white along the shoots
+    /// that the leaf picture of `shape` and `spray` draws and a little wider than
+    /// they are, in patches, and in blue shade where it thins out. Nothing is drawn
+    /// where the spray has nothing, nor on the patches the snow has left bare.
+    Snow {
+        color: Rgb,
+        shape: LeafShape,
+        spray: u32,
+    },
     /// The skin of an apple, wrapped round it from its stalk (the top of the picture) to its
     /// eye: `blush` on the side in the shade, flushed and streaked with `color` on the side
     /// in the sun, the middle of the picture. The top [`POME_STALK`] of it is the stalk.
@@ -915,6 +943,8 @@ impl TextureSpec {
                 | TextureSpec::Candle { .. }
                 | TextureSpec::Umbel { .. }
                 | TextureSpec::Pods { .. }
+                | TextureSpec::Tinsel { .. }
+                | TextureSpec::Snow { .. }
                 | TextureSpec::Cards(_)
         )
     }
@@ -1028,6 +1058,10 @@ impl TextureSpec {
             | TextureSpec::Umbel { color, .. }
             | TextureSpec::Pods { color, .. }
             | TextureSpec::Fruit { color, .. }
+            | TextureSpec::Lacquer { color }
+            | TextureSpec::Tinsel { color }
+            | TextureSpec::Glass { color }
+            | TextureSpec::Snow { color, .. }
             | TextureSpec::Pome { color, .. }
             | TextureSpec::Drupes { color, .. }
             | TextureSpec::Capsules { color, .. }
@@ -1045,7 +1079,10 @@ impl TextureSpec {
     pub fn tiles(&self) -> bool {
         matches!(
             self,
-            TextureSpec::Bark { .. } | TextureSpec::Deadwood { .. } | TextureSpec::Fruit { .. }
+            TextureSpec::Bark { .. }
+                | TextureSpec::Deadwood { .. }
+                | TextureSpec::Fruit { .. }
+                | TextureSpec::Lacquer { .. }
         )
     }
 
@@ -1057,6 +1094,10 @@ impl TextureSpec {
             TextureSpec::Petal { .. } => "petal",
             TextureSpec::Blossom { .. } => "blossom",
             TextureSpec::Fruit { .. } => "fruit",
+            TextureSpec::Lacquer { .. } => "lacquer",
+            TextureSpec::Tinsel { .. } => "tinsel",
+            TextureSpec::Glass { .. } => "glass",
+            TextureSpec::Snow { .. } => "snow",
             TextureSpec::Pome { .. } => "pome",
             TextureSpec::Berries { .. } => "berries",
             TextureSpec::Strig { .. } => "strig",
@@ -1422,6 +1463,10 @@ fn far_end(spec: &TextureSpec, uv: Vec2) -> Option<(f32, Rgb)> {
         TextureSpec::Bark { .. }
         | TextureSpec::Deadwood { .. }
         | TextureSpec::EndGrain { .. }
+        | TextureSpec::Lacquer { .. }
+        | TextureSpec::Tinsel { .. }
+        | TextureSpec::Glass { .. }
+        | TextureSpec::Snow { .. }
         | TextureSpec::Cards(_)
         | TextureSpec::Voxels(_) => None,
         TextureSpec::Leaf { color, .. } => Some((1.0 - uv.y, color)),
@@ -1542,6 +1587,24 @@ fn shade_plain(spec: &TextureSpec, cells: f32, uv: Vec2, texel: f32) -> Texel {
             ..
         } => blossom(color, centre, petals, uv, texel),
         TextureSpec::Fruit { color, blush } => fruit(color, blush, uv),
+        TextureSpec::Lacquer { color } => Texel {
+            color,
+            alpha: 1.0,
+            height: 0.5,
+        },
+        TextureSpec::Tinsel { color } => tinsel(color, uv, texel),
+        TextureSpec::Glass { color } => glass_ball(color, uv),
+        TextureSpec::Snow {
+            color,
+            shape,
+            spray,
+        } => {
+            // The needles are looked at out of focus: a heap has the outline of the
+            // spray, not of each needle in it.
+            let blur = texel.max(SNOW_BLUR);
+            let needles = |at: Vec2| leaf(shape, color, color, spray, cells, at, blur).alpha;
+            snow(color, snow_cover(needles, uv, texel), uv)
+        }
         TextureSpec::Pome { color, blush } => pome(color, blush, uv),
         TextureSpec::Drupes { color, blush } => drupes(color, blush, uv),
         TextureSpec::Capsules { color, blush } => capsules(color, blush, uv),
@@ -3716,6 +3779,54 @@ fn comb_card() -> &'static CombCard {
             point: 0.6,
             bud: 0.0,
         }
+    })
+}
+
+/// The shoots of a fir's spray ([`LeafShape::Comb`]) that a builder can stand needles
+/// on: the leading shoot and each of its side shoots, from foot to tip in one piece,
+/// where it lies on the picture, with the reach of its needles. A piece to each
+/// year's growth tripled the triangles of a tree. The weak shoots of a side shoot's
+/// side shoot are left out.
+pub fn comb_crests() -> &'static [Crest] {
+    static CRESTS: OnceLock<Vec<Crest>> = OnceLock::new();
+    CRESTS.get_or_init(|| {
+        let card = comb_card();
+        let on_picture = |q: Vec2| Vec2::new(0.5 + q.x / (2.0 * card.half), 1.0 - q.y);
+        let stand = COMB_ANGLE.to_radians().sin();
+        // Each year's growth of the leading shoot and of its side shoots.
+        let years: Vec<(Vec2, Vec2, f32)> = card
+            .strokes
+            .iter()
+            .filter(|s| s.part == CombPart::Twig && s.band > 0.0)
+            .map(|s| (s.a, s.b, s.band / stand))
+            .filter(|&(_, _, reach)| reach >= COMB_NEEDLE * COMB_VIGOUR[1] - 1e-6)
+            .collect();
+        // A year's growth goes on from where the last one ended, nearly straight; a
+        // side shoot leaves at 46 degrees or more.
+        let goes_on = |from: &(Vec2, Vec2, f32), to: &(Vec2, Vec2, f32)| {
+            let (before, after) = (from.1 - from.0, to.1 - to.0);
+            from.1.distance(to.0) < 1e-5
+                && from.2 == to.2
+                && before.angle_to(after).abs() < 20f32.to_radians()
+        };
+        let mut crests = Vec::new();
+        for first in &years {
+            if years.iter().any(|before| goes_on(before, first)) {
+                continue;
+            }
+            let mut last = first;
+            while let Some(next) = years.iter().find(|next| goes_on(last, next)) {
+                last = next;
+            }
+            if first.0.distance(last.1) >= 2.0 * first.2 {
+                crests.push(Crest {
+                    from: on_picture(first.0),
+                    to: on_picture(last.1),
+                    reach: first.2,
+                });
+            }
+        }
+        crests
     })
 }
 
@@ -8295,6 +8406,157 @@ fn needle(color: Rgb, accent: Rgb, cells: f32, uv: Vec2, texel: f32) -> Texel {
     out
 }
 
+/// How many strands of foil one picture of tinsel has in each of its layers.
+const TINSEL_STRANDS: f32 = 56.0;
+/// How far the strands of each layer lean along the string by their tips, as a share
+/// of the picture's length: a brush whose bristles cross, not a comb.
+const TINSEL_LEAN: [f32; 3] = [0.0, 0.2, -0.26];
+/// Foil that faces the light squarely: the light's colour more than its own.
+const TINSEL_GLINT: Rgb = [1.0, 0.93, 0.62];
+
+fn tinsel(color: Rgb, uv: Vec2, texel: f32) -> Texel {
+    let from_string = (uv.x * 2.0 - 1.0).abs();
+    let side = if uv.x < 0.5 { 0.0 } else { 1.0 };
+    let soft = texel * TINSEL_STRANDS;
+    let mut out = Texel {
+        color,
+        alpha: 0.0,
+        height: 0.5,
+    };
+    for (layer, lean) in TINSEL_LEAN.into_iter().enumerate() {
+        let along = (uv.y + lean * from_string).rem_euclid(1.0) * TINSEL_STRANDS;
+        let strand = along.floor();
+        let within = along - strand - 0.5;
+        // A number of the strand's own, 0 to 1, for each thing that differs between
+        // them.
+        let own = |what: f32| {
+            let seed = strand * 12.9898 + what * 78.233 + (layer as f32 * 2.0 + side) * 37.719;
+            (seed.sin() * 43758.547).rem_euclid(1.0)
+        };
+        // How far it reaches from the string, and how much of its place it fills.
+        // Strands lie one on the other by the string and stand apart at their tips,
+        // some of them short: a garland is solid in its middle and a ragged fringe at
+        // its edge, from near and far.
+        let reach = 1.0 - 0.55 * own(1.0).powi(2);
+        let wide = mix(0.5, 0.12 + 0.14 * own(2.0), (from_string / reach).min(1.0));
+        let foil = (1.0 - smoothstep(wide - soft, wide + soft, within.abs()))
+            * (1.0 - smoothstep(reach - 2.0 * texel, reach + 2.0 * texel, from_string));
+        if foil <= out.alpha {
+            continue;
+        }
+        // A strand is a strip of foil that twists: it turns to the light and from it
+        // along its length, and where it faces the light squarely it glints.
+        let turn = (from_string * (5.0 + 9.0 * own(5.0)) + own(6.0) * std::f32::consts::TAU).sin();
+        let mut c = scale3(color, 0.5 + 0.5 * own(3.0) + 0.4 * turn);
+        let glint = smoothstep(0.55, 0.95, turn) * smoothstep(0.45, 0.75, own(4.0));
+        c = mix3(c, TINSEL_GLINT, 0.8 * glint);
+        out.color = c;
+        out.alpha = foil;
+    }
+    let string = 1.0 - smoothstep(0.08, 0.08 + 2.0 * texel, from_string);
+    if string > out.alpha {
+        out.color = scale3(color, 0.7);
+        out.alpha = string;
+    }
+    out
+}
+
+/// Where the window shows on a glass ball: how far round it and how far down it.
+const GLASS_WINDOW: (f32, f32) = (0.3, 0.3);
+
+fn glass_ball(color: Rgb, uv: Vec2) -> Texel {
+    let down = uv.y;
+    let band = |at: f32, wide: f32| (-((down - at) / wide).powi(2)).exp();
+    // The sky above, the line where it meets the ground, the floor below.
+    let sky = band(0.27, 0.17);
+    let line = band(0.6, 0.08);
+    let floor = band(0.82, 0.1);
+    let mut c = scale3(color, 0.82 - 0.42 * line + 0.2 * floor);
+    c = mix3(c, [1.0, 1.0, 1.0], 0.3 * sky);
+    // The window, and its fainter twin from the other side of the room.
+    for (round, strength) in [(GLASS_WINDOW.0, 0.9), (GLASS_WINDOW.0 + 0.5, 0.35)] {
+        let across = ((uv.x - round + 0.5).rem_euclid(1.0) - 0.5) / 0.045;
+        let along = (down - GLASS_WINDOW.1) / 0.06;
+        let spot = 1.0 - smoothstep(0.6, 1.0, across.hypot(along));
+        c = mix3(c, [1.0, 1.0, 1.0], strength * spot);
+    }
+    Texel {
+        color: c,
+        alpha: 1.0,
+        height: 0.5,
+    }
+}
+
+/// Where snow looks for needles round a place on a spray's picture, and how much each
+/// look counts: the place itself and two rings round it. A heap lies where the spray
+/// is dense and buries the needles there; the tips of the spray stand out of it.
+const SNOW_LOOKS: [(f32, f32, f32); 13] = {
+    // Half the square root of three: the rings are hexagons, the outer one turned.
+    const H: f32 = 0.866;
+    const NEAR: f32 = 0.05;
+    const FAR: f32 = 0.1;
+    [
+        (0.0, 0.0, 0.16),
+        (NEAR, 0.0, 0.08),
+        (-NEAR, 0.0, 0.08),
+        (NEAR * 0.5, NEAR * H, 0.08),
+        (-NEAR * 0.5, NEAR * H, 0.08),
+        (NEAR * 0.5, -NEAR * H, 0.08),
+        (-NEAR * 0.5, -NEAR * H, 0.08),
+        (0.0, FAR, 0.06),
+        (0.0, -FAR, 0.06),
+        (FAR * H, FAR * 0.5, 0.06),
+        (-FAR * H, FAR * 0.5, 0.06),
+        (FAR * H, -FAR * 0.5, 0.06),
+        (-FAR * H, -FAR * 0.5, 0.06),
+    ]
+};
+/// How far out of focus snow sees the needles, as a share of their picture.
+const SNOW_BLUR: f32 = 0.05;
+/// The share of the places round it that needles must fill for snow to lie, and how
+/// much a patch of deep or shallow snow moves that.
+const SNOW_FROM: (f32, f32) = (0.33, 0.22);
+
+/// How much of the picture round `uv` the needles fill, by `needles`, their picture's
+/// cover at a place. Each place of the picture, `texel` wide, turns the looks its own
+/// way: looks that all lay the same way would see the rows of needles as stripes, and
+/// the edge of a heap would be a comb.
+fn snow_cover(needles: impl Fn(Vec2) -> f32, uv: Vec2, texel: f32) -> f32 {
+    let place = (uv / texel.max(1e-5)).floor();
+    let own = |what: f32| {
+        ((place.x * 12.9898 + place.y * 78.233 + what * 37.719).sin() * 43758.547).rem_euclid(1.0)
+    };
+    let (sin, cos) = (own(1.0) * std::f32::consts::TAU).sin_cos();
+    let far = 0.7 + 0.6 * own(2.0);
+    SNOW_LOOKS
+        .into_iter()
+        .map(|(x, y, counts)| {
+            let to = Vec2::new(x * cos - y * sin, x * sin + y * cos) * far;
+            counts * needles((uv + to).clamp(Vec2::ZERO, Vec2::ONE))
+        })
+        .sum()
+}
+
+/// Snow on a spray: `cover` is how much of the spray lies under and round this place.
+fn snow(color: Rgb, cover: f32, uv: Vec2) -> Texel {
+    // It lies in heaps: deep in the middle of one, rounded down at its edge, gone
+    // between.
+    let lie = 0.7 * noise(uv * 4.0, (4, 4), 71) + 0.3 * noise(uv * 13.0, (13, 13), 72);
+    let deep = cover + SNOW_FROM.1 * (lie - 0.5) - SNOW_FROM.0;
+    let heap = smoothstep(0.0, 0.05, deep);
+    // The edge of a heap turns from the sky and is in its own shade; a grain of ice
+    // glints here and there.
+    let edge = 1.0 - smoothstep(0.03, 0.22, deep);
+    let grain = noise(uv * 40.0, (40, 40), 73);
+    let shade = [color[0] * 0.7, color[1] * 0.79, color[2] * 0.95];
+    let c = scale3(mix3(color, shade, 0.8 * edge), 0.95 + 0.07 * grain);
+    Texel {
+        color: c,
+        alpha: heap,
+        height: 0.2 + 0.8 * smoothstep(0.0, 0.4, deep),
+    }
+}
+
 fn blade(base: Rgb, tip: Rgb, dry: Rgb, uv: Vec2) -> Texel {
     let t = 1.0 - uv.y;
     let is_dry = uv.x >= 0.5;
@@ -10677,6 +10939,11 @@ fn glow_at(spec: &TextureSpec, cells: f32, pattern: GlowPattern, uv: Vec2, texel
         | TextureSpec::Voxels(_)
         | TextureSpec::EndGrain { .. }
         | TextureSpec::Deadwood { .. } => 0.0,
+        // Nothing is drawn on it: it glows all over or not at all.
+        TextureSpec::Lacquer { .. }
+        | TextureSpec::Tinsel { .. }
+        | TextureSpec::Glass { .. }
+        | TextureSpec::Snow { .. } => 1.0,
         TextureSpec::Bark {
             style, color, seed, ..
         } => match pattern {

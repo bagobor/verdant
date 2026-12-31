@@ -77,7 +77,7 @@ Drag to orbit, right-drag to pan, scroll to zoom. The panel on the left has:
   light leaves and petals let through, cells between the veins, and the shape of leaves
   (twist, rolled tip, wavy edge). See [Colour and surface](#colour-and-surface).
 - **Wind**: direction, strength and gusts.
-- **View**: the scene (day, dusk, night, black light), how strongly glow is shown,
+- **View**: the scene (day, dusk, twilight, night, black light), how strongly glow is shown,
   ground, a patch of 25 plants, the wind weights as colours, texture size.
 - **Export**: writes the current plant to `exports/` with the chosen number of levels of
   detail, optionally with branch cards on the last two or voxels on the last, and shows
@@ -183,7 +183,7 @@ trees: alpha-tested needles drawn up close. `NANITE_PLAN.md` says how to close t
 | flower | Daisy, Tulip, Poppy, Sunflower, Bluebell cluster, Neon orchid, Opal lily | stem and ground leaves |
 | bush | Round shrub, Berry bush, Flowering bush, Rose bush, Bare thicket, Lantern-berry bush, Scarab bush, Hazel, Elder, Hawthorn, Blackthorn, Dog rose, Privet, Red dogwood, Box, Holly, Redcurrant, Bramble, Broom, Bilberry, Spindle, Privet hedge, Hornbeam hedge | leaves, flowers (single or in umbels), berries, organs, clipped into a hedge |
 | tree | Oak, Birch, Apple tree, Cherry blossom, Maple (autumn), Willow, Moon willow, Glassleaf tree, Lantern tree, Finger tree, Thorn-moss tree, Beech, Hornbeam, Linden, Alder, Lombardy poplar, Elm, Ash, Rowan, Black locust, Horse chestnut | leaves (simple or compound), flowers (single or in umbels), fruits, organs |
-| conifer | Spruce, Pine, Cypress, Crystal spruce, Scots pine, Norway spruce, Silver fir, European larch, Douglas fir, Common juniper | cones or juniper berries, lost branches, hanging shoots, dead stubs, single needles up close |
+| conifer | Spruce, Pine, Cypress, Crystal spruce, Scots pine, Norway spruce, Silver fir, European larch, Douglas fir, Common juniper, Christmas tree | cones or juniper berries, lost branches, hanging shoots, dead stubs, single needles up close, decorations |
 | palm | Coconut palm, Date palm, Young palm, Sunset palm | coconuts or dates |
 | fern | Forest fern, Bracken, Ember fern, Flame fern | |
 | recipe | Glowcap mushrooms, Orb stalks, Pod plant, Tendril berry, Giant rose trunk, Flame bush, Feather plume, Tipped stalks | whatever its rules grow |
@@ -405,6 +405,94 @@ triangles (11 400 at the next level), shown only while the tree fills half the
 screen or more. The needles are a blue-green sage, lighter than a spruce's. The
 `forest` example switches them off: a few hundred pines at that size would take minutes
 to build.
+
+### Christmas trees
+
+![The Christmas tree preset by day and at twilight](docs/christmas-tree.png)
+
+The **Christmas tree** preset is a Nordmann fir as growers sell it: 2.1 m tall, a cone
+about two thirds as wide as it is tall, dark needles on flat sprays, smooth grey bark.
+It grows as the silver fir does with more branches to a ring. A Nordmann fir carries
+branches between its whorls, and the preset's thirteen rings of nine stand for six
+whorls and the branches between them.
+
+A silver fir parts every needle to the two sides of its shoot, and its sprays are flat
+combs. A Nordmann fir's needles also cover the upper side of the shoot. The preset
+sets `brush` ("needles round the shoot" in the panel) to 1: on every spray a card
+stands on edge along the leading shoot and along each side shoot, and shows that
+shoot's own needles standing. A spray seen from its edge is a row of needled shoots
+where a silver fir's is a line. The setting works on any conifer with flat fir sprays
+and is 0 by default.
+
+With needles standing on it a spray is a body, and such a fir's sprays and wood **do
+not pass through each other**. The sprays of one branch lie in one plane that rises a
+little towards its end, so they lie over one another as the tiles of a roof. The
+branches of a ring leave the trunk a little higher and lower in turn, and the sprays
+of one lie over those of the next. A side branch is as long as leaves room for the
+spray at its end. A spray that finds its place taken turns a little or is a smaller
+one, as the short shoots deep in a real crown are, and where even that has no room
+the tree grows none. Two sprays may touch along an edge. The seed-1 tree bears about
+700 sprays this way, where it bore 1 040 that cut through each other.
+
+It is the one preset that wears **decorations** (`festive` in a conifer's parameters,
+"Decorations" in the panel). Any conifer with rings of branches can wear them, and all
+four are off by default:
+
+- **Baubles** (`baubles`, to a metre of branch; `bauble_size`; two colours): glass
+  balls on a thread, with a brass cap, half of them in each colour. The glass shows
+  a sky, a dark horizon and the bright spot of a window, drawn on. They hang under
+  the outer two
+  thirds of a branch, the outermost from a twig under the branch's end, where it
+  shows. The lowest branches carry the biggest, and those under the top are two
+  thirds as wide.
+- **Lights** (`lights`, to a metre of branch; `light_color`, `light_strength`,
+  `lights_colored`): small bulbs on the branches. They shine as [glowing
+  plants](#glow) do, in red, yellow, green and blue by turns as the preset has them,
+  or all in `light_color` (warm white) with `lights_colored` off. Their
+  wire is not drawn.
+- **Garland** (`garland`, turns): tinsel wound round the tree from its top to its
+  lowest branches. It lies on the ends of the branches and hangs in a curve between
+  them: a brush of foil strands round a string, thick at the string and a ragged
+  fringe at its edge. The strands cross each other, twist, and glint where they
+  turn to the light.
+- **Star** (`star`, metres across): a five-pointed star on the leader, which shines
+  a little in its own colour.
+
+Decorations hang from the joints of the wood and swing with it. They add nothing to
+the tree's weight or height, and the tree grows the same wood and needles with and
+without them; dressed, a branch has one more thin twig under its end, for a bauble
+to hang from. Pines and junipers ignore `festive`. The age slider takes the preset
+from a table tree of 0.8 m to a hall tree of 2.8 m, and its baubles, garland and star
+grow with it.
+
+The seed-1 tree wears 78 baubles and 538 lights in 35 300 triangles, of which the
+tree itself is 18 200; its two lower levels are 15 300 and 7 600.
+
+In the viewer the lights light what is round them: the needles, the snow and the
+ground under the tree. The bulbs are drawn glowing, and a lamp stands in for the
+bulbs of every 0.4 m of the crown. The lamps belong to the viewer; an exported tree
+carries its glow and no lamps. **Twilight** (`--scene twilight`) is the scene for
+them: the sun is down, the sky gives a little blue light from all sides, and the
+tree is the brightest thing in the picture.
+
+### Snow
+
+![The Christmas tree under snow by day and at twilight](docs/christmas-tree-snow.png)
+
+Any conifer can stand under snow: `snow` in its parameters, "snow" in the panel, or
+`--snow <amount>`, from 0 (none, the default) to 1 (a heavy fall). Snow lies on the
+sprays of needles that face the sky, as a mound over each: it buries the dense
+middle of the spray, leaves the tips of the shoots green, and is shaded blue at its
+crumbly edge. More snow
+covers more sprays and lies deeper; with the most, nine sprays in ten hold some and
+needles show only at their edges and under the boughs. Sprays that hang steeper than
+about 70° hold none.
+
+Snow rides on the spray it lies on and swings with it. The tree under it is the same
+tree: as tall, as wide and as heavy, every part of it unchanged. A stump or a felled
+trunk takes none. A Scots pine's full level draws every needle as a card of its own
+and takes none either; its snow starts at the first lower level, which draws sprays. On the Christmas tree a snow of
+0.6 adds about 450 heaps in 5 400 triangles. The viewer's ground turns to snow with it.
 
 ### Blossom on trees and bushes
 
@@ -1470,7 +1558,7 @@ cargo run --release -- --kind tree --preset moon --scene night
 cargo run --release -- --kind flower --preset neon --scene blacklight --glow 1.5
 ```
 
-`--scene` is `day`, `dusk`, `night` or `blacklight`; `--glow` scales the glow shown (the
+`--scene` is `day`, `dusk`, `twilight`, `night` or `blacklight`; `--glow` scales the glow shown (the
 "glow shown ×" slider) without changing the plant.
 
 In an exported file the glow is standard glTF emission, so Blender or any glTF viewer
@@ -1728,6 +1816,11 @@ The rules above come from these works:
   (1987); leaf counts of coconut from [the Japanese Journal of Tropical Agriculture](https://www.jstage.jst.go.jp/article/jsta1957/38/1/38_1_41/_article/-char/en);
   dead leaves kept as a skirt from the University of Florida's notes on
   [Washingtonia robusta](https://edis.ifas.ufl.edu/publication/ST670/pdf).
+- The Christmas tree: the Danish growers' grading rules for Nordmann fir
+  ([classes A and B](https://www.christmastree.dk/media/37180/Sorteringsbeskrivelse_AB_2011.pdf),
+  [Prima, Standard, Unclassified](https://www.christmastree.dk/media/37153/Sorteringsbeskrivelse_PSU_1997.pdf))
+  for whorls, width and leader; [Abies nordmanniana](https://www.treesandshrubsonline.org/articles/abies/abies-nordmanniana/)
+  in Trees and Shrubs Online for needles and bark.
 - Wind on trees: Mayhead, Some drag coefficients for British forest trees derived from
   wind tunnel studies (1973); Vogel, [Drag and reconfiguration of broad leaves in high
   winds](https://doi.org/10.1093/jxb/40.8.941) (1989); Moore and Maguire, [Natural sway

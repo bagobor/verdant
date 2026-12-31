@@ -245,6 +245,8 @@ default camera unless flags say otherwise.
 | `seasons` | `--kind tree --preset oak` and `--kind bush --preset dogwood`, each `--no-ui --wind 0` with `--season summer`, `autumn`, `winter`, shrunk to 533×300, laid out 3×2: 1599×600 |
 | `recipes` | `--kind recipe --preset 0` to `7`, each cropped to columns 320–1280, shrunk to 480×450, laid out 4×2 with its name under it: 1600×750 |
 | `hedges` | `--kind bush --preset "privet hedge"` and `"hornbeam hedge"`, each `--no-ui --wind 0 --zoom 1.6 --look 0.5`, shrunk to 800×450, side by side: 1600×450 |
+| `christmas-tree` | `--kind conifer --preset christmas --no-ui --wind 0` in `--scene day` and `twilight`, columns 400–1200 of each side by side: 1600×900 |
+| `christmas-tree-snow` | the same two with `--snow 0.6` |
 | `recipes-night` | `--kind recipe --preset 0`, `1`, `5`, `7` with `--scene night`, the same crop, one row of four shrunk to 1600×375 |
 
 - The first eight and the first four glow pictures stay at 1600×900. The wood, bark,
@@ -2406,6 +2408,215 @@ knows about it.
   `extensionsUsed` is built as a list; a plant without glow gets exactly the JSON it
   got before.
 
+## Decorations
+
+`Festive` (`crates/verdant-plants/src/plant/festive.rs`) sits on `ConiferParams` as
+`festive`: baubles, lights, a garland and a star, all off by default. Only the ringed
+habit (`conifer::build`) calls it; `pine` and `ascending` ignore it. The Christmas tree
+preset is the one that turns it on.
+
+- **A dressed tree is the bare tree plus parts.** Decorations draw from generators of
+  their own (`FESTIVE_SEED` with the ring and the branch), never from the plant's.
+  `grow_with` leaves their parts out when it measures the plant's height and radius:
+  the first version let the star make the tree 5% taller, and every sway value, which
+  is scaled by height, shifted with it. `weigh` skips them too.
+  `a_christmas_tree_wears_its_decorations` compares the dressed tree with the bare one
+  part by part.
+- **The one thing a dressed tree adds to the plant's own parts is the hanger twig**: a
+  spike of the branch's wood under the card that ends a branch, 0.65 of the card
+  long (`HANGER`). A bauble hung at a joint of the branch is deep inside the crown,
+  because the end card reaches 0.3 m past the last joint. The outermost bauble, the
+  garland and some lights sit on the twig and take the last joint's wind. Shoots of
+  the top rings end in a bud and get no twig.
+- **Part names**: `baubles`, `baubles b`, `bauble caps`, `lights` (and `lights b` to
+  `d` for coloured lights, one emissive colour to a part), `garland`, `star`.
+  `festive::is_part` knows them. `GlowGroup::of` and the look groups do not, so the
+  plant's glow and look settings pass them by; `grow_with` sets their glow from
+  `Festive::glow_of` instead. That is why `glowing_presets()` in the tests does not
+  list the Christmas tree and `plants_glow_only_when_asked_to` skips dressed presets.
+- **Baubles and lights are built where a branch's cones are**, so a level of detail
+  drops them with the branch. The garland's route is settled over every branch
+  (`Hang`), drawn or not, and a level draws it through the branches it keeps; a
+  stretch that would turn more than 0.45 of the way round is left out, or it would
+  cut through the crown.
+- **A tree with a star keeps its whole trunk at a voxel level.** `shown_trunk` stops
+  a bare tree's trunk a cell and a half below the top there, inside the cubes of the
+  leader. The star stands on the very top: on seed 4 no cube reached it and it hung
+  in the air. The test grows seeds 1 to 15 at the voxel level of four and of six.
+- **Three textures exist for them**: `Lacquer` (one flat colour, no picture, for
+  caps, bulbs and the star), `Glass` (a bauble: sky above, a dark line at the
+  horizon, floor below, and a window's bright spot, all drawn on, because materials
+  have no metalness and a flat red ball read as a tomato) and `Tinsel` (strands of
+  foil across a string, cut out). Baubles first used `Fruit` and looked like apples;
+  the garland first used the needle picture and looked like feathers. A cut-out
+  texture must be listed in `TextureSpec::masked`, or it draws as an opaque ribbon.
+- **Tinsel is three strips crossed a third of a turn apart**, and its strands are
+  wide at the string and narrow at their tips. Two strips of even strands read as
+  a picket fence from the side and vanished edge-on from above.
+- **The tinsel picture has three layers of strands that lean across each other**
+  (`TINSEL_LEAN`), each strand a twisting strip that is bright where it turns to the
+  light and glints there (`TINSEL_GLINT`). One layer of upright strands, each of one
+  shade, read as an orange comb. The colour needs to be a saturated yellow
+  (0.95, 0.7, 0.14): with pale glints on a paler gold the garland read as straw.
+- **A straight piece of garland shows half a picture** (`TINSEL_PIECE`, 8 cm), and
+  the pieces go through the picture and back (`v` 0, 0.5, 1, 0.5), so strands meet
+  at every joint. At a picture to a piece a stretch between two branches was two
+  straight pieces, and the garland went round the tree in corners.
+- **A bauble's cap is two pieces**: a thread 0.035 of the ball's radius thick from
+  inside the wood into the ball, and a short collar on the ball. One ellipsoid for
+  both drew a spike as tall as the thread is long.
+- **A bulb is 12 mm long** (`BULB` is half of it). At 18 mm the lights read as white
+  squares by day.
+- A panel control for a new `Festive` field goes in `conifer_controls`
+  ("Decorations"), and its doc comment is what `describe` prints: `festive.rs` is in
+  `describe::SOURCES`.
+
+## Needles round the shoot
+
+`ConiferParams.brush` (0 to 1, default 0) stands needles on the shoots of a fir's
+flat sprays (`LeafShape::Comb` only: the silver fir's and the Christmas tree's).
+The Christmas tree sets it to 1; the silver fir keeps 0 and is unchanged.
+
+- **A crest is a card on edge along a shoot of the spray's picture.**
+  `texture::comb_crests` reads the leading shoot and its eight side shoots off the
+  picture's own strokes, each from foot to tip in one piece. `Leaf.crest` and
+  `Leaf.crests` hand them to `MeshData::leaf`, which builds them in `crests`: a
+  quad through the card along the shoot, a needle's reach above and below it, with
+  the `uv` of the strip of picture to both sides of that shoot. So the needles that
+  lie beside a shoot also stand on it, and no second picture is needed.
+- **One crest to a shoot, nine to a card.** A crest to each year's growth of each
+  shoot was 21 to a card and took the tree from 23 000 to 75 000 triangles; nine
+  made it 42 000 (35 300 since its sprays keep apart, see below). The shoots of a
+  side shoot's side shoot bear none.
+- **Crests do not flutter.** Flutter moves every vertex along its own normal in a
+  rhythm set by its place (`jitter`), by up to 12 mm at the tip of a card in a wind
+  of 2.5, and a crest is about 11 mm high. A crest that fluttered, or one that
+  stood only on the fluttering card, came off in the wind test. They sway as the
+  card does where they stand; a side shoot's crest starts a needle's reach before
+  its shoot, so it crosses the leading shoot's crest; and that one holds to the
+  foot of the card, which does not flutter either.
+- **A crest is two triangles that are not a strip's quad**, so `snow::lay`, which
+  finds cards by a strip quad's index pattern, lays no heap on one.
+- **A card that shows a part of its picture bears no crests**: the crest the others
+  hold to may lie outside that part.
+- **A level of detail keeps or drops a card and its crests together**: they are
+  built inside the one `leaf` call, after its thinning.
+- **The trunk had to grow**: crests add a quarter to the needles' area, and
+  `stems_stand_by_what_they_carry` thickened a trunk of 0.046 to 0.052. The preset's
+  is 0.054 and its age range ends at 0.07.
+- **The denser crown has holes in its voxel level**: an empty cell shut in by filled
+  ones, whose six walls are a box that hangs on nothing (seed 10, four levels).
+  Nobody sees it, and `a_christmas_tree_wears_its_decorations` leaves such walls
+  out with `buried`. Filling the holes in `voxelize` was tried: it also changes the
+  exported files of 27 broadleaf and bush presets, which have the same holes, so it
+  is not in this change. See "Known gaps".
+
+## Sprays that keep apart
+
+A fir with `brush > 0` lays its sprays and draws its wood so that none passes
+through another (`plant/room.rs`, `kept_apart` and the `APART_*` constants in
+`plant/conifer.rs`). With `brush` at 0 none of this runs and the tree is as it was.
+
+- **A spray is the outline of its picture**, a flat six-cornered kite (`room::BODY`,
+  measured off the comb's strokes). Two sprays may touch along an edge. Neither
+  cuts the other (`tuft::taken`), and two that lie level do not lie one on the
+  other within 3 mm (`lies_on`), where one would show through.
+- **`Room` holds what is laid and drawn.** `fit` gives a spray the first of 20 poses
+  (`TRIES`: as asked, turned, lifted, rolled, then 0.85, 0.7, 0.55 and 0.4 of its
+  size) that cuts no spray and no wood, or `None`, and then the tree grows no spray
+  there. `wood_free` says whether new wood crosses other wood or a spray. A spray
+  may lie against the wood it grows on at its foot; further along, that wood does
+  not come up through it.
+- **The sprays of one branch lie in one plane, its plate**, pitched 0.12 rad against
+  the branch (`APART_PITCH`) so that they overlap as roof tiles. A spray seated on
+  the branch at 47° to it crosses the branch line 5 cm out, so sprays in planes
+  hinged on the branch cut their neighbours there: that layout laid 267 sprays.
+- **The branches of a ring leave in three heights in turn** (`APART_STAGGER`,
+  0.12 rad), so the plates of neighbours lie one over the other where they overlap
+  in plan. Nine branches to a ring are 40° apart, and sprays 22 cm wide overlap in
+  plan out to 32 cm from the trunk.
+- **The tree is grown three times** (`kept_apart`). Pass one finds the branches
+  (a branch that would run through other wood leaves a little higher or lower,
+  `APART_TILTS`). Pass two lays the sprays along the branches, clear of all that
+  wood. Pass three draws the tree and gives the side branches and the short shoots
+  between rings the room that is left. One pass in drawing order let later wood run
+  through earlier sprays (50 times on seed 1) and let side branches take the place
+  of the next branch's end spray. The passes draw the same random numbers; one and
+  two are grown in full and muted, whatever level the third draws.
+- **A side branch is as long as leaves room**: it tries its full length, then
+  three quarters, a half, a quarter, and none (the spray then sits on the branch).
+  It sags by up to 9 cm (`APART_DROP`), and its spray lies level with the plate.
+- **What was measured on seed 1.** Before: 1 043 sprays, 4 142 pairs that cut each
+  other, 810 times wood through a spray. Leaving out every spray that cuts another,
+  with the old layout: 504 sprays and bare sticks. Now: about 700 sprays, no cut,
+  no wood through a spray. One layer over all tiers needs about 190.
+- **`the_sprays_of_a_brushed_fir_cut_through_nothing`** (in `conifer.rs`) tries
+  every pair of sprays and every spray with every stretch of wood, without the
+  grids the builder looks things up in. It found the one miss the grids hid: the
+  foot of a short shoot between rings through a neighbour's spray.
+- **Decorations and snow follow the branches** and needed no change. Baubles,
+  lights and the garland hang where the wood is; snow lies on the cards that are
+  there.
+
+## Snow
+
+`ConiferParams.snow` (0 to 1, default 0) lays one part named `snow` on a standing
+conifer: `snow::lay` in `crates/verdant-plants/src/plant/snow.rs`, called from
+`grow_with` once the parts are built and before they are bent, simplified and
+optimised.
+
+- **Snow is laid on the finished cards, after the build.** For every strip quad of a
+  thin part with a `Leaf` texture whose normal, turned up, has `y` above 0.35
+  (`STEEPEST`), a mound goes over the card: its foot is the card's four corners
+  with their wind, limb and pinned values copied, so it bends as the card does, its
+  four shoulders stand 0.45 of the way in at 0.8 of its height (`SHOULDER`), and its
+  top stands over the middle: nine vertices, twelve triangles. The foot keeps the
+  card's own normals too: flutter moves a vertex along its normal, and a foot with
+  normals turned outward came off its card in a wind of 2.5 (seed 13 of the
+  Christmas tree, found only by the 15-seed sweep). A four-sided tent
+  (four triangles) rose so evenly from the card that every heap read as a flat
+  white sheet. The card's random numbers come from a
+  generator seeded by the place of its middle, so a level that keeps the card keeps
+  its snow, and the plant's own generator is never touched. It must run before
+  `optimize`, which reorders the indices the quads are read from.
+- **The snow's picture is the needles' picture out of focus.** `TextureSpec::Snow`
+  carries the spray's `shape` and `spray`. `snow_cover` asks `leaf()` for the
+  needles at 13 places round each texel (`SNOW_LOOKS`: the texel and two rings, 5%
+  and 10% of the picture out) with a soft edge of 5% (`SNOW_BLUR`), and snow lies
+  where their weighted share, moved by a patch noise, is above 0.33 (`SNOW_FROM`):
+  on the dense middle of a spray, with its tips standing out green. The edge of a
+  heap is shaded blue. The mound takes the card's own UVs, mirrored on half the
+  cards. Three versions were dropped. A round heap of its own on each card looked
+  like sheets of paper hung in the tree, because a heap has nothing to do with
+  where the shoots are. White on every needle, a little wider than the needle, was
+  a paper cut-out of the spray. The 13 places laid the same way in every texel saw
+  the rows of needles as stripes and gave each heap a comb for an edge: every texel
+  now turns them by an angle of its own, and the edge is crumbly.
+- **Single needles hold none**: a part whose picture is `LeafShape::Needle` with a
+  `spray` of 1 is skipped. A Scots pine's full level draws each needle as a card,
+  and a heap to a needle added 121 000 triangles to it. A filter by the card's width
+  (12 mm) let them all through.
+- **Snow is not of the plant.** `grow_with` leaves it out of the height and radius
+  it measures, `weigh` skips it, and its glow and look are forced to the default.
+  `snow_lies_on_a_conifer_and_changes_nothing_under_it` compares every conifer with
+  and without it part by part, at every level, in still air and in wind.
+- **The viewer follows**: the ground turns white (`SNOW_GROUND`) when the shown
+  plant has snow.
+
+## The viewer's lamps
+
+Glowing parts are emissive and light nothing. For a dressed tree `regenerate` spawns
+`PointLight`s (`lamps` in `src/main.rs`): one for the bulbs of each 0.42 m cube of
+each light part, in the part's glow colour, 5 lumens to a bulb and unit of glow
+strength, no shadows, tagged `PlantPart` so they go when the plant does. Above 200
+lamps (a patch of trees) each tree gets one lamp at the middle of its lights. At 90
+lumens the first version burnt the snowy tree to white. The lamps are the viewer's:
+`verdant-plants-bevy::spawn` and the export know nothing of them.
+
+`Scene::Twilight` exists for them: no warm sun, a blue light of 500 lux and a blue
+ambient. In `Dusk` the low orange sun on snow turns the ground salmon, and in
+`Night` the ground under snow is brighter than the sky.
+
 ## Look
 
 `PlantLook` sits beside `PlantGlow` on every parameter struct: a `Look` for each of the
@@ -3686,6 +3897,29 @@ that isn't obvious:
 
 ## Known gaps
 
+- **A brushed fir's crown is thinner inside.** Sprays that keep apart leave the
+  trunk in view between the lower tiers of the Christmas tree. Needles on the
+  branch wood itself, as a real fir has, would fill it.
+- **Decorations are not bodies.** A bauble, a light or the garland may still touch
+  or pass through a spray: only sprays and wood keep apart.
+- **Voxel levels have hidden holes.** An empty cell that filled cells shut in on
+  every side gets six walls nobody sees. Oak, linden, box and 24 more presets have
+  them, as the Christmas tree does. A flood fill from outside in `voxelize` removes
+  them and changes those presets' exported files.
+- **Only a fir's comb sprays take `brush`.** Other needle pictures have no list of
+  their shoots; the shoots of a side shoot's side shoot bear no crest.
+- **Card and voxel levels carry no snow.** Those levels are drawn from a recording
+  of the build, and snow is laid after it, on the cards of the finished mesh. A
+  snowy conifer exported with `--cards` or `--voxels` turns green at those levels.
+  Only conifers take snow; broadleaves, bushes and the ground plants do not.
+- **A heap of snow is a low mound on a flat card.** Seen along the card it is a
+  thin white blade, and a card that stands alone at the edge of the crown shows it.
+- **Decorations stop at plain geometry.** Materials have no metalness, so baubles
+  carry a drawn reflection, the same on every ball whatever stands round it. The
+  wire of the lights is not drawn. On a
+  level that draws branches as cards or voxels the decorations of those branches go
+  into the picture without their glow, and the garland between them is gone. Pines
+  and junipers cannot be dressed.
 - **Near conifers cost the most.** The taiga at 500 000 trees runs at 20–21 fps on the
   M5 Air at 1920×1080 with shadows off (the default) in 2.6 GB, 3.5 GB while it
   grows. The clearing's 31–34 fps and 7.2 GB were measured before headless runs

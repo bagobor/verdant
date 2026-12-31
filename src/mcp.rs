@@ -243,7 +243,7 @@ fn tools() -> Value {
             json!({
                 "scene": {
                     "type": "string",
-                    "enum": ["day", "dusk", "night", "blacklight"],
+                    "enum": ["day", "dusk", "twilight", "night", "blacklight"],
                     "description": "The light the plant stands in (day). Judge shape by day.",
                 },
                 "yaw": { "type": "number", "description": "Camera angle around the plant, degrees (34)" },

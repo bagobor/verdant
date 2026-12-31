@@ -188,6 +188,8 @@ pub(crate) fn build(
             puff: None,
             taper: Some(blade_taper),
             floor: Some(0.005),
+            crest: 0.0,
+            crests: &[],
         });
     }
     WindResponse {

@@ -8,10 +8,11 @@ use glam::{Vec2, Vec3};
 
 use crate::texture::{LeafShape, NEEDLE_SHADES, mix3, needle_shade_u};
 
+use super::room::{Room, Sketch};
 use super::{
     Builder, CONE_KG_PER_M3, ConeShape, ConiferHabit, ConiferParams, GRAVITY, Glow, Look,
     MaterialSpec, NEEDLE_KG_PER_M2, Taper, WindResponse, add_bark, bark_material, detailed,
-    leaf_material, skin_material, voxels,
+    festive, leaf_material, skin_material, voxels,
     woody::{WEATHERED, dieback},
 };
 use crate::{
@@ -131,6 +132,24 @@ const FRINGE_TWIG: f32 = 0.003;
 /// show from the side by the fall of their branches. In the light of the upper crown
 /// the shoots stand less level, by up to `FAN_SUN_ROLL` more.
 const FAN_ROLL: f32 = 0.3;
+/// Where the sprays of a fir keep apart (`ConiferParams::brush`): how much of
+/// `FAN_SPREAD` the branches of a ring leave within, so that two rings do not cross;
+/// the most a side branch sags, in `FAN_SAG`; and by how much a branch leaves higher or
+/// lower where its way is taken, radians.
+const APART_SPREAD: f32 = 0.35;
+const APART_SAG: f32 = 1.4;
+/// How far below its branch the end of a side branch hangs at most, metres; the
+/// shares of its length it tries in turn; and the angle between a branch and the
+/// plates of its sprays, radians: they lie over one another as the tiles of a roof.
+const APART_DROP: f32 = 0.09;
+const APART_LENGTHS: [f32; 5] = [1.0, 0.75, 0.5, 0.25, 0.0];
+const APART_PITCH: f32 = 0.12;
+/// How many short shoots grow between two rings there, see `FAN_BETWEEN`.
+const APART_BETWEEN: u32 = 8;
+/// By how much the branches of a ring leave higher and lower in turn there, radians:
+/// the sprays of one lie over those of the next.
+const APART_STAGGER: f32 = 0.12;
+const APART_TILTS: [f32; 5] = [0.0, 0.06, -0.06, 0.12, -0.12];
 /// A flat spray's sprigs against `sprig_size`: with the spread they are drawn in, a
 /// sprig at the foot of the crown is on average the size the card was measured at.
 const FAN_LIFE: f32 = 1.05;
@@ -346,9 +365,55 @@ pub(crate) fn build(
     if p.habit == ConiferHabit::Ascending {
         return ascending(p, detail, seed, rng, out);
     }
+    if p.brush > 0.0 && p.fan > 0.0 && p.needle_shape == LeafShape::Comb {
+        return kept_apart(p, detail, seed, rng, out).0;
+    }
+    rings(p, detail, seed, rng, out, None).0
+}
+
+/// A fir whose sprays keep apart, which is grown three times. The first pass finds where
+/// its branches run. The second lays the sprays along the branches, clear of all that
+/// wood. The third draws the tree, with the side branches and their sprays in the room
+/// that is left. So no branch runs through a spray laid before it, and no side branch
+/// crowds out the end of its neighbour. The passes draw the same random numbers, and
+/// the first two are grown in full, whatever level of detail the third draws.
+///
+/// Also what the last pass leaves, for the tests.
+fn kept_apart(
+    p: &ConiferParams,
+    detail: f32,
+    seed: u32,
+    rng: &mut Rng,
+    out: &mut Builder,
+) -> (WindResponse, Sketch) {
+    let study = |known: Option<&Sketch>| {
+        let mut scrap = Builder::default();
+        scrap.mute(true);
+        rings(p, detail, seed, &mut rng.clone(), &mut scrap, known).1
+    };
+    let wood = study(None);
+    let plates = study(Some(&wood));
+    rings(p, detail, seed, rng, out, Some(&plates))
+}
+
+/// A conifer with rings of branches. `known` is what the passes before this one found,
+/// for a fir whose sprays keep apart (see [`build`]); the first pass has none.
+fn rings(
+    p: &ConiferParams,
+    detail: f32,
+    seed: u32,
+    rng: &mut Rng,
+    out: &mut Builder,
+    known: Option<&Sketch>,
+) -> (WindResponse, Sketch) {
     // The trunk's bark is as young as the trunk is thin, and a branch much thinner
     // than the trunk still wears its skin where the trunk has bark.
     let youth = skin_youth(p, p.trunk_radius);
+    // Needles round the shoots of a fir's sprays: the shoots are those of its picture.
+    let (crest, crests) = match p.needle_shape {
+        LeafShape::Comb => (p.brush.clamp(0.0, 1.0), crate::texture::comb_crests()),
+        _ => (0.0, &[][..]),
+    };
     let bark = || skin_material(p.bark, p.bark_color, seed, youth);
     let skin = || skin_material(p.bark, p.bark_color, seed, 1.0);
     let needles = || leaf_material(p.needle_shape, p.needle_color, p.needle_accent, 1);
@@ -468,7 +533,12 @@ pub(crate) fn build(
         })
         .collect();
     let rough = add_bark(&p.wood, &mut trunk, p.height);
-    let (drawn, drawn_rough) = shown_trunk(out, &trunk, &rough, p.height);
+    // A star stands on the very top of the trunk, so a dressed tree keeps all of it.
+    let (drawn, drawn_rough) = if p.festive.star > 0.0 {
+        (trunk.clone(), rough.clone())
+    } else {
+        shown_trunk(out, &trunk, &rough, p.height)
+    };
     // Where an old trunk has thinned to a young stem, up in the crown, it wears its
     // skin as the branches there do.
     let skinned = (p.young_bark > 0.0 && youth < 1.0 && drawn_rough.len() == drawn.len())
@@ -517,6 +587,35 @@ pub(crate) fn build(
         }
     };
 
+    // Sprays with needles round their shoots are bodies: none is laid through another
+    // or through wood.
+    let apart = crest > 0.0 && fan > 0.0;
+    // Which of its three passes this is: the one that finds the wood, the one that
+    // lays the sprays along the branches, or the last.
+    let finds_wood = apart && known.is_none();
+    let lays_plates = apart && known.is_some_and(|known| known.plates.is_none());
+    let last = !apart || known.is_some_and(|known| known.plates.is_some());
+    let room = std::cell::RefCell::new(match known {
+        Some(known) => Room::seeded(p.sprig_size, known),
+        None => {
+            let mut room = Room::new(p.sprig_size);
+            for pair in trunk.windows(2) {
+                room.wood(
+                    pair[0].pos,
+                    pair[1].pos,
+                    pair[0].radius.max(pair[1].radius),
+                    0,
+                );
+            }
+            room
+        }
+    });
+    // Branches and side branches by number, and what the first pass notes: how each
+    // branch leaves and how the sprays along it lie.
+    let (mut boughs, mut sticks) = (0u32, 0u32);
+    let mut tilts: Vec<Option<f32>> = Vec::new();
+    let mut plates: Vec<Option<(Leaf, u32)>> = Vec::new();
+    let mut recalled = 0usize;
     let droop = p.droop.to_radians();
     let crown = crown_centre(p);
     // How far a flat spray at `tn` up the crown is a sun shoot, 0 to 1.
@@ -524,6 +623,8 @@ pub(crate) fn build(
         let sun = ((tn - FAN_SUN.0) / (FAN_SUN.1 - FAN_SUN.0)).clamp(0.0, 1.0);
         p.fan.clamp(0.0, 1.0) * sun * sun * (3.0 - 2.0 * sun)
     };
+    // Where a garland can lie on the branches, if the tree is dressed.
+    let mut hangs: Vec<festive::Hang> = Vec::new();
     let mut spin = rng.f32() * TAU;
     for w in 0..whorls {
         let tn = w as f32 / whorls as f32;
@@ -591,7 +692,9 @@ pub(crate) fn build(
             let angle = -droop * r.range(0.8, 1.2);
             // A fir's upper branches rise, and those under the leader of an old one
             // grow up past it.
-            let angle = if fan > 0.0 {
+            let angle = if apart {
+                angle + fan * FAN_SPREAD * APART_SPREAD * r.signed()
+            } else if fan > 0.0 {
                 angle + fan * FAN_SPREAD * r.signed()
             } else if weep > 0.0 {
                 angle + LIMP_SPREAD.to_radians() * r.signed()
@@ -719,42 +822,104 @@ pub(crate) fn build(
             }
             let mass = load(radius);
 
-            let mut dir = outward * angle.cos() + Vec3::Y * angle.sin();
-            let mut pos = origin + seat(outward, trunk_r);
-            let mut path = Vec::with_capacity(steps as usize + 1);
-            let mut dirs = Vec::with_capacity(steps as usize + 1);
-            for i in 0..=steps {
-                let s = i as f32 / steps as f32;
-                path.push(TubePoint {
-                    pos,
-                    radius: radius * twig.radius(s),
-                    sway: swing * s,
-                    limb: Limb::ZERO,
-                });
-                dirs.push(dir);
-                dir = (dir + Vec3::Y * 0.5 * droop.max(0.0) / steps as f32 + r.unit_vec3() * 0.05)
-                    .normalize();
-                // A larch's branch turns up over its outer half.
-                if weep > 0.0 {
-                    let outer = ((s - 0.4) / 0.6).clamp(0.0, 1.0);
-                    dir = (dir + Vec3::Y * LIMP_UPTURN * outer / (0.3 * steps as f32)).normalize();
+            boughs += 1;
+            let bough = 2 * boughs + 1;
+            // Where sprays keep apart, a branch that would run through a spray laid
+            // before it, or through other wood, leaves the trunk a little higher or
+            // lower: the first of `APART_TILTS` that is free, or as it was. The
+            // second pass leaves as the first did.
+            let begun = r.clone();
+            let found = known.map(|known| known.tilts[boughs as usize - 1]);
+            let mut tries = APART_TILTS.iter();
+            let (path, dirs) = loop {
+                let tilt = match found {
+                    Some(tilt) => tilt,
+                    None => tries.next().copied(),
+                };
+                let stagger = if apart {
+                    APART_STAGGER * ((b % 3) as f32 - 1.0)
+                } else {
+                    0.0
+                };
+                let angle = angle + stagger + tilt.unwrap_or(0.0);
+                let mut dir = outward * angle.cos() + Vec3::Y * angle.sin();
+                let mut pos = origin + seat(outward, trunk_r);
+                let mut path = Vec::with_capacity(steps as usize + 1);
+                let mut dirs = Vec::with_capacity(steps as usize + 1);
+                for i in 0..=steps {
+                    let s = i as f32 / steps as f32;
+                    path.push(TubePoint {
+                        pos,
+                        radius: radius * twig.radius(s),
+                        sway: swing * s,
+                        limb: Limb::ZERO,
+                    });
+                    dirs.push(dir);
+                    dir = (dir
+                        + Vec3::Y * 0.5 * droop.max(0.0) / steps as f32
+                        + r.unit_vec3() * 0.05)
+                        .normalize();
+                    // A larch's branch turns up over its outer half.
+                    if weep > 0.0 {
+                        let outer = ((s - 0.4) / 0.6).clamp(0.0, 1.0);
+                        dir = (dir + Vec3::Y * LIMP_UPTURN * outer / (0.3 * steps as f32))
+                            .normalize();
+                    }
+                    // Sag: the weight further out bends the branch down.
+                    let moment = GRAVITY
+                        * mass
+                        * 0.5
+                        * length
+                        * Vec2::new(dir.x, dir.z).length()
+                        * (1.0 - s).powi(3);
+                    dir = p.wood.sag(dir, moment, radius * twig.radius(s), step);
+                    // A branch that reaches the ground lies on it.
+                    let floor = p.sprig_size * 0.3;
+                    if dir.y < 0.0 && pos.y + dir.y * step < floor {
+                        dir.y = ((floor - pos.y) / step).clamp(dir.y, 0.0);
+                        dir = dir.normalize_or(outward);
+                    }
+                    pos += dir * step;
                 }
-                // Sag: the weight further out bends the branch down.
-                let moment = GRAVITY
-                    * mass
-                    * 0.5
-                    * length
-                    * Vec2::new(dir.x, dir.z).length()
-                    * (1.0 - s).powi(3);
-                dir = p.wood.sag(dir, moment, radius * twig.radius(s), step);
-                // A branch that reaches the ground lies on it.
-                let floor = p.sprig_size * 0.3;
-                if dir.y < 0.0 && pos.y + dir.y * step < floor {
-                    dir.y = ((floor - pos.y) / step).clamp(dir.y, 0.0);
-                    dir = dir.normalize_or(outward);
+                // The branches of a ring crowd at the trunk: what counts is the
+                // wood past the first joint.
+                let free = !finds_wood
+                    || path.windows(2).skip(1).all(|pair: &[TubePoint]| {
+                        room.borrow_mut().wood_free(
+                            pair[0].pos,
+                            pair[1].pos,
+                            pair[0].radius.max(pair[1].radius),
+                            [bough, 0],
+                        )
+                    });
+                if free || tilt.is_none() {
+                    if finds_wood {
+                        tilts.push(tilt);
+                    }
+                    break (path, dirs);
                 }
-                pos += dir * step;
+                r = begun.clone();
+            };
+            if finds_wood {
+                for pair in path.windows(2) {
+                    room.borrow_mut().wood(
+                        pair[0].pos,
+                        pair[1].pos,
+                        pair[0].radius.max(pair[1].radius),
+                        bough,
+                    );
+                }
             }
+            // Where sprays keep apart, all of one branch lie level with one plane, its
+            // plate, which rises a little towards the end of the branch: two of them
+            // lie one over the other and never cut through each other.
+            let plate = {
+                let chord = (path[steps as usize].pos - path[0].pos).normalize_or(outward);
+                let level = chord.cross(Vec3::Y).normalize_or(Vec3::X);
+                let up = level.cross(chord).normalize_or(Vec3::Y);
+                (up * APART_PITCH.cos() - chord * APART_PITCH.sin()).normalize_or(Vec3::Y)
+            };
+            let flat = |dir: Vec3| (dir - plate * dir.dot(plate)).normalize_or(outward);
             // Each branch is a cluster, its wood and all it carries: a far level
             // draws it as voxels, or as cards on a stick of its wood that holds them
             // to the trunk. What they stand for is grown muted, so that the rest stays
@@ -897,6 +1062,13 @@ pub(crate) fn build(
                 0..0
             } else {
                 0..pairs + 1
+            };
+            // Sprays that keep apart are laid from the end of the branch in: those at
+            // the end are the ones seen.
+            let sprigged: Vec<u32> = if apart {
+                sprigged.rev().collect()
+            } else {
+                sprigged.collect()
             };
             for k in sprigged {
                 let tip = k == pairs;
@@ -1139,6 +1311,109 @@ pub(crate) fn build(
                         );
                         continue;
                     }
+                    if !last && !tip {
+                        continue;
+                    }
+                    if apart && !tip {
+                        // Sprays that keep apart: a side branch bears one at its end,
+                        // level with the plates of its branch, and is as long as
+                        // leaves room for it. Where there is no room it bears none
+                        // and is not grown.
+                        let reach = (fan * FAN_GROWTH * (1.0 - s) * length).min(FAN_LONGEST);
+                        let longest = (reach - size * FAN_STEP).max(0.0);
+                        let sag = (FAN_SAG * r.range(FAN_SAG_SPREAD.0, APART_SAG))
+                            .min(APART_DROP / longest.max(1e-3));
+                        dir = (dir - Vec3::Y * sag).normalize();
+                        let floor = p.sprig_size * 0.3;
+                        if dir.y < 0.0 && base.y + dir.y * longest < floor {
+                            dir.y = ((floor - base.y) / longest.max(1e-3)).clamp(dir.y, 0.0);
+                            dir = dir.normalize_or(across * side);
+                        }
+                        let wood = (path[joint].radius * FAN_WOOD.0).clamp(0.003, FAN_WOOD.1);
+                        sticks += 1;
+                        let own = [2 * sticks, bough];
+                        let lead = flat(dir);
+                        let level = lead.cross(plate);
+                        let spray = |at: f32, turn: f32, size: f32, r: &mut Rng| Leaf {
+                            base: base + dir * at,
+                            dir: lead * turn.cos() + level * turn.sin(),
+                            normal: plate,
+                            length: size,
+                            width: size * aspect,
+                            bend: -0.12 * r.range(0.5, 1.5),
+                            fold: 0.0,
+                            segments: 1,
+                            wind: Wind::new(sway, 0.5, phase),
+                            sway_gain: 0.1,
+                            puff: Some((origin, 0.4)),
+                            crest,
+                            crests,
+                            ..Leaf::default()
+                        };
+                        let ending = spray(0.0, 0.0, size, &mut r);
+                        let found = APART_LENGTHS.iter().find_map(|&long| {
+                            let end = longest * long;
+                            if long < 1.0 && longest * (1.0 - long) < 0.02 {
+                                return None;
+                            }
+                            let mut room = room.borrow_mut();
+                            if end > 0.0 && !room.wood_free(base, base + dir * end, wood * 0.5, own)
+                            {
+                                return None;
+                            }
+                            let ending = Leaf {
+                                base: base + dir * end,
+                                ..ending
+                            };
+                            room.fit(&ending, own).map(|leaf| (end, leaf))
+                        });
+                        let Some((end, ending)) = found else {
+                            continue;
+                        };
+                        if end > 0.0 {
+                            room.borrow_mut()
+                                .wood(base, base + dir * end, wood * 0.5, own[0]);
+                            let [foot, top] =
+                                [(0.0, wood), (end, wood * 0.4)].map(|(at, radius)| TubePoint {
+                                    pos: base + dir * at,
+                                    radius,
+                                    sway,
+                                    limb: Limb::ZERO,
+                                });
+                            out.part(wood_part, wood_material).spike(
+                                foot,
+                                TubePoint { radius: 0.0, ..top },
+                                3,
+                                Vec2::new(1.0, bark_v),
+                                phase,
+                            );
+                        }
+                        out.part(part, material).leaf(&ending);
+                        // More lie along its wood behind that one, as along the
+                        // branch: a young fir is needled to the trunk.
+                        for back in 1.. {
+                            let at = end - back as f32 * FAN_STEP * size;
+                            if at < 0.2 * size {
+                                break;
+                            }
+                            let leaf = spray(at, 0.0, size * 0.9, &mut r);
+                            if let Some(leaf) = room.borrow_mut().fit(&leaf, own) {
+                                out.part(part, material).leaf(&leaf);
+                            }
+                        }
+                        if end > size * FAN_PAIR_STEP {
+                            for turn in [-1.0f32, 1.0] {
+                                let at = end - (0.3 + 0.4 * r.f32()) * FAN_PAIR_STEP * size;
+                                let fork = r.range(FAN_FORK.0, FAN_FORK.1).to_radians() * turn;
+                                let small = size * r.range(FAN_SIDE.0, FAN_SIDE.1);
+                                let leaf = spray(at.max(0.0), fork, small, &mut r);
+                                if let Some(leaf) = room.borrow_mut().fit(&leaf, own) {
+                                    out.part(part, material).leaf(&leaf);
+                                }
+                            }
+                        }
+                        continue;
+                    }
                     if fan > 0.0 && !tip {
                         // A flat spray: a side branch in the plane of its branch, a
                         // straight stick that moves as the joint it leaves does. A
@@ -1221,6 +1496,8 @@ pub(crate) fn build(
                                 sway_gain: 0.1,
                                 puff: Some((origin, 0.4)),
                                 floor: (fringe > 0.0).then_some(0.02),
+                                crest,
+                                crests,
                                 ..Leaf::default()
                             });
                         };
@@ -1236,28 +1513,52 @@ pub(crate) fn build(
                         }
                         continue;
                     }
-                    out.part(part, material).leaf(&Leaf {
+                    let leaf = Leaf {
                         base,
-                        dir,
-                        normal,
+                        dir: if apart { flat(along) } else { dir },
+                        normal: if apart { plate } else { normal },
                         length: size,
                         width: size * aspect,
                         bend: -0.35 * r.range(0.5, 1.5) * droop.signum().max(0.0) - 0.1,
                         fold: 0.0,
-                        segments: detailed(2.0, detail, 1),
+                        segments: if apart { 1 } else { detailed(2.0, detail, 1) },
                         wind: Wind::new(sway, 0.5, phase),
                         sway_gain: 0.1,
                         puff: Some((origin, 0.4)),
                         floor: (hang > 0.0).then_some(0.02),
+                        crest,
+                        crests,
                         ..Leaf::default()
-                    });
+                    };
+                    let leaf = if !apart {
+                        Some(leaf)
+                    } else if finds_wood {
+                        None
+                    } else if lays_plates {
+                        let leaf = room.borrow_mut().fit(&leaf, [bough, bough]);
+                        plates.push(leaf.map(|leaf| (leaf, bough)));
+                        leaf
+                    } else {
+                        recalled += 1;
+                        known
+                            .and_then(|known| known.plates.as_ref()?[recalled - 1])
+                            .map(|(leaf, _)| leaf)
+                    };
+                    if let Some(leaf) = leaf {
+                        out.part(part, material).leaf(&leaf);
+                    }
                     if fan > 0.0 {
                         // They sit at joints, as all a branch carries does.
                         let mut last = steps as usize;
-                        for back in 1..=FAN_AXIS {
+                        // Where sprays keep apart they lie along all of the branch.
+                        let axis = if apart { u32::MAX } else { FAN_AXIS };
+                        for back in 1..=axis {
                             let behind = back as f32 * FAN_STEP * size;
                             let i = (((length - behind) / step).round().max(0.0) as usize)
                                 .min(last.saturating_sub(1));
+                            // The last of them at the first joint: a young fir is
+                            // needled to the trunk.
+                            let i = if apart && last > 1 { i.max(1) } else { i };
                             if i == 0 {
                                 break;
                             }
@@ -1266,10 +1567,14 @@ pub(crate) fn build(
                             let along = (dirs[i] + r.unit_vec3() * 0.05).normalize();
                             let level = along.cross(Vec3::Y).normalize_or(across);
                             let up = level.cross(along).normalize_or(Vec3::Y);
-                            out.part(part, material).leaf(&Leaf {
+                            let leaf = Leaf {
                                 base: path[i].pos,
-                                dir: along,
-                                normal: (up * roll.cos() + level * roll.sin()).normalize_or(up),
+                                dir: if apart { flat(along) } else { along },
+                                normal: if apart {
+                                    plate
+                                } else {
+                                    (up * roll.cos() + level * roll.sin()).normalize_or(up)
+                                },
                                 length: size * 0.9,
                                 width: size * 0.9 * aspect,
                                 bend: -0.12 * r.range(0.5, 1.5),
@@ -1278,8 +1583,27 @@ pub(crate) fn build(
                                 wind: Wind::new(path[i].sway, 0.5, phase),
                                 sway_gain: 0.1,
                                 puff: Some((origin, 0.4)),
+                                crest,
+                                crests,
                                 ..Leaf::default()
-                            });
+                            };
+                            let leaf = if !apart {
+                                Some(leaf)
+                            } else if finds_wood {
+                                None
+                            } else if lays_plates {
+                                let leaf = room.borrow_mut().fit(&leaf, [bough, bough]);
+                                plates.push(leaf.map(|leaf| (leaf, bough)));
+                                leaf
+                            } else {
+                                recalled += 1;
+                                known
+                                    .and_then(|known| known.plates.as_ref()?[recalled - 1])
+                                    .map(|(leaf, _)| leaf)
+                            };
+                            if let Some(leaf) = leaf {
+                                out.part(part, material).leaf(&leaf);
+                            }
                         }
                     }
                 }
@@ -1337,6 +1661,33 @@ pub(crate) fn build(
                     }
                 }
             }
+            // A dressed tree's baubles and lights hang where its cones would.
+            if p.festive.on() {
+                // A branch that ends in a card has a twig under it; a shoot of the
+                // top rings ends in its bud.
+                let end = (!shoots).then(|| (dirs[steps as usize], sprig));
+                festive::dress(
+                    out,
+                    &p.festive,
+                    seed,
+                    (w, b),
+                    tn,
+                    &path,
+                    phase,
+                    detail,
+                    end,
+                    &mut |out, foot, tip| {
+                        out.part(wood_part, wood_material).spike(
+                            foot,
+                            tip,
+                            3,
+                            Vec2::new(1.0, bark_v),
+                            phase,
+                        );
+                    },
+                    &mut hangs,
+                );
+            }
             if dead || lost || carded || dies {
                 out.mute(muted);
             }
@@ -1347,7 +1698,14 @@ pub(crate) fn build(
         if fan > 0.0 {
             let next = rings.get(w as usize + 1).map_or(1.0, |ring| ring.0);
             let high = 0.6 + 0.4 * (1.0 - tn) + fan * FAN_TOP * tn;
-            for b in 0..FAN_BETWEEN {
+            // Where sprays keep apart there is room for more of them.
+            // The young shoots under the leader are no sprays, and stay as they were.
+            let between = if apart && !shoots {
+                APART_BETWEEN
+            } else {
+                FAN_BETWEEN
+            };
+            for b in 0..between {
                 let mut r = rng.fork();
                 let kept = out.keeps_twig(false);
                 // The lowest are lost to the shade as the crown opens.
@@ -1355,9 +1713,9 @@ pub(crate) fn build(
                 // Where cards or voxels draw the branches they are left out: they are
                 // of no cluster, and too small to miss there.
                 out.mute(lost || !kept || clustered(out));
-                let at = t + (next - t) * (b as f32 + 0.3 + 0.4 * r.f32()) / FAN_BETWEEN as f32;
+                let at = t + (next - t) * (b as f32 + 0.3 + 0.4 * r.f32()) / between as f32;
                 let (foot, trunk_r) = trunk_at(at);
-                let a = spin + (b as f32 + 0.5 + r.signed() * 0.3) / FAN_BETWEEN as f32 * TAU;
+                let a = spin + (b as f32 + 0.5 + r.signed() * 0.3) / between as f32 * TAU;
                 let outward = Vec3::new(a.cos(), 0.0, a.sin());
                 let top = ((tn - (1.0 - NEST_SHARE)) / NEST_SHARE).clamp(0.0, 1.0);
                 let angle = -droop * r.range(0.8, 1.2)
@@ -1435,6 +1793,24 @@ pub(crate) fn build(
                     } else {
                         ("bark", &bark)
                     };
+                // Where sprays keep apart they are grown last, where there is room.
+                if !last {
+                    continue;
+                }
+                sticks += 1;
+                let between = 2 * sticks;
+                if apart {
+                    let (from, to) = (joint(0.0, 0.0).pos, joint(1.0, 0.0).pos);
+                    let mut room = room.borrow_mut();
+                    // Its foot stands among the feet of other wood, so only the rest of
+                    // it keeps clear of wood. All of it keeps clear of sprays.
+                    if !room.spray_free(from, to, thick * 0.5)
+                        || !room.wood_free(from.lerp(to, 0.15), to, thick * 0.5, [between, 0])
+                    {
+                        continue;
+                    }
+                    room.wood(from, to, thick * 0.5, between);
+                }
                 out.part(wood_part, wood_material).spike(
                     joint(0.0, thick),
                     joint(1.0, 0.0),
@@ -1455,7 +1831,7 @@ pub(crate) fn build(
                         .normalize();
                     let roll = r.signed() * roll;
                     let side = dir.cross(up).normalize_or(level);
-                    out.part("needles", needles).leaf(&Leaf {
+                    let leaf = Leaf {
                         base: base.pos,
                         dir,
                         normal: (up * roll.cos() + side * roll.sin()).normalize_or(up),
@@ -1467,8 +1843,18 @@ pub(crate) fn build(
                         wind: Wind::new(base.sway, 0.5, phase),
                         sway_gain: 0.1,
                         puff: Some((foot, 0.4)),
+                        crest,
+                        crests,
                         ..Leaf::default()
-                    });
+                    };
+                    let leaf = if apart {
+                        room.borrow_mut().fit(&leaf, [between, between])
+                    } else {
+                        Some(leaf)
+                    };
+                    if let Some(leaf) = leaf {
+                        out.part("needles", needles).leaf(&leaf);
+                    }
                 };
                 // The one at the end lies along the last of the wood, and more behind
                 // it while there is wood: these branches are young, and needled to
@@ -1620,7 +2006,17 @@ pub(crate) fn build(
     out.mute(clustered(out));
     stubs(p, detail, &mut ragged, &trunk_at, out, bark);
     out.mute(false);
-    wind(p)
+    if p.festive.on() {
+        festive::garland(out, &p.festive, seed, &hangs);
+        festive::star(out, &p.festive, seed, top);
+    }
+    let tilts = known.map_or(tilts, |known| known.tilts.clone());
+    let grown = Sketch {
+        room: room.into_inner(),
+        tilts,
+        plates: lays_plates.then_some(plates),
+    };
+    (wind(p), grown)
 }
 
 /// A fir's young shoot from `from` to `to` (where, and how far each sways), needled
@@ -3296,6 +3692,35 @@ const BERRY_BLOOM: [f32; 3] = [0.62, 0.68, 0.8];
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every pair of sprays and every spray with every stretch of wood is tried here,
+    /// without the grids that the builder looks things up in.
+    #[test]
+    fn the_sprays_of_a_brushed_fir_cut_through_nothing() {
+        use crate::plant::{PlantKind, PlantParams};
+        let kind = PlantKind::Conifer;
+        let index = kind
+            .presets()
+            .iter()
+            .position(|name| *name == "Christmas tree");
+        let PlantParams::Conifer(p) = kind.preset(index.unwrap()) else {
+            panic!("a conifer");
+        };
+        assert!(p.brush > 0.0);
+        for seed in 1..=6u32 {
+            let mut out = Builder::default();
+            out.mute(true);
+            let mut rng = Rng::new(seed as u64);
+            let (_, grown) = kept_apart(&p, 1.0, seed, &mut rng, &mut out);
+            let (sprays, cuts, pierced) = grown.room.crossings();
+            assert!(sprays > 500, "seed {seed}: {sprays} sprays");
+            assert_eq!(
+                (cuts, pierced),
+                (0, 0),
+                "seed {seed}: sprays through sprays, wood through sprays"
+            );
+        }
+    }
 
     #[test]
     fn new_needles_are_never_yellow_or_brown() {

@@ -649,10 +649,30 @@ fn floating_triangles(plant: &Plant, strength: f32, time: f32) -> Vec<(usize, us
         .map(|i| triangles[i])
         .collect();
     let reach = plant.height * 0.1;
+    // Nor does a hole inside the cubes of a voxel level: an empty cell shut in by
+    // filled ones on every side has six walls that hang on nothing and that nobody
+    // sees. A dense crown has them (an oak's, a linden's, a fir's with needles round
+    // its shoots). A wall is looked at from a point of it that lies on none of the
+    // cubes' own lines.
+    let cube = |i: usize| plant.parts[owner[i]].name == "voxels";
+    let cubes: Vec<[V3; 3]> = if (0..n as usize).any(|i| roots[i] != ground && cube(i)) {
+        (0..n as usize)
+            .filter(|&i| roots[i] == ground && cube(i))
+            .map(|i| triangles[i])
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let shut_in = |i: usize| {
+        let [a, b, c] = triangles[i];
+        let from = add(add(mul(a, 0.5), mul(b, 0.31)), mul(c, 0.19));
+        cube(i) && buried(from, &cubes, plant.height)
+    };
     let mut seen: HashMap<u32, bool> = HashMap::new();
     for i in (0..n as usize).filter(|&i| roots[i] != ground) {
+        let hidden = triangles[i].iter().all(|&p| buried(p, &wood, reach)) || shut_in(i);
         let piece = seen.entry(roots[i]).or_insert(false);
-        *piece = *piece || !triangles[i].iter().all(|&p| buried(p, &wood, reach));
+        *piece = *piece || !hidden;
     }
     (0..n)
         .filter(|&i| roots[i as usize] != ground && seen[&roots[i as usize]])
@@ -2117,7 +2137,9 @@ fn plants_glow_only_when_asked_to() {
     assert_eq!(glowing.len(), 13, "{glowing:?}");
     for kind in PlantKind::ALL {
         for preset in 0..kind.presets().len() {
-            if glowing.iter().any(|&(k, i, _)| k == kind && i == preset) {
+            // The lights of a decorated tree shine by its decorations, not by a glow
+            // of the plant: `a_christmas_tree_wears_its_decorations` looks at those.
+            if glowing.iter().any(|&(k, i, _)| k == kind && i == preset) || dressed(kind, preset) {
                 continue;
             }
             let mut spec = PlantSpec::preset(kind, preset, 7);
@@ -2169,6 +2191,469 @@ fn plants_glow_only_when_asked_to() {
             );
         }
     }
+}
+
+/// Whether a preset wears decorations.
+fn dressed(kind: PlantKind, preset: usize) -> bool {
+    matches!(kind.preset(preset), PlantParams::Conifer(p) if p.festive.on())
+}
+
+#[test]
+fn a_christmas_tree_wears_its_decorations() {
+    use verdant_plants::{
+        plant::festive::{self, Festive},
+        texture::TextureSpec,
+    };
+    let preset = PlantKind::Conifer
+        .presets()
+        .iter()
+        .position(|name| *name == "Christmas tree")
+        .expect("a Christmas tree among the conifers");
+    for seed in seeds() {
+        let spec = PlantSpec::preset(PlantKind::Conifer, preset, seed);
+        let tree = generate(&spec);
+        let what = format!("Christmas tree / seed {seed}");
+        let (_, hi) = bounds(&tree);
+        // It wears all four, and only the lights and the star shine.
+        for name in festive::BAUBLES.into_iter().chain(festive::LIGHTS).chain([
+            festive::CAPS,
+            festive::GARLAND,
+            festive::STAR,
+        ]) {
+            // Its lights are of four colours, each a part of its own.
+            let found = tree.parts.iter().find(|p| p.name == name);
+            let found = found.unwrap_or_else(|| panic!("{what}: no {name}"));
+            assert!(!found.mesh.positions.is_empty(), "{what}: no {name}");
+            let shines = festive::LIGHTS.contains(&name) || name == festive::STAR;
+            assert_eq!(found.material.glow.is_on(), shines, "{what}: {name}");
+            assert!(found.mesh.glow.is_empty(), "{what}: {name}");
+        }
+        // The star is the top of the tree, upright over the leader.
+        let star = part(&tree, festive::STAR);
+        let top = star.positions.iter().map(|p| p[1]).fold(f32::MIN, f32::max);
+        assert_eq!(top, hi[1], "{what}: something stands above the star");
+        assert!(
+            mean_height(star) > 0.9 * hi[1],
+            "{what}: the star is not on top"
+        );
+        // Baubles hang in the crown, none on the ground or above the leader.
+        for name in festive::BAUBLES {
+            let baubles = part(&tree, name);
+            let low = baubles
+                .positions
+                .iter()
+                .map(|p| p[1])
+                .fold(f32::MAX, f32::min);
+            let high = baubles
+                .positions
+                .iter()
+                .map(|p| p[1])
+                .fold(f32::MIN, f32::max);
+            assert!(
+                low > 0.05 && high < 0.95 * hi[1],
+                "{what}: {name} from {low} to {high} m"
+            );
+        }
+        // The garland winds round the whole tree: it is on every side of the trunk
+        // and runs most of the crown's height.
+        let garland = part(&tree, festive::GARLAND);
+        let mut sides = [false; 8];
+        for p in &garland.positions {
+            let turn = p[2].atan2(p[0]) / std::f32::consts::TAU + 0.5;
+            sides[((turn * 8.0) as usize).min(7)] = true;
+        }
+        assert!(sides.iter().all(|s| *s), "{what}: garland on {sides:?}");
+        let low = garland
+            .positions
+            .iter()
+            .map(|p| p[1])
+            .fold(f32::MAX, f32::min);
+        let high = garland
+            .positions
+            .iter()
+            .map(|p| p[1])
+            .fold(f32::MIN, f32::max);
+        assert!(
+            high - low > 0.5 * hi[1],
+            "{what}: garland from {low} to {high} m"
+        );
+
+        // Undressed it is the same tree, as tall and as wide. Only its branch wood
+        // differs: it loses the twigs the baubles hung from.
+        let mut bare = spec.clone();
+        let PlantParams::Conifer(p) = &mut bare.params else {
+            panic!("conifer presets hold conifer parameters");
+        };
+        p.festive = Festive::default();
+        let bare = generate(&bare);
+        assert_eq!(
+            (bare.height, bare.radius),
+            (tree.height, tree.radius),
+            "{what}"
+        );
+        for part in &bare.parts {
+            assert!(
+                !festive::is_part(part.name),
+                "{what}: bare, yet {}",
+                part.name
+            );
+            let worn = tree
+                .parts
+                .iter()
+                .find(|p| p.name == part.name)
+                .expect(part.name);
+            let same = worn.mesh.positions == part.mesh.positions
+                && worn.mesh.indices == part.mesh.indices
+                && worn.mesh.wind == part.mesh.wind;
+            if same {
+                continue;
+            }
+            // The wood with the twigs holds all the wood there was, as it was.
+            let key = |p: &[f32; 3], w: &[f32; 4]| {
+                let mut bits = [0u32; 7];
+                for (bit, value) in bits.iter_mut().zip(p.iter().chain(w)) {
+                    *bit = value.to_bits();
+                }
+                bits
+            };
+            let had: std::collections::HashSet<_> = worn
+                .mesh
+                .positions
+                .iter()
+                .zip(&worn.mesh.wind)
+                .map(|(p, w)| key(p, w))
+                .collect();
+            let kept = part
+                .mesh
+                .positions
+                .iter()
+                .zip(&part.mesh.wind)
+                .all(|(p, w)| had.contains(&key(p, w)));
+            assert!(
+                kept && matches!(worn.material.texture, TextureSpec::Bark { .. }),
+                "{what}: decorations changed the {}",
+                part.name
+            );
+        }
+        assert_eq!(
+            tree.parts
+                .iter()
+                .filter(|p| !festive::is_part(p.name))
+                .count(),
+            bare.parts.len(),
+            "{what}"
+        );
+
+        // Every level that still draws lights lights them, and none is dressed in
+        // something the full tree is not.
+        for (index, (_, level)) in generate_lods(&spec, lod_count()).iter().enumerate() {
+            for part in &level.parts {
+                if festive::LIGHTS.contains(&part.name) {
+                    assert!(part.material.glow.is_on(), "{what} / level {index}");
+                }
+                if festive::is_part(part.name) {
+                    let full = tree
+                        .parts
+                        .iter()
+                        .find(|p| p.name == part.name)
+                        .expect(part.name);
+                    assert!(
+                        part.mesh.positions.len() <= full.mesh.positions.len(),
+                        "{what} / level {index}: more {} than the full tree has",
+                        part.name
+                    );
+                }
+            }
+        }
+    }
+
+    // The star stands on the top of the trunk, which a voxel level cuts short on a
+    // bare tree: seed 4 left the star in the air above its cubes.
+    for seed in 1..=15 {
+        let tree = generate(&PlantSpec::preset(PlantKind::Conifer, preset, seed));
+        for count in [4, 6] {
+            let level = tree.at_lod(&Lod::levels_for(count, false, true)[count - 1]);
+            assert!(
+                level.parts.iter().any(|p| p.name == festive::STAR),
+                "seed {seed}, {count} levels: no star"
+            );
+            let floating = floating_parts(&level, 0.0, 0.0);
+            assert!(
+                floating.is_empty(),
+                "seed {seed}, {count} levels: {floating:?}"
+            );
+        }
+    }
+
+    // The preset's lights are coloured: four parts, each of its own colour.
+    let mut spec = PlantSpec::preset(PlantKind::Conifer, preset, 7);
+    let PlantParams::Conifer(p) = &mut spec.params else {
+        panic!("conifer presets hold conifer parameters");
+    };
+    assert!(p.festive.lights_colored);
+    let tree = generate(&spec);
+    let mut colors = Vec::new();
+    for name in festive::LIGHTS {
+        let found = tree.parts.iter().find(|p| p.name == name).expect(name);
+        assert!(
+            !found.mesh.positions.is_empty() && found.material.glow.is_on(),
+            "{name}"
+        );
+        colors.push(found.material.glow.color);
+    }
+    colors.dedup();
+    assert_eq!(colors.len(), 4, "{colors:?}");
+    // Lights of one colour are one part, in the colour that is set, and as many.
+    let lights = |tree: &Plant| {
+        let parts = tree
+            .parts
+            .iter()
+            .filter(|p| festive::LIGHTS.contains(&p.name));
+        parts.map(|p| p.mesh.triangle_count()).sum::<usize>()
+    };
+    let mut plain = spec.clone();
+    let PlantParams::Conifer(p) = &mut plain.params else {
+        panic!("conifer presets hold conifer parameters");
+    };
+    p.festive.lights_colored = false;
+    let color = p.festive.light_color;
+    let plain = generate(&plain);
+    for name in &festive::LIGHTS[1..] {
+        assert!(plain.parts.iter().all(|p| p.name != *name), "{name}");
+    }
+    let found = plain.parts.iter().find(|p| p.name == festive::LIGHTS[0]);
+    let found = found.expect("lights of one colour");
+    assert_eq!(found.material.glow.color, color);
+    assert_eq!(lights(&plain), lights(&tree));
+
+    // No other preset is dressed, and a conifer file from before decorations existed
+    // has no `festive` in it: it loads and grows the tree it always did.
+    for kind in PlantKind::ALL {
+        for i in 0..kind.presets().len() {
+            assert_eq!(
+                dressed(kind, i),
+                kind == PlantKind::Conifer && i == preset,
+                "{} {i}",
+                kind.label()
+            );
+        }
+    }
+    let spec = PlantSpec::preset(PlantKind::Conifer, 0, 7);
+    let mut json: serde_json::Value = serde_json::from_str(&spec.to_json()).unwrap();
+    let params = json["params"].as_object_mut().unwrap();
+    let params = params.values_mut().next().unwrap().as_object_mut().unwrap();
+    assert!(params.remove("festive").is_some());
+    let old = PlantSpec::from_json(&json.to_string()).unwrap();
+    assert_eq!(old, spec);
+    assert!(same(&generate(&old), &generate(&spec)));
+}
+
+#[test]
+fn needles_round_the_shoot_stand_on_a_fir_and_change_no_other_tree() {
+    let brushed = |spec: &PlantSpec, brush: f32| {
+        let mut spec = spec.clone();
+        let PlantParams::Conifer(p) = &mut spec.params else {
+            panic!("conifer presets hold conifer parameters");
+        };
+        p.brush = brush;
+        spec
+    };
+    let needles = |plant: &Plant| {
+        plant
+            .parts
+            .iter()
+            .filter(|p| p.name == "needles")
+            .map(|p| p.mesh.triangle_count())
+            .sum::<usize>()
+    };
+    let presets = PlantKind::Conifer.presets();
+    let mut stood = 0;
+    for (preset, name) in presets.iter().enumerate() {
+        for seed in seeds() {
+            let what = format!("{name} / seed {seed}");
+            let spec = PlantSpec::preset(PlantKind::Conifer, preset, seed);
+            let (flat, full) = (
+                generate(&brushed(&spec, 0.0)),
+                generate(&brushed(&spec, 1.0)),
+            );
+            // Only a fir's flat sprays have shoots to stand needles on: any other
+            // conifer is as it was.
+            if needles(&full) == needles(&flat) {
+                assert!(same(&flat, &full), "{what}");
+                continue;
+            }
+            stood += 1;
+            // Such a fir is about as tall and as wide: its sprays are then bodies that
+            // keep apart (see `room.rs`), so there are fewer of them, each with up to
+            // nine crests of two triangles.
+            assert!(
+                (0.97..1.03).contains(&(full.height / flat.height))
+                    && (0.8..1.25).contains(&(full.radius / flat.radius)),
+                "{what}: {} m tall and {} m wide flat, {} and {} with needles round the shoot",
+                flat.height,
+                flat.radius,
+                full.height,
+                full.radius
+            );
+            assert!(
+                needles(&full) > needles(&flat) && needles(&full) <= 10 * needles(&flat),
+                "{what}: {} triangles of needles flat, {} with needles round the shoot",
+                needles(&flat),
+                needles(&full)
+            );
+            let half = generate(&brushed(&spec, 0.5));
+            assert_eq!(needles(&half), needles(&full), "{what}");
+            // They stay on the tree at every level, in still air and in a wind.
+            let mut levels: Vec<Plant> = generate_lods(&brushed(&spec, 1.0), lod_count())
+                .into_iter()
+                .map(|(_, level)| level)
+                .collect();
+            for lod in &Lod::levels_for(4, true, true)[2..] {
+                levels.push(full.at_lod(lod));
+            }
+            for (index, level) in levels.iter().enumerate() {
+                for (strength, time) in [(0.0, 0.0), (2.5, 1.7)] {
+                    let floating = floating_parts(level, strength, time);
+                    assert!(
+                        floating.is_empty(),
+                        "{what} / level {index}, wind {strength}: {floating:?}"
+                    );
+                }
+            }
+        }
+    }
+    // The silver fir and the Christmas tree have such sprays.
+    assert_eq!(stood, 2 * seeds().len());
+    // Only the Christmas tree is set to it, and a file without it loads as before.
+    for (preset, name) in presets.iter().enumerate() {
+        let PlantParams::Conifer(p) = PlantSpec::preset(PlantKind::Conifer, preset, 1).params
+        else {
+            panic!("conifer presets hold conifer parameters");
+        };
+        assert_eq!(p.brush > 0.0, *name == "Christmas tree", "{name}");
+    }
+    let spec = PlantSpec::preset(PlantKind::Conifer, 6, 7);
+    let mut json: serde_json::Value = serde_json::from_str(&spec.to_json()).unwrap();
+    let params = json["params"].as_object_mut().unwrap();
+    let params = params.values_mut().next().unwrap().as_object_mut().unwrap();
+    assert!(params.remove("brush").is_some());
+    let old = PlantSpec::from_json(&json.to_string()).unwrap();
+    assert_eq!(old, spec);
+}
+
+#[test]
+fn snow_lies_on_a_conifer_and_changes_nothing_under_it() {
+    use verdant_plants::plant::snow;
+    let snowed = |spec: &PlantSpec, amount: f32| {
+        let mut spec = spec.clone();
+        let PlantParams::Conifer(p) = &mut spec.params else {
+            panic!("conifer presets hold conifer parameters");
+        };
+        p.snow = amount;
+        spec
+    };
+    let snow_of = |plant: &Plant| {
+        plant
+            .parts
+            .iter()
+            .find(|p| snow::is_part(p.name))
+            .map_or(0, |p| p.mesh.triangle_count())
+    };
+    let mut lies_on = 0;
+    for (preset, name) in PlantKind::Conifer.presets().iter().enumerate() {
+        for seed in seeds() {
+            let what = format!("{name} / seed {seed}");
+            let bare_spec = PlantSpec::preset(PlantKind::Conifer, preset, seed);
+            let spec = snowed(&bare_spec, 0.7);
+            let (bare, tree) = (generate(&bare_spec), generate(&spec));
+            assert_eq!(snow_of(&bare), 0, "{what}: snow without asking");
+            // The tree under the snow is the tree: as tall, as wide, as heavy, and
+            // every part of it as it was.
+            assert_eq!(
+                (bare.height, bare.radius, bare.mass),
+                (tree.height, tree.radius, tree.mass),
+                "{what}"
+            );
+            assert_eq!(
+                tree.parts.iter().filter(|p| !snow::is_part(p.name)).count(),
+                bare.parts.len(),
+                "{what}"
+            );
+            for part in &bare.parts {
+                let under = tree
+                    .parts
+                    .iter()
+                    .find(|p| p.name == part.name)
+                    .expect(part.name);
+                assert!(
+                    under.mesh.positions == part.mesh.positions
+                        && under.mesh.indices == part.mesh.indices
+                        && under.mesh.wind == part.mesh.wind
+                        && under.mesh.uvs == part.mesh.uvs
+                        && under.material == part.material,
+                    "{what}: snow changed the {}",
+                    part.name
+                );
+            }
+            // More snow is more heaps. A Scots pine's full level is single needles
+            // and holds none.
+            if snow_of(&tree) > 0 {
+                let heavy = generate(&snowed(&bare_spec, 1.0));
+                let light = generate(&snowed(&bare_spec, 0.2));
+                assert!(
+                    snow_of(&light) < snow_of(&tree) && snow_of(&tree) < snow_of(&heavy),
+                    "{what}: {} triangles of light snow, {} of more, {} of heavy",
+                    snow_of(&light),
+                    snow_of(&tree),
+                    snow_of(&heavy)
+                );
+            }
+            // It does not shine, and it stays on the tree in still air and in wind,
+            // at every level, with cards and with voxels.
+            let mut levels: Vec<Plant> = generate_lods(&spec, lod_count())
+                .into_iter()
+                .map(|(_, level)| level)
+                .collect();
+            for lod in &Lod::levels_for(4, true, true)[2..] {
+                levels.push(tree.at_lod(lod));
+            }
+            if levels.iter().any(|level| snow_of(level) > 0) {
+                lies_on += 1;
+            }
+            for (index, level) in levels.iter().enumerate() {
+                for part in level.parts.iter().filter(|p| snow::is_part(p.name)) {
+                    assert!(!part.material.glow.is_on(), "{what} / level {index}");
+                }
+                for (strength, time) in [(0.0, 0.0), (2.5, 1.7)] {
+                    let floating = floating_parts(level, strength, time);
+                    assert!(
+                        floating.is_empty(),
+                        "{what} / level {index}, wind {strength}: {floating:?}"
+                    );
+                }
+            }
+            // What is cut down takes none.
+            let stump = snowed(
+                &cut_down(PlantKind::Conifer, preset, seed, Remains::Stump),
+                0.7,
+            );
+            assert_eq!(snow_of(&generate(&stump)), 0, "{what}: snow on a stump");
+        }
+    }
+    // Every conifer holds some, at one level or another.
+    assert_eq!(
+        lies_on,
+        PlantKind::Conifer.presets().len() * seeds().len(),
+        "snow lies on {lies_on} conifers"
+    );
+
+    // A file from before snow existed loads, and grows the tree it grew.
+    let spec = PlantSpec::preset(PlantKind::Conifer, 0, 1);
+    let mut json = serde_json::to_value(&spec).unwrap();
+    let conifer = json["params"]["Conifer"].as_object_mut().unwrap();
+    assert!(conifer.remove("snow").is_some());
+    let old: PlantSpec = serde_json::from_value(json).unwrap();
+    assert_eq!(old, spec);
 }
 
 #[test]
