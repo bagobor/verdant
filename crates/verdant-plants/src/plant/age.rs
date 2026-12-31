@@ -1703,6 +1703,38 @@ fn conifer(p: &ConiferParams, name: &str) -> Vec<AgeRange> {
                 ),
             );
         }
+        // A Christmas tree is cut young and stays as it was cut: the slider goes from
+        // a table tree of under a metre to a hall tree of nearly three, a whorl and
+        // its branches between for every 30 cm or so. None is bare-footed, gappy or
+        // dying, and a bigger tree wears bigger baubles, more garland and a bigger star.
+        "Christmas tree" => {
+            for path in ["gaps", "stubs", "dead", "withered"] {
+                set(&mut ranges, range(path, 0.0, 0.0));
+            }
+            set(&mut ranges, range("height", 0.8, 2.8));
+            set(&mut ranges, range("trunk_radius", 0.018, 0.07));
+            set(&mut ranges, range("whorls", 8.0, 16.0));
+            set(&mut ranges, range("crown_start", 0.14, 0.08));
+            set(&mut ranges, range("branch_length", 0.36, 0.31));
+            set(&mut ranges, range("droop", p.droop, p.droop));
+            set(&mut ranges, range("lift", p.lift, p.lift));
+            set(&mut ranges, range("sprig_size", 0.24, 0.33));
+            set(
+                &mut ranges,
+                range(
+                    "wood.bark_base",
+                    p.wood.bark_base * 0.5,
+                    p.wood.bark_base * 1.3,
+                ),
+            );
+            set(
+                &mut ranges,
+                range("wood.flexibility", p.wood.flexibility, p.wood.flexibility),
+            );
+            set(&mut ranges, range("festive.bauble_size", 0.05, 0.09));
+            set(&mut ranges, range("festive.garland", 2.5, 5.5));
+            set(&mut ranges, range("festive.star", 0.12, 0.24));
+        }
         // A young larch is a narrow spire of whips that reach up, a metre and more of
         // leader a year or two after planting. As its branches lengthen they level
         // off, sweep down and hang their branchlets in curtains, and the crown

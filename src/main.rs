@@ -103,6 +103,8 @@ OPTIONS
                          bare wood, more of them high in the crown
   --withered <f>         share of the leaves withered, yellowing then brown (a
                          conifer's sprigs rusty; a palm's extra yellowing fronds)
+  --snow <f>             conifers: snow lying on the sprays of needles, 0 (none) to
+                         1 (a heavy fall); the viewer's ground is under snow too
   --flowers <f>          trees and bushes in blossom: 0 takes it off, 1 gives all the
                          preset's blossom and takes its fruits off
   --fruits <f>           the same with fruits, which take its blossom off
@@ -128,7 +130,8 @@ OPTIONS
   --wind <f>             wind strength (1)
   --wind-time <s>        hold the wind at this moment, in seconds, so that screenshots
                          taken at a row of moments show how a plant moves
-  --scene <name>         the light the plant stands in: day, dusk, night or blacklight (day)
+  --scene <name>         the light the plant stands in: day, dusk, twilight, night or
+                         blacklight (day)
   --glow <f>             show every glow this many times as bright as it is set (1)
   --yaw <deg>            camera angle around the plant (34)
   --pitch <deg>          camera angle above the horizon (11)
@@ -213,6 +216,7 @@ struct Args {
     broken: Option<f32>,
     dead: Option<f32>,
     withered: Option<f32>,
+    snow: Option<f32>,
     /// The plant's age, if given.
     age: Option<f32>,
     /// The season it is shown in, if given.
@@ -298,6 +302,7 @@ impl Args {
         if let PlantParams::Conifer(p) = &mut spec.params {
             p.dead = self.dead.unwrap_or(p.dead).clamp(0.0, 1.0);
             p.withered = self.withered.unwrap_or(p.withered).clamp(0.0, 1.0);
+            p.snow = self.snow.unwrap_or(p.snow).clamp(0.0, 1.0);
         }
         if let PlantParams::Palm(p) = &mut spec.params {
             p.withered = self.withered.unwrap_or(p.withered).clamp(0.0, 1.0);
@@ -362,6 +367,7 @@ fn parse_args() -> Result<Args, String> {
         broken: None,
         dead: None,
         withered: None,
+        snow: None,
         age: None,
         season: None,
         seasons: false,
@@ -442,6 +448,7 @@ fn parse_args() -> Result<Args, String> {
             "--broken" => args.broken = Some(number(&arg, value(&arg)?)?),
             "--dead" => args.dead = Some(number(&arg, value(&arg)?)?),
             "--withered" => args.withered = Some(number(&arg, value(&arg)?)?),
+            "--snow" => args.snow = Some(number(&arg, value(&arg)?)?),
             "--age" => args.age = Some(number(&arg, value(&arg)?)?),
             "--season" => {
                 let v = value(&arg)?;
@@ -1130,6 +1137,8 @@ enum Scene {
     #[default]
     Day,
     Dusk,
+    /// After sunset: no sun, the last blue light of the sky.
+    Twilight,
     Night,
     BlackLight,
 }
@@ -1147,12 +1156,19 @@ struct Lighting {
 }
 
 impl Scene {
-    const ALL: [Scene; 4] = [Scene::Day, Scene::Dusk, Scene::Night, Scene::BlackLight];
+    const ALL: [Scene; 5] = [
+        Scene::Day,
+        Scene::Dusk,
+        Scene::Twilight,
+        Scene::Night,
+        Scene::BlackLight,
+    ];
 
     fn label(self) -> &'static str {
         match self {
             Scene::Day => "Day",
             Scene::Dusk => "Dusk",
+            Scene::Twilight => "Twilight",
             Scene::Night => "Night",
             Scene::BlackLight => "Black light",
         }
@@ -1162,6 +1178,7 @@ impl Scene {
         Some(match slug.to_ascii_lowercase().as_str() {
             "day" => Scene::Day,
             "dusk" => Scene::Dusk,
+            "twilight" | "blue-hour" => Scene::Twilight,
             "night" => Scene::Night,
             "blacklight" | "black-light" => Scene::BlackLight,
             _ => return None,
@@ -1190,6 +1207,16 @@ impl Scene {
                 ambient: Color::srgb(0.55, 0.55, 0.95),
                 ambience: 350.0,
                 spill_from: 1.2,
+            },
+            // The sun is down: what light there is comes from the sky it left, blue
+            // and from all sides, and anything lit shows against it.
+            Scene::Twilight => Lighting {
+                sky: Color::srgb(0.07, 0.12, 0.27),
+                sun: Color::srgb(0.5, 0.64, 1.0),
+                sunlight: 500.0,
+                ambient: Color::srgb(0.42, 0.55, 1.0),
+                ambience: 260.0,
+                spill_from: 1.0,
             },
             Scene::Night => Lighting {
                 sky: Color::srgb(0.012, 0.018, 0.04),
@@ -1467,13 +1494,61 @@ fn setup(
     commands.spawn((
         Mesh3d(meshes.add(Plane3d::default().mesh().size(400.0, 400.0))),
         MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: Color::srgb(0.3, 0.36, 0.2),
+            base_color: GRASS_GROUND,
             perceptual_roughness: 1.0,
             reflectance: 0.1,
             ..default()
         })),
         Ground,
     ));
+}
+
+/// The viewer's ground under a plant, and under one with snow on it.
+const GRASS_GROUND: Color = Color::srgb(0.3, 0.36, 0.2);
+const SNOW_GROUND: Color = Color::srgb(0.84, 0.87, 0.92);
+
+/// The lights of a decorated tree are drawn as glowing bulbs, which light nothing. A
+/// lamp stands in for the bulbs of each cube of this many metres and lights the
+/// needles, the snow and the ground about them. It reaches `LAMP_RANGE` metres.
+const LAMP_CELL: f32 = 0.42;
+const LAMP_RANGE: f32 = 3.0;
+/// Lumens a bulb gives for each unit of its glow's strength. A real one gives a few
+/// lumens; the viewer's dusk is a hundred times brighter than a real one, with a
+/// camera set for daylight, and the lamps are as much brighter to show in it.
+const LAMP_LUMENS: f32 = 5.0;
+/// The most lamps the viewer lights at once.
+const MOST_LAMPS: usize = 200;
+
+/// Where the lamps of `plant` stand, their colour and their lumens: one for the bulbs
+/// of every cell that holds any.
+fn lamps(plant: &Plant) -> Vec<(Vec3, Color, f32)> {
+    use std::collections::BTreeMap;
+    use verdant_plants::plant::festive;
+    let mut out = Vec::new();
+    for part in &plant.parts {
+        let glow = part.material.glow;
+        if !festive::LIGHTS.contains(&part.name) || !glow.is_on() {
+            continue;
+        }
+        // Six vertices to a bulb.
+        let mut cells: BTreeMap<[i32; 3], (Vec3, f32)> = BTreeMap::new();
+        for p in &part.mesh.positions {
+            let p = Vec3::from_array(*p);
+            let cell = (p / LAMP_CELL).floor().as_ivec3().to_array();
+            let entry = cells.entry(cell).or_insert((Vec3::ZERO, 0.0));
+            entry.0 += p;
+            entry.1 += 1.0;
+        }
+        let [r, g, b] = glow.color;
+        for (sum, vertices) in cells.into_values() {
+            out.push((
+                sum / vertices,
+                Color::srgb(r, g, b),
+                vertices / 6.0 * glow.strength * LAMP_LUMENS,
+            ));
+        }
+    }
+    out
 }
 
 /// Where the plants stand: one at the origin, or a jittered grid of them.
@@ -1513,6 +1588,7 @@ fn regenerate(
     mut plain_materials: ResMut<Assets<StandardMaterial>>,
     old: Query<Entity, With<PlantPart>>,
     mut ground: Query<&mut Visibility, With<Ground>>,
+    ground_material: Query<&MeshMaterial3d<StandardMaterial>, With<Ground>>,
 ) {
     for mut visibility in &mut ground {
         *visibility = if viewer.ground {
@@ -1530,6 +1606,13 @@ fn regenerate(
     }
 
     let full = generate(&viewer.spec);
+    // Where snow lies on the plant it lies on the ground.
+    let snowy = matches!(&viewer.spec.params, PlantParams::Conifer(p) if p.snow > 0.0);
+    for material in &ground_material {
+        if let Some(mut material) = plain_materials.get_mut(&material.0) {
+            material.base_color = if snowy { SNOW_GROUND } else { GRASS_GROUND };
+        }
+    }
     let level = Lod::levels_for(viewer.lods, viewer.cards, viewer.voxels)
         [viewer.lod.min(viewer.lods.clamp(1, 6) - 1)];
     let plant = full.at_lod(&level);
@@ -1593,6 +1676,29 @@ fn regenerate(
                     entity.insert(NotShadowReceiver);
                 }
             }
+        }
+    }
+
+    // A string of lights lights the tree and the ground under it. A stand of trees
+    // gets one lamp to a tree, or there would be more lamps than the renderer takes.
+    let mut lamps = lamps(&plant);
+    if lamps.len() * transforms.len() > MOST_LAMPS && !lamps.is_empty() {
+        let lumens: f32 = lamps.iter().map(|lamp| lamp.2).sum();
+        let middle = lamps.iter().map(|lamp| lamp.0 * lamp.2).sum::<Vec3>() / lumens;
+        lamps = vec![(middle, lamps[0].1, lumens)];
+    }
+    for (at, color, lumens) in lamps {
+        for transform in &transforms {
+            commands.spawn((
+                PointLight {
+                    color,
+                    intensity: lumens,
+                    range: LAMP_RANGE,
+                    ..default()
+                },
+                Transform::from_translation(transform.transform_point(at)),
+                PlantPart,
+            ));
         }
     }
 
@@ -2747,6 +2853,7 @@ fn conifer_controls(e: &mut Editor, p: &mut ConiferParams) {
         e.u("stubs on the trunk", &mut p.stubs, 0..=30);
         e.f("dead branches", &mut p.dead, 0.0..=0.6);
         e.f("withered sprigs", &mut p.withered, 0.0..=1.0);
+        e.f("snow", &mut p.snow, 0.0..=1.0);
         e.pick("bark", &mut p.bark, &BarkStyle::ALL, BarkStyle::label);
         e.color("bark colour", &mut p.bark_color);
         e.f("young skin below (m)", &mut p.young_bark, 0.0..=0.3);
@@ -2757,6 +2864,7 @@ fn conifer_controls(e: &mut Editor, p: &mut ConiferParams) {
         e.f("density (per m)", &mut p.sprig_density, 0.5..=48.0);
         e.f("hanging", &mut p.hang, 0.0..=1.0);
         e.f("flat sprays", &mut p.fan, 0.0..=1.0);
+        e.f("needles round the shoot", &mut p.brush, 0.0..=1.0);
         e.f("limp branchlets", &mut p.weep, 0.0..=1.0);
         e.pick(
             "picture",
@@ -2787,6 +2895,21 @@ fn conifer_controls(e: &mut Editor, p: &mut ConiferParams) {
             ConeShape::label,
         );
         e.color("colour", &mut p.cone_color);
+    });
+    e.section("Decorations", |e| {
+        let f = &mut p.festive;
+        e.f("baubles (per m)", &mut f.baubles, 0.0..=8.0);
+        e.f("bauble size (m)", &mut f.bauble_size, 0.03..=0.15);
+        e.color("baubles", &mut f.bauble_color);
+        e.color("the other half", &mut f.bauble_accent);
+        e.f("lights (per m)", &mut f.lights, 0.0..=30.0);
+        e.f("brightness", &mut f.light_strength, 0.0..=20.0);
+        e.check("lights in four colours", &mut f.lights_colored);
+        e.color("lights", &mut f.light_color);
+        e.f("garland (turns)", &mut f.garland, 0.0..=10.0);
+        e.color("garland", &mut f.garland_color);
+        e.f("star (m)", &mut f.star, 0.0..=0.5);
+        e.color("star", &mut f.star_color);
     });
 }
 

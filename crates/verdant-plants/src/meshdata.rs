@@ -1252,6 +1252,110 @@ impl MeshData {
             self.sheet(leaf, grown);
             return Some((leaf.length, leaf.segments));
         }
+        let made = self.leaf_card(leaf, grown);
+        if leaf.crest > 0.0 {
+            self.crests(leaf);
+        }
+        Some(made)
+    }
+
+    /// Counts a leaf that is not built, as [`leaf`](Self::leaf) counts one it builds:
+    /// a level of detail then keeps the same ones of the leaves that follow.
+    pub fn pass_leaf(&mut self) {
+        if !self.discards {
+            self.thinning.next();
+        }
+    }
+
+    /// The crests of a [`Leaf`]: on each shoot of its picture a card on edge, which
+    /// shows the needles that lie to both sides of that shoot, standing.
+    fn crests(&mut self, leaf: &Leaf) {
+        let dir = leaf.dir.normalize_or(Vec3::Y);
+        let normal = (leaf.normal - dir * leaf.normal.dot(dir)).normalize_or(perpendicular(dir));
+        let across = dir.cross(normal).normalize();
+        // A bent card turns a little more at each of its stretches; the crests stand
+        // on the straight line from its foot to its tip.
+        let segments = leaf.segments.max(1);
+        let tip: Vec3 = (1..=segments)
+            .map(|i| Quat::from_axis_angle(across, leaf.bend * i as f32 / segments as f32) * dir)
+            .sum();
+        let chord = tip / segments as f32;
+        let (dir, length) = (chord.normalize_or(dir), leaf.length * chord.length());
+        let up = across.cross(dir).normalize_or(normal);
+        let (u, v) = (leaf.u_range, leaf.v_range);
+        let (wide, long) = (u.1 - u.0, v.1 - v.0);
+        // A card that shows a part of its picture has a part of its shoots: the one
+        // the others stand by may be missing, so it bears none.
+        if (u, v) != ((0.0, 1.0), (1.0, 0.0)) {
+            return;
+        }
+        let tip_limb = leaf.wind.limb.and(dir, leaf.sway_gain);
+        for crest in leaf.crests {
+            // A side shoot's crest starts a needle's reach before its shoot does, on
+            // the far side of the shoot it leaves: the two cross, and hold together.
+            let back = (crest.to - crest.from).normalize_or_zero() * crest.reach;
+            let starts = if crest.from.y >= 1.0 - 1e-4 {
+                crest.from
+            } else {
+                crest.from - Vec2::new(back.x * leaf.length / leaf.width.max(1e-6), back.y)
+            };
+            // Where the two ends of the shoot lie on the card, and how far along it.
+            let ends = [starts, crest.to].map(|uv| {
+                let (s, t) = ((uv.x - (u.0 + u.1) * 0.5) / wide, (uv.y - v.0) / long);
+                (
+                    leaf.base + dir * length * t + across * leaf.width * s,
+                    t,
+                    uv,
+                )
+            });
+            if ends.iter().any(|&(_, t, _)| !(-0.01..=1.01).contains(&t)) {
+                continue;
+            }
+            let along = (ends[1].0 - ends[0].0).normalize_or(dir);
+            let facing = along.cross(up).normalize_or(across);
+            let reach = crest.reach * leaf.length;
+            // The same reach on the picture, to the side the crest faces.
+            let aside = Vec2::new(
+                facing.dot(across) * reach / leaf.width.max(1e-6) * wide,
+                facing.dot(dir) * reach / length.max(1e-6) * long,
+            );
+            let first = self.positions.len() as u32;
+            for (pos, t, uv) in ends {
+                let shaded = match leaf.puff {
+                    Some((centre, amount)) => {
+                        let out = (pos - centre).normalize_or(facing);
+                        facing.lerp(out, amount).normalize_or(facing)
+                    }
+                    None => facing,
+                };
+                let t = t.clamp(0.0, 1.0);
+                // The crests sway as the card does where they stand, and do not
+                // flutter. Flutter moves each vertex in a rhythm of its own, by more
+                // than a crest is high: a crest that fluttered, or that stood only
+                // on the fluttering card, came off it in a wind. They hold to one
+                // another, and the leading shoot's holds to the foot of the card,
+                // which does not flutter either.
+                let wind = Wind::new(leaf.wind.sway + leaf.sway_gain * t, 0.0, leaf.wind.phase)
+                    .with_limb(leaf.wind.limb.lerp(tip_limb, t));
+                for side in [-1.0f32, 1.0] {
+                    self.vertex(
+                        pos + up * reach * leaf.crest * side,
+                        shaded,
+                        uv + aside * side,
+                        wind,
+                    );
+                }
+            }
+            // Two triangles that are not a strip's quad (`a, a + 1, a + 3, a, a + 3,
+            // a + 2`): snow finds the cards to lie on by that, and none lies on a
+            // crest.
+            self.triangle(first, first + 1, first + 3);
+            self.triangle(first + 3, first + 2, first);
+        }
+    }
+
+    /// The card of a [`Leaf`] that its level of detail keeps, at the size it has there.
+    fn leaf_card(&mut self, leaf: &Leaf, grown: bool) -> (f32, u32) {
         let dir = leaf.dir.normalize_or(Vec3::Y);
         let mut normal =
             (leaf.normal - dir * leaf.normal.dot(dir)).normalize_or(perpendicular(dir));
@@ -1347,7 +1451,7 @@ impl MeshData {
             }
         }
         self.strip_points = points;
-        Some((leaf.length, segments))
+        (leaf.length, segments)
     }
 
     /// A leaf in relief on a stalk of its own (see [`crate::relief`]). The stalk runs from
@@ -2427,6 +2531,23 @@ pub struct Leaf {
     pub taper: Option<fn(f32) -> f32>,
     /// The leaf flattens out instead of dropping below this height.
     pub floor: Option<f32>,
+    /// How high the crests stand, against the reach of the needles they show: 0 for
+    /// none. A level of detail keeps or drops a leaf and its crests together.
+    pub crest: f32,
+    /// The shoots of the leaf's picture that bear a crest, see [`Crest`].
+    pub crests: &'static [Crest],
+}
+
+/// A shoot of a spray's picture whose needles stand all round it: on the card, a
+/// second card stands on edge along the shoot and shows the needles to both its
+/// sides. Seen from its edge such a spray is a row of needled shoots and not a line.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Crest {
+    /// The ends of the shoot on the picture, as `uv`.
+    pub from: Vec2,
+    pub to: Vec2,
+    /// How far its needles reach to either side, against the length of the card.
+    pub reach: f32,
 }
 
 impl Default for Leaf {
@@ -2447,6 +2568,8 @@ impl Default for Leaf {
             puff: None,
             floor: None,
             taper: None,
+            crest: 0.0,
+            crests: &[],
         }
     }
 }
