@@ -1259,6 +1259,14 @@ impl MeshData {
         Some(made)
     }
 
+    /// Counts a leaf that is not built, as [`leaf`](Self::leaf) counts one it builds:
+    /// a level of detail then keeps the same ones of the leaves that follow.
+    pub fn pass_leaf(&mut self) {
+        if !self.discards {
+            self.thinning.next();
+        }
+    }
+
     /// The crests of a [`Leaf`]: on each shoot of its picture a card on edge, which
     /// shows the needles that lie to both sides of that shoot, standing.
     fn crests(&mut self, leaf: &Leaf) {

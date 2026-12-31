@@ -2486,7 +2486,7 @@ The Christmas tree sets it to 1; the silver fir keeps 0 and is unchanged.
   lie beside a shoot also stand on it, and no second picture is needed.
 - **One crest to a shoot, nine to a card.** A crest to each year's growth of each
   shoot was 21 to a card and took the tree from 23 000 to 75 000 triangles; nine
-  made it 42 000 (35 300 since its sprays keep apart, see below). The shoots of a
+  made it 42 000 (35 600 since its sprays keep apart, see below). The shoots of a
   side shoot's side shoot bear none.
 - **Crests do not flutter.** Flutter moves every vertex along its own normal in a
   rhythm set by its place (`jitter`), by up to 12 mm at the tip of a card in a wind
@@ -2543,12 +2543,48 @@ through another (`plant/room.rs`, `kept_apart` and the `APART_*` constants in
   through earlier sprays (50 times on seed 1) and let side branches take the place
   of the next branch's end spray. The passes draw the same random numbers; one and
   two are grown in full and muted, whatever level the third draws.
+- **Shoots on the trunk hide it** (`APART_ROWS`). Between two rings, three rows of
+  short shoots stand on the bark, each one small spray on a twig of 3 mm: four that
+  stand out at 0.95 rad over the feet of the ring's branches, three that lie against
+  the bark at 1.4 rad, four that stand out over both. A spray is no longer than the
+  room under the ring above, and a shoot whose spray finds no room is not grown.
+  What was tried on the way:
+  - Eight weak branches to a gap, as a fir without `brush` has two: each gap got 0
+    to 3 sprays, the other shoots stood bare, and the trunk showed as a grey column.
+  - Sprays of a ring's size, set steeply: the tiers are 14 cm apart and none fits.
+  - Shoots seated as a ring's branches are (`seat`, inside the trunk): their twigs
+    crowd at the trunk's axis, and each other's wood refused 45% of them. They are
+    seated on the bark.
+  - A twig that starts on the bark floats at lower detail: the trunk has nine sides
+    at full detail and five at 0.4, and a five-sided trunk is 19% thinner between
+    its corners (`nothing_floats` found 80 triangles on seed 1). The twig starts
+    inside the trunk, 0.3 of its radius deep along the twig's own line
+    (`APART_ROOT`), and what the room checks is the part outside the bark.
+  - Sprays at mixed angles cut each other. Those of one row stand at one angle
+    (within 0.05 rad) and do not roll, so neighbours lie side by side.
+  - Rows of five or six crowd at the foot, where a spray is widest, and come out at
+    0.4 to 0.7 of their size. Four standing sprays or three against the bark fit.
+  - The comb's picture is open between its shoots, so the trunk shows through a
+    spray that stands before it. The preset's crown shade of 0.6 darkens it.
+  The sources give a Nordmann fir branches between its whorls. None describes shoots
+  that stand on the trunk like these: they are a device to hide the trunk, and the
+  one place where this tree's look rests on no photo.
+- **A shoot of the year keeps its chain** (`shoot`, `chained`). Such a shoot is two
+  or three pieces of crossed cards and no wood, and a level of detail keeps cards by
+  a running count (`Thinning::next`). A level could drop both cards of the first
+  piece and keep one of the second, which then hung in the air: a silver fir with
+  `brush`, seed 3, at the third and sixth of six levels, once the trunk shoots had
+  moved the count. Where sprays keep apart, a level that keeps no card of a piece
+  keeps none after it, and still counts them (`MeshData::pass_leaf`), so the leaves
+  that follow are kept as before. Doing this for every fir changed the lower levels
+  of silver fir, European larch and Douglas fir in the snapshot, so firs without
+  `brush` are left as they were. See "Known gaps".
 - **A side branch is as long as leaves room**: it tries its full length, then
   three quarters, a half, a quarter, and none (the spray then sits on the branch).
   It sags by up to 9 cm (`APART_DROP`), and its spray lies level with the plate.
 - **What was measured on seed 1.** Before: 1 043 sprays, 4 142 pairs that cut each
   other, 810 times wood through a spray. Leaving out every spray that cuts another,
-  with the old layout: 504 sprays and bare sticks. Now: about 700 sprays, no cut,
+  with the old layout: 504 sprays and bare sticks. Now: about 760 sprays, no cut,
   no wood through a spray. One layer over all tiers needs about 190.
 - **`the_sprays_of_a_brushed_fir_cut_through_nothing`** (in `conifer.rs`) tries
   every pair of sprays and every spray with every stretch of wood, without the
@@ -3897,9 +3933,16 @@ that isn't obvious:
 
 ## Known gaps
 
-- **A brushed fir's crown is thinner inside.** Sprays that keep apart leave the
-  trunk in view between the lower tiers of the Christmas tree. Needles on the
-  branch wood itself, as a real fir has, would fill it.
+- **Spots of the Christmas tree's trunk still show.** The shoots on the trunk leave
+  spots a few centimetres tall in view from some sides, at the feet of a ring's
+  branches most of all. The two lower levels drop most of those shoots and show more
+  of the trunk. Needles on the branch wood itself, as a real fir has, would fill
+  the first 7 cm of each branch, which are bare.
+- **A fir without `brush` can keep a loose piece of a shoot.** At a lower level of
+  detail the second piece of a shoot of the year may be kept where the first is
+  dropped. No tested seed shows one that floats: a neighbour's card has held it so
+  far. `shoot` with `chained` set for every fir fixes it and changes the lower
+  levels of three presets.
 - **Decorations are not bodies.** A bauble, a light or the garland may still touch
   or pass through a spray: only sprays and wood keep apart.
 - **Voxel levels have hidden holes.** An empty cell that filled cells shut in on

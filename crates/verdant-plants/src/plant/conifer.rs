@@ -144,8 +144,27 @@ const APART_SAG: f32 = 1.4;
 const APART_DROP: f32 = 0.09;
 const APART_LENGTHS: [f32; 5] = [1.0, 0.75, 0.5, 0.25, 0.0];
 const APART_PITCH: f32 = 0.12;
-/// How many short shoots grow between two rings there, see `FAN_BETWEEN`.
-const APART_BETWEEN: u32 = 8;
+/// Between two rings there, short shoots stand on the trunk and hide it, in rows round
+/// it (see `FAN_BETWEEN`). Each row by where in the gap it is seated, as a share of
+/// the gap from the ring below; how steeply its sprays stand, radians above level; and
+/// how many they are. The first row stands out from the trunk over the feet of the
+/// ring's branches, the second lies close against the bark inside it, the third
+/// stands out over both. The sprays of one row stand at nearly one angle, so that
+/// none cuts through its neighbour.
+const APART_ROWS: [(f32, f32, u32); 3] = [(0.15, 0.95, 4), (0.27, 1.4, 3), (0.45, 0.95, 4)];
+const APART_BETWEEN: u32 = APART_ROWS[0].2 + APART_ROWS[1].2 + APART_ROWS[2].2;
+/// By how much the sprays of a row differ in that angle, radians; how much smaller
+/// they are than a ring's; and how far under the ring above they end, metres.
+const APART_RISE: f32 = 0.05;
+const APART_SMALL: f32 = 0.55;
+const APART_HEADROOM: f32 = 0.015;
+/// The twig such a shoot stands on: how thick, metres, and how long, as shares of
+/// its spray.
+const APART_TWIG: f32 = 0.003;
+const APART_STUB: (f32, f32) = (0.25, 0.45);
+/// How deep in the trunk that twig starts, as a share of the trunk's radius: a trunk
+/// drawn with five sides is a fifth thinner between its corners than the bark.
+const APART_ROOT: f32 = 0.3;
 /// By how much the branches of a ring leave higher and lower in turn there, radians:
 /// the sprays of one lie over those of the next.
 const APART_STAGGER: f32 = 0.12;
@@ -980,6 +999,7 @@ fn rings(
                 let mut draw = |from: (Vec3, f32), to: (Vec3, f32)| {
                     shoot(
                         out, &needles, from, to, up, size, aspect, phase, origin, strip, true,
+                        apart,
                     );
                 };
                 if weep > 0.0 && years > 1 {
@@ -1001,6 +1021,7 @@ fn rings(
                             origin,
                             &LIMP_WHIP,
                             ends,
+                            apart,
                         );
                     }
                     for i in 1..=last {
@@ -1208,6 +1229,7 @@ fn rings(
                                     origin,
                                     &LIMP_WHIP,
                                     false,
+                                    apart,
                                 );
                             }
                             // The branch ends in a whip that reaches beyond its wood.
@@ -1714,8 +1736,31 @@ fn rings(
                 // of no cluster, and too small to miss there.
                 out.mute(lost || !kept || clustered(out));
                 let at = t + (next - t) * (b as f32 + 0.3 + 0.4 * r.f32()) / between as f32;
+                // Where sprays keep apart they stand in rows round the trunk
+                // (`APART_ROWS`), each row turned part of a place from the one under it.
+                let (row, place) = {
+                    let (mut row, mut place) = (0, b);
+                    while row + 1 < APART_ROWS.len() && place >= APART_ROWS[row].2 {
+                        place -= APART_ROWS[row].2;
+                        row += 1;
+                    }
+                    (row, place)
+                };
+                let (low, steep, places) = APART_ROWS[row];
+                let at = if apart && !shoots {
+                    t + (next - t) * (low + 0.04 * r.f32())
+                } else {
+                    at
+                };
                 let (foot, trunk_r) = trunk_at(at);
                 let a = spin + (b as f32 + 0.5 + r.signed() * 0.3) / between as f32 * TAU;
+                let a = if apart && !shoots {
+                    let turn =
+                        place as f32 + row as f32 / APART_ROWS.len() as f32 + r.signed() * 0.1;
+                    spin + turn / places as f32 * TAU
+                } else {
+                    a
+                };
                 let outward = Vec3::new(a.cos(), 0.0, a.sin());
                 let top = ((tn - (1.0 - NEST_SHARE)) / NEST_SHARE).clamp(0.0, 1.0);
                 let angle = -droop * r.range(0.8, 1.2)
@@ -1725,6 +1770,17 @@ fn rings(
                 let dir = (outward * angle.cos() + Vec3::Y * angle.sin() + r.unit_vec3() * 0.08)
                     .normalize();
                 let size = p.sprig_size * r.range(0.75, 1.0) * high * FAN_LIFE;
+                // There each is one small spray that stands on the trunk, as steeply as
+                // its row does.
+                let (dir, size) = if apart && !shoots {
+                    let angle = steep + APART_RISE * r.signed();
+                    let dir = (outward * angle.cos() + Vec3::Y * angle.sin()).normalize();
+                    // None is longer than the room under the ring above lets it stand.
+                    let room = ((next - at) * p.height - APART_HEADROOM).max(0.0) / angle.sin();
+                    (dir, (size * APART_SMALL).min(room))
+                } else {
+                    (dir, size)
+                };
                 if shoots {
                     // Nothing stands on the leader but its needles. The trunk under
                     // it, a year older, has put out shoots of a year between its rings.
@@ -1748,6 +1804,7 @@ fn rings(
                             foot,
                             strip,
                             true,
+                            apart,
                         );
                         // A Douglas fir's is drawn in several pieces, on a twig.
                         if p.hang > 0.0 {
@@ -1777,16 +1834,32 @@ fn rings(
                 }
                 let stride = size * FAN_STEP;
                 let length = (reach * FAN_BETWEEN_REACH * r.range(0.7, 1.1)).max(stride);
+                let length = if apart {
+                    size * r.range(APART_STUB.0, APART_STUB.1)
+                } else {
+                    length
+                };
                 let places = ((length / stride).round() as u32).clamp(1, FAN_BETWEEN_NEEDLED);
                 let swing = 0.55 * (length / (p.height * FULL_SWAY_LENGTH).max(1e-3)).min(1.0);
                 let phase = r.f32();
+                // Where sprays keep apart they stand on the bark: seated in the trunk,
+                // as a ring's branches are, their twigs would crowd each other there.
+                let seated = if apart {
+                    outward * (trunk_r - APART_TWIG).max(0.0)
+                } else {
+                    seat(outward, trunk_r)
+                };
                 let joint = |s: f32, radius: f32| TubePoint {
-                    pos: foot + seat(outward, trunk_r) + dir * length * s,
+                    pos: foot + seated + dir * length * s,
                     radius,
                     sway: swing * s,
                     limb: Limb::ZERO,
                 };
-                let thick = (trunk_r * 0.2).clamp(0.003, 0.02);
+                let thick = if apart {
+                    APART_TWIG
+                } else {
+                    (trunk_r * 0.2).clamp(0.003, 0.02)
+                };
                 let (wood_part, wood_material): (_, &dyn Fn() -> MaterialSpec) =
                     if youth < 1.0 && skin_youth(p, thick) > 0.5 {
                         ("young bark", &skin)
@@ -1809,27 +1882,20 @@ fn rings(
                     {
                         continue;
                     }
-                    room.wood(from, to, thick * 0.5, between);
                 }
-                out.part(wood_part, wood_material).spike(
-                    joint(0.0, thick),
-                    joint(1.0, 0.0),
-                    3,
-                    Vec2::new(1.0, bark_v),
-                    phase,
-                );
                 // As on a ring's side branch: a sprig closes the branch, and pairs
                 // of smaller ones fork from it behind that one.
                 let level = dir.cross(Vec3::Y).normalize_or(Vec3::X);
                 let up = level.cross(dir).normalize_or(Vec3::Y);
                 let roll = FAN_ROLL + FAN_SUN_ROLL * sun_at(tn);
-                let mut sprig = |s: f32, turn: f32, size: f32, r: &mut Rng| {
+                let posed = |s: f32, turn: f32, size: f32, r: &mut Rng| {
                     let base = joint(s, 0.0);
                     let dir = (dir * turn.cos() + level * turn.sin()
                         - Vec3::Y * FAN_FALL * turn.abs()
                         + r.unit_vec3() * 0.06)
                         .normalize();
-                    let roll = r.signed() * roll;
+                    // A spray that stands against the trunk does not roll: see above.
+                    let roll = if apart { 0.0 } else { r.signed() * roll };
                     let side = dir.cross(up).normalize_or(level);
                     let leaf = Leaf {
                         base: base.pos,
@@ -1847,20 +1913,47 @@ fn rings(
                         crests,
                         ..Leaf::default()
                     };
-                    let leaf = if apart {
-                        room.borrow_mut().fit(&leaf, [between, between])
+                    // It grows from the trunk and lies against it at its foot.
+                    if apart {
+                        room.borrow_mut().fit(&leaf, [between, 0])
                     } else {
                         Some(leaf)
-                    };
-                    if let Some(leaf) = leaf {
-                        out.part("needles", needles).leaf(&leaf);
                     }
                 };
                 // The one at the end lies along the last of the wood, and more behind
                 // it while there is wood: these branches are young, and needled to
                 // the trunk.
                 let end = (1.0 - 0.75 * size / length).max(0.05);
-                sprig(end, 0.0, size, &mut r);
+                let first = posed(end, 0.0, size, &mut r);
+                // Where sprays keep apart, a shoot whose end finds no room for its
+                // spray is not grown: it would stand bare.
+                if apart {
+                    if first.is_none() {
+                        continue;
+                    }
+                    let (from, to) = (joint(0.0, 0.0).pos, joint(1.0, 0.0).pos);
+                    room.borrow_mut().wood(from, to, thick * 0.5, between);
+                }
+                let mut root = joint(0.0, thick);
+                if apart {
+                    // The twig comes out of the trunk along its own line.
+                    root.pos -= dir * (APART_ROOT * trunk_r / dir.dot(outward).max(0.15));
+                }
+                out.part(wood_part, wood_material).spike(
+                    root,
+                    joint(1.0, 0.0),
+                    3,
+                    Vec2::new(1.0, bark_v),
+                    phase,
+                );
+                if let Some(leaf) = first {
+                    out.part("needles", needles).leaf(&leaf);
+                }
+                let mut sprig = |s: f32, turn: f32, size: f32, r: &mut Rng| {
+                    if let Some(leaf) = posed(s, turn, size, r) {
+                        out.part("needles", needles).leaf(&leaf);
+                    }
+                };
                 for back in 1..=FAN_AXIS {
                     let s = end - back as f32 * FAN_STEP * size / length;
                     if s < 0.05 {
@@ -1899,6 +1992,7 @@ fn rings(
                 low,
                 &LIMP_WHIP,
                 false,
+                apart,
             );
             for b in 0..LIMP_BETWEEN.0 {
                 let at = t + (next - t) * (b as f32 + 0.2 + 0.6 * r.f32()) / LIMP_BETWEEN.0 as f32;
@@ -1965,6 +2059,7 @@ fn rings(
             foot,
             strip,
             true,
+            apart,
         );
         0
     } else {
@@ -2037,6 +2132,7 @@ fn shoot(
     centre: Vec3,
     strip: &Strip,
     ends: bool,
+    chained: bool,
 ) {
     let length = (to.0 - from.0).length();
     if length < 1e-4 {
@@ -2059,6 +2155,10 @@ fn shoot(
         length / ((pieces + 1) as f32 * piece)
     };
     let side = dir.cross(up).normalize_or(Vec3::X);
+    // A shoot has no wood: each piece hangs on the one before it. Where `chained`, a
+    // level of detail that keeps no card of a piece keeps none of the pieces after it:
+    // one would hang in the air. Elsewhere a level keeps what it always kept.
+    let mut held = true;
     for k in 0..=pieces {
         let closes = ends && k == pieces;
         let at = k as f32 * piece * fit;
@@ -2068,8 +2168,13 @@ fn shoot(
             (piece * fit, cut)
         };
         let sway = |x: f32| from.1 + (to.1 - from.1) * x / length;
+        let mut kept = false;
         for normal in [up, side] {
-            out.part("needles", material).leaf(&Leaf {
+            if !held {
+                out.part("needles", material).pass_leaf();
+                continue;
+            }
+            let built = out.part("needles", material).leaf(&Leaf {
                 base: from.0 + dir * at,
                 dir,
                 normal,
@@ -2086,7 +2191,9 @@ fn shoot(
                 puff: Some((centre, 0.4)),
                 ..Leaf::default()
             });
+            kept |= built.is_some();
         }
+        held &= kept || !chained;
     }
 }
 

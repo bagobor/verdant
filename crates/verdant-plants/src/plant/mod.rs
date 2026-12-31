@@ -4155,6 +4155,11 @@ impl ConiferParams {
                     star: 0.2,
                     ..Festive::default()
                 },
+                // The inside of so dense a crown is dark, and its trunk with it.
+                look: PlantLook {
+                    crown_shade: 0.6,
+                    ..PlantLook::default()
+                },
                 ..Self::default()
             },
             _ => Self::default(),

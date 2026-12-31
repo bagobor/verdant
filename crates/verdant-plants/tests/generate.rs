@@ -2841,8 +2841,9 @@ fn plants_look_as_they_did_unless_asked_to() {
     use verdant_plants::plant::{Along, Gradient, Look};
     // No plant from before the look existed carries any of it.
     let styled = styled_presets();
-    // Eight from when the look came, and the Scots pine's orange upper bark.
-    assert_eq!(styled.len(), 9, "{styled:?}");
+    // Eight from when the look came, the Scots pine's orange upper bark, and the
+    // Christmas tree's crown shade.
+    assert_eq!(styled.len(), 10, "{styled:?}");
     for kind in PlantKind::ALL {
         for preset in 0..kind.presets().len() {
             if styled.iter().any(|&(k, i, _)| k == kind && i == preset) {

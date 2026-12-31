@@ -432,7 +432,14 @@ of one lie over those of the next. A side branch is as long as leaves room for t
 spray at its end. A spray that finds its place taken turns a little or is a smaller
 one, as the short shoots deep in a real crown are, and where even that has no room
 the tree grows none. Two sprays may touch along an edge. The seed-1 tree bears about
-700 sprays this way, where it bore 1 040 that cut through each other.
+760 sprays this way, where it bore 1 040 that cut through each other.
+
+Between two rings, short shoots stand on the trunk itself, in three rows round it:
+one row stands out over the feet of the ring's branches, one lies close against the
+bark, and one stands out over both. They **hide the trunk** between the tiers. The
+preset's [crown shade](#colour-and-surface) of 0.6 darkens the inside of the crown
+and what little of the trunk still shows through the needles. Under the lowest ring
+the trunk is bare, as the foot of a cut tree is.
 
 It is the one preset that wears **decorations** (`festive` in a conifer's parameters,
 "Decorations" in the panel). Any conifer with rings of branches can wear them, and all
@@ -465,8 +472,8 @@ to hang from. Pines and junipers ignore `festive`. The age slider takes the pres
 from a table tree of 0.8 m to a hall tree of 2.8 m, and its baubles, garland and star
 grow with it.
 
-The seed-1 tree wears 78 baubles and 538 lights in 35 300 triangles, of which the
-tree itself is 18 200; its two lower levels are 15 300 and 7 600.
+The seed-1 tree wears 73 baubles and 541 lights in 35 600 triangles, of which the
+tree itself is 19 100; its two lower levels are 15 400 and 7 600.
 
 In the viewer the lights light what is round them: the needles, the snow and the
 ground under the tree. The bulbs are drawn glowing, and a lamp stands in for the
@@ -492,7 +499,7 @@ Snow rides on the spray it lies on and swings with it. The tree under it is the 
 tree: as tall, as wide and as heavy, every part of it unchanged. A stump or a felled
 trunk takes none. A Scots pine's full level draws every needle as a card of its own
 and takes none either; its snow starts at the first lower level, which draws sprays. On the Christmas tree a snow of
-0.6 adds about 450 heaps in 5 400 triangles. The viewer's ground turns to snow with it.
+0.6 adds about 450 heaps in 5 500 triangles. The viewer's ground turns to snow with it.
 
 ### Blossom on trees and bushes
 
@@ -1607,7 +1614,8 @@ the Crystal spruce.
   [competition for light](#competition-for-light), and the ambient light on it is
   multiplied by that. Direct sunlight is left to the shadows. Every level of detail
   is shaded by the crown of the full plant, so cards, voxels and fewer, larger leaves
-  stay as dark inside as the full plant. It is 0 for every preset.
+  stay as dark inside as the full plant. It is 0 for every preset but the Christmas
+  tree, which has 0.6.
 - **Skins.** Five bark types that are not bark: smooth, scales, stripes, crystal facets
   and spiral ridges. Each has its own relief and its own cracks for the glow.
 
