@@ -125,6 +125,14 @@ fn fragment(
 // Voxels receive no shadows, see `spawn.rs`: the leaves in the shade of others are made up
 // for here. As in the leaves' own shader, shade takes the light they send back, and leaves
 // the light that comes through them and the light of the sky.
+@if(PLANT_VOXELS && !PLANT_FAR_UNDERSIDES) {
+    // Leaves without an underside of their own are paler below all the same: as many show
+    // theirs as above.
+    let turned = 0.5 - 0.5 * normalize(in.world_normal).y;
+    let base = pbr_input.material.base_color.rgb;
+    pbr_input.material.base_color = vec4<f32>(
+        mix(base, underside(base), turned), pbr_input.material.base_color.a);
+}
 @if(PLANT_VOXELS) {
     let lit = voxel_sun();
     let through = pbr_input.material.diffuse_transmission;
@@ -132,7 +140,8 @@ fn fragment(
     pbr_input.material.base_color = vec4<f32>(
         pbr_input.material.base_color.rgb * kept, pbr_input.material.base_color.a);
     pbr_input.material.diffuse_transmission = through / kept;
-    pbr_input.material.reflectance = pbr_input.material.reflectance * lit;
+    // What a surface reflects goes with the square of `reflectance`.
+    pbr_input.material.reflectance = pbr_input.material.reflectance * sqrt(lit);
     pbr_input.diffuse_occlusion = pbr_input.diffuse_occlusion / lit;
 }
 

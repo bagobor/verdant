@@ -58,12 +58,11 @@ const BARK_COLOUR: f32 = 0.5;
 /// The share of the sun's light on a voxel a viewer should show. A viewer can't cast
 /// shadows on the voxels (they stand in front of one another's faces by whole cells), so
 /// they all lie in full sun, while in the crown leaves shade leaves. Measured against the
-/// full plants in summer from two sides; what a single plant needs lies around its kind's
-/// value. Leaves that fell shade nothing, see [`voxelize`].
+/// full plants in summer from two sides and a little above; what a single plant needs lies
+/// around its kind's value. Leaves that fell shade nothing, see [`voxelize`].
 fn sun(kind: PlantKind) -> f32 {
     match kind {
-        PlantKind::Tree => 0.75,
-        PlantKind::Conifer => 0.7,
+        PlantKind::Tree | PlantKind::Conifer => 0.65,
         _ => 0.9,
     }
 }
@@ -122,6 +121,7 @@ struct Palette {
     leaves: Vec<u8>,
     average: Rgb,
     below: Option<Below>,
+    pale: f32,
     sun: f32,
     /// Two palettes with the same id are the same picture.
     id: u64,
@@ -155,6 +155,14 @@ impl VoxelPalette {
     /// the rest being bark, blossoms and fruits.
     pub fn below(&self) -> Option<Below> {
         self.0.below
+    }
+
+    /// How much paler leaves without an underside of their own are from below
+    /// ([`LeafShape::pale_below`](texture::LeafShape::pale_below)), over all the voxels
+    /// stand for: a fir's needles have white bands there. 0 where [`VoxelPalette::below`]
+    /// says more.
+    pub fn pale(&self) -> f32 {
+        self.0.pale
     }
 
     /// The share of the sun's light on a voxel a viewer should show, 0 to 1: it stands for
@@ -614,6 +622,8 @@ fn voxelize(
     let mut undersides = BelowSum::default();
     // The area of what grows on the wood, all of it and what the season leaves there.
     let (mut foliage, mut left) = (0.0f32, 0.0f32);
+    // How pale that is from below, and the area the voxels' colours are the mean of.
+    let (mut pale, mut coloured) = (0.0f32, 0.0f32);
     for cluster in &recording.clusters {
         if cluster.ranges.is_empty() {
             continue;
@@ -635,8 +645,12 @@ fn voxelize(
                     foliage += area;
                     if let Some(shown) = &source.shown {
                         left += area;
+                        coloured += area;
+                        pale += shown.pale_below() * area;
                         undersides.add(shown, area);
                     }
+                } else {
+                    coloured += area * BARK_COLOUR;
                 }
                 let longest = (p[1] - p[0])
                     .length()
@@ -930,6 +944,11 @@ fn voxelize(
     below
         .map(|b| [b.pale, b.felted].map(f32::to_bits))
         .hash(&mut hasher);
+    let pale = match below {
+        Some(_) => 0.0,
+        None => pale / coloured.max(1e-12),
+    };
+    pale.to_bits().hash(&mut hasher);
     // A bare crown casts next to no shade on itself.
     let sun = 1.0 - (1.0 - sun) * left / foliage.max(1e-12);
     sun.to_bits().hash(&mut hasher);
@@ -938,6 +957,7 @@ fn voxelize(
         leaves,
         average,
         below,
+        pale,
         sun,
         id: hasher.finish(),
     }));
@@ -1059,9 +1079,11 @@ pub struct Bricks {
     /// The middle of the crown: the light treats the crown as one mass rounded about it.
     pub middle: Vec3,
     /// The share of the sun's light to show and the undersides of the leaves, as
-    /// [`VoxelPalette::sun`] and [`VoxelPalette::below`] of the level drawn in cubes.
+    /// [`VoxelPalette::sun`], [`VoxelPalette::below`] and [`VoxelPalette::pale`] of the
+    /// level drawn in cubes.
     pub sun: f32,
     pub below: Option<Below>,
+    pub pale: f32,
     /// The finest copy first, down to one whose cells fit in a brick or two.
     pub levels: Vec<BrickLevel>,
 }
@@ -1188,6 +1210,7 @@ impl Plan {
             middle: self.middle,
             sun: self.palette.sun(),
             below: self.palette.below(),
+            pale: self.palette.pale(),
             levels,
         }
     }

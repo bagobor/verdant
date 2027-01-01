@@ -462,7 +462,7 @@ fn upload(
         words(&mut sets, &[levels.max(1) as u32]);
         floats(&mut sets, &[centre.x, centre.y, centre.z, radius]);
         let (pale, felted) = set.below.map_or((0.0, 0.0), |b| (b.pale, b.felted));
-        floats(&mut sets, &[set.sun, pale, felted, 0.0]);
+        floats(&mut sets, &[set.sun, pale, felted, set.pale]);
         for l in 0..LEVELS {
             let Some(level) = set.levels.get(l) else {
                 words(&mut sets, &[brick_count, 0]);

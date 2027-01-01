@@ -2328,22 +2328,32 @@ instead; `Lod::levels_for(n, cards, voxels)` puts it on the last level only
   the dense cells' fixed order: a float sum over a `HashMap` changed with its order,
   and the same seed gave other colours): a brown
   cube is many times thicker than the twig in it and stands out.
-- **Light.** Three things make a crown of cubes as bright as the leaves it stands for.
+- **Light.** Four things make a crown of cubes as bright as the leaves it stands for.
   The undersides, as on cards (`VoxelPalette::below`; an eye above a cell sees tops, one
   below it undersides), by the leaf share of each colour, which is the alpha of the
   palette's normal map and of `BrickLevel.colours`. The bark's weight in a cell's colour (`BARK_COLOUR`, a half: a
   closed twig shows a quarter of its surface where a leaf shows half; at a tenth the pale
   twigs were missing). The shade of leaves on leaves: cubes catch the whole sun, so
-  `sun()` gives the share of it a kind's crown shows (trees 0.75, conifers 0.7, bushes
-  0.9). It goes back to 1 as the season takes the leaves, or a bare tree would darken.
+  `sun()` gives the share of it a kind's crown shows (trees and conifers 0.65,
+  bushes 0.9). It goes back to 1 as the season takes the leaves, or a bare tree would darken.
   It dims the light the sun reflects off a cube and nothing else: with the light through
-  the leaves dimmed too, crowns seen against the sun went dark. The three values come from
-  renders of all presets in summer. An estimate per plant from the leaf area along the sun's
+  the leaves dimmed too, crowns seen against the sun went dark. Reflections go with the
+  square of Bevy's `reflectance`, so the shaders multiply that by the root of the share. An estimate per plant from the leaf area along the sun's
   rays was tried and gave a mean error of 0.10 against 0.12, too little for a ray march in
   every plant.
+  The fourth is the paler underside of leaves without one of their own
+  (`LeafShape::pale_below`, a fir's white bands): `VoxelPalette::pale` is its mean over
+  leaves and bark, and the shaders mix `underside()` in by it. It stays out of the
+  palette's colours because an exported full plant has no pale undersides either. Cards
+  do not have it yet.
+  The shares come from renders of all presets in summer at pitch 11, `--look 0.5 --zoom
+  1.5`, yaw 34 and 214: linear light over the pixels the plant fills, which are those that
+  stay the same on a black sky. Counting pixels that are half sky hides half the error, and
+  a level view from `--pitch 0` shows more undersides than players see.
   The brick tracer (`bricks.wgsl`) lights its own hits and gets the same numbers through
-  `Set.light`: change one and change the other. `voxels_know_the_shade_in_their_crown`
-  and `far_levels_know_the_undersides_of_their_leaves` hold the data.
+  `Set.light`: change one and change the other. `voxels_know_the_shade_in_their_crown`,
+  `voxels_know_how_pale_plain_leaves_are_below` and
+  `far_levels_know_the_undersides_of_their_leaves` hold the data.
 - **Traps.** Voxels shadowed themselves: the far side of a cube lies in its near
   side's shadow, so the light Bevy's diffuse transmission lets through leaves was
   lost and the oak's crown came out at 0.66 of the full plant's mean brightness
@@ -3693,11 +3703,13 @@ that isn't obvious:
   are off by default; shadow proxies take about two thirds off that (see "Shadow
   proxies" above, measured on a busy machine). `NANITE_PLAN.md` is the plan (opaque
   needles, shared parts, bone wind).
-- **Some voxel levels are still off in brightness.** Against the full plant's crown in
-  summer (mean of yaw 34 and 214) the crystal spruce's are at 1.42, the Lombardy poplar's
-  at 1.39, the holly's at 1.31, the juniper's and the larch's at 1.3, the silver fir's at
-  0.72, the hawthorn's at 0.77 and the ash's at 0.78. The share of the sun is one value for
-  a kind (see "Voxels"), and crowns differ in how open they are. In winter the birch's are
+- **Some voxel levels are still off in brightness.** Against the full plant in summer
+  (measured as under "Voxels", linear light) the broom's are at 1.8, the spindle's at 1.8,
+  the privet's at 1.6, the rowan's and the holly's at 1.5, the redcurrant's and the
+  Lombardy poplar's at 1.4, the oak's, the juniper's and the Douglas fir's at 1.3; the berry
+  bush's, the hawthorn's, the bilberry's and the pine's are at 0.7. The mean error is 0.16
+  for conifers, 0.19 for trees and 0.29 for bushes. The share of the sun is one value for
+  a kind, and crowns differ in how open they are. In winter the birch's are
   at 0.39 and the horse chestnut's at 0.58, as they were; the cause is not looked into.
 - **Bricks draw the wood as whole cells**, thicker and darker than the wood itself, so a
   forest of them is darker than one of cubes: with `forest --count 40 --archetypes 8
