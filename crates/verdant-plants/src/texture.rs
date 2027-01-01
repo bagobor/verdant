@@ -1010,6 +1010,7 @@ impl TextureSpec {
                 ..
             } => 0.16,
             TextureSpec::Leaf { shape, .. } => shape.pale_below(),
+            TextureSpec::Voxels(palette) => palette.pale(),
             _ => 0.0,
         }
     }

@@ -3262,6 +3262,34 @@ fn far_levels_know_the_undersides_of_their_leaves() {
     assert!(image.normal.chunks(4).all(|n| n[3] == 255));
 }
 
+/// Voxels of leaves that are paler below without an underside of their own say how pale:
+/// without it a silver fir's were at half the full tree's brightness.
+#[test]
+fn voxels_know_how_pale_plain_leaves_are_below() {
+    use verdant_plants::{plant::Season, texture::TextureSpec};
+    let levels = Lod::levels_for(4, true, true);
+    let pale = |kind, preset, season| {
+        let plant = &in_season(kind, preset, 1, season, &levels[3..])[0];
+        plant
+            .parts
+            .iter()
+            .find_map(|part| match &part.material.texture {
+                TextureSpec::Voxels(palette) => {
+                    assert_eq!(part.material.texture.pale_below(), palette.pale());
+                    Some(palette.pale())
+                }
+                _ => None,
+            })
+            .expect("voxels")
+    };
+    // A fir's needles are 0.3 paler below, and its wood is not.
+    let fir = pale(PlantKind::Conifer, 6, Season::Summer);
+    assert!(fir > 0.15 && fir < 0.3, "silver fir: {fir}");
+    // A birch in winter has no leaves to turn.
+    assert!(pale(PlantKind::Tree, 1, Season::Summer) > 0.0);
+    assert_eq!(pale(PlantKind::Tree, 1, Season::Winter), 0.0);
+}
+
 /// Only leaves have undersides: a bramble's berries on a far level say they have none, so
 /// that they keep their colour from behind and from below.
 #[test]
@@ -3337,6 +3365,7 @@ fn voxels_know_the_shade_in_their_crown() {
         let bricks = plant.bricks.as_ref().expect("bricks");
         assert_eq!(bricks.sun, palette.sun());
         assert_eq!(bricks.below, palette.below());
+        assert_eq!(bricks.pale, palette.pale());
         palette.sun()
     };
     for (kind, preset) in [

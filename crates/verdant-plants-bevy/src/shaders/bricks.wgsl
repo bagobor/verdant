@@ -60,7 +60,7 @@ struct Set {
     // Bounding sphere of the finest copy, in the plant's space.
     bound: vec4<f32>,
     // x: the share of the sun's light to show; y: how pale the leaves' underside is, z: how
-    // white with down.
+    // white with down; w: how pale leaves without an underside of their own are there.
     light: vec4<f32>,
     // (first brick, bricks) of each copy.
     ranges: array<vec4<u32>, 4>,
@@ -249,8 +249,9 @@ fn shade(
     crown: vec3<f32>,
     at: vec3<f32>,
 ) -> vec3<f32> {
-    let albedo = cell.rgb;
     let n = normalize(mix(normal, crown, frame.sun.w));
+    // `underside` in wind.wesl, for the share of undersides the eye sees, see `below`.
+    let albedo = mix(cell.rgb, vec3(0.2, 0.3, 0.2), light.w * (0.5 - 0.5 * n.y));
     let through = frame.sun_dir.w;
     let nl = dot(n, frame.sun_dir.xyz);
     // An eye above a cell sees the tops of its leaves, one below their undersides.
@@ -271,7 +272,7 @@ fn shade(
     let r = 0.8 * c0 + c1;
     let a004 = min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y;
     let ab = vec2(-1.04, 1.04) * a004 + r.zw;
-    let reflectance = 0.35 * light.x * (1.0 - 0.5 * below);
+    let reflectance = 0.35 * sqrt(light.x) * (1.0 - 0.5 * below);
     let f0 = 0.16 * reflectance * reflectance;
     var reflected = frame.ambient.rgb * (f0 * ab.x + ab.y);
     if nl > 0.0 {
